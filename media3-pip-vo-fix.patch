@@ -1,0 +1,56 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index e4dea34..7436472 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3663,6 +3663,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             int boxH = videoBox == null ? -1 : videoBox.getHeight();
+             int svW = surfaceView == null ? -1 : surfaceView.getWidth();
+             int svH = surfaceView == null ? -1 : surfaceView.getHeight();
++            // Media3 的 PlayerView 尺寸（Media3 播的时候 SurfaceView 是藏起来的，
++            // 它的旧尺寸没意义，得看 PlayerView）。
++            int pvW = exoPlayerView == null ? -1 : exoPlayerView.getWidth();
++            int pvH = exoPlayerView == null ? -1 : exoPlayerView.getHeight();
+             String frame = "?";
+             if (holder != null) {
+                 android.graphics.Rect r = holder.getSurfaceFrame();
+@@ -3673,6 +3677,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     + " win=" + winW + "x" + winH
+                     + " box=" + boxW + "x" + boxH
+                     + " surfView=" + svW + "x" + svH
++                    + " playerView=" + pvW + "x" + pvH
+                     + " surfFrame=" + frame
+                     + " video=" + videoW + "x" + videoH
+                     + " aspect=" + ASPECT_LABELS[aspectMode]);
+@@ -3891,6 +3896,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         // 窗口模式的旧高度，小窗里就只剩一半；这里按最终尺寸重算才能铺满。
+                         // 全屏进小窗本来就是 MATCH_PARENT，所以全屏进小窗一直正常。
+                         applyVideoAspect();
++                        // 强制再量一次：光改 LayoutParams 不保证立刻重算，videoBox
++                        // 和里面的 surface/PlayerView 得真正按小窗尺寸量过才行。
++                        if (videoBox != null) videoBox.requestLayout();
+                         layoutSurfaceToVideoAspect();
+                         // fix14：只加诊断，不改行为——窗口尺寸稳定后的数，
+                         // 凭这行 win/box/surfView/surfFrame 下轮定是哪一层
+@@ -3899,11 +3907,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         // fix15：窗口稳定后把当前 surface 尺寸告诉 MPV，让
+                         // VO 按新尺寸重算 viewport；只在还处在小窗里时做。
+                         // fix19：设完立刻读回验证，VO 没跟上就切 vo 重建 VO。
+-                        if (isPipNow() && surfaceView != null) {
+-                            int sw = surfaceView.getWidth();
+-                            int sh = surfaceView.getHeight();
+-                            setMpvSurfaceSize(sw, sh);
+-                            switchVoForPip(sw, sh);
++                        // 2026-12-05：别用 surfaceView 的尺寸——它可能还是
++                        // 旧的（Media3 模式下它是藏起来的，根本不量；mpv
++                        // 模式下布局也可能还没跑完），videoBox 的尺寸才是
++                        // 准的（上面 diag 里 box 已经跟上窗口了）。
++                        if (isPipNow() && surfaceView != null && videoBox != null) {
++                            int sw = videoBox.getWidth();
++                            int sh = videoBox.getHeight();
++                            if (sw > 0 && sh > 0) {
++                                setMpvSurfaceSize(sw, sh);
++                                switchVoForPip(sw, sh);
++                            }
+                         }
+                     }
+                 }, 500);

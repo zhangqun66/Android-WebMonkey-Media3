@@ -1,0 +1,12 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 5e709b6..3af8bbd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -84,6 +84,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+ import androidx.media3.ui.AspectRatioFrameLayout;
+ import androidx.media3.ui.PlayerView;
+ import androidx.media3.ui.TrackSelectionDialogBuilder;
++import com.github.warren_bank.webmonkey.R;
+ 
+ /**
+  * SpiderMpvPlayerActivity：第 7 期，mpv（libmpv）播放页；fix6 起是默认播放器。

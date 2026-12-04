@@ -1,7 +1,9 @@
 package com.github.warren_bank.webmonkey;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -32,6 +34,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.TrackSelectionDialogBuilder;
 
 import java.util.HashMap;
 import java.util.Locale;
@@ -98,6 +101,11 @@ public class Media3PlayerActivity extends Activity {
   // 从蜘蛛播放页交过来时为 true（带了 siteKey + epUrl），右上角出现“用 mpv 播放”。
   private boolean fromSpider = false;
   private Button btnMpv;
+  private Button btnQuality;
+
+  // 全屏状态：默认 false = 原始比例（FIT），不拉伸。点控制条的全屏按钮后
+  // 才进智能全屏：按视频宽高比横屏或竖屏 + 铺满（FILL）。
+  private boolean isFullscreen = false;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -158,6 +166,14 @@ public class Media3PlayerActivity extends Activity {
     playerView.setKeepContentOnPlayerReset(true);
     playerView.setResizeMode(resizeMode);
     playerView.setFocusable(true);
+    // 控制条右下角的全屏按钮：点一下智能全屏（按视频横竖屏 + 铺满），
+    // 再点一下回到原始比例。不接这个监听，按钮点了没反应。
+    playerView.setFullscreenButtonClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        toggleFullscreen();
+      }
+    });
     root.addView(playerView);
 
     statusView = new TextView(this);
@@ -204,6 +220,30 @@ public class Media3PlayerActivity extends Activity {
       });
     }
 
+    // “画质”按钮：点开选分辨率 / 声道 / 字幕。左上角，什么时候都在。
+    // 单个 MP4 只有一个音视频轨时，里面只有倍速可调；多码率 HLS/DASH
+    // 才有多个分辨率，多个音轨才有声道可选——这是片源决定的，不是播放器藏起来了。
+    btnQuality = new Button(this);
+    btnQuality.setText("画质");
+    btnQuality.setTextSize(13f);
+    btnQuality.setTextColor(Color.WHITE);
+    btnQuality.setBackgroundColor(0xCC000000);
+    btnQuality.setPadding(24, 12, 24, 12);
+    FrameLayout.LayoutParams qualityParams = new FrameLayout.LayoutParams(
+      ViewGroup.LayoutParams.WRAP_CONTENT,
+      ViewGroup.LayoutParams.WRAP_CONTENT,
+      Gravity.TOP | Gravity.START
+    );
+    qualityParams.topMargin = 48;
+    qualityParams.leftMargin = 24;
+    root.addView(btnQuality, qualityParams);
+    btnQuality.setOnClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        showTrackMenu();
+      }
+    });
+
     setContentView(root);
 
     gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -243,6 +283,78 @@ public class Media3PlayerActivity extends Activity {
       label = "适应";
     }
     Toast.makeText(this, "画面：" + label, Toast.LENGTH_SHORT).show();
+  }
+
+  /**
+   * 智能全屏切换（控制条右下角的全屏按钮）。
+   * 进全屏：先看视频本身的宽高比——宽的横屏、高的竖屏（短剧竖屏就竖着全屏），
+   * 再把画面改成铺满（FILL）。出全屏：回到原始比例（FIT），方向交回传感器。
+   * 默认就是原始比例，不点全屏永远不拉伸。
+   */
+  private void toggleFullscreen() {
+    isFullscreen = !isFullscreen;
+    if (isFullscreen) {
+      int vw = 0;
+      int vh = 0;
+      try {
+        if (player != null) {
+          vw = player.getVideoSize().width;
+          vh = player.getVideoSize().height;
+        }
+      } catch (Throwable ignored) {
+      }
+      if (vw > 0 && vh > 0) {
+        if (vw > vh) {
+          setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } else if (vh > vw) {
+          setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        }
+        // 正方形或拿不到尺寸就不转方向，只铺满。
+      }
+      resizeMode = RESIZE_FILL;
+      playerView.setResizeMode(RESIZE_FILL);
+      Toast.makeText(this, "全屏", Toast.LENGTH_SHORT).show();
+    } else {
+      resizeMode = RESIZE_FIT;
+      playerView.setResizeMode(RESIZE_FIT);
+      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+      Toast.makeText(this, "原始比例", Toast.LENGTH_SHORT).show();
+    }
+    try {
+      playerView.setFullscreenButtonState(isFullscreen);
+    } catch (Throwable ignored) {
+    }
+  }
+
+  /** “画质”菜单：分辨率 / 声道 / 字幕，各开一个系统选轨对话框。 */
+  private void showTrackMenu() {
+    if (player == null) {
+      Toast.makeText(this, "还没开始播", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    final String[] items = new String[] { "分辨率", "声道", "字幕" };
+    final int[] types = new int[] { C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT };
+    new AlertDialog.Builder(this)
+      .setTitle("画质 / 声道 / 字幕")
+      .setItems(items, new android.content.DialogInterface.OnClickListener() {
+        @Override
+        public void onClick(android.content.DialogInterface dialog, int which) {
+          showTrackDialog(types[which], items[which]);
+        }
+      })
+      .show();
+  }
+
+  /** 系统选轨对话框：有多个轨才有得选，只有一个轨时只显示当前那个。 */
+  private void showTrackDialog(int trackType, String title) {
+    try {
+      TrackSelectionDialogBuilder builder =
+          new TrackSelectionDialogBuilder(this, title, player, trackType);
+      builder.build().show();
+    } catch (Throwable e) {
+      Log.w(TAG, "track dialog failed: " + e.getMessage());
+      Toast.makeText(this, "打不开选轨", Toast.LENGTH_SHORT).show();
+    }
   }
 
   /**

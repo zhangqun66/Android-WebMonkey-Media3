@@ -840,7 +840,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         stopMpvPlayback();
         if (surfaceView != null) surfaceView.setVisibility(View.GONE);
         if (exoPlayerView != null) exoPlayerView.setVisibility(View.VISIBLE);
-        ensureExoPlayer();
+        // 每集的头可能不一样（换源/换线路），播之前用当前 playHeaders
+        // 重建一次播放器（ExoPlayer 的 MediaSourceFactory 只能在 Builder
+        // 里设，建好后改不了；重建也顺带清掉上一集的状态）。
+        recreateExoPlayer();
         // 把保存的比例档位同步到 PlayerView（mpv 切过来时 PlayerView 还是默认 FIT）。
         applyAspectMode();
         fileLoaded = false;
@@ -849,10 +852,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         updatePlayBtn();
         showSpinner();
         try {
-            // 每集的头可能不一样（换源/换线路），播之前按当前 playHeaders
-            // 重建一次数据源工厂，Referer/User-Agent 才不会拿上一集的。
-            exoPlayer.setMediaSourceFactory(
-                    new DefaultMediaSourceFactory(buildExoDataSourceFactory()));
             exoPlayer.setMediaItem(buildExoMediaItem(loadUrl));
             if (speedIdx >= 0 && speedIdx < SPEEDS.length) {
                 exoPlayer.setPlaybackSpeed((float) SPEEDS[speedIdx]);
@@ -864,6 +863,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             SpiderLog.log("native mpvplayer media3 play fail: " + e);
             showFailDialog("Media3 播放失败：" + e.getMessage());
         }
+    }
+
+    /** 播新一集前重建 ExoPlayer：用当前 playHeaders 建数据源（头每集可能变）。 */
+    @UnstableApi
+    private void recreateExoPlayer() {
+        releaseExoPlayer();
+        ensureExoPlayer();
     }
 
     /** 建 ExoPlayer（只建一次）：监听起播/播完/出错/尺寸变化。 */

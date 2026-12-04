@@ -17,8 +17,28 @@ public final class SpiderPlayerPrefs {
 
     private static final String PREFS_NAME = "spider_player";
     private static final String KEY_ENGINE = "engine";
+    // Media3 播放器的后台播放开关（浏览器视频和蜘蛛视频共用）：开着时按 Home、
+    // 锁屏、切到别的 App，声音继续播，通知栏点一下回到播放器。默认关。
+    private static final String KEY_BACKGROUND_PLAY = "background_play";
 
     private SpiderPlayerPrefs() {}
+
+    public static boolean isBackgroundPlay(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return prefs.getBoolean(KEY_BACKGROUND_PLAY, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void setBackgroundPlay(Context context, boolean enabled) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putBoolean(KEY_BACKGROUND_PLAY, enabled).apply();
+        } catch (Throwable ignored) {
+        }
+    }
 
     public static String getEngine(Context context) {
         try {

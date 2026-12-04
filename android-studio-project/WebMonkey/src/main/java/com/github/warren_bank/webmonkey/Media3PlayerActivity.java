@@ -2,12 +2,17 @@ package com.github.warren_bank.webmonkey;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.util.Log;
+import android.util.Rational;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -16,9 +21,12 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.github.warren_bank.webmonkey.spider.SpiderHelper;
 import com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs;
 
 import androidx.media3.common.AudioAttributes;
@@ -27,6 +35,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
@@ -36,6 +45,7 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.TrackSelectionDialogBuilder;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -107,16 +117,36 @@ public class Media3PlayerActivity extends Activity {
   // 才进智能全屏：按视频宽高比横屏或竖屏 + 铺满（FILL）。
   private boolean isFullscreen = false;
 
+  // 播放页布局：上面是视频窗口（videoContainer），下面是信息区
+  //（infoArea：标题 + 功能按钮行）。默认视频只占一个窗口（按视频比例
+  // 算高度，最高不超过屏高的 72%），点全屏才铺满整个屏。
+  private FrameLayout videoContainer;
+  private LinearLayout infoArea;
+  private TextView titleView;
+  private Button btnBgPlay;   // 后台播放开关
+  private Button btnPip;      // 小窗
+  private Button btnSpeed;    // 倍速
+  private float playbackSpeed = 1.0f;
+  private boolean inPip = false;
+
+  // 蜘蛛播放页的详情和选集（只在 fromSpider 时有）：详情是标题下面那两行
+  //（年份/地区/演员/导演 + 简介），选集是横向滚动的一排集按钮，点一下换集。
+  private TextView metaView;
+  private TextView descView;
+  private LinearLayout epsSection;
+  private TextView epsTitle;
+  private HorizontalScrollView epsScroll;
+  private LinearLayout epsRow;
+  private ArrayList<SpiderHelper.Episode> epsList;
+
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
 
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    getWindow().setFlags(
-      WindowManager.LayoutParams.FLAG_FULLSCREEN,
-      WindowManager.LayoutParams.FLAG_FULLSCREEN
-    );
-    applyImmersiveMode();
+    // 注意：这里不再强制全屏沉浸。播放页默认是“窗口模式”（视频在上面的
+    // 窗口里，下面是标题和功能按钮），状态栏正常显示；点全屏才进沉浸全屏。
+    // 清单里的主题也从 Fullscreen 改成了 NoTitleBar。
 
     mediaUrl = getIntent().getStringExtra(EXTRA_URL);
     if (mediaUrl == null || mediaUrl.trim().isEmpty()) {
@@ -142,6 +172,10 @@ public class Media3PlayerActivity extends Activity {
   }
 
   private void applyImmersiveMode() {
+    getWindow().setFlags(
+      WindowManager.LayoutParams.FLAG_FULLSCREEN,
+      WindowManager.LayoutParams.FLAG_FULLSCREEN
+    );
     getWindow().getDecorView().setSystemUiVisibility(
       View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -152,9 +186,37 @@ public class Media3PlayerActivity extends Activity {
     );
   }
 
+  /** 退出沉浸：清掉全屏标志，把状态栏和导航栏显示出来。 */
+  private void exitImmersiveMode() {
+    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+    getWindow().getDecorView().setSystemUiVisibility(
+      View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+    );
+  }
+
+  /** 按当前状态摆系统栏：全屏就沉浸，窗口/小窗就正常显示状态栏。 */
+  private void applyUiMode() {
+    if (isFullscreen) {
+      applyImmersiveMode();
+    } else {
+      exitImmersiveMode();
+    }
+  }
+
   private void buildUi() {
-    FrameLayout root = new FrameLayout(this);
+    // 根布局：竖向两段——上面视频窗口，下面信息区（标题 + 功能按钮）。
+    // 不再是全屏独占的播放器：视频先待在原来的窗口里，点全屏才放大。
+    LinearLayout root = new LinearLayout(this);
+    root.setOrientation(LinearLayout.VERTICAL);
     root.setBackgroundColor(Color.BLACK);
+
+    // --- 上：视频窗口 ---
+    videoContainer = new FrameLayout(this);
+    videoContainer.setBackgroundColor(Color.BLACK);
+    videoContainer.setLayoutParams(new LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, defaultWindowHeight()));
+    root.addView(videoContainer);
 
     playerView = new PlayerView(this);
     playerView.setLayoutParams(new FrameLayout.LayoutParams(
@@ -175,7 +237,7 @@ public class Media3PlayerActivity extends Activity {
         setFullscreen(isFullscreen);
       }
     });
-    root.addView(playerView);
+    videoContainer.addView(playerView);
 
     statusView = new TextView(this);
     statusView.setTextColor(Color.WHITE);
@@ -188,7 +250,7 @@ public class Media3PlayerActivity extends Activity {
       ViewGroup.LayoutParams.WRAP_CONTENT,
       Gravity.CENTER
     );
-    root.addView(statusView, statusParams);
+    videoContainer.addView(statusView, statusParams);
     statusView.setOnClickListener(new View.OnClickListener() {
       @Override
       public void onClick(View v) {
@@ -210,9 +272,9 @@ public class Media3PlayerActivity extends Activity {
         ViewGroup.LayoutParams.WRAP_CONTENT,
         Gravity.TOP | Gravity.END
       );
-      mpvParams.topMargin = 48;
+      mpvParams.topMargin = 24;
       mpvParams.rightMargin = 24;
-      root.addView(btnMpv, mpvParams);
+      videoContainer.addView(btnMpv, mpvParams);
       btnMpv.setOnClickListener(new View.OnClickListener() {
         @Override
         public void onClick(View v) {
@@ -222,7 +284,7 @@ public class Media3PlayerActivity extends Activity {
     }
 
     // “画质”按钮：点开选分辨率 / 声道 / 字幕。左上角，什么时候都在。
-    // 单个 MP4 只有一个音视频轨时，里面只有倍速可调；多码率 HLS/DASH
+    // 单个 MP4 只有一个音视频轨时，里面只有当前那个轨；多码率 HLS/DASH
     // 才有多个分辨率，多个音轨才有声道可选——这是片源决定的，不是播放器藏起来了。
     btnQuality = new Button(this);
     btnQuality.setText("画质");
@@ -235,15 +297,121 @@ public class Media3PlayerActivity extends Activity {
       ViewGroup.LayoutParams.WRAP_CONTENT,
       Gravity.TOP | Gravity.START
     );
-    qualityParams.topMargin = 48;
+    qualityParams.topMargin = 24;
     qualityParams.leftMargin = 24;
-    root.addView(btnQuality, qualityParams);
+    videoContainer.addView(btnQuality, qualityParams);
     btnQuality.setOnClickListener(new View.OnClickListener() {
       @Override
       public void onClick(View v) {
         showTrackMenu();
       }
     });
+
+    // --- 下：信息区（标题 + 功能按钮行）---
+    infoArea = new LinearLayout(this);
+    infoArea.setOrientation(LinearLayout.VERTICAL);
+    infoArea.setBackgroundColor(Color.BLACK);
+    infoArea.setLayoutParams(new LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    root.addView(infoArea);
+
+    titleView = new TextView(this);
+    String title = getIntent().getStringExtra(EXTRA_TITLE);
+    if (title == null || title.isEmpty()) {
+      try {
+        title = Uri.parse(mediaUrl).getHost();
+      } catch (Throwable ignored) {
+      }
+      if (title == null || title.isEmpty()) title = mediaUrl;
+    }
+    titleView.setText(title);
+    titleView.setTextColor(Color.WHITE);
+    titleView.setTextSize(16f);
+    titleView.setPadding(32, 28, 32, 8);
+    infoArea.addView(titleView);
+
+    LinearLayout btnRow = new LinearLayout(this);
+    btnRow.setOrientation(LinearLayout.HORIZONTAL);
+    btnRow.setPadding(16, 8, 16, 8);
+    infoArea.addView(btnRow);
+
+    btnBgPlay = makeFeatureButton(btnRow, "后台播放：关");
+    btnBgPlay.setOnClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        toggleBackgroundPlay();
+      }
+    });
+
+    btnPip = makeFeatureButton(btnRow, "小窗");
+    btnPip.setOnClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        enterPip();
+      }
+    });
+
+    btnSpeed = makeFeatureButton(btnRow, "倍速 1x");
+    btnSpeed.setOnClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        showSpeedDialog();
+      }
+    });
+
+    // --- 详情（只在蜘蛛播放页有）：年份/地区/演员/导演 + 简介 ---
+    if (fromSpider) {
+      String meta = buildMetaLine();
+      if (meta != null && !meta.isEmpty()) {
+        metaView = new TextView(this);
+        metaView.setText(meta);
+        metaView.setTextColor(0xFFBBBBBB);
+        metaView.setTextSize(13f);
+        metaView.setMaxLines(1);
+        metaView.setEllipsize(TextUtils.TruncateAt.END);
+        metaView.setPadding(32, 12, 32, 4);
+        infoArea.addView(metaView);
+      }
+      String desc = getIntent().getStringExtra(EXTRA_SPIDER_VODCONTENT);
+      if (desc != null && !desc.trim().isEmpty()) {
+        descView = new TextView(this);
+        descView.setText(desc.trim());
+        descView.setTextColor(0xFF999999);
+        descView.setTextSize(13f);
+        descView.setMaxLines(3);
+        descView.setEllipsize(TextUtils.TruncateAt.END);
+        descView.setPadding(32, 4, 32, 8);
+        infoArea.addView(descView);
+      }
+    }
+
+    // --- 选集（只在蜘蛛播放页且有分集时有）：横向滚动的一排集按钮 ---
+    if (fromSpider) {
+      epsList = getSpiderEps();
+      if (epsList != null && !epsList.isEmpty()) {
+        epsSection = new LinearLayout(this);
+        epsSection.setOrientation(LinearLayout.VERTICAL);
+        epsSection.setPadding(32, 8, 32, 8);
+        infoArea.addView(epsSection);
+
+        epsTitle = new TextView(this);
+        epsTitle.setText("选集 (" + epsList.size() + ")");
+        epsTitle.setTextColor(Color.WHITE);
+        epsTitle.setTextSize(14f);
+        epsTitle.setPadding(0, 0, 0, 8);
+        epsSection.addView(epsTitle);
+
+        epsScroll = new HorizontalScrollView(this);
+        epsScroll.setHorizontalScrollBarEnabled(false);
+        epsRow = new LinearLayout(this);
+        epsRow.setOrientation(LinearLayout.HORIZONTAL);
+        epsScroll.addView(epsRow, new ViewGroup.LayoutParams(
+          ViewGroup.LayoutParams.WRAP_CONTENT,
+          ViewGroup.LayoutParams.WRAP_CONTENT));
+        epsSection.addView(epsScroll);
+        renderEpsRow();
+      }
+    }
 
     setContentView(root);
 
@@ -263,6 +431,175 @@ public class Media3PlayerActivity extends Activity {
         return false;
       }
     });
+
+    updateBgPlayButton();
+  }
+
+  /** 功能区里的小按钮：黑底白字，等宽排开。 */
+  private Button makeFeatureButton(LinearLayout row, String text) {
+    Button b = new Button(this);
+    b.setText(text);
+    b.setTextSize(13f);
+    b.setTextColor(Color.WHITE);
+    b.setBackgroundColor(0xFF222222);
+    b.setPadding(28, 12, 28, 12);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+      0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    lp.setMargins(8, 0, 8, 0);
+    b.setLayoutParams(lp);
+    row.addView(b);
+    return b;
+  }
+
+  /** 默认窗口高度：16:9。拿到视频真实尺寸后按比例重算（updateVideoWindowHeight）。 */
+  private int defaultWindowHeight() {
+    int w = getResources().getDisplayMetrics().widthPixels;
+    return w * 9 / 16;
+  }
+
+  /** 按视频真实比例重算窗口高度（只在窗口模式下调，全屏/小窗不管）。 */
+  private void updateVideoWindowHeight() {
+    if (isFullscreen || inPip || videoContainer == null) return;
+    int screenW = getResources().getDisplayMetrics().widthPixels;
+    int screenH = getResources().getDisplayMetrics().heightPixels;
+    int vw = 16;
+    int vh = 9;
+    try {
+      if (player != null) {
+        int w = player.getVideoSize().width;
+        int h = player.getVideoSize().height;
+        if (w > 0 && h > 0) {
+          vw = w;
+          vh = h;
+        }
+      }
+    } catch (Throwable ignored) {
+    }
+    int height = (int) (screenW * (double) vh / vw);
+    int maxH = (int) (screenH * 0.72);
+    if (height > maxH) height = maxH;
+    if (height <= 0) height = defaultWindowHeight();
+    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+    lp.height = height;
+    lp.weight = 0;
+    videoContainer.setLayoutParams(lp);
+  }
+
+  private void updateBgPlayButton() {
+    if (btnBgPlay == null) return;
+    btnBgPlay.setText(SpiderPlayerPrefs.isBackgroundPlay(this) ? "后台播放：开" : "后台播放：关");
+  }
+
+  private void toggleBackgroundPlay() {
+    boolean on = !SpiderPlayerPrefs.isBackgroundPlay(this);
+    SpiderPlayerPrefs.setBackgroundPlay(this, on);
+    updateBgPlayButton();
+    Toast.makeText(this,
+        on ? "后台播放已开：按 Home 或锁屏，声音继续播" : "后台播放已关",
+        Toast.LENGTH_SHORT).show();
+  }
+
+  /** 进小窗：按视频比例开画中画。失败就退回普通进小窗，再失败就提示。 */
+  private void enterPip() {
+    if (player == null) {
+      Toast.makeText(this, "还没开始播", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      Toast.makeText(this, "系统不支持小窗", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    int vw = 16;
+    int vh = 9;
+    try {
+      int w = player.getVideoSize().width;
+      int h = player.getVideoSize().height;
+      if (w > 0 && h > 0) {
+        vw = w;
+        vh = h;
+      }
+    } catch (Throwable ignored) {
+    }
+    try {
+      PictureInPictureParams params = new PictureInPictureParams.Builder()
+          .setAspectRatio(new Rational(vw, vh))
+          .build();
+      enterPictureInPictureMode(params);
+    } catch (Throwable e) {
+      try {
+        enterPictureInPictureMode();
+      } catch (Throwable ignored) {
+        Toast.makeText(this, "进小窗失败", Toast.LENGTH_SHORT).show();
+      }
+    }
+  }
+
+  @Override
+  public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode,
+          Configuration newConfig) {
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+    inPip = isInPictureInPictureMode;
+    if (isInPictureInPictureMode) {
+      // 小窗里只留视频：信息区和浮动按钮都藏，控制条也藏，视频窗口铺满小窗。
+      if (infoArea != null) infoArea.setVisibility(View.GONE);
+      if (btnQuality != null) btnQuality.setVisibility(View.GONE);
+      if (btnMpv != null) btnMpv.setVisibility(View.GONE);
+      if (videoContainer != null) {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+        lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+        lp.weight = 1f;
+        videoContainer.setLayoutParams(lp);
+      }
+      if (playerView != null) playerView.hideController();
+    } else {
+      // 出小窗：按钮回来；全屏就保持全屏，窗口就恢复窗口高度和信息区。
+      if (btnQuality != null) btnQuality.setVisibility(View.VISIBLE);
+      if (btnMpv != null) btnMpv.setVisibility(View.VISIBLE);
+      if (isFullscreen) {
+        if (infoArea != null) infoArea.setVisibility(View.GONE);
+        if (videoContainer != null) {
+          LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+          lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+          lp.weight = 1f;
+          videoContainer.setLayoutParams(lp);
+        }
+      } else {
+        if (infoArea != null) infoArea.setVisibility(View.VISIBLE);
+        updateVideoWindowHeight();
+      }
+    }
+  }
+
+  /** 倍速：0.5x ~ 2x，选完立即生效，按钮上显示当前倍速。 */
+  private void showSpeedDialog() {
+    if (player == null) {
+      Toast.makeText(this, "还没开始播", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    final float[] speeds = new float[] { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f };
+    final String[] labels = new String[] { "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x" };
+    int checked = 2; // 默认 1x
+    for (int i = 0; i < speeds.length; i++) {
+      if (Math.abs(speeds[i] - playbackSpeed) < 0.01f) {
+        checked = i;
+        break;
+      }
+    }
+    new AlertDialog.Builder(this)
+      .setTitle("倍速")
+      .setSingleChoiceItems(labels, checked, new android.content.DialogInterface.OnClickListener() {
+        @Override
+        public void onClick(android.content.DialogInterface dialog, int which) {
+          playbackSpeed = speeds[which];
+          try {
+            player.setPlaybackSpeed(playbackSpeed);
+          } catch (Throwable ignored) {
+          }
+          if (btnSpeed != null) btnSpeed.setText("倍速 " + labels[which]);
+          dialog.dismiss();
+        }
+      })
+      .show();
   }
 
   private void cycleResizeMode() {
@@ -289,13 +626,21 @@ public class Media3PlayerActivity extends Activity {
   /**
    * 智能全屏切换（控制条右下角的全屏按钮）。
    * 参数是按钮传过来的目标状态：true = 要进全屏，false = 要退出。
-   * 进全屏：先看视频本身的宽高比——宽的横屏、高的竖屏（短剧竖屏就竖着全屏），
-   * 再把画面改成铺满（FILL）。出全屏：回到原始比例（FIT），方向交回传感器。
-   * 默认就是原始比例，不点全屏永远不拉伸。
+   * 进全屏：信息区藏起来，视频窗口铺满整个屏；先看视频本身的宽高比——
+   * 宽的横屏、高的竖屏（短剧竖屏就竖着全屏），再把画面改成铺满（FILL）。
+   * 出全屏：回到窗口（信息区回来，视频窗口按比例恢复高度，状态栏也回来）。
+   * 默认就是窗口 + 原始比例（FIT），不点全屏永远不拉伸、不放大。
    */
   private void setFullscreen(boolean fullscreen) {
     isFullscreen = fullscreen;
     if (isFullscreen) {
+      if (infoArea != null) infoArea.setVisibility(View.GONE);
+      if (videoContainer != null) {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+        lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+        lp.weight = 1f;
+        videoContainer.setLayoutParams(lp);
+      }
       int vw = 0;
       int vh = 0;
       try {
@@ -315,11 +660,15 @@ public class Media3PlayerActivity extends Activity {
       }
       resizeMode = RESIZE_FILL;
       playerView.setResizeMode(RESIZE_FILL);
+      applyImmersiveMode();
       Toast.makeText(this, "全屏", Toast.LENGTH_SHORT).show();
     } else {
+      if (infoArea != null) infoArea.setVisibility(View.VISIBLE);
+      updateVideoWindowHeight();
       resizeMode = RESIZE_FIT;
       playerView.setResizeMode(RESIZE_FIT);
       setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+      exitImmersiveMode();
       Toast.makeText(this, "原始比例", Toast.LENGTH_SHORT).show();
     }
     try {
@@ -368,34 +717,170 @@ public class Media3PlayerActivity extends Activity {
     if (!fromSpider) return;
     SpiderPlayerPrefs.setEngine(this, SpiderPlayerPrefs.ENGINE_MPV);
     try {
-      Intent in = new Intent(this,
-              com.github.warren_bank.webmonkey.spider.SpiderMpvPlayerActivity.class);
-      Intent src = getIntent();
-      putStr(in, src, EXTRA_SPIDER_SITEKEY);
-      putStr(in, src, EXTRA_SPIDER_FLAG);
-      putStr(in, src, EXTRA_SPIDER_EPURL);
-      putStr(in, src, EXTRA_SPIDER_TITLE);
-      putStr(in, src, EXTRA_SPIDER_EPNAME);
-      putStr(in, src, EXTRA_POSTER, "poster");
-      putInt(in, src, EXTRA_SPIDER_EPINDEX);
-      putInt(in, src, EXTRA_SPIDER_SRCIDX);
-      putStr(in, src, EXTRA_SPIDER_VODCONTENT);
-      putStr(in, src, EXTRA_SPIDER_VODAREA);
-      putStr(in, src, EXTRA_SPIDER_VODACTOR);
-      putStr(in, src, EXTRA_SPIDER_VODYEAR);
-      putStr(in, src, EXTRA_SPIDER_VODDIRECTOR);
-      if (src.hasExtra(EXTRA_SPIDER_EPS)) {
-        in.putExtra(EXTRA_SPIDER_EPS, src.getSerializableExtra(EXTRA_SPIDER_EPS));
-      }
-      if (src.hasExtra(EXTRA_SPIDER_SOURCES)) {
-        in.putExtra(EXTRA_SPIDER_SOURCES, src.getSerializableExtra(EXTRA_SPIDER_SOURCES));
-      }
+      Intent in = buildMpvIntent(getSpiderEpIndex(), null, null);
       startActivity(in);
       finish();
     } catch (Throwable e) {
       Log.w(TAG, "switch to mpv failed: " + e.getMessage());
       Toast.makeText(this, "切 mpv 失败", Toast.LENGTH_SHORT).show();
     }
+  }
+
+  /**
+   * 选集里点了一集：交给 mpv 播放页去解析这一集。Media3 是默认引擎，
+   * 解析完它会立刻交回 Media3 播这一集；当前这个 Media3 页直接关掉，
+   * 按返回回到详情页，不会留一串旧的播放页。中间会闪一下 mpv 的加载页
+   *（解析要几秒），这是解析本身要的时间，不是多余的跳转。
+   */
+  private void playSpiderEpisode(int index) {
+    if (!fromSpider) return;
+    if (epsList == null || index < 0 || index >= epsList.size()) return;
+    SpiderHelper.Episode ep = epsList.get(index);
+    if (ep == null || ep.url == null || ep.url.isEmpty()) return;
+    if (index == getSpiderEpIndex()) return; // 点的就是正在播的这集
+    try {
+      Intent in = buildMpvIntent(index, ep.url, ep.name);
+      startActivity(in);
+      finish();
+    } catch (Throwable e) {
+      Log.w(TAG, "play episode failed: " + e.getMessage());
+      Toast.makeText(this, "换集失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  /**
+   * 组一个去 mpv 播放页的 intent：把蜘蛛交过来的集信息原样交回去。
+   * epUrlOverride / epNameOverride 不为空时换成新集的（选集用）；
+   * 为空就用当前这集的（“用 mpv 播放”按钮用）。
+   */
+  private Intent buildMpvIntent(int epIndex, String epUrlOverride, String epNameOverride) {
+    Intent in = new Intent(this,
+            com.github.warren_bank.webmonkey.spider.SpiderMpvPlayerActivity.class);
+    Intent src = getIntent();
+    putStr(in, src, EXTRA_SPIDER_SITEKEY);
+    putStr(in, src, EXTRA_SPIDER_FLAG);
+    putStr(in, src, EXTRA_SPIDER_TITLE);
+    putStr(in, src, EXTRA_POSTER, "poster");
+    putInt(in, src, EXTRA_SPIDER_SRCIDX);
+    putStr(in, src, EXTRA_SPIDER_VODCONTENT);
+    putStr(in, src, EXTRA_SPIDER_VODAREA);
+    putStr(in, src, EXTRA_SPIDER_VODACTOR);
+    putStr(in, src, EXTRA_SPIDER_VODYEAR);
+    putStr(in, src, EXTRA_SPIDER_VODDIRECTOR);
+    if (epUrlOverride != null && !epUrlOverride.isEmpty()) {
+      in.putExtra(EXTRA_SPIDER_EPURL, epUrlOverride);
+    } else {
+      putStr(in, src, EXTRA_SPIDER_EPURL);
+    }
+    if (epNameOverride != null) {
+      in.putExtra(EXTRA_SPIDER_EPNAME, epNameOverride);
+    } else {
+      putStr(in, src, EXTRA_SPIDER_EPNAME);
+    }
+    in.putExtra(EXTRA_SPIDER_EPINDEX, epIndex);
+    if (src.hasExtra(EXTRA_SPIDER_EPS)) {
+      in.putExtra(EXTRA_SPIDER_EPS, src.getSerializableExtra(EXTRA_SPIDER_EPS));
+    }
+    if (src.hasExtra(EXTRA_SPIDER_SOURCES)) {
+      in.putExtra(EXTRA_SPIDER_SOURCES, src.getSerializableExtra(EXTRA_SPIDER_SOURCES));
+    }
+    return in;
+  }
+
+  /** 当前正在播第几集（蜘蛛交过来的 epIndex，没有就是 0）。 */
+  private int getSpiderEpIndex() {
+    try {
+      return getIntent().getIntExtra(EXTRA_SPIDER_EPINDEX, 0);
+    } catch (Throwable ignored) {
+      return 0;
+    }
+  }
+
+  /** 蜘蛛交过来的分集列表（每集 name + url），没有就是 null。 */
+  @SuppressWarnings("unchecked")
+  private ArrayList<SpiderHelper.Episode> getSpiderEps() {
+    try {
+      Object o = getIntent().getSerializableExtra(EXTRA_SPIDER_EPS);
+      if (o instanceof ArrayList) {
+        return (ArrayList<SpiderHelper.Episode>) o;
+      }
+    } catch (Throwable ignored) {
+    }
+    return null;
+  }
+
+  /** 详情那行：年份 / 地区 / 演员 / 导演，有哪个显示哪个，空的跳过。 */
+  private String buildMetaLine() {
+    StringBuilder sb = new StringBuilder();
+    appendMeta(sb, getIntent().getStringExtra(EXTRA_SPIDER_VODYEAR));
+    appendMeta(sb, getIntent().getStringExtra(EXTRA_SPIDER_VODAREA));
+    appendMeta(sb, getIntent().getStringExtra(EXTRA_SPIDER_VODACTOR));
+    appendMeta(sb, getIntent().getStringExtra(EXTRA_SPIDER_VODDIRECTOR));
+    return sb.toString();
+  }
+
+  private static void appendMeta(StringBuilder sb, String v) {
+    if (v == null) return;
+    v = v.trim();
+    if (v.isEmpty()) return;
+    if (sb.length() > 0) sb.append(" · ");
+    sb.append(v);
+  }
+
+  /** 画选集那排按钮：当前集高亮（蓝底白字），别的集灰底白字；点一下换集。 */
+  private void renderEpsRow() {
+    if (epsRow == null || epsList == null || epsList.isEmpty()) return;
+    epsRow.removeAllViews();
+    final int cur = getSpiderEpIndex();
+    for (int i = 0; i < epsList.size(); i++) {
+      final int idx = i;
+      SpiderHelper.Episode ep = epsList.get(i);
+      Button b = new Button(this);
+      b.setText(ep == null || ep.name == null ? "" : ep.name);
+      b.setTextSize(13f);
+      b.setAllCaps(false);
+      b.setMinWidth(dp(56));
+      b.setPadding(dp(10), dp(6), dp(10), dp(6));
+      b.setMaxLines(1);
+      b.setEllipsize(TextUtils.TruncateAt.END);
+      boolean isCur = idx == cur;
+      b.setBackgroundColor(isCur ? 0xFF2E6BFF : 0xFF222222);
+      b.setTextColor(Color.WHITE);
+      b.setOnClickListener(new View.OnClickListener() {
+        @Override
+        public void onClick(View v) {
+          playSpiderEpisode(idx);
+        }
+      });
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT);
+      if (i > 0) lp.leftMargin = dp(8);
+      epsRow.addView(b, lp);
+    }
+    // 渲染完滚到当前集可见（只滚刚好让它可见，别滚过头）。
+    if (cur >= 0 && cur < epsList.size() && epsScroll != null) {
+      epsScroll.post(new Runnable() {
+        @Override
+        public void run() {
+          View target = epsRow.getChildAt(cur);
+          if (target == null) return;
+          int left = target.getLeft();
+          int w = target.getWidth();
+          int sw = epsScroll.getWidth();
+          int curX = epsScroll.getScrollX();
+          if (left < curX) {
+            epsScroll.smoothScrollTo(left, 0);
+          } else if (left + w > curX + sw) {
+            epsScroll.smoothScrollTo(left + w - sw, 0);
+          }
+        }
+      });
+    }
+  }
+
+  private int dp(int v) {
+    return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
   }
 
   private static void putStr(Intent dst, Intent src, String key) {
@@ -436,6 +921,13 @@ public class Media3PlayerActivity extends Activity {
 
     player.setAudioAttributes(AudioAttributes.DEFAULT, true);
     player.setPlayWhenReady(true);
+    // 之前选过的倍速要带回来（播放器在 onStop 被释放过、onStart 又重建时）。
+    if (playbackSpeed != 1.0f) {
+      try {
+        player.setPlaybackSpeed(playbackSpeed);
+      } catch (Throwable ignored) {
+      }
+    }
 
     player.addListener(new Player.Listener() {
       @Override
@@ -443,6 +935,12 @@ public class Media3PlayerActivity extends Activity {
         if (state == Player.STATE_READY) {
           hideStatus();
         }
+      }
+
+      @Override
+      public void onVideoSizeChanged(VideoSize videoSize) {
+        // 拿到视频真实尺寸就按比例重算窗口高度（竖屏短剧窗口会变高，横屏变矮）。
+        updateVideoWindowHeight();
       }
 
       @Override
@@ -570,20 +1068,53 @@ public class Media3PlayerActivity extends Activity {
   @Override
   protected void onStart() {
     super.onStart();
-    applyImmersiveMode();
-    initPlayer();
+    applyUiMode();
+    // 从后台回来：先停掉保活服务；播放器还在就把画面重新挂回去，
+    // 不在了才重新建（比如之前没开后台播放，onStop 时已经释放了）。
+    Media3BackgroundService.stop(this);
+    if (player != null) {
+      playerView.setPlayer(player);
+    } else {
+      initPlayer();
+    }
   }
 
   @Override
   protected void onResume() {
     super.onResume();
-    applyImmersiveMode();
+    applyUiMode();
+  }
+
+  @Override
+  protected void onPause() {
+    super.onPause();
+    // 退到后台（按 Home、锁屏、切 App）：开了后台播放、不是在退出、
+    // 不是小窗、正在播，就起前台服务保活，让声音继续播。
+    // 注意要在 onPause 起（这时还在前台），onStop 再起就可能被系统拦。
+    if (SpiderPlayerPrefs.isBackgroundPlay(this) && !isFinishing()
+        && !inPip && player != null) {
+      try {
+        if (player.isPlaying()) Media3BackgroundService.start(this, getIntent());
+      } catch (Throwable ignored) {
+      }
+    }
   }
 
   @Override
   protected void onStop() {
     super.onStop();
+    // 开了后台播放就不释放，让它在后台继续播；没开就和以前一样释放。
+    if (SpiderPlayerPrefs.isBackgroundPlay(this) && !isFinishing() && player != null) {
+      return;
+    }
     releasePlayer();
+  }
+
+  @Override
+  public void onConfigurationChanged(Configuration newConfig) {
+    super.onConfigurationChanged(newConfig);
+    // 转屏后屏幕宽变了，窗口高度按新宽度重算（全屏/小窗不管）。
+    updateVideoWindowHeight();
   }
 
   @Override
@@ -610,6 +1141,8 @@ public class Media3PlayerActivity extends Activity {
     if (playerView != null) {
       playerView.setPlayer(null);
     }
+    // 播放器都释放了，后台保活也没意义了，一起停掉。
+    Media3BackgroundService.stop(this);
   }
 
   @Override

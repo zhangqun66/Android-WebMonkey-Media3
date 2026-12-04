@@ -144,6 +144,20 @@ public class ScriptBrowser {
             return false;
           }
         });
+    // 工具栏刷新按钮：点一下重载当前页。
+    View btnReload = browser.findViewById(R.id.btnReload);
+    if (btnReload != null) {
+      btnReload.setOnClickListener(new View.OnClickListener() {
+        @Override
+        public void onClick(View v) {
+          webView.reload();
+        }
+      });
+    }
+    // 工具栏菜单按钮（⋮）：这里不再接 openOptionsMenu()——藏了标题栏
+    // 之后它第二次点经常弹不出来（疑似被 WebView 盖住）。
+    // App 侧 BrowserActivity_Base.setupMenuButton() 给它接 PopupMenu，
+    // 直接挂在按钮上，每次点都新建一个，稳。
     webView.setWebViewClient(
       new ScriptBrowserWebViewClientGm(
         scriptStore,
@@ -310,6 +324,35 @@ public class ScriptBrowser {
    */
   public WebViewGm getWebView() {
     return webView;
+  }
+
+  /**
+   * 浏览器工具栏（地址栏那一行）等视图，供 App 侧着色 / 进小窗时隐藏。
+   * 只能从库里拿：AGP 9 默认非传递 R，App 侧的 R 里没有库布局的 id，
+   * 直接写 R.id.browserToolbar 会编不过（cannot find symbol）。
+   */
+  public View getToolbar() {
+    return browser == null ? null : browser.findViewById(R.id.browserToolbar);
+  }
+
+  public View getAddressPill() {
+    return browser == null ? null : browser.findViewById(R.id.addressPill);
+  }
+
+  public EditText getAddressField() {
+    return addressField;
+  }
+
+  public View getToolbarDivider() {
+    return browser == null ? null : browser.findViewById(R.id.toolbarDivider);
+  }
+
+  public View getReloadButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnReload);
+  }
+
+  public View getMenuButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnMenu);
   }
 
   private void runOnUiThread(Runnable action) {

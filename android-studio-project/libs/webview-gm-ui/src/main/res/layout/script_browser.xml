@@ -4,12 +4,75 @@
     android:layout_height="match_parent"
     android:orientation="vertical" >
 
-    <EditText
-        android:id="@+id/addressField"
+    <!-- 工具栏：深色底 + 圆角地址栏（跟上面深色标签栏一个色系，不突兀）。
+         运行时 BrowserActivity_Base 会按 SpiderTheme 再精确着色一次。 -->
+    <LinearLayout
+        android:id="@+id/browserToolbar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:imeOptions="actionGo"
-        android:inputType="textUri|textNoSuggestions" />
+        android:orientation="horizontal"
+        android:background="#1A1A1A"
+        android:gravity="center_vertical"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp" >
+
+        <!-- 圆角地址栏 -->
+        <LinearLayout
+            android:id="@+id/addressPill"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:orientation="horizontal"
+            android:background="@drawable/address_pill"
+            android:gravity="center_vertical"
+            android:paddingLeft="16dp"
+            android:paddingRight="12dp" >
+
+            <EditText
+                android:id="@+id/addressField"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:hint="搜索或输入网址"
+                android:textColor="#E0E0E0"
+                android:textColorHint="#8A8A8A"
+                android:textSize="15sp"
+                android:padding="0dp"
+                android:singleLine="true"
+                android:imeOptions="actionGo"
+                android:inputType="textUri|textNoSuggestions" />
+        </LinearLayout>
+
+        <!-- 刷新 -->
+        <TextView
+            android:id="@+id/btnReload"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text="↻"
+            android:textSize="22sp"
+            android:textColor="#B0B0B0" />
+
+        <!-- 菜单（⋮）：标题栏藏了之后，浏览器设置菜单就靠它了 -->
+        <TextView
+            android:id="@+id/btnMenu"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text="⋮"
+            android:textSize="22sp"
+            android:textColor="#B0B0B0" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/toolbarDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#333333" />
 
     <at.pardus.android.webview.gm.run.WebViewGm
         android:id="@+id/webView"

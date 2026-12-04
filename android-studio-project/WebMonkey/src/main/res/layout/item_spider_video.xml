@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 海报墙里的一格（poster / compact / feed 共用）：海报（首字占位 + 图 + 备注渐变遮罩 + 文件夹角标）+ 名字
+     尺寸/字号/对齐由 VideoAdapter 按排版模式改：poster 图 150dp 标题 11.5sp 居中；
+     compact 图 225dp 标题 13sp 居中；feed 图高 54% 屏宽（180~260dp）标题 15sp 加粗左对齐。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <FrameLayout
+                    android:id="@+id/poster_box"
+                    android:layout_width="match_parent"
+                    android:layout_height="150dp"
+                    android:background="@drawable/bg_spider_poster">
+
+        <TextView
+            android:id="@+id/tv_initial"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:textSize="34sp"
+            android:textStyle="bold"
+            android:textColor="#3a4358" />
+
+        <ImageView
+            android:id="@+id/iv_poster"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:visibility="invisible" />
+
+        <TextView
+            android:id="@+id/tv_folder"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="right|top"
+            android:layout_margin="5dp"
+            android:text="📁"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tv_remark"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_spider_remark"
+            android:gravity="center"
+            android:textColor="#64FFDA"
+            android:textSize="10.5sp"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="4dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/tv_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textColor="#dfe3ee"
+        android:textSize="11.5sp"
+        android:gravity="center"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:lineSpacingMultiplier="1.2" />
+
+</LinearLayout>

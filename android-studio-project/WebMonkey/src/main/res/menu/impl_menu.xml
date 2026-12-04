@@ -10,6 +10,38 @@
         android:title="@string/list_scripts">
     </item>
     <item
+        android:id="@+id/menu_bookmark_add"
+        android:title="@string/menu_bookmark_add">
+    </item>
+    <item
+        android:id="@+id/menu_bookmarks"
+        android:title="@string/menu_bookmarks">
+    </item>
+    <item
+        android:id="@+id/menu_extract_cookie"
+        android:title="@string/menu_extract_cookie">
+    </item>
+    <item
+        android:id="@+id/menu_copy_url"
+        android:title="@string/menu_copy_url">
+    </item>
+    <item
+        android:id="@+id/menu_share"
+        android:title="@string/menu_share">
+    </item>
+    <item
+        android:id="@+id/menu_select_line"
+        android:title="@string/menu_select_line">
+    </item>
+    <item
+        android:id="@+id/menu_open_in_browser"
+        android:title="@string/menu_open_in_browser">
+    </item>
+    <item
+        android:id="@+id/menu_ai_writer"
+        android:title="@string/menu_ai_writer">
+    </item>
+    <item
         android:id="@+id/menu_update_scripts"
         android:title="@string/menu_update_scripts">
     </item>
@@ -36,6 +68,10 @@
     <item
         android:id="@+id/menu_test_pattern"
         android:title="@string/menu_test_pattern">
+    </item>
+    <item
+        android:id="@+id/menu_pip"
+        android:title="@string/menu_pip">
     </item>
     <item
         android:id="@+id/menu_exit"

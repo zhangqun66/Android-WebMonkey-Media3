@@ -1,5 +1,9 @@
 apply from: '../constants.gradle'
 apply plugin: 'com.android.application'
+// 第 2 期：Chaquopy（Python）插件。版本在根 build.gradle 的 buildscript 里声明
+// （com.chaquo.python:gradle:17.2.0，与 FongMi/TV 用的版本一致）。
+// 注意：Chaquopy 只能用在一个 module 里，就放在 WebMonkey 这个 app module。
+apply plugin: 'com.chaquo.python'
 
 android {
   namespace project.ext.applicationId
@@ -20,7 +24,24 @@ android {
     versionName   project.ext.releaseVersion
     versionCode   project.ext.releaseVersionCode
 
-    archivesBaseName += "-$versionName"
+    // 第 7 期 fix3：删掉 archivesBaseName += "-$versionName"。该属性在 AGP 7.x
+    // 已废弃、AGP 9.0 彻底删除（run #37 在这里报 unknown property）。
+    // 它只是给输出 APK 文件名加版本后缀，删掉后 APK 用默认文件名
+    // （模块名+变体名），workflow 是用通配符 **/debug/*.apk 收产物，
+    // 对构建和下载没有任何影响。
+
+    // 第 2 期：Chaquopy + quickjs 加进来后方法数很可能超过 64K dex 上限。
+    // minSdk 已升到 24，系统原生支持 multidex，只开这个开关就行，不用加依赖。
+    multiDexEnabled true
+
+    // 第 2 期：Chaquopy 的 Python 解释器是 native 的，必须指定 ABI。
+    // 第 11 期 fix9：只要 arm64-v8a（用户手机是 arm64，瘦身；armeabi-v7a
+    // 从来用不上，白占一份原生库的体积——mpv、Chaquopy 运行时、lxml、
+    // cryptography 这些带 .so 的包之前都是两份）。
+    // （Python 3.12+ 只有 64 位，所以版本钉在 3.10，别升。）
+    ndk {
+      abiFilters "arm64-v8a"
+    }
   }
 
   flavorDimensions "languageResources", "adBlock"
@@ -40,6 +61,18 @@ android {
     }
   }
 
+  signingConfigs {
+    debug {
+      // 固定 debug 签名（标准 Android debug 凭证，可提交到仓库）：
+      // 每次云端编译都用同一个签名，以后新包可以直接覆盖安装，不用先卸载。
+      // 注意：这只是 debug 签名，正式发布包不要用它。
+      storeFile file('../debug.keystore')
+      storePassword 'android'
+      keyAlias 'androiddebugkey'
+      keyPassword 'android'
+    }
+  }
+
   buildTypes {
     release {
       debuggable      false
@@ -48,7 +81,9 @@ android {
       minifyEnabled   true
       proguardFiles = [
         "proguard-rules.txt",
-        getDefaultProguardFile('proguard-android.txt')
+        getDefaultProguardFile('proguard-android-optimize.txt')
+        // 第 7 期 fix4：AGP 9 不再支持 'proguard-android.txt'（它内置 -dontoptimize，
+        // 会阻止 R8 优化；run #38 在这里报 no longer supported），改用 -optimize 版。
       ]
     }
     debug {
@@ -56,6 +91,7 @@ android {
       jniDebuggable   true
       shrinkResources false
       minifyEnabled   false
+      signingConfig signingConfigs.debug
     }
   }
 
@@ -69,6 +105,17 @@ android {
     disable 'MissingTranslation'
     abortOnError true
   }
+
+  // 第 7 期（mpv）：libmpv AAR 自带 libc++_shared.so，Chaquopy 的运行时
+  // 也带同名库；两个 .so 都打进 APK 时 Gradle 会报重复文件。声明 pickFirst
+  //（取第一个），这是预防性处理——如果构建时仍报重复文件错误，以 Actions 日志为准再调。
+  // 第 11 期 fix9：只要 arm64，armeabi-v7a 那行随 abiFilters 一起删掉。
+  // （AGP 8 的新名字是 packaging，packagingOptions 已废弃。）
+  packaging {
+    jniLibs {
+      pickFirsts += 'lib/arm64-v8a/libc++_shared.so'
+    }
+  }
 }
 
 dependencies {
@@ -78,4 +125,75 @@ dependencies {
   implementation 'androidx.media3:media3-ui:1.5.1'
   implementation project(':webview-gm-lib')
   implementation project(':webview-gm-ui')
+  implementation project(':libs:catvod')
+
+  // 第 2 期：QuickJS（JS）运行时。sojar.jar 里的 JS spider（JsExternalSpider）
+  // import com.whl.quickjs.wrapper.*，之前就是缺它报 NoClassDefFoundError。
+  // 坐标：wang.harlon.quickjs:wrapper-android:3.2.3（Maven Central）。
+  // 已实测验证：这个 AAR 里 jni 有 arm64-v8a / armeabi-v7a / x86 / x86_64 四种
+  // libquickjs-android-wrapper.so；它依赖的 wrapper-java-3.2.3.jar 里有
+  // com/whl/quickjs/wrapper/MapCreator.class、QuickJSContext、JSObject、JSArray、
+  // JSFunction、JSCallFunction；.so 里的 JNI 符号是 Java_com_whl_quickjs_wrapper_*，
+  // 和 Java 包名一致；QuickJSLoader 有静态 init() 方法（jar 的加载逻辑就是先调它）。
+  // 注意：不要用 FongMi/TV 的 quickjs/libs/wrapper-java.jar——那是 FongMi 的 fork，
+  // 包名改成了 com.fongmi.quickjs，.so 的 JNI 符号也是 com_fongmi_*，jar 认不出来。
+  // 也不要用 0.21.1（bizhangjie 那个年代的版本）：它的 wrapper-java 里没有 MapCreator，
+  // 而 jar 是按 2025 年后的新版（带 MapCreator，2025-01-21 加入）编的。
+  implementation 'wang.harlon.quickjs:wrapper-android:3.2.3'
+
+  // 第 7 期（mpv）：libmpv 预编译 AAR（Maven Central，
+  // io.github.midasvo:libmpv:1.4.0，mpv 0.42.0 + FFmpeg 9.1）。
+  // MediaPlayer 播不了 DASH/FLV/VP9-AV1，mpv 全能播；API 是 Kotlin
+  // dev.jdtech.mpv.MPVLib（@JvmStatic create，Java 直调），不依赖
+  // AndroidX，不用加 Kotlin 插件。
+  implementation 'io.github.midasvo:libmpv:1.4.0'
+
+  // 完整阅读解析（ReadRule）：Jayway JsonPath 全语法 + JsoupXpath 全语法。
+  // 和 refgd/legado 用的版本一致：json-path 2.10.0、JsoupXpath 2.5.3，
+  // 都是纯 Java，不引 Kotlin/AndroidX/协程。
+  implementation 'com.jayway.jsonpath:json-path:2.10.0'
+  implementation 'cn.wanghaomiao:JsoupXpath:2.5.3'
+  // 第二阶段 JS（ReadJs）：Legado 原版同款 Rhino 1.7.14，纯 Java，
+  // 跑 @js: 规则，不引 Kotlin/AndroidX。
+  implementation 'org.mozilla:rhino:1.7.13'
+  implementation 'org.jsoup:jsoup:1.15.3'
+}
+
+// 第 2 期：Chaquopy（Python）配置。Python 版本钉在 3.10（Chaquopy 17.2 的默认版本，
+// 也是 FongMi/TV 用的版本；3.10 支持 32 位 ABI，3.12+ 只有 64 位）。
+// 第 6 期 fix5：装 requests——线路里的 .py 脚本（比如 /lz/py/sy/youtube(3601).py）
+// import requests，之前没装，init 直接报 ModuleNotFoundError，PY聚合/JS聚合
+// 的分类也跟着返回空。requests 的依赖（certifi、charset_normalizer、idna、
+// urllib3）由 pip 自动装，不用一个一个列。
+// 注意：装了 pip 包后，编译机上必须有同版本的 Python 3.10（buildPython），
+// CI 里用 actions/setup-python 装 3.10（见 .github/workflows/build.yml），
+// 本地编译也要保证 python 命令是 3.10。
+// 第 11 期 fix3：再装 beautifulsoup4——/lz/py/sy/123TV.py import bs4，
+// 没装时 init 报 ModuleNotFoundError: No module named 'bs4'（2026-11-30 15:26
+// 日志），和第 6 期 fix5 装 requests 是同一个毛病。bs4 是纯 Python 包，
+// pip 直接装，不用列别的。
+// 补漏包追加：再装 pycryptodome——py 蜘蛛里常见的 Crypto 解密（from Crypto.Cipher
+// import AES 之类）要靠它，没装就报 ModuleNotFoundError: No module named 'Crypto'。
+// pycryptodome 带 C 扩展，Chaquopy 有它的 Android 预编译轮子，pip 直接装就行。
+// 2026-11-30 查 FongMi/TV 官方清单（chaquo/runtime/requirements.txt，TVBox 自己给
+// py 蜘蛛装的包）补齐蜘蛛常用包：cryptography（另一套解密，from cryptography...）、
+// lxml（from lxml import etree，XPath 解析很常见）、pyquery（from pyquery import
+// PyQuery）、ujson、cachetools。它们的依赖（cssselect、soupsieve、cffi、pycparser、
+// certifi、idna、urllib3、charset-normalizer）pip 自动装，不用列。没加 numpy——
+// 蜘蛛基本不用，又大又重；万一哪个蜘蛛真要，单独加一行就行。
+chaquopy {
+  defaultConfig {
+    version "3.10"
+    pip {
+      install "requests"
+      install "beautifulsoup4"
+      install "pycryptodome"
+      install "cryptography"
+      install "lxml"
+      install "pyquery"
+      install "ujson"
+      install "cachetools"
+      install "websocket-client"
+    }
+  }
 }

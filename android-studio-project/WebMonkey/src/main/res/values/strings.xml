@@ -5,10 +5,21 @@
   <!-- menu/impl_menu -->
   <string name="menu_update_scripts">Update Scripts</string>
   <string name="menu_remove_cookies">Remove Cookies</string>
+  <string name="menu_bookmark_add">收藏当前页</string>
+  <string name="menu_bookmarks">收藏管理</string>
+  <string name="menu_extract_cookie">提取Cookie</string>
+  <string name="menu_copy_url">复制网址</string>
+  <string name="menu_share">分享</string>
+  <string name="menu_select_line">选择线路</string>
+  <string name="menu_open_in_browser">在系统浏览器中打开</string>
+  <string name="menu_ai_writer">AI 写源</string>
   <string name="menu_settings">Settings</string>
+  <string name="menu_spider">影视</string>
+  <string name="menu_reading">阅读</string>
   <string name="menu_database_backup">Backup Database</string>
   <string name="menu_database_restore">Restore Database</string>
   <string name="menu_test_pattern">Test Pattern</string>
+  <string name="menu_pip">小窗播放</string>
   <string name="menu_exit">Exit</string>
 
   <!-- Preferences -->

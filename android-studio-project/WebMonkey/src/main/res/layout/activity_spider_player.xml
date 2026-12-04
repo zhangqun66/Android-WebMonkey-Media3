@@ -1,0 +1,292 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 第 6 期 fix1：控制条改成 overlay 叠在画面上（之前是上下结构，控制条在画面下面，
+     画面被压小）。根 FrameLayout：画面区铺满全屏，控制条贴画面底部、半透明；
+     点画面一下切换控制条显/隐（默认显示）。
+     安全区：根布局 fitsSystemWindows；控制条底部留导航栏高度；全屏时也不被导航栏遮住。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root_layout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
+    android:background="#000000">
+
+    <!-- 画面区（铺满全屏，SurfaceView 在里面按比例居中） -->
+    <FrameLayout
+        android:id="@+id/video_box"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000">
+
+        <SurfaceView
+            android:id="@+id/surface"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center" />
+
+        <ProgressBar
+            android:id="@+id/progress"
+            style="?android:attr/progressBarStyleLarge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center" />
+
+        <LinearLayout
+            android:id="@+id/error_box"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tv_error"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_spider_error"
+                android:textColor="#ff9a9e"
+                android:textSize="13sp"
+                android:padding="12dp" />
+
+            <Button
+                android:id="@+id/btn_ext_big"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_spider_btn_primary"
+                android:text="外部播放器打开"
+                android:textColor="#ffffff"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_back_err"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_spider_btn"
+                android:text="返回"
+                android:textColor="#dfe3ee"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- 控制条 overlay：贴在画面底部，半透明（背景色在代码里按主题加 alpha） -->
+    <LinearLayout
+        android:id="@+id/controls_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:background="#0d1017"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="14dp">
+
+        <TextView
+            android:id="@+id/tv_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#ffffff"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_sub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="#9aa3b8"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tv_notice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_spider_notice"
+            android:textColor="#ffd166"
+            android:textSize="13sp"
+            android:lineSpacingMultiplier="1.6"
+            android:padding="10dp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="12dp">
+
+            <Button
+                android:id="@+id/btn_play"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_spider_btn"
+                android:text="播放"
+                android:textColor="#dfe3ee"
+                android:textSize="14sp"
+                android:minWidth="64dp" />
+
+            <SeekBar
+                android:id="@+id/seek"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginLeft="10dp"
+                android:layout_marginRight="10dp"
+                android:progressTint="#e5484d"
+                android:thumbTint="#e5484d" />
+
+            <TextView
+                android:id="@+id/tv_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="00:00 / 00:00"
+                android:textColor="#9aa3b8"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 功能按钮行：倍速 / 后台播放 / 小窗 / 全屏 / 下一集 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="12dp">
+
+            <Button
+                android:id="@+id/btn_speed"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_spider_btn"
+                android:text="倍速 1x"
+                android:textColor="#dfe3ee"
+                android:textSize="13sp"
+                android:minWidth="0dp" />
+
+            <Button
+                android:id="@+id/btn_bg"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_spider_btn"
+                android:text="后台播放"
+                android:textColor="#dfe3ee"
+                android:textSize="13sp"
+                android:minWidth="0dp" />
+
+            <Button
+                android:id="@+id/btn_pip"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_spider_btn"
+                android:text="小窗"
+                android:textColor="#dfe3ee"
+                android:textSize="13sp"
+                android:minWidth="0dp" />
+
+            <Button
+                android:id="@+id/btn_full"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_spider_btn"
+                android:text="全屏"
+                android:textColor="#dfe3ee"
+                android:textSize="13sp"
+                android:minWidth="0dp" />
+
+            <Button
+                android:id="@+id/btn_eps"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_spider_btn"
+                android:text="选集"
+                android:textColor="#dfe3ee"
+                android:textSize="13sp"
+                android:minWidth="0dp" />
+
+            <Button
+                android:id="@+id/btn_next"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_spider_btn"
+                android:text="下一集"
+                android:textColor="#dfe3ee"
+                android:textSize="13sp"
+                android:minWidth="0dp" />
+        </LinearLayout>
+
+        <!-- 后台播放中才显示：停止后台 -->
+        <Button
+            android:id="@+id/btn_stop_bg"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_spider_btn_primary"
+            android:text="停止后台播放（回前台继续播）"
+            android:textColor="#ffffff"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="12dp">
+
+            <Button
+                android:id="@+id/btn_web"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/bg_spider_btn_primary"
+                android:text="网页播放"
+                android:textColor="#ffffff"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_mpv"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginLeft="10dp"
+                android:background="@drawable/bg_spider_btn_primary"
+                android:text="MPV 播放"
+                android:textColor="#ffffff"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_ext"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginLeft="10dp"
+                android:background="@drawable/bg_spider_btn_primary"
+                android:text="外部播放器打开"
+                android:textColor="#ffffff"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_back"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="10dp"
+                android:background="@drawable/bg_spider_btn"
+                android:text="返回详情"
+                android:textColor="#dfe3ee"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+</FrameLayout>

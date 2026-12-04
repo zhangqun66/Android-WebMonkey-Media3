@@ -3923,10 +3923,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         // 里面的视频 surface 还卡在窗口模式的旧尺寸，画面只剩
                         // 一半；重挂一次 player，逼它按新尺寸重建 surface。
                         // 播放位置不会丢（player 本身没停，只是重挂画面）。
+                        // 注意：必须 post 到布局完成后再重挂——上面刚
+                        // requestLayout()，布局还没跑完，现在重挂 surface
+                        // 还是按旧尺寸建的；post 到下一帧，PlayerView 已经
+                        // 是小窗尺寸了，重建出来的 surface 才是对的。
                         if (isPipNow() && isExoActive() && exoPlayerView != null) {
-                            exoPlayerView.setPlayer(null);
-                            exoPlayerView.setPlayer(exoPlayer);
-                            SpiderLog.log("native mpvplayer pip reattach media3");
+                            exoPlayerView.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!isPipNow() || !isExoActive() || exoPlayerView == null) return;
+                                    exoPlayerView.setPlayer(null);
+                                    exoPlayerView.setPlayer(exoPlayer);
+                                    SpiderLog.log("native mpvplayer pip reattach media3");
+                                }
+                            });
                         }
                     }
                 }, 500);

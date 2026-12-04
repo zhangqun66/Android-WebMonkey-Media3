@@ -1,0 +1,36 @@
+name: Android WebMonkey Media3 Build
+
+on:
+  push:
+    branches:
+      - v04
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Build APK
+        working-directory: android-studio-project
+        run: |
+          chmod +x gradlew
+          ./gradlew :WebMonkey:assembleWithAllLanguageTranslationsNoAdBlockDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebMonkey-Media3-debug-apk
+          path: android-studio-project/WebMonkey/build/outputs/apk/**/*.apk
+          if-no-files-found: error

@@ -408,7 +408,9 @@ public class SpiderDetailActivity extends Activity {
         return row;
     }
 
-    /** 进播放页：第 7 期 fix6 起默认用 MPV 播。整条源的剧集列表 + 当前集下标一起传过去（下一集功能需要）。 */
+    /** 进播放页：默认用 Media3 播（SpiderMpvPlayerActivity 解析完直链就交给
+     * Media3PlayerActivity，parse==1 要嗅探的才留给 mpv；播放页顶部条可以切
+     * 换引擎）。整条源的剧集列表 + 当前集下标一起传过去（下一集功能需要）。 */
     private void openPlayer(SpiderHelper.Source src, SpiderHelper.Episode ep, int epIndex) {
         SpiderLog.log("native detail openPlayer flag=" + src.from + " ep=" + ep.name + " idx=" + epIndex);
         Intent in = new Intent(this, SpiderMpvPlayerActivity.class);

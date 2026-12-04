@@ -1,0 +1,441 @@
+From c8c2cb848b4cf64298a3915db886334fe3c18de8 Mon Sep 17 00:00:00 2001
+From: zhangqun66 <zhangqun66@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 05:56:59 +1100
+Subject: [PATCH] =?UTF-8?q?feat:=20=E8=9C=98=E8=9B=9B=E6=92=AD=E6=94=BE?=
+ =?UTF-8?q?=E9=BB=98=E8=AE=A4=E8=B5=B0=20Media3=EF=BC=8Cmpv=20=E5=81=9A?=
+ =?UTF-8?q?=E5=8F=AF=E9=80=89=E6=92=AD=E6=94=BE=E5=99=A8=EF=BC=8C=E6=92=AD?=
+ =?UTF-8?q?=E6=94=BE=E9=A1=B5=E5=8F=AF=E5=88=87=E6=8D=A2?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 新增 SpiderPlayerPrefs：播放器选择存 SharedPreferences，默认 media3
+- SpiderMpvPlayerActivity 解析出直链（parse==0）后交给 Media3PlayerActivity
+  播（地址+请求头+标题+封面+字幕都带过去），本页退出；parse==1 要嗅探的
+  留给 mpv 走老路
+- Media3 页右上角“用 mpv 播放”（只在蜘蛛交过来时显示），点一下记下选择、
+  把集信息交回 mpv 页重播同一集
+- mpv 页顶部条加 Media3/mpv 切换按钮，点一下切引擎播本集
+- Media3 字幕支持本地 file:// SRT（蜘蛛内联 lrc 转的临时文件）
+---
+ .../webmonkey/Media3PlayerActivity.java       | 111 +++++++++++++-
+ .../spider/SpiderDetailActivity.java          |   4 +-
+ .../spider/SpiderMpvPlayerActivity.java       | 138 ++++++++++++++++++
+ .../webmonkey/spider/SpiderPlayerPrefs.java   |  46 ++++++
+ 4 files changed, 297 insertions(+), 2 deletions(-)
+ create mode 100644 android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerPrefs.java
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 2bdf2bd..c355737 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -12,10 +12,13 @@ import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.WindowManager;
++import android.widget.Button;
+ import android.widget.FrameLayout;
+ import android.widget.TextView;
+ import android.widget.Toast;
+ 
++import com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs;
++
+ import androidx.media3.common.AudioAttributes;
+ import androidx.media3.common.C;
+ import androidx.media3.common.MediaItem;
+@@ -57,6 +60,23 @@ public class Media3PlayerActivity extends Activity {
+   public static final String EXTRA_POSITION       = "media3.position";
+   public static final String EXTRA_DURATION       = "media3.duration";
+ 
++  // 蜘蛛播放页交过来时带的集信息（和 SpiderMpvPlayerActivity 收的 key 同名），
++  // 用来在“用 mpv 播放”时原样交回去。不是从蜘蛛来的就没有这些 extra。
++  public static final String EXTRA_SPIDER_SITEKEY    = "siteKey";
++  public static final String EXTRA_SPIDER_FLAG        = "flag";
++  public static final String EXTRA_SPIDER_EPURL       = "epUrl";
++  public static final String EXTRA_SPIDER_TITLE       = "title";
++  public static final String EXTRA_SPIDER_EPNAME      = "epName";
++  public static final String EXTRA_SPIDER_EPS         = "eps";
++  public static final String EXTRA_SPIDER_EPINDEX     = "epIndex";
++  public static final String EXTRA_SPIDER_SOURCES     = "sources";
++  public static final String EXTRA_SPIDER_SRCIDX      = "srcIdx";
++  public static final String EXTRA_SPIDER_VODCONTENT  = "vodContent";
++  public static final String EXTRA_SPIDER_VODAREA     = "vodArea";
++  public static final String EXTRA_SPIDER_VODACTOR    = "vodActor";
++  public static final String EXTRA_SPIDER_VODYEAR     = "vodYear";
++  public static final String EXTRA_SPIDER_VODDIRECTOR = "vodDirector";
++
+   private static final String STATE_POSITION      = "media3.state.position";
+   private static final String STATE_RESIZE        = "media3.state.resize";
+ 
+@@ -75,6 +95,10 @@ public class Media3PlayerActivity extends Activity {
+   private int resizeMode = RESIZE_FIT;
+   private boolean wasPlayingBeforeError;
+ 
++  // 从蜘蛛播放页交过来时为 true（带了 siteKey + epUrl），右上角出现“用 mpv 播放”。
++  private boolean fromSpider = false;
++  private Button btnMpv;
++
+   @Override
+   protected void onCreate(Bundle savedInstanceState) {
+     super.onCreate(savedInstanceState);
+@@ -95,6 +119,12 @@ public class Media3PlayerActivity extends Activity {
+     mimeType = normalizeMimeType(getIntent().getStringExtra(EXTRA_MIME));
+     startPositionMs = Math.max(0L, getIntent().getLongExtra(EXTRA_POSITION, 0L));
+ 
++    // 蜘蛛播放页交过来的才带 siteKey + epUrl，浏览器视频没有这两项。
++    String spiderSiteKey = getIntent().getStringExtra(EXTRA_SPIDER_SITEKEY);
++    String spiderEpUrl = getIntent().getStringExtra(EXTRA_SPIDER_EPURL);
++    fromSpider = spiderSiteKey != null && !spiderSiteKey.isEmpty()
++            && spiderEpUrl != null && !spiderEpUrl.isEmpty();
++
+     if (savedInstanceState != null) {
+       startPositionMs = Math.max(startPositionMs, savedInstanceState.getLong(STATE_POSITION, 0L));
+       resizeMode = savedInstanceState.getInt(STATE_RESIZE, RESIZE_FIT);
+@@ -149,6 +179,31 @@ public class Media3PlayerActivity extends Activity {
+       }
+     });
+ 
++    // 蜘蛛播放页交过来的才显示“用 mpv 播放”：Media3 播不了就切 mpv 再试。
++    // 浏览器视频没有集信息，切不了 mpv，不显示。
++    if (fromSpider) {
++      btnMpv = new Button(this);
++      btnMpv.setText("用 mpv 播放");
++      btnMpv.setTextSize(13f);
++      btnMpv.setTextColor(Color.WHITE);
++      btnMpv.setBackgroundColor(0xCC000000);
++      btnMpv.setPadding(24, 12, 24, 12);
++      FrameLayout.LayoutParams mpvParams = new FrameLayout.LayoutParams(
++        ViewGroup.LayoutParams.WRAP_CONTENT,
++        ViewGroup.LayoutParams.WRAP_CONTENT,
++        Gravity.TOP | Gravity.END
++      );
++      mpvParams.topMargin = 48;
++      mpvParams.rightMargin = 24;
++      root.addView(btnMpv, mpvParams);
++      btnMpv.setOnClickListener(new View.OnClickListener() {
++        @Override
++        public void onClick(View v) {
++          switchToMpv();
++        }
++      });
++    }
++
+     setContentView(root);
+ 
+     gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+@@ -190,6 +245,58 @@ public class Media3PlayerActivity extends Activity {
+     Toast.makeText(this, "画面：" + label, Toast.LENGTH_SHORT).show();
+   }
+ 
++  /**
++   * 切到 mpv 播放：把选择记下来（以后默认走 mpv），把蜘蛛交过来的集信息
++   * 原样交回 SpiderMpvPlayerActivity，让它重新解析、用 mpv 播同一集。
++   * 只有从蜘蛛播放页交过来的才有这些信息，浏览器视频不会调到这里。
++   */
++  private void switchToMpv() {
++    if (!fromSpider) return;
++    SpiderPlayerPrefs.setEngine(this, SpiderPlayerPrefs.ENGINE_MPV);
++    try {
++      Intent in = new Intent(this,
++              com.github.warren_bank.webmonkey.spider.SpiderMpvPlayerActivity.class);
++      Intent src = getIntent();
++      putStr(in, src, EXTRA_SPIDER_SITEKEY);
++      putStr(in, src, EXTRA_SPIDER_FLAG);
++      putStr(in, src, EXTRA_SPIDER_EPURL);
++      putStr(in, src, EXTRA_SPIDER_TITLE);
++      putStr(in, src, EXTRA_SPIDER_EPNAME);
++      putStr(in, src, EXTRA_POSTER, "poster");
++      putInt(in, src, EXTRA_SPIDER_EPINDEX);
++      putInt(in, src, EXTRA_SPIDER_SRCIDX);
++      putStr(in, src, EXTRA_SPIDER_VODCONTENT);
++      putStr(in, src, EXTRA_SPIDER_VODAREA);
++      putStr(in, src, EXTRA_SPIDER_VODACTOR);
++      putStr(in, src, EXTRA_SPIDER_VODYEAR);
++      putStr(in, src, EXTRA_SPIDER_VODDIRECTOR);
++      if (src.hasExtra(EXTRA_SPIDER_EPS)) {
++        in.putExtra(EXTRA_SPIDER_EPS, src.getSerializableExtra(EXTRA_SPIDER_EPS));
++      }
++      if (src.hasExtra(EXTRA_SPIDER_SOURCES)) {
++        in.putExtra(EXTRA_SPIDER_SOURCES, src.getSerializableExtra(EXTRA_SPIDER_SOURCES));
++      }
++      startActivity(in);
++      finish();
++    } catch (Throwable e) {
++      Log.w(TAG, "switch to mpv failed: " + e.getMessage());
++      Toast.makeText(this, "切 mpv 失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  private static void putStr(Intent dst, Intent src, String key) {
++    putStr(dst, src, key, key);
++  }
++
++  private static void putStr(Intent dst, Intent src, String srcKey, String dstKey) {
++    String v = src.getStringExtra(srcKey);
++    if (v != null) dst.putExtra(dstKey, v);
++  }
++
++  private static void putInt(Intent dst, Intent src, String key) {
++    if (src.hasExtra(key)) dst.putExtra(key, src.getIntExtra(key, 0));
++  }
++
+   private void initPlayer() {
+     if (player != null) return;
+ 
+@@ -269,7 +376,9 @@ public class Media3PlayerActivity extends Activity {
+     }
+ 
+     String subtitle = getIntent().getStringExtra(EXTRA_SUBTITLE);
+-    if (subtitle != null && subtitle.startsWith("http")) {
++    // 字幕可以是 http(s) 地址，也可以是本地 SRT 文件（file://，蜘蛛把内联 lrc
++    // 转成的临时文件就是这种）。ExoPlayer 两种都认。
++    if (subtitle != null && (subtitle.startsWith("http") || subtitle.startsWith("file://"))) {
+       MediaItem.SubtitleConfiguration sub = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle))
+         .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+         .setLanguage(Locale.getDefault().getLanguage())
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index 38edaea..9208e7d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -408,7 +408,9 @@ public class SpiderDetailActivity extends Activity {
+         return row;
+     }
+ 
+-    /** 进播放页：第 7 期 fix6 起默认用 MPV 播。整条源的剧集列表 + 当前集下标一起传过去（下一集功能需要）。 */
++    /** 进播放页：默认用 Media3 播（SpiderMpvPlayerActivity 解析完直链就交给
++     * Media3PlayerActivity，parse==1 要嗅探的才留给 mpv；播放页顶部条可以切
++     * 换引擎）。整条源的剧集列表 + 当前集下标一起传过去（下一集功能需要）。 */
+     private void openPlayer(SpiderHelper.Source src, SpiderHelper.Episode ep, int epIndex) {
+         SpiderLog.log("native detail openPlayer flag=" + src.from + " ep=" + ep.name + " idx=" + epIndex);
+         Intent in = new Intent(this, SpiderMpvPlayerActivity.class);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 71b6baa..31477b7 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1,5 +1,7 @@
+ package com.github.warren_bank.webmonkey.spider;
+ 
++import com.github.warren_bank.webmonkey.Media3PlayerActivity;
++
+ import android.app.Activity;
+ import android.app.AlertDialog;
+ import android.app.Dialog;
+@@ -234,6 +236,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private ArrayList<SpiderHelper.PlayLine> qualityLines = new ArrayList<SpiderHelper.PlayLine>();
+     private int qualityIdx = 0;
+     private Map<String, String> playHeaders = new HashMap<String, String>();
++    // 本集最近一次解析出的 PlayInfo（切播放器时用，不用重新解析）。
++    private SpiderHelper.PlayInfo lastPlayInfo = null;
++    // 顶部条里的播放器切换按钮（显示当前引擎：Media3 / mpv）。
++    private Button btnEngine;
+     // 预取下一集：本集开始播后，在后台把下一集的播放地址先取好缓存起来，
+     // 切到下一集时直接用缓存，秒播。缓存的是 PlayInfo（url/parse/headers），
+     // 切集时照常走 playCandidateUrl，直链直接播、parse==1 该嗅探还嗅探。
+@@ -415,6 +421,25 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         tvTitle.setLayoutParams(titleLp);
+         topBar.addView(btnBack);
+         topBar.addView(tvTitle);
++        // 播放器切换：显示当前引擎，点一下切到另一个播本集（默认 Media3）。
++        btnEngine = new Button(this);
++        btnEngine.setText("Media3");
++        btnEngine.setTextSize(13);
++        btnEngine.setTextColor(0xFFFFFFFF);
++        btnEngine.setBackgroundColor(0x00000000);
++        btnEngine.setMinHeight(0);
++        btnEngine.setMinWidth(0);
++        btnEngine.setPadding(dp(8), 0, dp(12), 0);
++        btnEngine.setLayoutParams(new LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
++        btnEngine.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View v) {
++                switchEngine();
++            }
++        });
++        topBar.addView(btnEngine);
++        updateEngineButton();
+         videoBox.addView(topBar, topLp);
+         updateTitle();
+ 
+@@ -718,6 +743,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                             }
+                             SpiderLog.log("native mpvplayer headers keys=["
+                                     + headerKeys.toString() + "]");
++                            lastPlayInfo = finalInfo;
++                            updateEngineButton();
++                            // 默认走 Media3：解析出的直链（parse==0）直接交给
++                            // Media3PlayerActivity 播，本页退出。parse==1 要嗅
++                            // 探才能出真地址，Media3 不会嗅探，留给 mpv 走老路。
++                            if (SpiderPlayerPrefs.isMedia3(SpiderMpvPlayerActivity.this)
++                                    && finalInfo.parse == 0) {
++                                handoffToMedia3(finalInfo);
++                                return;
++                            }
+                             // 第 7 期 fix7：parse==1 不再直接跳过——先看地址本身是不是
+                             // 媒体，是就直接播；不是就启动内置 WebView 嗅探出真地址再播。
+                             playCandidateUrl(finalInfo.url, finalInfo.parse);
+@@ -735,6 +770,109 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }).start();
+     }
+ 
++    /**
++     * 把本集交给 Media3 播：解析出的地址 + 请求头 + 标题 + 封面 + 字幕
++     * 一起传给 Media3PlayerActivity，集信息也带过去（它右上角“用 mpv 播放”
++     * 要靠这些原样交回来）。交完本页退出，不留两个播放页叠着。
++     * 地址用 resolveLoadUrl 算出的实际加载地址（中继/代理都算上），和 mpv
++     * 走同一条路；歌词优先用内联 lrc 转的本地 SRT 文件，没有才用 subsUrl。
++     */
++    private void handoffToMedia3(SpiderHelper.PlayInfo info) {
++        if (info == null || info.url == null || info.url.length() == 0) return;
++        try {
++            String loadUrl = resolveLoadUrl(info.url);
++            if (loadUrl == null || loadUrl.length() == 0) loadUrl = info.url;
++            Intent in = new Intent(this, Media3PlayerActivity.class);
++            in.putExtra(Media3PlayerActivity.EXTRA_URL, loadUrl);
++            String referer = headerValue(playHeaders, "Referer");
++            if (referer != null && referer.length() > 0) {
++                in.putExtra(Media3PlayerActivity.EXTRA_REFERER, referer);
++            }
++            String ua = headerValue(playHeaders, "User-Agent");
++            if (ua != null && ua.length() > 0) {
++                in.putExtra(Media3PlayerActivity.EXTRA_USER_AGENT, ua);
++            }
++            String cookie = headerValue(playHeaders, "Cookie");
++            if (cookie != null && cookie.length() > 0) {
++                in.putExtra(Media3PlayerActivity.EXTRA_COOKIE, cookie);
++            }
++            String showTitle = (epName != null && epName.length() > 0) ? epName : title;
++            if (showTitle != null && showTitle.length() > 0) {
++                in.putExtra(Media3PlayerActivity.EXTRA_TITLE, showTitle);
++            }
++            if (posterUrl != null && posterUrl.length() > 0) {
++                in.putExtra(Media3PlayerActivity.EXTRA_POSTER, posterUrl);
++            }
++            String subtitle = null;
++            if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
++                subtitle = "file://" + currentLrcSrtPath;
++            } else if (currentSubsUrl != null && currentSubsUrl.length() > 0) {
++                subtitle = currentSubsUrl;
++            }
++            if (subtitle != null) {
++                in.putExtra(Media3PlayerActivity.EXTRA_SUBTITLE, subtitle);
++            }
++            // 集信息带过去，供 Media3 页“用 mpv 播放”时交回来。
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SITEKEY, siteKey);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_FLAG, flag);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPURL, epUrl);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_TITLE, title);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPNAME, epName);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPS,
++                    new ArrayList<SpiderHelper.Episode>(eps == null
++                            ? new ArrayList<SpiderHelper.Episode>() : eps));
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPINDEX, epIndex);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SOURCES,
++                    new ArrayList<SpiderHelper.Source>(sources == null
++                            ? new ArrayList<SpiderHelper.Source>() : sources));
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SRCIDX, srcIdx);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODCONTENT, vodContent);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODAREA, vodArea);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODACTOR, vodActor);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODYEAR, vodYear);
++            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODDIRECTOR, vodDirector);
++            SpiderLog.log("native mpvplayer handoff to media3 urlLen=" + loadUrl.length());
++            startActivity(in);
++            finish();
++        } catch (Throwable e) {
++            SpiderLog.log("native mpvplayer handoff to media3 fail: " + e);
++            // 交不过去就地用 mpv 播，别让用户卡在加载圈上。
++            playCandidateUrl(info.url, info.parse);
++        }
++    }
++
++    /** 请求头按 key 不区分大小写取（蜘蛛返回的 key 大小写不统一）。 */
++    private static String headerValue(Map<String, String> headers, String key) {
++        if (headers == null || key == null) return null;
++        for (Map.Entry<String, String> e : headers.entrySet()) {
++            if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) return e.getValue();
++        }
++        return null;
++    }
++
++    /** 顶部条的播放器按钮：显示当前引擎；点一下切到另一个引擎播本集。 */
++    private void updateEngineButton() {
++        if (btnEngine == null) return;
++        btnEngine.setText(SpiderPlayerPrefs.isMedia3(this) ? "Media3" : "mpv");
++    }
++
++    private void switchEngine() {
++        boolean toMedia3 = !SpiderPlayerPrefs.isMedia3(this);
++        SpiderPlayerPrefs.setEngine(this, toMedia3
++                ? SpiderPlayerPrefs.ENGINE_MEDIA3 : SpiderPlayerPrefs.ENGINE_MPV);
++        updateEngineButton();
++        if (toMedia3) {
++            if (lastPlayInfo != null && lastPlayInfo.parse == 0) {
++                handoffToMedia3(lastPlayInfo);
++            } else {
++                // 还没解析出直链（或要嗅探），重新解析一遍，解析成功会按新选择走。
++                resolveEpisode(epUrl, epIndex);
++            }
++        } else {
++            Toast.makeText(this, "已切到 mpv，下集起用 mpv 播", Toast.LENGTH_SHORT).show();
++        }
++    }
++
+     // fix55：记下本集的歌词信息。优先走内联 lrc：App 自己把 lrc 转成 SRT 写进
+     // getCacheDir() 的临时文件（文件名带当前 URL 的 hash，避免不同歌互相覆盖），
+     // 起播后 sub-add 这个本地文件，不依赖 py 的本地小服务；只有 lrc 为空、
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerPrefs.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerPrefs.java
+new file mode 100644
+index 0000000..9ae2409
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerPrefs.java
+@@ -0,0 +1,46 @@
++package com.github.warren_bank.webmonkey.spider;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++/**
++ * 蜘蛛播放页的播放器选择：Media3（默认）/ mpv（可选）。
++ * 存在 SharedPreferences 里，换集、换源、重启都保留上次的选择。
++ * 默认 Media3：系统自带 ExoPlayer，启动快、省电、占包小；
++ * mpv 是备选，Media3 播不了的地址（比如要嗅探的 parse=1、特殊协议）
++ * 可以切到 mpv 再试。
++ */
++public final class SpiderPlayerPrefs {
++
++    public static final String ENGINE_MEDIA3 = "media3";
++    public static final String ENGINE_MPV = "mpv";
++
++    private static final String PREFS_NAME = "spider_player";
++    private static final String KEY_ENGINE = "engine";
++
++    private SpiderPlayerPrefs() {}
++
++    public static String getEngine(Context context) {
++        try {
++            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
++            String engine = prefs.getString(KEY_ENGINE, ENGINE_MEDIA3);
++            if (ENGINE_MPV.equals(engine)) return ENGINE_MPV;
++            return ENGINE_MEDIA3;
++        } catch (Throwable ignored) {
++            return ENGINE_MEDIA3;
++        }
++    }
++
++    public static boolean isMedia3(Context context) {
++        return ENGINE_MEDIA3.equals(getEngine(context));
++    }
++
++    public static void setEngine(Context context, String engine) {
++        try {
++            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
++            prefs.edit().putString(KEY_ENGINE,
++                    ENGINE_MPV.equals(engine) ? ENGINE_MPV : ENGINE_MEDIA3).apply();
++        } catch (Throwable ignored) {
++        }
++    }
++}
+-- 
+2.43.0
+

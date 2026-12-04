@@ -1,5 +1,7 @@
 package com.github.warren_bank.webmonkey.spider;
 
+import com.github.warren_bank.webmonkey.Media3PlayerActivity;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
@@ -234,6 +236,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private ArrayList<SpiderHelper.PlayLine> qualityLines = new ArrayList<SpiderHelper.PlayLine>();
     private int qualityIdx = 0;
     private Map<String, String> playHeaders = new HashMap<String, String>();
+    // 本集最近一次解析出的 PlayInfo（切播放器时用，不用重新解析）。
+    private SpiderHelper.PlayInfo lastPlayInfo = null;
+    // 顶部条里的播放器切换按钮（显示当前引擎：Media3 / mpv）。
+    private Button btnEngine;
     // 预取下一集：本集开始播后，在后台把下一集的播放地址先取好缓存起来，
     // 切到下一集时直接用缓存，秒播。缓存的是 PlayInfo（url/parse/headers），
     // 切集时照常走 playCandidateUrl，直链直接播、parse==1 该嗅探还嗅探。
@@ -415,6 +421,25 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         tvTitle.setLayoutParams(titleLp);
         topBar.addView(btnBack);
         topBar.addView(tvTitle);
+        // 播放器切换：显示当前引擎，点一下切到另一个播本集（默认 Media3）。
+        btnEngine = new Button(this);
+        btnEngine.setText("Media3");
+        btnEngine.setTextSize(13);
+        btnEngine.setTextColor(0xFFFFFFFF);
+        btnEngine.setBackgroundColor(0x00000000);
+        btnEngine.setMinHeight(0);
+        btnEngine.setMinWidth(0);
+        btnEngine.setPadding(dp(8), 0, dp(12), 0);
+        btnEngine.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        btnEngine.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchEngine();
+            }
+        });
+        topBar.addView(btnEngine);
+        updateEngineButton();
         videoBox.addView(topBar, topLp);
         updateTitle();
 
@@ -718,6 +743,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             }
                             SpiderLog.log("native mpvplayer headers keys=["
                                     + headerKeys.toString() + "]");
+                            lastPlayInfo = finalInfo;
+                            updateEngineButton();
+                            // 默认走 Media3：解析出的直链（parse==0）直接交给
+                            // Media3PlayerActivity 播，本页退出。parse==1 要嗅
+                            // 探才能出真地址，Media3 不会嗅探，留给 mpv 走老路。
+                            if (SpiderPlayerPrefs.isMedia3(SpiderMpvPlayerActivity.this)
+                                    && finalInfo.parse == 0) {
+                                handoffToMedia3(finalInfo);
+                                return;
+                            }
                             // 第 7 期 fix7：parse==1 不再直接跳过——先看地址本身是不是
                             // 媒体，是就直接播；不是就启动内置 WebView 嗅探出真地址再播。
                             playCandidateUrl(finalInfo.url, finalInfo.parse);
@@ -733,6 +768,109 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 }
             }
         }).start();
+    }
+
+    /**
+     * 把本集交给 Media3 播：解析出的地址 + 请求头 + 标题 + 封面 + 字幕
+     * 一起传给 Media3PlayerActivity，集信息也带过去（它右上角“用 mpv 播放”
+     * 要靠这些原样交回来）。交完本页退出，不留两个播放页叠着。
+     * 地址用 resolveLoadUrl 算出的实际加载地址（中继/代理都算上），和 mpv
+     * 走同一条路；歌词优先用内联 lrc 转的本地 SRT 文件，没有才用 subsUrl。
+     */
+    private void handoffToMedia3(SpiderHelper.PlayInfo info) {
+        if (info == null || info.url == null || info.url.length() == 0) return;
+        try {
+            String loadUrl = resolveLoadUrl(info.url);
+            if (loadUrl == null || loadUrl.length() == 0) loadUrl = info.url;
+            Intent in = new Intent(this, Media3PlayerActivity.class);
+            in.putExtra(Media3PlayerActivity.EXTRA_URL, loadUrl);
+            String referer = headerValue(playHeaders, "Referer");
+            if (referer != null && referer.length() > 0) {
+                in.putExtra(Media3PlayerActivity.EXTRA_REFERER, referer);
+            }
+            String ua = headerValue(playHeaders, "User-Agent");
+            if (ua != null && ua.length() > 0) {
+                in.putExtra(Media3PlayerActivity.EXTRA_USER_AGENT, ua);
+            }
+            String cookie = headerValue(playHeaders, "Cookie");
+            if (cookie != null && cookie.length() > 0) {
+                in.putExtra(Media3PlayerActivity.EXTRA_COOKIE, cookie);
+            }
+            String showTitle = (epName != null && epName.length() > 0) ? epName : title;
+            if (showTitle != null && showTitle.length() > 0) {
+                in.putExtra(Media3PlayerActivity.EXTRA_TITLE, showTitle);
+            }
+            if (posterUrl != null && posterUrl.length() > 0) {
+                in.putExtra(Media3PlayerActivity.EXTRA_POSTER, posterUrl);
+            }
+            String subtitle = null;
+            if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
+                subtitle = "file://" + currentLrcSrtPath;
+            } else if (currentSubsUrl != null && currentSubsUrl.length() > 0) {
+                subtitle = currentSubsUrl;
+            }
+            if (subtitle != null) {
+                in.putExtra(Media3PlayerActivity.EXTRA_SUBTITLE, subtitle);
+            }
+            // 集信息带过去，供 Media3 页“用 mpv 播放”时交回来。
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SITEKEY, siteKey);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_FLAG, flag);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPURL, epUrl);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_TITLE, title);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPNAME, epName);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPS,
+                    new ArrayList<SpiderHelper.Episode>(eps == null
+                            ? new ArrayList<SpiderHelper.Episode>() : eps));
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPINDEX, epIndex);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SOURCES,
+                    new ArrayList<SpiderHelper.Source>(sources == null
+                            ? new ArrayList<SpiderHelper.Source>() : sources));
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SRCIDX, srcIdx);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODCONTENT, vodContent);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODAREA, vodArea);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODACTOR, vodActor);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODYEAR, vodYear);
+            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODDIRECTOR, vodDirector);
+            SpiderLog.log("native mpvplayer handoff to media3 urlLen=" + loadUrl.length());
+            startActivity(in);
+            finish();
+        } catch (Throwable e) {
+            SpiderLog.log("native mpvplayer handoff to media3 fail: " + e);
+            // 交不过去就地用 mpv 播，别让用户卡在加载圈上。
+            playCandidateUrl(info.url, info.parse);
+        }
+    }
+
+    /** 请求头按 key 不区分大小写取（蜘蛛返回的 key 大小写不统一）。 */
+    private static String headerValue(Map<String, String> headers, String key) {
+        if (headers == null || key == null) return null;
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) return e.getValue();
+        }
+        return null;
+    }
+
+    /** 顶部条的播放器按钮：显示当前引擎；点一下切到另一个引擎播本集。 */
+    private void updateEngineButton() {
+        if (btnEngine == null) return;
+        btnEngine.setText(SpiderPlayerPrefs.isMedia3(this) ? "Media3" : "mpv");
+    }
+
+    private void switchEngine() {
+        boolean toMedia3 = !SpiderPlayerPrefs.isMedia3(this);
+        SpiderPlayerPrefs.setEngine(this, toMedia3
+                ? SpiderPlayerPrefs.ENGINE_MEDIA3 : SpiderPlayerPrefs.ENGINE_MPV);
+        updateEngineButton();
+        if (toMedia3) {
+            if (lastPlayInfo != null && lastPlayInfo.parse == 0) {
+                handoffToMedia3(lastPlayInfo);
+            } else {
+                // 还没解析出直链（或要嗅探），重新解析一遍，解析成功会按新选择走。
+                resolveEpisode(epUrl, epIndex);
+            }
+        } else {
+            Toast.makeText(this, "已切到 mpv，下集起用 mpv 播", Toast.LENGTH_SHORT).show();
+        }
     }
 
     // fix55：记下本集的歌词信息。优先走内联 lrc：App 自己把 lrc 转成 SRT 写进

@@ -1,0 +1,766 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 31477b7..7acc641 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1,7 +1,5 @@
+ package com.github.warren_bank.webmonkey.spider;
+ 
+-import com.github.warren_bank.webmonkey.Media3PlayerActivity;
+-
+ import android.app.Activity;
+ import android.app.AlertDialog;
+ import android.app.Dialog;
+@@ -54,6 +52,7 @@ import java.net.HttpURLConnection;
+ import java.net.URL;
+ import java.util.ArrayList;
+ import java.util.HashMap;
++import java.util.Locale;
+ import java.util.Map;
+ 
+ import org.json.JSONArray;
+@@ -61,6 +60,23 @@ import org.json.JSONObject;
+ 
+ import dev.jdtech.mpv.MPVLib;
+ 
++import androidx.media3.common.AudioAttributes;
++import androidx.media3.common.C;
++import androidx.media3.common.MediaItem;
++import androidx.media3.common.MimeTypes;
++import androidx.media3.common.PlaybackException;
++import androidx.media3.common.Player;
++import androidx.media3.common.Tracks;
++import androidx.media3.common.VideoSize;
++import androidx.media3.common.util.UnstableApi;
++import androidx.media3.datasource.DefaultDataSource;
++import androidx.media3.datasource.DefaultHttpDataSource;
++import androidx.media3.exoplayer.ExoPlayer;
++import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
++import androidx.media3.ui.AspectRatioFrameLayout;
++import androidx.media3.ui.PlayerView;
++import androidx.media3.ui.TrackSelectionDialogBuilder;
++
+ /**
+  * SpiderMpvPlayerActivity：第 7 期，mpv（libmpv）播放页；fix6 起是默认播放器。
+  *
+@@ -110,6 +126,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private SurfaceHolder holder;
+     private MPVLib mpv;
+     private MPVLib.EventObserver observer;
++    // Media3 引擎（嵌在本页）：ExoPlayer + PlayerView，和 mpv 的 SurfaceView
++    // 共用同一个 videoBox，一次只显示一个。默认引擎是 Media3
++    //（SpiderPlayerPrefs），切引擎只换内部播放器，不跳去别的播放页。
++    private ExoPlayer exoPlayer;
++    private PlayerView exoPlayerView;
++    private boolean exoErrorHandled = false;
+     private SpiderTheme theme;
+     // 第 8 期：TVBox 式控制界面（顶部条 + 底部区，两行图标按钮）。
+     private LinearLayout topBar;
+@@ -359,6 +381,21 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         videoBox.addView(surfaceView, new FrameLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT,
+                 ViewGroup.LayoutParams.MATCH_PARENT));
++        // Media3 画面：PlayerView，和 surfaceView 共用 videoBox；不用它自带的
++        // 控制器（本页有自己的 bottomBar），也不用它自带的缓冲圈（本页有 spinner）。
++        exoPlayerView = new PlayerView(this);
++        exoPlayerView.setUseController(false);
++        exoPlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
++        exoPlayerView.setVisibility(View.GONE);
++        exoPlayerView.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View v) {
++                toggleControls();
++            }
++        });
++        videoBox.addView(exoPlayerView, new FrameLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT,
++                ViewGroup.LayoutParams.MATCH_PARENT));
+         // 第 11 期 fix9：纯音频封面图（FIT_CENTER 按比例居中、不拉伸），默认隐藏；
+         // 盖在 surface 上面、控制条下面，有视频画面时再藏起来。
+         ivCover = new ImageView(this);
+@@ -498,14 +535,25 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             @Override
+             public void onStopTrackingTouch(SeekBar sb) {
+                 seekDragging = false;
+-                if (mpv == null || lastDuration <= 0) return;
++                if (lastDuration <= 0) return;
+                 double sec = sb.getProgress() / 1000.0 * lastDuration;
+-                try {
+-                    mpv.command(new String[]{"seek", String.valueOf(sec), "absolute"});
+-                    SpiderLog.log("native mpvplayer seek to " + sec);
+-                } catch (Throwable e) {
+-                    Toast.makeText(SpiderMpvPlayerActivity.this,
+-                            "定位失败", Toast.LENGTH_SHORT).show();
++                if (isExoActive()) {
++                    try {
++                        exoPlayer.seekTo((long) (sec * 1000));
++                        SpiderLog.log("native mpvplayer media3 seek to " + sec);
++                    } catch (Throwable e) {
++                        Toast.makeText(SpiderMpvPlayerActivity.this,
++                                "定位失败", Toast.LENGTH_SHORT).show();
++                    }
++                } else {
++                    if (mpv == null) return;
++                    try {
++                        mpv.command(new String[]{"seek", String.valueOf(sec), "absolute"});
++                        SpiderLog.log("native mpvplayer seek to " + sec);
++                    } catch (Throwable e) {
++                        Toast.makeText(SpiderMpvPlayerActivity.this,
++                                "定位失败", Toast.LENGTH_SHORT).show();
++                    }
+                 }
+                 scheduleAutoHide();
+             }
+@@ -745,14 +793,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                                     + headerKeys.toString() + "]");
+                             lastPlayInfo = finalInfo;
+                             updateEngineButton();
+-                            // 默认走 Media3：解析出的直链（parse==0）直接交给
+-                            // Media3PlayerActivity 播，本页退出。parse==1 要嗅
+-                            // 探才能出真地址，Media3 不会嗅探，留给 mpv 走老路。
+-                            if (SpiderPlayerPrefs.isMedia3(SpiderMpvPlayerActivity.this)
+-                                    && finalInfo.parse == 0) {
+-                                handoffToMedia3(finalInfo);
+-                                return;
+-                            }
++                            // 引擎在本页内选：playCandidateUrl 按 SpiderPlayerPrefs
++                            // 选引擎——Media3 用本页的 ExoPlayer，mpv 走老路。
++                            // parse==1 要嗅探才能出真地址，嗅探本身走 mpv 的
++                            // 内置 WebView，嗅到直链后再按引擎播。
+                             // 第 7 期 fix7：parse==1 不再直接跳过——先看地址本身是不是
+                             // 媒体，是就直接播；不是就启动内置 WebView 嗅探出真地址再播。
+                             playCandidateUrl(finalInfo.url, finalInfo.parse);
+@@ -770,84 +814,233 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }).start();
+     }
+ 
+-    /**
+-     * 把本集交给 Media3 播：解析出的地址 + 请求头 + 标题 + 封面 + 字幕
+-     * 一起传给 Media3PlayerActivity，集信息也带过去（它右上角“用 mpv 播放”
+-     * 要靠这些原样交回来）。交完本页退出，不留两个播放页叠着。
+-     * 地址用 resolveLoadUrl 算出的实际加载地址（中继/代理都算上），和 mpv
+-     * 走同一条路；歌词优先用内联 lrc 转的本地 SRT 文件，没有才用 subsUrl。
+-     */
+-    private void handoffToMedia3(SpiderHelper.PlayInfo info) {
+-        if (info == null || info.url == null || info.url.length() == 0) return;
++    // ---------------------------------------------------------------------------------------------
++    // Media3 引擎（嵌在本页）：ExoPlayer + PlayerView。蜘蛛视频不再跳去
++    // Media3PlayerActivity——那页只留给浏览器视频。本页是唯一的播放页，
++    // 引擎只是内部选择：Media3 用 ExoPlayer，mpv 走老路；切引擎只换播放器，
++    // 选集、详情、线路、⚙ 设置这些界面全都不动。
++    // ---------------------------------------------------------------------------------------------
++
++    /** 当前是不是在用 Media3（ExoPlayer）播：引擎选了 Media3 且 ExoPlayer 已建且已起播。 */
++    private boolean isExoActive() {
++        return SpiderPlayerPrefs.isMedia3(this) && exoPlayer != null && fileLoaded;
++    }
++
++    /** Media3 引擎：在本页用 ExoPlayer 播 currentLoadUrl（playCandidateUrl 里已算好中继/代理）。 */
++    @UnstableApi
++    private void playWithExo() {
++        if (destroyed || isFinishing()) return;
++        String loadUrl = currentLoadUrl;
++        if (loadUrl == null || loadUrl.length() == 0) loadUrl = currentPlayUrl;
++        if (loadUrl == null || loadUrl.length() == 0) {
++            showFailDialog("没有拿到播放地址");
++            return;
++        }
++        // 停掉 mpv（如果它在播），避免双声；画面切到 PlayerView。
++        stopMpvPlayback();
++        if (surfaceView != null) surfaceView.setVisibility(View.GONE);
++        if (exoPlayerView != null) exoPlayerView.setVisibility(View.VISIBLE);
++        ensureExoPlayer();
++        // 把保存的比例档位同步到 PlayerView（mpv 切过来时 PlayerView 还是默认 FIT）。
++        applyAspectMode();
++        fileLoaded = false;
++        paused = false;
++        exoErrorHandled = false;
++        updatePlayBtn();
++        showSpinner();
+         try {
+-            String loadUrl = resolveLoadUrl(info.url);
+-            if (loadUrl == null || loadUrl.length() == 0) loadUrl = info.url;
+-            Intent in = new Intent(this, Media3PlayerActivity.class);
+-            in.putExtra(Media3PlayerActivity.EXTRA_URL, loadUrl);
+-            String referer = headerValue(playHeaders, "Referer");
+-            if (referer != null && referer.length() > 0) {
+-                in.putExtra(Media3PlayerActivity.EXTRA_REFERER, referer);
+-            }
+-            String ua = headerValue(playHeaders, "User-Agent");
+-            if (ua != null && ua.length() > 0) {
+-                in.putExtra(Media3PlayerActivity.EXTRA_USER_AGENT, ua);
+-            }
+-            String cookie = headerValue(playHeaders, "Cookie");
+-            if (cookie != null && cookie.length() > 0) {
+-                in.putExtra(Media3PlayerActivity.EXTRA_COOKIE, cookie);
+-            }
+-            String showTitle = (epName != null && epName.length() > 0) ? epName : title;
+-            if (showTitle != null && showTitle.length() > 0) {
+-                in.putExtra(Media3PlayerActivity.EXTRA_TITLE, showTitle);
+-            }
+-            if (posterUrl != null && posterUrl.length() > 0) {
+-                in.putExtra(Media3PlayerActivity.EXTRA_POSTER, posterUrl);
+-            }
+-            String subtitle = null;
+-            if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
+-                subtitle = "file://" + currentLrcSrtPath;
+-            } else if (currentSubsUrl != null && currentSubsUrl.length() > 0) {
+-                subtitle = currentSubsUrl;
+-            }
+-            if (subtitle != null) {
+-                in.putExtra(Media3PlayerActivity.EXTRA_SUBTITLE, subtitle);
+-            }
+-            // 集信息带过去，供 Media3 页“用 mpv 播放”时交回来。
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SITEKEY, siteKey);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_FLAG, flag);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPURL, epUrl);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_TITLE, title);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPNAME, epName);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPS,
+-                    new ArrayList<SpiderHelper.Episode>(eps == null
+-                            ? new ArrayList<SpiderHelper.Episode>() : eps));
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_EPINDEX, epIndex);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SOURCES,
+-                    new ArrayList<SpiderHelper.Source>(sources == null
+-                            ? new ArrayList<SpiderHelper.Source>() : sources));
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_SRCIDX, srcIdx);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODCONTENT, vodContent);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODAREA, vodArea);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODACTOR, vodActor);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODYEAR, vodYear);
+-            in.putExtra(Media3PlayerActivity.EXTRA_SPIDER_VODDIRECTOR, vodDirector);
+-            SpiderLog.log("native mpvplayer handoff to media3 urlLen=" + loadUrl.length());
+-            startActivity(in);
+-            finish();
++            // 每集的头可能不一样（换源/换线路），播之前按当前 playHeaders
++            // 重建一次数据源工厂，Referer/User-Agent 才不会拿上一集的。
++            exoPlayer.setMediaSourceFactory(
++                    new DefaultMediaSourceFactory(buildExoDataSourceFactory()));
++            exoPlayer.setMediaItem(buildExoMediaItem(loadUrl));
++            if (speedIdx >= 0 && speedIdx < SPEEDS.length) {
++                exoPlayer.setPlaybackSpeed((float) SPEEDS[speedIdx]);
++            }
++            exoPlayer.prepare();
++            exoPlayer.setPlayWhenReady(true);
++            SpiderLog.log("native mpvplayer media3 play urlLen=" + loadUrl.length());
+         } catch (Throwable e) {
+-            SpiderLog.log("native mpvplayer handoff to media3 fail: " + e);
+-            // 交不过去就地用 mpv 播，别让用户卡在加载圈上。
+-            playCandidateUrl(info.url, info.parse);
++            SpiderLog.log("native mpvplayer media3 play fail: " + e);
++            showFailDialog("Media3 播放失败：" + e.getMessage());
++        }
++    }
++
++    /** 建 ExoPlayer（只建一次）：监听起播/播完/出错/尺寸变化。 */
++    @UnstableApi
++    private void ensureExoPlayer() {
++        if (exoPlayer != null) return;
++        exoPlayer = new ExoPlayer.Builder(this)
++                .setMediaSourceFactory(
++                        new DefaultMediaSourceFactory(buildExoDataSourceFactory()))
++                .build();
++        exoPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true);
++        if (exoPlayerView != null) exoPlayerView.setPlayer(exoPlayer);
++        exoPlayer.addListener(new Player.Listener() {
++            @Override
++            public void onPlaybackStateChanged(int state) {
++                if (state == Player.STATE_READY) {
++                    // 第一次就绪 = 开始播了（seek 后的 READY 不重复走，
++                    // fileLoaded 已经 true）。和 mpv 的 FILE_LOADED 同款：
++                    // 记尺寸、藏转圈、同步按钮、按比例改窗口、纯音频显示封面。
++                    if (!fileLoaded) {
++                        fileLoaded = true;
++                        VideoSize vs = exoPlayer.getVideoSize();
++                        if (vs != null) {
++                            videoW = vs.width;
++                            videoH = vs.height;
++                        }
++                        SpiderLog.log("native mpvplayer media3 started w=" + videoW
++                                + " h=" + videoH);
++                        runOnUiThread(new Runnable() {
++                            @Override
++                            public void run() {
++                                hideSpinner();
++                                updatePlayBtn();
++                                applyVideoAspect();
++                                if (videoW > 0 && videoH > 0) {
++                                    hideCover();
++                                } else if (hasLyrics()) {
++                                    showCoverTop();
++                                } else {
++                                    showCover();
++                                }
++                                showControls();
++                            }
++                        });
++                    }
++                } else if (state == Player.STATE_ENDED) {
++                    SpiderLog.log("native mpvplayer media3 eof, auto next");
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            if (!destroyed && !isFinishing()) playNext();
++                        }
++                    });
++                }
++            }
++
++            @Override
++            public void onVideoSizeChanged(VideoSize videoSize) {
++                if (videoSize != null) {
++                    videoW = videoSize.width;
++                    videoH = videoSize.height;
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            applyVideoAspect();
++                        }
++                    });
++                }
++            }
++
++            @Override
++            public void onPlayerError(PlaybackException error) {
++                if (exoErrorHandled) return;
++                exoErrorHandled = true;
++                SpiderLog.log("native mpvplayer media3 error: "
++                        + error.getErrorCodeName() + " " + error.getMessage());
++                // 中继地址失败先退回源地址播一次（和 mpv 的失败处理同款）。
++                if (relayActive && !relayBypass && currentPlayUrl != null
++                        && currentPlayUrl.length() > 0) {
++                    relayBypass = true;
++                    relayActive = false;
++                    final String srcUrl = currentPlayUrl;
++                    SpiderLog.log("native prefetch relay fail, fallback to source");
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            if (!destroyed && !isFinishing()) playCandidateUrl(srcUrl, 0);
++                        }
++                    });
++                    return;
++                }
++                final String msg = "Media3 播放出错（" + error.getErrorCodeName() + "）";
++                runOnUiThread(new Runnable() {
++                    @Override
++                    public void run() {
++                        if (!destroyed && !isFinishing()) showFailDialog(msg);
++                    }
++                });
++            }
++        });
++    }
++
++    /** 按当前 playHeaders 建 ExoPlayer 的 HTTP 数据源（Referer/User-Agent/Cookie）。 */
++    @UnstableApi
++    private DefaultDataSource.Factory buildExoDataSourceFactory() {
++        Map<String, String> headers = new HashMap<String, String>();
++        String ua = findHeader("User-Agent");
++        if (ua != null && ua.length() > 0) headers.put("User-Agent", ua);
++        String ref = findHeader("Referer");
++        if (ref != null && ref.length() > 0) headers.put("Referer", ref);
++        String cookie = findHeader("Cookie");
++        if (cookie != null && cookie.length() > 0) headers.put("Cookie", cookie);
++        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
++                .setUserAgent(headers.containsKey("User-Agent") ? headers.get("User-Agent")
++                        : "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
++                .setAllowCrossProtocolRedirects(true)
++                .setConnectTimeoutMs(15000)
++                .setReadTimeoutMs(20000);
++        if (!headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
++        return new DefaultDataSource.Factory(this, httpFactory);
++    }
++
++    /** 建 ExoPlayer 的 MediaItem：字幕优先用内联 lrc 转的本地 SRT 文件，没有才用 subsUrl。 */
++    private MediaItem buildExoMediaItem(String url) {
++        MediaItem.Builder builder = new MediaItem.Builder().setUri(url);
++        String showTitle = (epName != null && epName.length() > 0) ? epName : title;
++        if (showTitle != null && showTitle.length() > 0) {
++            builder.setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder()
++                    .setTitle(showTitle).build());
+         }
++        String subtitle = null;
++        if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
++            subtitle = "file://" + currentLrcSrtPath;
++        } else if (currentSubsUrl != null && currentSubsUrl.length() > 0) {
++            subtitle = currentSubsUrl;
++        }
++        if (subtitle != null && (subtitle.startsWith("http") || subtitle.startsWith("file://"))) {
++            MediaItem.SubtitleConfiguration sub =
++                    new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle))
++                            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
++                            .setLanguage(Locale.getDefault().getLanguage())
++                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
++                            .build();
++            builder.setSubtitleConfigurations(
++                    java.util.Collections.singletonList(sub));
++        }
++        return builder.build();
+     }
+ 
+-    /** 请求头按 key 不区分大小写取（蜘蛛返回的 key 大小写不统一）。 */
+-    private static String headerValue(Map<String, String> headers, String key) {
+-        if (headers == null || key == null) return null;
+-        for (Map.Entry<String, String> e : headers.entrySet()) {
+-            if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) return e.getValue();
++    /** Media3 接管时停掉 mpv（如果它在播），避免双声。stop 不会触发自动下一集。 */
++    private void stopMpvPlayback() {
++        if (mpv == null) return;
++        try {
++            mpv.command(new String[]{"stop"});
++        } catch (Throwable ignored) {
+         }
+-        return null;
++    }
++
++    /** mpv 接管时停掉 ExoPlayer（如果它在播），避免双声；不释放实例，下次 Media3 还能用。 */
++    private void stopExoPlayback() {
++        if (exoPlayer == null) return;
++        try {
++            exoPlayer.setPlayWhenReady(false);
++        } catch (Throwable ignored) {
++        }
++    }
++
++    /** 退出播放页时释放 ExoPlayer（只能在主线程调）。 */
++    private void releaseExoPlayer() {
++        if (exoPlayer == null) return;
++        try {
++            exoPlayer.stop();
++            exoPlayer.release();
++        } catch (Throwable ignored) {
++        }
++        exoPlayer = null;
++        if (exoPlayerView != null) exoPlayerView.setPlayer(null);
+     }
+ 
+     /** 顶部条的播放器按钮：显示当前引擎；点一下切到另一个引擎播本集。 */
+@@ -861,15 +1054,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         SpiderPlayerPrefs.setEngine(this, toMedia3
+                 ? SpiderPlayerPrefs.ENGINE_MEDIA3 : SpiderPlayerPrefs.ENGINE_MPV);
+         updateEngineButton();
+-        if (toMedia3) {
+-            if (lastPlayInfo != null && lastPlayInfo.parse == 0) {
+-                handoffToMedia3(lastPlayInfo);
+-            } else {
+-                // 还没解析出直链（或要嗅探），重新解析一遍，解析成功会按新选择走。
+-                resolveEpisode(epUrl, epIndex);
+-            }
++        Toast.makeText(this, toMedia3 ? "已切到 Media3" : "已切到 mpv",
++                Toast.LENGTH_SHORT).show();
++        // 在本页内换引擎重播本集（不再跳去另一个播放页）。
++        // playCandidateUrl 按新选择走引擎；还没解析出直链（或要嗅探）
++        // 就重新解析一遍，解析成功会按新选择走。
++        if (lastPlayInfo != null) {
++            playCandidateUrl(lastPlayInfo.url, lastPlayInfo.parse);
+         } else {
+-            Toast.makeText(this, "已切到 mpv，下集起用 mpv 播", Toast.LENGTH_SHORT).show();
++            resolveEpisode(epUrl, epIndex);
+         }
+     }
+ 
+@@ -1064,6 +1257,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             // currentPlayUrl 保持源地址不变（重试嗅探和歌词文件名都用它）。
+             currentLoadUrl = resolveLoadUrl(url);
+             setButtonsEnabled(true);
++            // 引擎在本页内选：Media3 用 ExoPlayer，mpv 走老路。
++            if (SpiderPlayerPrefs.isMedia3(this)) {
++                playWithExo();
++                return;
++            }
++            // mpv：先停掉 ExoPlayer（如果它在播），画面切回 SurfaceView。
++            stopExoPlayback();
++            if (surfaceView != null) surfaceView.setVisibility(View.VISIBLE);
++            if (exoPlayerView != null) exoPlayerView.setVisibility(View.GONE);
+             if (mpv == null) {
+                 // 第一集：先解析、再建 MPV（header 要在 init 前设进去）。
+                 initMpv();
+@@ -1511,7 +1713,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** 点播放/暂停按钮切换播放状态，按钮文字跟着变。 */
+     private void togglePause() {
+-        if (mpv == null || !fileLoaded) return;
++        if (!fileLoaded) return;
++        if (isExoActive()) {
++            try {
++                paused = !paused;
++                exoPlayer.setPlayWhenReady(!paused);
++                updatePlayBtn();
++                Toast.makeText(this, paused ? "已暂停" : "继续播放", Toast.LENGTH_SHORT).show();
++            } catch (Throwable e) {
++                SpiderLog.log("native mpvplayer fail togglePause media3 " + e);
++            }
++            return;
++        }
++        if (mpv == null) return;
+         try {
+             paused = !paused;
+             mpv.setPropertyBoolean("pause", paused);
+@@ -2366,11 +2580,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         String w = prop("video-params/w");
+         String h = prop("video-params/h");
+         String res = ("?".equals(w) || "?".equals(h)) ? "?" : w + " × " + h;
++        // Media3 时 mpv 读不到，用 ExoPlayer 记下的实际宽高。
++        if ("?".equals(res) && videoW > 0 && videoH > 0) {
++            res = videoW + " × " + videoH;
++        }
+         double fps = propDouble("container-fps");
+         if (fps < 0) fps = propDouble("estimated-vf-fps");
+         String fpsStr = fps < 0 ? "?"
+                 : String.valueOf(Math.round(fps * 100.0) / 100.0);
+         double dur = propDouble("duration");
++        if (dur < 0 && lastDuration > 0) dur = lastDuration;
+         String durStr = dur < 0 ? "?" : (dur == 0 ? "直播" : fmtTime(dur));
+         String url = currentPlayUrl == null ? "" : currentPlayUrl;
+         if (url.length() > 300) url = url.substring(0, 300) + "…";
+@@ -2533,7 +2752,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+         boolean pausedHere = false;
+         try {
+-            if (mpv != null && fileLoaded && !paused) {
++            if (isExoActive() && !paused) {
++                paused = true;
++                exoPlayer.setPlayWhenReady(false);
++                updatePlayBtn();
++                pausedHere = true;
++            } else if (mpv != null && fileLoaded && !paused) {
+                 paused = true;
+                 mpv.setPropertyBoolean("pause", true);
+                 updatePlayBtn();
+@@ -2623,7 +2847,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             if (pausedHere) {
+                 try {
+                     paused = false;
+-                    mpv.setPropertyBoolean("pause", false);
++                    if (isExoActive()) {
++                        exoPlayer.setPlayWhenReady(true);
++                    } else if (mpv != null) {
++                        mpv.setPropertyBoolean("pause", false);
++                    }
+                     updatePlayBtn();
+                 } catch (Throwable ignored) {}
+             }
+@@ -2689,7 +2917,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     }
+ 
+     /** 声道：列出 MPV track-list 里的 audio 轨道，当前 aid 打勾；选一个就 set aid。 */
++    @UnstableApi
+     private void showAudioDialog() {
++        // Media3：用系统自带的轨道选择框（声道都在里面，按轨道类型分）。
++        if (isExoActive()) {
++            try {
++                new TrackSelectionDialogBuilder(this, "声道", exoPlayer, C.TRACK_TYPE_AUDIO)
++                        .build().show();
++            } catch (Throwable e) {
++                Toast.makeText(this, "声道选择打不开", Toast.LENGTH_SHORT).show();
++            }
++            return;
++        }
+         final ArrayList<AudioTrack> tracks = listAudioTracks();
+         if (tracks.size() <= 1) {
+             Toast.makeText(this, "只有一个声道", Toast.LENGTH_SHORT).show();
+@@ -2755,6 +2994,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** 当前音轨的名字（声道条目用）；只有一条或读不到就显示“仅一个声道”。 */
+     private String currentAudioTrackName() {
++        if (isExoActive()) {
++            try {
++                int audioGroups = 0;
++                Tracks tracks = exoPlayer.getCurrentTracks();
++                for (int i = 0; i < tracks.getGroups().size(); i++) {
++                    if (tracks.getGroups().get(i).getType() == C.TRACK_TYPE_AUDIO) {
++                        audioGroups++;
++                    }
++                }
++                if (audioGroups > 1) return "多声道";
++            } catch (Throwable ignored) {
++            }
++            return "仅一个声道";
++        }
+         ArrayList<AudioTrack> tracks = listAudioTracks();
+         if (tracks.size() <= 1) return "仅一个声道";
+         int aid = currentAid();
+@@ -2987,6 +3240,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+      * 运行中改用 `set` 命令（和换声道同一路）；建 MPV 时用 setOptionString。
+      */
+     private void applyAspectMode() {
++        if (SpiderPlayerPrefs.isMedia3(this)) {
++            // Media3：PlayerView 只有 FIT（保比例）和 FILL（拉满）两档；
++            // 强制 4:3/16:9 在 PlayerView 里没有对应项，先按 FIT 显示（不变形）。
++            try {
++                if (exoPlayerView != null) {
++                    exoPlayerView.setResizeMode(aspectMode == ASPECT_FILL
++                            ? AspectRatioFrameLayout.RESIZE_MODE_FILL
++                            : AspectRatioFrameLayout.RESIZE_MODE_FIT);
++                }
++            } catch (Throwable e) {
++                SpiderLog.log("native mpvplayer fail set aspect media3 " + e);
++            }
++            return;
++        }
+         if (mpv == null) return;
+         try {
+             if (aspectMode == ASPECT_FILL) {
+@@ -3061,10 +3328,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** 每 500ms 轮询一次进度（time-pos / duration，都是秒）。 */
+     private void updateProgress() {
+-        if (mpv == null || !fileLoaded) return;
++        if (!fileLoaded) return;
+         if (seekBar == null) return;
+-        double pos = propDouble("time-pos");
+-        double dur = propDouble("duration");
++        double pos;
++        double dur;
++        if (isExoActive()) {
++            long posMs = exoPlayer.getCurrentPosition();
++            long durMs = exoPlayer.getDuration();
++            pos = posMs / 1000.0;
++            dur = (durMs == C.TIME_UNSET) ? -1 : durMs / 1000.0;
++        } else {
++            if (mpv == null) return;
++            pos = propDouble("time-pos");
++            dur = propDouble("duration");
++        }
+         if (dur > 0) lastDuration = dur;
+         if (dur > 0) {
+             seekBar.setEnabled(true);
+@@ -3118,18 +3395,31 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** 设倍速（设置弹窗单选、cycleSpeed 都走这里）。 */
+     private void setSpeed(int idx) {
+-        if (mpv == null || !fileLoaded) {
++        if (!fileLoaded) {
+             Toast.makeText(this, "还没开始播", Toast.LENGTH_SHORT).show();
+             return;
+         }
+         if (idx < 0 || idx >= SPEEDS.length) return;
+         speedIdx = idx;
+         double v = SPEEDS[speedIdx];
+-        try {
+-            mpv.setPropertyDouble("speed", v);
+-        } catch (Throwable e) {
+-            Toast.makeText(this, "倍速设置失败", Toast.LENGTH_SHORT).show();
+-            return;
++        if (isExoActive()) {
++            try {
++                exoPlayer.setPlaybackSpeed((float) v);
++            } catch (Throwable e) {
++                Toast.makeText(this, "倍速设置失败", Toast.LENGTH_SHORT).show();
++                return;
++            }
++        } else {
++            if (mpv == null) {
++                Toast.makeText(this, "还没开始播", Toast.LENGTH_SHORT).show();
++                return;
++            }
++            try {
++                mpv.setPropertyDouble("speed", v);
++            } catch (Throwable e) {
++                Toast.makeText(this, "倍速设置失败", Toast.LENGTH_SHORT).show();
++                return;
++            }
+         }
+         Toast.makeText(this, "倍速 " + SPEED_LABELS[speedIdx], Toast.LENGTH_SHORT).show();
+         SpiderLog.log("native mpvplayer speed=" + SPEED_LABELS[speedIdx]);
+@@ -3544,7 +3834,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+      * 一个“点此回到播放”的常驻通知（不用 Service 的播放/暂停动作）。
+      */
+     private void startBackground() {
+-        if (mpv == null || !fileLoaded) {
++        if (!fileLoaded || (mpv == null && exoPlayer == null)) {
+             Toast.makeText(this, "还没开始播", Toast.LENGTH_SHORT).show();
+             return;
+         }
+@@ -3672,11 +3962,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             SpiderLog.log("native mpvplayer onPause in bgMode, keep playing");
+             return;
+         }
+-        if (mpv != null && fileLoaded && !paused) {
+-            try {
+-                mpv.setPropertyBoolean("pause", true);
+-                pausedByLifecycle = true;
+-            } catch (Throwable ignored) {
++        if (fileLoaded && !paused) {
++            if (isExoActive()) {
++                try {
++                    exoPlayer.setPlayWhenReady(false);
++                    pausedByLifecycle = true;
++                } catch (Throwable ignored) {
++                }
++            } else if (mpv != null) {
++                try {
++                    mpv.setPropertyBoolean("pause", true);
++                    pausedByLifecycle = true;
++                } catch (Throwable ignored) {
++                }
+             }
+         }
+     }
+@@ -3705,12 +4003,21 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             destroyMpv();
+             return;
+         }
+-        if (!inPipStop && !bgMode && mpv != null && fileLoaded && !paused) {
+-            try {
+-                mpv.setPropertyBoolean("pause", true);
+-                pausedByLifecycle = true;
+-                SpiderLog.log("native mpvplayer onStop paused");
+-            } catch (Throwable ignored) {
++        if (!inPipStop && !bgMode && fileLoaded && !paused) {
++            if (isExoActive()) {
++                try {
++                    exoPlayer.setPlayWhenReady(false);
++                    pausedByLifecycle = true;
++                    SpiderLog.log("native mpvplayer onStop paused media3");
++                } catch (Throwable ignored) {
++                }
++            } else if (mpv != null) {
++                try {
++                    mpv.setPropertyBoolean("pause", true);
++                    pausedByLifecycle = true;
++                    SpiderLog.log("native mpvplayer onStop paused");
++                } catch (Throwable ignored) {
++                }
+             }
+         }
+     }
+@@ -3724,13 +4031,23 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             cancelBgNotification();
+             SpiderLog.log("native mpvplayer background off, resumed");
+         }
+-        if (mpv != null && pausedByLifecycle) {
+-            try {
+-                mpv.setPropertyBoolean("pause", false);
+-                pausedByLifecycle = false;
+-                paused = false;
+-                updatePlayBtn();
+-            } catch (Throwable ignored) {
++        if (pausedByLifecycle) {
++            if (isExoActive()) {
++                try {
++                    exoPlayer.setPlayWhenReady(true);
++                    pausedByLifecycle = false;
++                    paused = false;
++                    updatePlayBtn();
++                } catch (Throwable ignored) {
++                }
++            } else if (mpv != null) {
++                try {
++                    mpv.setPropertyBoolean("pause", false);
++                    pausedByLifecycle = false;
++                    paused = false;
++                    updatePlayBtn();
++                } catch (Throwable ignored) {
++                }
+             }
+         }
+     }
+@@ -3785,6 +4102,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         handler.removeCallbacks(hideControlsRunnable);
+         cancelBgNotification();
+         destroySniffer();
++        releaseExoPlayer();
+         destroyMpv();
+         SpiderLog.log("native mpvplayer onDestroy destroyMpv called");
+         super.onDestroy();

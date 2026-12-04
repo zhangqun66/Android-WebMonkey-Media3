@@ -410,6 +410,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         videoBox.addView(exoPlayerView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        SpiderLog.log("native mpvplayer onCreate ui done engine="
+                + (com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.isMedia3(this) ? "media3" : "mpv"));
         // 第 11 期 fix9：纯音频封面图（FIT_CENTER 按比例居中、不拉伸），默认隐藏；
         // 盖在 surface 上面、控制条下面，有视频画面时再藏起来。
         ivCover = new ImageView(this);
@@ -639,6 +641,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
         holder = surfaceView.getHolder();
         holder.addCallback(this);
+        SpiderLog.log("native mpvplayer onCreate before resolve epUrlLen=" + epUrl.length()
+                + " playUrlLen=" + playUrl.length());
 
         if (epUrl.length() > 0) {
             // 详情页进来的：先解析出直链，再建 MPV。

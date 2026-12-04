@@ -1,0 +1,66 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/App.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/App.java
+index ca6636d..3e6cd0e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/App.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/App.java
+@@ -102,6 +102,7 @@ public class App extends Application {
+               com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.getEngine(this))) {
+         com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.setEngine(
+             this, com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.ENGINE_MEDIA3);
++        com.github.warren_bank.webmonkey.spider.SpiderLog.log("native app engine reset mpv->media3");
+       }
+     } catch (Throwable ignored) {
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/Fuchuang.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/Fuchuang.java
+index 4d26a89..ea1269a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/Fuchuang.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/Fuchuang.java
+@@ -351,8 +351,26 @@ public class Fuchuang {
+     // ============================================================
+     private static void ensureFabMounted() {
+         if (!sEnabled) return;
++        // 诊断：先记一行，看看挂载有没有被走到、为什么提前返回。
++        // sFabView 已挂在别的 Activity 的 DecorView 上时，isAttachedToWindow
++        // 仍可能为 true，但当前页看不到球——这种情况要强制重挂。
++        Activity act = sLastAct;
++        ViewGroup curRoot = null;
++        try {
++            if (act != null && !act.isFinishing()) curRoot = (ViewGroup) act.getWindow().getDecorView();
++        } catch (Throwable ignored) {}
++        SpiderLog.log("fc mount try borrowed=" + (sFabBorrowedParent != null)
++                + " fabAttached=" + (sFabView != null && sFabView.isAttachedToWindow())
++                + " fabParentIsCur=" + (sFabView != null && sFabView.getParent() == curRoot)
++                + " act=" + (act == null ? "null" : act.getClass().getSimpleName()));
+         if (sFabBorrowedParent != null) return;
+-        if (sFabView != null && sFabView.isAttachedToWindow()) return;
++        if (sFabView != null && sFabView.isAttachedToWindow()
++                && sFabView.getParent() == curRoot) return;
++        // 球挂在旧页面上或根本没挂：先卸掉，再重新挂到当前页。
++        if (sFabView != null) {
++            try { unmountFab(); } catch (Throwable ignored) {}
++            sFabView = null;
++        }
+         mountFab();
+         SpiderLog.log("fc mount fab=" + (sFabView != null && sFabView.isAttachedToWindow())
+                 + " viaWm=" + sFabViaWm + " x=" + sFabX + " y=" + sFabY);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index d076b1e..b552f7d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -410,6 +410,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         videoBox.addView(exoPlayerView, new FrameLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT,
+                 ViewGroup.LayoutParams.MATCH_PARENT));
++        SpiderLog.log("native mpvplayer onCreate ui done engine="
++                + (com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.isMedia3(this) ? "media3" : "mpv"));
+         // 第 11 期 fix9：纯音频封面图（FIT_CENTER 按比例居中、不拉伸），默认隐藏；
+         // 盖在 surface 上面、控制条下面，有视频画面时再藏起来。
+         ivCover = new ImageView(this);
+@@ -639,6 +641,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+         holder = surfaceView.getHolder();
+         holder.addCallback(this);
++        SpiderLog.log("native mpvplayer onCreate before resolve epUrlLen=" + epUrl.length()
++                + " playUrlLen=" + playUrl.length());
+ 
+         if (epUrl.length() > 0) {
+             // 详情页进来的：先解析出直链，再建 MPV。

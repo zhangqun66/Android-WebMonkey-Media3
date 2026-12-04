@@ -351,8 +351,26 @@ public class Fuchuang {
     // ============================================================
     private static void ensureFabMounted() {
         if (!sEnabled) return;
+        // 诊断：先记一行，看看挂载有没有被走到、为什么提前返回。
+        // sFabView 已挂在别的 Activity 的 DecorView 上时，isAttachedToWindow
+        // 仍可能为 true，但当前页看不到球——这种情况要强制重挂。
+        Activity act = sLastAct;
+        ViewGroup curRoot = null;
+        try {
+            if (act != null && !act.isFinishing()) curRoot = (ViewGroup) act.getWindow().getDecorView();
+        } catch (Throwable ignored) {}
+        SpiderLog.log("fc mount try borrowed=" + (sFabBorrowedParent != null)
+                + " fabAttached=" + (sFabView != null && sFabView.isAttachedToWindow())
+                + " fabParentIsCur=" + (sFabView != null && sFabView.getParent() == curRoot)
+                + " act=" + (act == null ? "null" : act.getClass().getSimpleName()));
         if (sFabBorrowedParent != null) return;
-        if (sFabView != null && sFabView.isAttachedToWindow()) return;
+        if (sFabView != null && sFabView.isAttachedToWindow()
+                && sFabView.getParent() == curRoot) return;
+        // 球挂在旧页面上或根本没挂：先卸掉，再重新挂到当前页。
+        if (sFabView != null) {
+            try { unmountFab(); } catch (Throwable ignored) {}
+            sFabView = null;
+        }
         mountFab();
         SpiderLog.log("fc mount fab=" + (sFabView != null && sFabView.isAttachedToWindow())
                 + " viaWm=" + sFabViaWm + " x=" + sFabX + " y=" + sFabY);

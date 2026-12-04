@@ -102,6 +102,7 @@ public class App extends Application {
               com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.getEngine(this))) {
         com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.setEngine(
             this, com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.ENGINE_MEDIA3);
+        com.github.warren_bank.webmonkey.spider.SpiderLog.log("native app engine reset mpv->media3");
       }
     } catch (Throwable ignored) {
     }

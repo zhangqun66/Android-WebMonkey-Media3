@@ -1,0 +1,20 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 7436472..2150926 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3919,6 +3919,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                                 switchVoForPip(sw, sh);
+                             }
+                         }
++                        // Media3：diag 里 playerView 已经是小窗尺寸了，但它
++                        // 里面的视频 surface 还卡在窗口模式的旧尺寸，画面只剩
++                        // 一半；重挂一次 player，逼它按新尺寸重建 surface。
++                        // 播放位置不会丢（player 本身没停，只是重挂画面）。
++                        if (isPipNow() && isExoActive() && exoPlayerView != null) {
++                            exoPlayerView.setPlayer(null);
++                            exoPlayerView.setPlayer(exoPlayer);
++                            SpiderLog.log("native mpvplayer pip reattach media3");
++                        }
+                     }
+                 }, 500);
+             }

@@ -1,0 +1,120 @@
+package com.github.warren_bank.webmonkey;
+
+import com.github.warren_bank.webmonkey.settings.SettingsUtils;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.util.Log;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+/**
+ * JS bridge: the injected page script calls play() when the user starts a video,
+ * and the media is handed over to the native Media3 (ExoPlayer) activity.
+ */
+public final class Media3Bridge {
+
+  private static final String TAG = "Media3Bridge";
+  public static final String JS_NAME = "WebMonkeyMedia3";
+
+  private final Activity activity;
+  private final WebView webView;
+
+  public Media3Bridge(Activity activity, WebView webView) {
+    this.activity = activity;
+    this.webView = webView;
+  }
+
+  @JavascriptInterface
+  public boolean enabled() {
+    try {
+      return SettingsUtils.isMedia3Enabled(activity);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  @JavascriptInterface
+  public boolean autoHandoff() {
+    try {
+      return SettingsUtils.isMedia3AutoHandoff(activity);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /**
+   * @return "ok" when the player activity was started, otherwise a short reason.
+   */
+  @JavascriptInterface
+  public String play(String json) {
+    if (!enabled()) return "off";
+
+    final String url;
+    final String page;
+    final String ua;
+    final String cookie;
+    final String title;
+    final String poster;
+    final long position;
+
+    try {
+      JSONObject o = new JSONObject(json == null ? "{}" : json);
+
+      url = o.optString("url", "");
+      if (url.isEmpty()) return "no-url";
+      if (!(url.startsWith("http://") || url.startsWith("https://"))) return "scheme";
+
+      page = o.optString("page", "");
+      String uaValue = o.optString("ua", "");
+      String jsCookie = o.optString("cookie", "");
+      title = o.optString("title", "");
+      poster = o.optString("poster", "");
+      position = o.optLong("pos", 0L);
+
+      if (uaValue.isEmpty() && webView != null) {
+        try {
+          uaValue = webView.getSettings().getUserAgentString();
+        } catch (Exception ignored) {}
+      }
+      ua = uaValue;
+      cookie = mergeCookie(url, jsCookie);
+    } catch (Exception e) {
+      Log.w(TAG, "bad payload: " + e.getMessage());
+      return "bad-payload";
+    }
+
+    activity.runOnUiThread(new Runnable() {
+      @Override
+      public void run() {
+        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position);
+        if (!started) {
+          Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
+        }
+      }
+    });
+
+    return "ok";
+  }
+
+  private String mergeCookie(String url, String jsCookie) {
+    String cookie = jsCookie == null ? "" : jsCookie;
+
+    try {
+      String nativeCookie = CookieManager.getInstance().getCookie(url);
+      if (nativeCookie != null && !nativeCookie.isEmpty()) {
+        if (cookie.isEmpty()) {
+          cookie = nativeCookie;
+        } else {
+          cookie = cookie + "; " + nativeCookie;
+        }
+      }
+    } catch (Exception ignored) {}
+
+    return cookie;
+  }
+}

@@ -1,0 +1,55 @@
+Media3 (ExoPlayer) 作为默认播放器 —— 改动说明
+=================================================
+
+一、改了哪些文件
+----------------
+新增：
+  android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+  android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+  android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java
+  android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+  android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+  android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+
+修改：
+  android-studio-project/build.gradle                 （jcenter 停服，换 mavenCentral）
+  android-studio-project/gradle.properties            （android.useAndroidX=true）
+  android-studio-project/WebMonkey/build.gradle       （media3-exoplayer / hls / dash / ui 1.5.1）
+  android-studio-project/WebMonkey/src/main/AndroidManifest.xml   （注册 Media3PlayerActivity）
+  .../webmonkey/BrowserActivity_Base.java             （注入 JS 桥 + 菜单项 click）
+  .../webmonkey/WmWebChromeClient.java                （全屏接管：iframe / blob 播放器）
+  .../webmonkey/WmScriptBrowserWebViewClient_Base.java（页面注入 + 请求嗅探 + 媒体链接导航接管）
+  .../withAdBlock/.../WmScriptBrowserWebViewClient_AdBlock.java（嗅探同样接入）
+  .../webmonkey/settings/SettingsUtils.java           （两个开关的读取）
+  res/menu/impl_menu.xml                              （菜单：用 Media3 播放）
+  res/values/strings.xml、res/values-zh/strings.xml   （文案）
+  res/xml/preferences.xml                             （设置里的两个开关）
+
+删除：
+  media3_patch/                 （旧的半成品补丁）
+  media3-integration.patch       （旧的半成品补丁）
+  README.txt                    （旧的打补丁说明，已被本文件替代）
+
+二、接管逻辑（为什么网页/影视站都会进 Media3）
+-----------------------------------------------
+1. 页面里的 <video>：在 HTMLMediaElement.prototype.play 上拦截，用户点播放的那一刻
+   直接把地址交给 Media3 全屏播放，页面里不会先响一下再跳。
+2. 抓取时把 UA / Referer / Cookie / Origin 一起带给播放器，防盗链站点也能拉流。
+3. hls.js + blob: 的站点：页面请求里嗅到的 m3u8/mpd 交给 ExoPlayer；同源 iframe 注入同一段脚本；
+   跨域 iframe 抓不到脚本时，视频进全屏那一刻由原生侧用嗅探到的流地址接管。
+4. 直接跳 .m3u8/.mpd/.mp4 链接的站点：导航阶段就拦下来，不落在空白页。
+5. 菜单里保留「用 Media3 播放」，三条路都没兜住时手动点一下播当前页面最近抓到的地址。
+6. 支持 HLS / DASH / 直链 MP4，字幕接口留了（srt）。
+
+三、设置项
+----------
+设置里两项，默认开：
+  Media3 player (ExoPlayer)     —— 关掉后回到 WebView 自带播放
+  （自动播放也接管）             —— 关掉时，只有用户真的点了播放才接管
+
+四、编译
+--------
+  cd android-studio-project
+  ./gradlew :WebMonkey:assembleWithAllLanguageTranslationsNoAdBlockDebug
+
+需要 Android SDK（compileSdk 35 / buildTools 35.0.0），minSdk 已提到 23（Media3 的下限）。

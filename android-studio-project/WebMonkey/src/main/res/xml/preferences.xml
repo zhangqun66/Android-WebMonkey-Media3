@@ -67,6 +67,19 @@
       android:defaultValue="" />
 
     <CheckBoxPreference
+      android:key="@string/pref_media3_enabled_key"
+      android:title="@string/pref_media3_enabled_title"
+      android:summaryOn="@string/pref_media3_enabled_summary_on"
+      android:summaryOff="@string/pref_media3_enabled_summary_off"
+      android:defaultValue="@string/pref_media3_enabled_default" />
+
+    <CheckBoxPreference
+      android:key="@string/pref_media3_autoplay_key"
+      android:title="@string/pref_media3_autoplay_title"
+      android:summary="@string/pref_media3_autoplay_summary"
+      android:defaultValue="@string/pref_media3_autoplay_default" />
+
+    <CheckBoxPreference
       android:key="@string/pref_enableremotedebugger_key"
       android:title="@string/pref_enableremotedebugger_title"
       android:summaryOn="@string/pref_enableremotedebugger_summary_on"

@@ -154,6 +154,23 @@
   <string name="pref_sharedsecret_title">Shared Secret</string>
   <string name="pref_sharedsecret_summary">1st parameter to API method: \"window.WebViewWM.getUserscriptJS(secret, url)\". Primarily intended for use by JS code injected by a \"mitmproxy\" script.. to allow userscripts to run in iframe windows.</string>
 
+  <!-- Settings: Media3 player -->
+  <string translatable="false" name="pref_media3_enabled_key">pref_media3_enabled</string>
+  <string translatable="false" name="pref_media3_enabled_default">true</string>
+  <string name="pref_media3_enabled_title">Media3 player (ExoPlayer)</string>
+  <string name="pref_media3_enabled_summary_on">Videos open in the Media3 player</string>
+  <string name="pref_media3_enabled_summary_off">Videos play inside the WebView</string>
+
+  <string translatable="false" name="pref_media3_autoplay_key">pref_media3_autoplay</string>
+  <string translatable="false" name="pref_media3_autoplay_default">false</string>
+  <string name="pref_media3_autoplay_title">Also take over auto-playing videos</string>
+  <string name="pref_media3_autoplay_summary">When off, only videos started by a tap are handed over</string>
+
+  <!-- Media3 player menu -->
+  <string name="menu_media3_play">Play with Media3</string>
+  <string name="menu_media3_play_nothing">No video address found on this page</string>
+  <string name="menu_media3_play_failed">Cannot start the Media3 player</string>
+
   <!-- Settings: Enable Remote Debugger -->
   <string translatable="false" name="pref_enableremotedebugger_key">pref_enableremotedebugger</string>
   <string translatable="false" name="pref_enableremotedebugger_default">false</string>

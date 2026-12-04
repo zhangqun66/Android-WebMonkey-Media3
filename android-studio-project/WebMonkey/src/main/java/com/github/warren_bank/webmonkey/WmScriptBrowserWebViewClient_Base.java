@@ -59,6 +59,89 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     }
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Media3: hand every page's <video> over to the native player
+  // ---------------------------------------------------------------------------------------------
+
+  @Override
+  public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+    super.onPageStarted(view, url, favicon);
+    // early injection so the page's own scripts cannot grab play() first
+    Media3Injector.inject(view);
+  }
+
+  @Override
+  public void onPageFinished(WebView view, String url) {
+    super.onPageFinished(view, url);
+    // re-inject after DOM is ready (idempotent), and for single-page-app navigations
+    Media3Injector.inject(view, 150);
+  }
+
+  @Override
+  public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+    Media3Sniffer.note(url);
+    return super.shouldInterceptRequest(view, url);
+  }
+
+  @Override
+  public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
+    if (request != null && request.getUrl() != null) {
+      Media3Sniffer.note(request.getUrl().toString());
+    }
+    return super.shouldInterceptRequest(view, request);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Media3: a link that points straight at a stream/file would leave the WebView on a blank
+  // page (video sites do this a lot). Play it natively instead.
+  // ---------------------------------------------------------------------------------------------
+
+  @Override
+  public boolean shouldOverrideUrlLoading(WebView view, String url) {
+    if (handOffNavigation(view, url)) return true;
+    return super.shouldOverrideUrlLoading(view, url);
+  }
+
+  @Override
+  public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+    if (request != null && request.getUrl() != null) {
+      if (handOffNavigation(view, request.getUrl().toString())) return true;
+    }
+    return super.shouldOverrideUrlLoading(view, request);
+  }
+
+  private boolean handOffNavigation(WebView view, String url) {
+    if (url == null || url.isEmpty()) return false;
+
+    try {
+      if (!(context instanceof android.app.Activity)) return false;
+      if (!SettingsUtils.isMedia3Enabled(context)) return false;
+    } catch (Exception e) {
+      return false;
+    }
+
+    String lower = url.toLowerCase(java.util.Locale.US);
+    int cut = lower.indexOf('?');
+    if (cut < 0) cut = lower.indexOf('#');
+    String path = (cut < 0) ? lower : lower.substring(0, cut);
+
+    boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
+    boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
+      || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
+
+    // a page URL never ends like this; only media links are taken over
+    if (!manifest && !file) return false;
+
+    String ua = null;
+    String page = null;
+    String cookie = null;
+    try { ua = view.getSettings().getUserAgentString(); } catch (Exception ignored) {}
+    try { page = view.getUrl(); } catch (Exception ignored) {}
+    try { cookie = android.webkit.CookieManager.getInstance().getCookie(url); } catch (Exception ignored) {}
+
+    return Media3Launcher.launch((android.app.Activity) context, url, page, ua, cookie);
+  }
+
   @Override
   public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
     String behavior = SettingsUtils.getBadSslPageloadBehavior(context);

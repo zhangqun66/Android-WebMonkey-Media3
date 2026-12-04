@@ -282,4 +282,30 @@ public class SettingsUtils {
     return prefs.getBoolean(pref_key, val_default);
   }
 
+  // --------------------
+
+  public static boolean isMedia3Enabled(Context context) {
+    return isMedia3Enabled(context, getPrefs(context));
+  }
+
+  private static boolean isMedia3Enabled(Context context, SharedPreferences prefs) {
+    String pref_key     = context.getString(R.string.pref_media3_enabled_key);
+    String pref_default = context.getString(R.string.pref_media3_enabled_default);
+    boolean val_default = !"false".equals(pref_default);
+
+    return prefs.getBoolean(pref_key, val_default);
+  }
+
+  public static boolean isMedia3AutoHandoff(Context context) {
+    return isMedia3AutoHandoff(context, getPrefs(context));
+  }
+
+  private static boolean isMedia3AutoHandoff(Context context, SharedPreferences prefs) {
+    String pref_key     = context.getString(R.string.pref_media3_autoplay_key);
+    String pref_default = context.getString(R.string.pref_media3_autoplay_default);
+    boolean val_default = "true".equals(pref_default);
+
+    return prefs.getBoolean(pref_key, val_default);
+  }
+
 }

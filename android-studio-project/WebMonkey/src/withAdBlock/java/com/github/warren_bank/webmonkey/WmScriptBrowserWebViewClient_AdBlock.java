@@ -60,12 +60,14 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
 
   @Override
   public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+    Media3Sniffer.note(url);
     return shouldBlockRequest(url);
   }
 
   @Override
   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
     String url = request.getUrl().toString();
+    Media3Sniffer.note(url);
     return shouldBlockRequest(url);
   }
 

@@ -72,6 +72,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_remove_cookies) {
       WebViewSettingsMgr.removeAllCookies();
       return true;
+    } else if (item.getItemId() == R.id.menu_media3_play) {
+      playCurrentVideoWithMedia3();
+      return true;
     } else if (item.getItemId() == R.id.menu_settings) {
       Intent in = new Intent(BrowserActivity_Base.this, SettingsActivity.class);
       startActivity(in);
@@ -111,6 +114,32 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     if (handled) return;
   }
 
+  private void playCurrentVideoWithMedia3() {
+    String mediaUrl = Media3Sniffer.recent();
+    if (mediaUrl == null) {
+      android.widget.Toast.makeText(this, R.string.menu_media3_play_nothing, android.widget.Toast.LENGTH_SHORT).show();
+      return;
+    }
+
+    WebViewGm webViewGm = scriptBrowser.getWebView();
+    String pageUrl = null;
+    String ua = null;
+    try {
+      pageUrl = webViewGm.getUrl();
+      ua = webViewGm.getSettings().getUserAgentString();
+    } catch (Exception ignored) {}
+
+    String cookie = null;
+    try {
+      cookie = android.webkit.CookieManager.getInstance().getCookie(mediaUrl);
+    } catch (Exception ignored) {}
+
+    boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie);
+    if (!started) {
+      android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
+    }
+  }
+
   private String getDbFilename() {
     return getString(R.string.app_name) + ".db";
   }
@@ -146,7 +175,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     WmDownloadListener downloadListener = new WmDownloadListener(/* Activity */ this, /* WebView */ webView);
     webView.setDownloadListener(downloadListener);
 
-    WmWebChromeClient webChromeClient = new WmWebChromeClient(/* Activity */ this);
+    // media3 hand-off bridge (see Media3Bridge + res/raw/media3_inject.js)
+    webView.addJavascriptInterface(new Media3Bridge(this, webView), Media3Bridge.JS_NAME);
+
+    WmWebChromeClient webChromeClient = new WmWebChromeClient(/* Activity */ this, /* WebView */ webView);
     webView.setWebChromeClient(webChromeClient);
 
     WebViewSettingsMgr.initStaticResources(/* Context */ this, /* WebView */ webView);

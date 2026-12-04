@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="app_name">WebMonkey</string>
   <string name="menu_update_scripts">更新脚本</string>
@@ -29,6 +29,14 @@
   <string name="pref_updateinterval_summary">检查之间相隔的天数..</string>
   <string name="pref_sharedsecret_title">共享的 Secret</string>
   <string name="pref_sharedsecret_summary">API 方法的第一个参数: \"window.WebViewWM.getUserscriptJS(secret, url)\" 。主要供 \"mitmproxy\" 脚本插入的 JS 代码使用.... 以允许userscripts 在 iframe 窗口中运行。</string>
+  <string name="pref_media3_enabled_title">Media3 播放器（ExoPlayer）</string>
+  <string name="pref_media3_enabled_summary_on">网页视频用 Media3 播放器打开</string>
+  <string name="pref_media3_enabled_summary_off">网页视频仍在 WebView 内播放</string>
+  <string name="pref_media3_autoplay_title">自动播放的视频也接管</string>
+  <string name="pref_media3_autoplay_summary">关闭时只接管用户点击播放的视频</string>
+  <string name="menu_media3_play">用 Media3 播放</string>
+  <string name="menu_media3_play_nothing">这个页面没找到视频地址</string>
+  <string name="menu_media3_play_failed">Media3 播放器启动失败</string>
   <string name="pref_enableremotedebugger_title">启用远程调试器</string>
   <string name="pref_enableremotedebugger_summary_on" >可以在 LAN 上检查 WebView</string>
   <string name="pref_enableremotedebugger_summary_off">无法在 LAN 上检查 WebView</string>

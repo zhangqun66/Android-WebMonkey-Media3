@@ -150,6 +150,7 @@ public class Fuchuang {
         if (act != null) sLastAct = act;
         sEnabled = !sEnabled;
         if (sAppCtx != null) persist(sAppCtx);
+        SpiderLog.log("fc toggle enabled=" + sEnabled);
         if (sEnabled) show(act); else hide();
     }
 
@@ -353,6 +354,8 @@ public class Fuchuang {
         if (sFabBorrowedParent != null) return;
         if (sFabView != null && sFabView.isAttachedToWindow()) return;
         mountFab();
+        SpiderLog.log("fc mount fab=" + (sFabView != null && sFabView.isAttachedToWindow())
+                + " viaWm=" + sFabViaWm + " x=" + sFabX + " y=" + sFabY);
     }
 
     private static void mountFab() {

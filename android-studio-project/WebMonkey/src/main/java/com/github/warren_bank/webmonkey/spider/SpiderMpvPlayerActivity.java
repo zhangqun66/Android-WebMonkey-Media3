@@ -3940,34 +3940,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                                 }
                             }
                         }
-                        // Media3：diag 里 playerView 已经是小窗尺寸了，但它
-                        // 里面的视频 surface 还卡在窗口模式的旧尺寸，画面只剩
-                        // 一半；重挂一次 player，逼它按新尺寸重建 surface。
-                        // 播放位置不会丢（player 本身没停，只是重挂画面）。
-                        // 注意：必须 post 到布局完成后再重挂——上面刚
-                        // requestLayout()，布局还没跑完，现在重挂 surface
-                        // 还是按旧尺寸建的；post 到下一帧，PlayerView 已经
-                        // 是小窗尺寸了，重建出来的 surface 才是对的。
-                        if (isPipNow() && isExoActive() && exoPlayerView != null) {
-                            exoPlayerView.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (!isPipNow() || !isExoActive() || exoPlayerView == null) return;
-                                    exoPlayerView.setPlayer(null);
-                                    exoPlayerView.setPlayer(exoPlayer);
-                                    SpiderLog.log("native mpvplayer pip reattach media3");
-                                }
-                            });
-                        }
+                        // Media3：PlayerView 现在是 TextureView（exo_player_view.xml），
+                        // 它是普通 View，跟布局同步改尺寸，不用重挂；之前 SurfaceView
+                        // 时代的重挂（setPlayer(null)+setPlayer）在这里反而会
+                        // 把刚建好的 surface 弄乱，删掉。
                     }
                 }, 500);
             }
         } else {
             // fix16（B）：点小窗 X 关闭时系统可能直接 finish 掉 Activity，
-            // 这里立刻销毁 MPV，别等 onStop/onDestroy，免得声音继续播。
+            // 这里立刻销毁播放器，别等 onStop/onDestroy，免得声音继续播。
+            // 注意：Media3 引擎时也要放掉 ExoPlayer，只 destroyMpv() 的话
+            // ExoPlayer 还在播，声音停不掉。
             SpiderLog.log("native mpvplayer pip exit finishing=" + isFinishing());
             if (isFinishing()) {
                 destroyMpv();
+                releaseExoPlayer();
             }
             // 出小窗：把进小窗时定死的 surface 尺寸放开，恢复自动，
             // 不然 surface 一直卡在小窗尺寸，回来还是半个画面。

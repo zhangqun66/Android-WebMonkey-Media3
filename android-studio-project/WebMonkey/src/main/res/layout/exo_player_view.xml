@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Media3 画面：PlayerView 用 TextureView 做视频 surface。
+     PlayerView 没有 setSurfaceType() 方法（surface_type 只能在 XML 里定，
+     对应的常量还是 private 的），之前代码里那行直接写爆了编译。
+     TextureView 是普通 View，跟布局同步改尺寸；默认 SurfaceView 的
+     surface 是独立窗口，进小窗时不跟着缩，帧只画在下半截。
+     use_controller=false：本页有自己的 bottomBar；show_buffering=never：
+     本页有自己的 spinner。 -->
+<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:surface_type="texture_view"
+    app:use_controller="false"
+    app:show_buffering="never" />

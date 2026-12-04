@@ -1,0 +1,49 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index bcba119..5e709b6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -25,6 +25,7 @@ import android.text.TextWatcher;
+ import android.text.TextUtils;
+ import android.util.Rational;
+ import android.view.Gravity;
++import android.view.LayoutInflater;
+ import android.view.SurfaceHolder;
+ import android.view.SurfaceView;
+ import android.view.View;
+@@ -393,10 +394,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // TextureView：默认 SurfaceView 的 surface 是独立窗口，改尺寸异步，
+         // 进小窗时 surface 还按旧尺寸画，帧只画在下半截（截图证实：上半黑、
+         // 下半是画面）；TextureView 是普通 View，跟布局同步改尺寸，不会错位。
+-        exoPlayerView = new PlayerView(this);
+-        exoPlayerView.setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW);
+-        exoPlayerView.setUseController(false);
+-        exoPlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
++        // 注意：PlayerView 没有 setSurfaceType() 方法（surface_type 只能
++        // 在 XML 里定，常量还是 private 的），所以这里从 exo_player_view.xml
++        // inflate，surface_type="texture_view" 写在布局里；use_controller
++        // 和 show_buffering 也在布局里定了，下面不再重复设。
++        exoPlayerView = (PlayerView) LayoutInflater.from(this).inflate(R.layout.exo_player_view, videoBox, false);
+         exoPlayerView.setVisibility(View.GONE);
+         exoPlayerView.setOnClickListener(new View.OnClickListener() {
+             @Override
+diff --git a/android-studio-project/WebMonkey/src/main/res/layout/exo_player_view.xml b/android-studio-project/WebMonkey/src/main/res/layout/exo_player_view.xml
+new file mode 100644
+index 0000000..da9f4e7
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/res/layout/exo_player_view.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Media3 画面：PlayerView 用 TextureView 做视频 surface。
++     PlayerView 没有 setSurfaceType() 方法（surface_type 只能在 XML 里定，
++     对应的常量还是 private 的），之前代码里那行直接写爆了编译。
++     TextureView 是普通 View，跟布局同步改尺寸；默认 SurfaceView 的
++     surface 是独立窗口，进小窗时不跟着缩，帧只画在下半截。
++     use_controller=false：本页有自己的 bottomBar；show_buffering=never：
++     本页有自己的 spinner。 -->
++<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    app:surface_type="texture_view"
++    app:use_controller="false"
++    app:show_buffering="never" />

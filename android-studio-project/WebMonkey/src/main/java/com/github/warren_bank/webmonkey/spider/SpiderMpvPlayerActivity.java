@@ -392,24 +392,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 ViewGroup.LayoutParams.MATCH_PARENT));
         // Media3 画面：PlayerView，和 surfaceView 共用 videoBox；不用它自带的
         // 控制器（本页有自己的 bottomBar），也不用它自带的缓冲圈（本页有 spinner）。
-        // TextureView：默认 SurfaceView 的 surface 是独立窗口，改尺寸异步，
-        // 进小窗时 surface 还按旧尺寸画，帧只画在下半截（截图证实：上半黑、
-        // 下半是画面）；TextureView 是普通 View，跟布局同步改尺寸，不会错位。
-        // 注意：PlayerView 没有 setSurfaceType() 方法（surface_type 只能
-        // 在 XML 里定，常量还是 private 的），所以这里从 exo_player_view.xml
-        // inflate，surface_type="texture_view" 写在布局里；use_controller
-        // 和 show_buffering 也在布局里定了，下面不再重复设。
-        exoPlayerView = (PlayerView) LayoutInflater.from(this).inflate(R.layout.exo_player_view, videoBox, false);
-        exoPlayerView.setVisibility(View.GONE);
-        exoPlayerView.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleControls();
-            }
-        });
-        videoBox.addView(exoPlayerView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        // PlayerView 不在 onCreate 里建了：10:01 日志证明 onCreate 在这一步
+        // 之前就停了（没有 onCreate ui done），疑似 TextureView 反复崩溃后
+        // SurfaceTexture 泄漏、再 inflate 会卡住主线程。改成懒建：只有
+        // Media3 真要播时才建（ensureExoPlayerView），mpv 完全不建；
+        // inflate 失败就退回 new PlayerView（SurfaceView，能播，小窗半屏
+        // 的老问题再说），绝不能让建视图把播放页拖死。
         SpiderLog.log("native mpvplayer onCreate ui done engine="
                 + (com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.isMedia3(this) ? "media3" : "mpv"));
         // 第 11 期 fix9：纯音频封面图（FIT_CENTER 按比例居中、不拉伸），默认隐藏；
@@ -844,10 +832,50 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         return SpiderPlayerPrefs.isMedia3(this) && exoPlayer != null && fileLoaded;
     }
 
+    /** 懒建 PlayerView：只有 Media3 真要播时才建，mpv 不建。XML inflate
+     * 失败（或卡住后抛错）就退回 new PlayerView（SurfaceView）。 */
+    private void ensureExoPlayerView() {
+        if (exoPlayerView != null) return;
+        if (videoBox == null) return;
+        try {
+            exoPlayerView = (PlayerView) LayoutInflater.from(this).inflate(R.layout.exo_player_view, videoBox, false);
+            SpiderLog.log("native mpvplayer exo view from xml");
+        } catch (Throwable e) {
+            SpiderLog.log("native mpvplayer exo view xml fail " + e + ", fallback new PlayerView");
+            try {
+                exoPlayerView = new PlayerView(this);
+                exoPlayerView.setUseController(false);
+                exoPlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
+            } catch (Throwable e2) {
+                SpiderLog.log("native mpvplayer exo view create fail " + e2);
+                exoPlayerView = null;
+                return;
+            }
+        }
+        exoPlayerView.setVisibility(View.GONE);
+        exoPlayerView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleControls();
+            }
+        });
+        videoBox.addView(exoPlayerView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
     /** Media3 引擎：在本页用 ExoPlayer 播 currentLoadUrl（playCandidateUrl 里已算好中继/代理）。 */
     @UnstableApi
     private void playWithExo() {
         if (destroyed || isFinishing()) return;
+        ensureExoPlayerView();
+        if (exoPlayerView == null) {
+            // PlayerView 建不出来（TextureView 泄漏/ inflate 失败）：不让
+            // 播放页死掉，弹失败框，用户点引擎按钮切 mpv 还能看。
+            SpiderLog.log("native mpvplayer exo view null, show fail");
+            showFailDialog("Media3 视图建不出来，切 mpv 再试");
+            return;
+        }
         String loadUrl = currentLoadUrl;
         if (loadUrl == null || loadUrl.length() == 0) loadUrl = currentPlayUrl;
         if (loadUrl == null || loadUrl.length() == 0) {

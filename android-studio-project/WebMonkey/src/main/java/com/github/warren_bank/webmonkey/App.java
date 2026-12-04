@@ -94,18 +94,9 @@ public class App extends Application {
     MusicBridgeServer.start();
     SpiderRuntime.init(this);
 
-    // 2026-12-05 临时恢复：mpv 引擎进播放页就闪退，用户卡在 mpv 上进不去、
-    // 也切不回 Media3（切换按钮在播放页里）。这里启动时把引擎强制回
-    // Media3，让他先能看；mpv 闪退的根因查到后再放开。
-    try {
-      if (com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.ENGINE_MPV.equals(
-              com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.getEngine(this))) {
-        com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.setEngine(
-            this, com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.ENGINE_MEDIA3);
-        com.github.warren_bank.webmonkey.spider.SpiderLog.log("native app engine reset mpv->media3");
-      }
-    } catch (Throwable ignored) {
-    }
+    // 2026-12-05 恢复补丁已撤：PlayerView 改成懒建后 onCreate 不再卡住，
+    // mpv/Media3 都能进播放页了，不用再启动时强制回 Media3，引擎恢复
+    // 用户自己选（播放页顶栏按钮切换）。
 
     // 浮窗搜索（移植自 sojar 的 Fuchuang）：可拖动的浮球，点开三页
     // （源内搜索/数据爬取/搜索爬取），搜当前源、换源、点结果进详情，

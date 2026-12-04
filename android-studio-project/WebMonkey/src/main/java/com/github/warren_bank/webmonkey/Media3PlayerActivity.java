@@ -167,11 +167,12 @@ public class Media3PlayerActivity extends Activity {
     playerView.setResizeMode(resizeMode);
     playerView.setFocusable(true);
     // 控制条右下角的全屏按钮：点一下智能全屏（按视频横竖屏 + 铺满），
-    // 再点一下回到原始比例。不接这个监听，按钮点了没反应。
-    playerView.setFullscreenButtonClickListener(new View.OnClickListener() {
+    // 再点一下回到原始比例。注意：这里要的是 FullscreenButtonClickListener，
+    // 不是普通的 OnClickListener（传 OnClickListener 编译不过）。
+    playerView.setFullscreenButtonClickListener(new PlayerView.FullscreenButtonClickListener() {
       @Override
-      public void onClick(View v) {
-        toggleFullscreen();
+      public void onFullscreenButtonClick(boolean isFullscreen) {
+        setFullscreen(isFullscreen);
       }
     });
     root.addView(playerView);
@@ -287,12 +288,13 @@ public class Media3PlayerActivity extends Activity {
 
   /**
    * 智能全屏切换（控制条右下角的全屏按钮）。
+   * 参数是按钮传过来的目标状态：true = 要进全屏，false = 要退出。
    * 进全屏：先看视频本身的宽高比——宽的横屏、高的竖屏（短剧竖屏就竖着全屏），
    * 再把画面改成铺满（FILL）。出全屏：回到原始比例（FIT），方向交回传感器。
    * 默认就是原始比例，不点全屏永远不拉伸。
    */
-  private void toggleFullscreen() {
-    isFullscreen = !isFullscreen;
+  private void setFullscreen(boolean fullscreen) {
+    isFullscreen = fullscreen;
     if (isFullscreen) {
       int vw = 0;
       int vh = 0;

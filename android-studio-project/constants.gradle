@@ -3,7 +3,7 @@ project.ext {
     releaseVersionCode  = Integer.parseInt("004130211", 10)  //Integer.MAX_VALUE == 2147483647
     releaseVersion      = '004.13.02-11API'
     javaVersion         = JavaVersion.VERSION_1_8
-    minSdkVersion       = 11
+    minSdkVersion       = 23
     targetSdkVersion    = 35
     compileSdkVersion   = 35
     buildToolsVersion   = '35.0.0'

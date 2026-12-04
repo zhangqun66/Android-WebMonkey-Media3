@@ -1,0 +1,289 @@
+diff --git a/android-studio-project/constants.gradle b/android-studio-project/constants.gradle
+--- a/android-studio-project/constants.gradle
++++ b/android-studio-project/constants.gradle
+@@ -5,7 +5,7 @@ project.ext {
+     releaseVersionCode  = Integer.parseInt("004130211", 10)  //Integer.MAX_VALUE == 2147483647
+     releaseVersion      = '004.13.02-11API'
+     javaVersion         = JavaVersion.VERSION_1_8
+-    minSdkVersion       = 11
++    minSdkVersion       = 23
+     targetSdkVersion    = 35
+     compileSdkVersion   = 35
+     buildToolsVersion   = '35.0.0'
+diff --git a/android-studio-project/WebMonkey/build.gradle b/android-studio-project/WebMonkey/build.gradle
+--- a/android-studio-project/WebMonkey/build.gradle
++++ b/android-studio-project/WebMonkey/build.gradle
+@@ -67,4 +67,6 @@ dependencies {
+   implementation project(':webview-gm-lib')
+   implementation project(':webview-gm-ui')
++  implementation 'androidx.media3:media3-exoplayer:1.5.1'
++  implementation 'androidx.media3:media3-ui:1.5.1'
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -51,6 +51,14 @@
+       android:exported="false" />
+
++    <activity
++      android:name=".Media3PlayerActivity"
++      android:label="@string/app_name"
++      android:theme="@android:style/Theme.Material.NoActionBar"
++      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
++      android:screenOrientation="sensor"
++      android:exported="false" />
++
+     <activity
+       android:name=".TestPatternActivity"
+       android:label="@string/testpatternactivity_title"
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmJsApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmJsApi.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmJsApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmJsApi.java
+@@ -126,7 +126,8 @@
+           }
+
+-          WmJsApi.this.activity.startActivity(in);
++          if (!Media3PlayerActivity.launchIfSupported(WmJsApi.this.activity, in))
++            WmJsApi.this.activity.startActivity(in);
+         }
+         catch(ActivityNotFoundException e) {
+           Log.e(WmJsApi.TAG, "Call to \"startIntent\" did not resolve to any matching Activity", e);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+new file mode 100644
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -0,0 +1,245 @@
++package com.github.warren_bank.webmonkey;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.net.Uri;
++import android.os.Bundle;
++import android.view.WindowManager;
++import android.widget.FrameLayout;
++import android.widget.Toast;
++
++import androidx.annotation.Nullable;
++import androidx.media3.common.MediaItem;
++import androidx.media3.common.PlaybackException;
++import androidx.media3.common.Player;
++import androidx.media3.datasource.DefaultHttpDataSource;
++import androidx.media3.exoplayer.ExoPlayer;
++import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
++import androidx.media3.ui.PlayerView;
++
++import org.json.JSONObject;
++
++import java.util.HashMap;
++import java.util.Iterator;
++import java.util.Locale;
++import java.util.Map;
++
++/**
++ * In-app Media3 player used for video/audio VIEW intents previously handed
++ * to an external player such as MPV.
++ */
++public final class Media3PlayerActivity extends Activity {
++  private static final String EXTRA_SOURCE_MIME = "webmonkey.media3.source_mime";
++
++  private ExoPlayer player;
++  private PlayerView playerView;
++
++  /**
++   * Starts the built-in player for supported media VIEW intents.
++   *
++   * @return true when the intent was consumed by Media3; false when the
++   *         caller should continue with the original external intent.
++   */
++  public static boolean launchIfSupported(Activity activity, android.content.Intent source) {
++    if (activity == null || source == null || !isMediaIntent(source))
++      return false;
++
++    Uri uri = source.getData();
++    if (uri == null)
++      return false;
++
++    android.content.Intent playerIntent =
++      new android.content.Intent(activity, Media3PlayerActivity.class);
++    playerIntent.setData(uri);
++    playerIntent.putExtra(EXTRA_SOURCE_MIME, source.getType());
++
++    Bundle extras = source.getExtras();
++    if (extras != null)
++      playerIntent.putExtras(extras);
++
++    activity.startActivity(playerIntent);
++    return true;
++  }
++
++  private static boolean isMediaIntent(android.content.Intent intent) {
++    if (!android.content.Intent.ACTION_VIEW.equals(intent.getAction()))
++      return false;
++
++    Uri uri = intent.getData();
++    if (uri == null)
++      return false;
++
++    String scheme = uri.getScheme();
++    if (scheme == null)
++      return false;
++
++    scheme = scheme.toLowerCase(Locale.US);
++    if (!("http".equals(scheme) || "https".equals(scheme)
++        || "file".equals(scheme) || "content".equals(scheme)))
++      return false;
++
++    String mime = intent.getType();
++    if (mime != null) {
++      mime = mime.toLowerCase(Locale.US);
++      if (mime.startsWith("video/") || mime.startsWith("audio/")
++          || mime.contains("mpegurl") || mime.contains("dash+xml"))
++        return true;
++    }
++
++    String path = uri.getPath();
++    if (path == null)
++      return false;
++
++    path = path.toLowerCase(Locale.US);
++    String[] extensions = {
++      ".m3u8", ".mpd", ".mp4", ".m4v", ".mkv", ".webm", ".mov",
++      ".avi", ".ts", ".m2ts", ".flv", ".3gp", ".wmv", ".mpg",
++      ".mpeg", ".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg",
++      ".opus"
++    };
++
++    for (String extension : extensions) {
++      if (path.endsWith(extension))
++        return true;
++    }
++    return false;
++  }
++
++  @Override
++  protected void onCreate(@Nullable Bundle savedInstanceState) {
++    super.onCreate(savedInstanceState);
++
++    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
++
++    playerView = new PlayerView(this);
++    playerView.setUseController(true);
++    playerView.setControllerAutoShow(true);
++    playerView.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
++    playerView.setLayoutParams(new FrameLayout.LayoutParams(
++      FrameLayout.LayoutParams.MATCH_PARENT,
++      FrameLayout.LayoutParams.MATCH_PARENT
++    ));
++    setContentView(playerView);
++
++    Uri uri = getIntent().getData();
++    if (uri == null) {
++      Toast.makeText(this, "没有可播放的视频地址", Toast.LENGTH_LONG).show();
++      finish();
++      return;
++    }
++
++    try {
++      Map<String, String> headers = readHeaders(getIntent().getExtras());
++
++      DefaultHttpDataSource.Factory httpFactory =
++        new DefaultHttpDataSource.Factory()
++          .setAllowCrossProtocolRedirects(true)
++          .setDefaultRequestProperties(headers);
++
++      DefaultMediaSourceFactory mediaSourceFactory =
++        new DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory);
++
++      player = new ExoPlayer.Builder(this)
++        .setMediaSourceFactory(mediaSourceFactory)
++        .build();
++
++      playerView.setPlayer(player);
++      player.addListener(new Player.Listener() {
++        @Override
++        public void onPlayerError(PlaybackException error) {
++          Toast.makeText(
++            Media3PlayerActivity.this,
++            "播放失败：" + error.getErrorCodeName(),
++            Toast.LENGTH_LONG
++          ).show();
++        }
++      });
++
++      MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(uri);
++      String mime = getIntent().getStringExtra(EXTRA_SOURCE_MIME);
++      if (mime != null && !mime.trim().isEmpty()
++          && !"application/octet-stream".equalsIgnoreCase(mime.trim())) {
++        itemBuilder.setMimeType(mime.trim());
++      }
++
++      player.setMediaItem(itemBuilder.build());
++      player.prepare();
++      player.play();
++    }
++    catch (Exception e) {
++      Toast.makeText(this, "播放器初始化失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
++      finish();
++    }
++  }
++
++  private Map<String, String> readHeaders(Bundle extras) {
++    Map<String, String> headers = new HashMap<>();
++    if (extras == null)
++      return headers;
++
++    String[] headerNames = {
++      "User-Agent", "Referer", "Referrer", "Cookie", "Origin",
++      "Authorization", "Accept"
++    };
++
++    for (String name : headerNames) {
++      Object value = extras.get(name);
++      if (value instanceof String && !((String) value).isEmpty()) {
++        String key = "Referrer".equalsIgnoreCase(name) ? "Referer" : name;
++        headers.put(key, (String) value);
++      }
++    }
++
++    String jsonHeaders = extras.getString("headers");
++    if (jsonHeaders == null)
++      jsonHeaders = extras.getString("httpHeaders");
++
++    if (jsonHeaders != null) {
++      try {
++        JSONObject object = new JSONObject(jsonHeaders);
++        Iterator<String> keys = object.keys();
++        while (keys.hasNext()) {
++          String key = keys.next();
++          Object value = object.opt(key);
++          if (value != null && value != JSONObject.NULL)
++            headers.put(key, String.valueOf(value));
++        }
++      }
++      catch (Exception ignored) {
++        // Ignore non-JSON extras and keep individually supplied headers.
++      }
++    }
++
++    return headers;
++  }
++
++  @Override
++  protected void onStop() {
++    if (player != null)
++      player.pause();
++    super.onStop();
++  }
++
++  @Override
++  protected void onDestroy() {
++    if (playerView != null)
++      playerView.setPlayer(null);
++    if (player != null) {
++      player.release();
++      player = null;
++    }
++    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
++    super.onDestroy();
++  }
++}

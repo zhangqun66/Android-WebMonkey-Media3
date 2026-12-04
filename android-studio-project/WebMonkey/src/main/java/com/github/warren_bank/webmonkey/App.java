@@ -3,17 +3,21 @@ package com.github.warren_bank.webmonkey;
 import com.github.catvod.Runtime;
 import com.github.warren_bank.webmonkey.extras.TLSSocketFactory;
 import com.github.warren_bank.webmonkey.spider.CrashHandler;
+import com.github.warren_bank.webmonkey.spider.Fuchuang;
 import com.github.warren_bank.webmonkey.spider.MusicBridgeServer;
 import com.github.warren_bank.webmonkey.spider.MusicUiManager;
 import com.github.warren_bank.webmonkey.spider.SpiderDialogBridge;
 import com.github.warren_bank.webmonkey.spider.SpiderPython;
 import com.github.warren_bank.webmonkey.spider.SpiderRuntime;
+import com.github.warren_bank.webmonkey.spider.WmFcHost;
 
 import at.pardus.android.webview.gm.util.CacheFileHelper;
 
+import android.app.Activity;
 import android.app.Application;
 import android.database.CursorWindow;
 import android.os.Build;
+import android.os.Bundle;
 
 import java.lang.reflect.Field;
 import javax.net.ssl.HttpsURLConnection;
@@ -89,6 +93,50 @@ public class App extends Application {
     MusicBridgeServer.init(new MusicUiManager(this));
     MusicBridgeServer.start();
     SpiderRuntime.init(this);
+
+    // 浮窗搜索（移植自 sojar 的 Fuchuang）：可拖动的浮球，点开三页
+    // （源内搜索/数据爬取/搜索爬取），搜当前源、换源、点结果进详情，
+    // 爬取生成 .m3u 文本文件。宿主是 WmFcHost（调 SiteApi）。
+    // 挂法用 Fuchuang 自带的：有悬浮窗权限走系统悬浮窗，否则挂当前
+    // Activity 的 DecorView，不用新增 manifest 权限。
+    try {
+      Fuchuang.init(this);
+      Fuchuang.attach(new WmFcHost(this));
+      registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+        @Override
+        public void onActivityResumed(Activity activity) {
+          try {
+            Fuchuang.onActivityResumed(activity);
+          } catch (Throwable ignored) {
+          }
+        }
+
+        @Override
+        public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+        }
+
+        @Override
+        public void onActivityStarted(Activity activity) {
+        }
+
+        @Override
+        public void onActivityPaused(Activity activity) {
+        }
+
+        @Override
+        public void onActivityStopped(Activity activity) {
+        }
+
+        @Override
+        public void onActivitySaveInstanceState(Activity activity, Bundle outState) {
+        }
+
+        @Override
+        public void onActivityDestroyed(Activity activity) {
+        }
+      });
+    } catch (Throwable ignored) {
+    }
 
   }
 }

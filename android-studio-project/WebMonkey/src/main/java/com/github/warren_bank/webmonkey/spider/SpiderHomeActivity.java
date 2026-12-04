@@ -373,6 +373,22 @@ public class SpiderHomeActivity extends Activity {
                 openSourcePicker();
             }
         });
+        // 浮窗搜索开关：长按源药丸切换（短按还是打开源选择器）。
+        // 浮球平时是隐藏的，开了之后跟随各个 Activity，可拖动；
+        // 点浮球打开三页面板（源内搜索/数据爬取/搜索爬取）。
+        sitePill.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                try {
+                    Fuchuang.toggle(SpiderHomeActivity.this);
+                    Toast.makeText(SpiderHomeActivity.this,
+                            Fuchuang.isEnabled() ? "🔍 搜索浮窗已开启" : "🔍 搜索浮窗已关闭",
+                            Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {
+                }
+                return true;
+            }
+        });
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -665,6 +681,15 @@ public class SpiderHomeActivity extends Activity {
                             currentSite = firstHostSite();
                             currentTid = null;
                         }
+                    }
+                    // 浮窗搜索同步当前源：切源/换线路/首次进首页，源定下来就同步，
+                    // 浮球搜的就是这个源；currentSite 为空时不同步（留上次的值）。
+                    try {
+                        if (currentSite != null && currentSite.getKey() != null) {
+                            WmFcHost.setCurrentSource(currentSite.getKey(),
+                                    currentSite.getName(), currentSourceType);
+                        }
+                    } catch (Throwable ignored) {
                     }
                     final String pickMsg = pickMsgTmp;
                     String json = api.homeContent(currentSite.getKey());

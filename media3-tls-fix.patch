@@ -1,0 +1,151 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 654e6f4..125de41 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -50,11 +50,18 @@ import java.io.FileReader;
+ import java.io.OutputStreamWriter;
+ import java.net.HttpURLConnection;
+ import java.net.URL;
++import java.security.cert.CertificateException;
++import java.security.cert.X509Certificate;
+ import java.util.ArrayList;
+ import java.util.HashMap;
+ import java.util.Locale;
+ import java.util.Map;
+ 
++import javax.net.ssl.HttpsURLConnection;
++import javax.net.ssl.SSLContext;
++import javax.net.ssl.TrustManager;
++import javax.net.ssl.X509TrustManager;
++
+ import org.json.JSONArray;
+ import org.json.JSONObject;
+ 
+@@ -858,7 +865,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             }
+             exoPlayer.prepare();
+             exoPlayer.setPlayWhenReady(true);
+-            SpiderLog.log("native mpvplayer media3 play urlLen=" + loadUrl.length());
++            String hostLog = "";
++            try {
++                Uri u = Uri.parse(loadUrl);
++                hostLog = " " + u.getScheme() + "://" + u.getHost();
++            } catch (Throwable ignored) {
++            }
++            SpiderLog.log("native mpvplayer media3 play urlLen=" + loadUrl.length() + hostLog);
+         } catch (Throwable e) {
+             SpiderLog.log("native mpvplayer media3 play fail: " + e);
+             showFailDialog("Media3 播放失败：" + e.getMessage());
+@@ -872,10 +885,59 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         ensureExoPlayer();
+     }
+ 
++    private static boolean sExoTlsDisabled = false;
++
++    /**
++     * mpv 那边一直是 tls-verify off（有些源的证书校验不过），Media3 的
++     * DefaultHttpDataSource 走 HttpsURLConnection、默认要验签，证书一有
++     * 问题就握手失败（NETWORK_CONNECTION_FAILED）。这里把它也关掉，和
++     * mpv 一个标准。只设一次；影响的是 HttpsURLConnection 的全局默认，
++     * OkHttp 的请求不受影响。
++     */
++    private static void disableExoTlsVerify() {
++        if (sExoTlsDisabled) return;
++        sExoTlsDisabled = true;
++        try {
++            TrustManager[] trustAll = new TrustManager[]{
++                    new X509TrustManager() {
++                        @Override
++                        public void checkClientTrusted(X509Certificate[] chain, String authType)
++                                throws CertificateException {
++                        }
++
++                        @Override
++                        public void checkServerTrusted(X509Certificate[] chain, String authType)
++                                throws CertificateException {
++                        }
++
++                        @Override
++                        public X509Certificate[] getAcceptedIssuers() {
++                            return new X509Certificate[0];
++                        }
++                    }
++            };
++            SSLContext ctx = SSLContext.getInstance("TLS");
++            ctx.init(null, trustAll, new java.security.SecureRandom());
++            HttpsURLConnection.setDefaultSSLSocketFactory(ctx.getSocketFactory());
++            HttpsURLConnection.setDefaultHostnameVerifier(
++                    new javax.net.ssl.HostnameVerifier() {
++                        @Override
++                        public boolean verify(String hostname,
++                                javax.net.ssl.SSLSession session) {
++                            return true;
++                        }
++                    });
++            SpiderLog.log("native mpvplayer media3 tls verify off");
++        } catch (Throwable e) {
++            SpiderLog.log("native mpvplayer media3 tls off fail: " + e);
++        }
++    }
++
+     /** 建 ExoPlayer（只建一次）：监听起播/播完/出错/尺寸变化。 */
+     @UnstableApi
+     private void ensureExoPlayer() {
+         if (exoPlayer != null) return;
++        disableExoTlsVerify();
+         exoPlayer = new ExoPlayer.Builder(this)
+                 .setMediaSourceFactory(
+                         new DefaultMediaSourceFactory(buildExoDataSourceFactory()))
+@@ -944,8 +1006,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             public void onPlayerError(PlaybackException error) {
+                 if (exoErrorHandled) return;
+                 exoErrorHandled = true;
+-                SpiderLog.log("native mpvplayer media3 error: "
+-                        + error.getErrorCodeName() + " " + error.getMessage());
++                // 把底层原因也打出来（SSL？超时？连接被重置？），不然只看到
++                // NETWORK_CONNECTION_FAILED 猜不到是哪一环。
++                StringBuilder errLog = new StringBuilder();
++                errLog.append("native mpvplayer media3 error: ")
++                        .append(error.getErrorCodeName()).append(" ").append(error.getMessage());
++                Throwable cause = error.getCause();
++                int depth = 0;
++                while (cause != null && depth < 5) {
++                    errLog.append(" | cause: ").append(cause.getClass().getSimpleName())
++                            .append(": ").append(cause.getMessage());
++                    cause = cause.getCause();
++                    depth++;
++                }
++                SpiderLog.log(errLog.toString());
+                 // 中继地址失败先退回源地址播一次（和 mpv 的失败处理同款）。
+                 if (relayActive && !relayBypass && currentPlayUrl != null
+                         && currentPlayUrl.length() > 0) {
+@@ -972,18 +1046,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         });
+     }
+ 
+-    /** 按当前 playHeaders 建 ExoPlayer 的 HTTP 数据源（Referer/User-Agent/Cookie）。 */
++    /** 按当前 playHeaders 建 ExoPlayer 的 HTTP 数据源：全部原样带上。 */
+     @UnstableApi
+     private DefaultDataSource.Factory buildExoDataSourceFactory() {
++        // mpv 收到的头，Media3 原样全带上（Origin、Referer、Cookie、以及以后
++        // 可能有的任何头都不能漏——漏一个，防盗链的源就可能直接断连接）。
+         Map<String, String> headers = new HashMap<String, String>();
++        if (playHeaders != null) {
++            for (Map.Entry<String, String> e : playHeaders.entrySet()) {
++                if (e.getKey() != null && e.getValue() != null && e.getValue().length() > 0) {
++                    headers.put(e.getKey(), e.getValue());
++                }
++            }
++        }
+         String ua = findHeader("User-Agent");
+-        if (ua != null && ua.length() > 0) headers.put("User-Agent", ua);
+-        String ref = findHeader("Referer");
+-        if (ref != null && ref.length() > 0) headers.put("Referer", ref);
+-        String cookie = findHeader("Cookie");
+-        if (cookie != null && cookie.length() > 0) headers.put("Cookie", cookie);
+         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+-                .setUserAgent(headers.containsKey("User-Agent") ? headers.get("User-Agent")
++                .setUserAgent(ua != null && ua.length() > 0 ? ua
+                         : "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+                 .setAllowCrossProtocolRedirects(true)
+                 .setConnectTimeoutMs(15000)

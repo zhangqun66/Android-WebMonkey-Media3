@@ -72,12 +72,16 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   public void onPageStarted(WebView view, String url, Bitmap favicon) {
     super.onPageStarted(view, url, favicon);
     injectAntiWebdriver(view);
+    // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
+    Media3Injector.inject(view);
   }
 
   @Override
   public void onPageFinished(WebView view, String url) {
     super.onPageFinished(view, url);
     injectAntiWebdriver(view);
+    // Media3：DOM 就绪后再注一次（幂等），单页应用跳转也覆盖。
+    Media3Injector.inject(view, 150);
   }
 
   private void injectAntiWebdriver(WebView view) {
@@ -105,6 +109,13 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
 
   @Override
   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+    // Media3：先记下这个地址，嗅探视频地址（子资源也要记，视频一般都是子资源）。
+    try {
+      if (request != null && request.getUrl() != null) {
+        Media3Sniffer.note(request.getUrl().toString());
+      }
+    } catch (Throwable ignored) {
+    }
     try {
       if (request == null) return null;
       if (!request.isForMainFrame()) return null;
@@ -227,34 +238,14 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
 
   // ---------------------------------------------------------------------------------------------
   // Media3: hand every page's <video> over to the native player
+  // （onPageStarted/onPageFinished/shouldInterceptRequest(WebResourceRequest)
+  //  已和上面的去指纹版合并，只留这里的 String 版——老版 WebView 调它嗅探地址。）
   // ---------------------------------------------------------------------------------------------
-
-  @Override
-  public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-    super.onPageStarted(view, url, favicon);
-    // early injection so the page's own scripts cannot grab play() first
-    Media3Injector.inject(view);
-  }
-
-  @Override
-  public void onPageFinished(WebView view, String url) {
-    super.onPageFinished(view, url);
-    // re-inject after DOM is ready (idempotent), and for single-page-app navigations
-    Media3Injector.inject(view, 150);
-  }
 
   @Override
   public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
     Media3Sniffer.note(url);
     return super.shouldInterceptRequest(view, url);
-  }
-
-  @Override
-  public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
-    if (request != null && request.getUrl() != null) {
-      Media3Sniffer.note(request.getUrl().toString());
-    }
-    return super.shouldInterceptRequest(view, request);
   }
 
   // ---------------------------------------------------------------------------------------------

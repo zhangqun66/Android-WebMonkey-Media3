@@ -25,7 +25,6 @@ import android.text.TextWatcher;
 import android.text.TextUtils;
 import android.util.Rational;
 import android.view.Gravity;
-import android.view.LayoutInflater;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -84,7 +83,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.TrackSelectionDialogBuilder;
-import com.github.warren_bank.webmonkey.R;
 
 /**
  * SpiderMpvPlayerActivity：第 7 期，mpv（libmpv）播放页；fix6 起是默认播放器。
@@ -392,14 +390,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 ViewGroup.LayoutParams.MATCH_PARENT));
         // Media3 画面：PlayerView，和 surfaceView 共用 videoBox；不用它自带的
         // 控制器（本页有自己的 bottomBar），也不用它自带的缓冲圈（本页有 spinner）。
-        // PlayerView 不在 onCreate 里建了：10:01 日志证明 onCreate 在这一步
-        // 之前就停了（没有 onCreate ui done），疑似 TextureView 反复崩溃后
-        // SurfaceTexture 泄漏、再 inflate 会卡住主线程。改成懒建：只有
-        // Media3 真要播时才建（ensureExoPlayerView），mpv 完全不建；
-        // inflate 失败就退回 new PlayerView（SurfaceView，能播，小窗半屏
-        // 的老问题再说），绝不能让建视图把播放页拖死。
-        SpiderLog.log("native mpvplayer onCreate ui done engine="
-                + (com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs.isMedia3(this) ? "media3" : "mpv"));
+        exoPlayerView = new PlayerView(this);
+        exoPlayerView.setUseController(false);
+        exoPlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
+        exoPlayerView.setVisibility(View.GONE);
+        exoPlayerView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleControls();
+            }
+        });
+        videoBox.addView(exoPlayerView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         // 第 11 期 fix9：纯音频封面图（FIT_CENTER 按比例居中、不拉伸），默认隐藏；
         // 盖在 surface 上面、控制条下面，有视频画面时再藏起来。
         ivCover = new ImageView(this);
@@ -629,8 +632,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
         holder = surfaceView.getHolder();
         holder.addCallback(this);
-        SpiderLog.log("native mpvplayer onCreate before resolve epUrlLen=" + epUrl.length()
-                + " playUrlLen=" + playUrl.length());
 
         if (epUrl.length() > 0) {
             // 详情页进来的：先解析出直链，再建 MPV。
@@ -832,50 +833,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         return SpiderPlayerPrefs.isMedia3(this) && exoPlayer != null && fileLoaded;
     }
 
-    /** 懒建 PlayerView：只有 Media3 真要播时才建，mpv 不建。XML inflate
-     * 失败（或卡住后抛错）就退回 new PlayerView（SurfaceView）。 */
-    private void ensureExoPlayerView() {
-        if (exoPlayerView != null) return;
-        if (videoBox == null) return;
-        try {
-            exoPlayerView = (PlayerView) LayoutInflater.from(this).inflate(R.layout.exo_player_view, videoBox, false);
-            SpiderLog.log("native mpvplayer exo view from xml");
-        } catch (Throwable e) {
-            SpiderLog.log("native mpvplayer exo view xml fail " + e + ", fallback new PlayerView");
-            try {
-                exoPlayerView = new PlayerView(this);
-                exoPlayerView.setUseController(false);
-                exoPlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
-            } catch (Throwable e2) {
-                SpiderLog.log("native mpvplayer exo view create fail " + e2);
-                exoPlayerView = null;
-                return;
-            }
-        }
-        exoPlayerView.setVisibility(View.GONE);
-        exoPlayerView.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleControls();
-            }
-        });
-        videoBox.addView(exoPlayerView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-    }
-
     /** Media3 引擎：在本页用 ExoPlayer 播 currentLoadUrl（playCandidateUrl 里已算好中继/代理）。 */
     @UnstableApi
     private void playWithExo() {
         if (destroyed || isFinishing()) return;
-        ensureExoPlayerView();
-        if (exoPlayerView == null) {
-            // PlayerView 建不出来（TextureView 泄漏/ inflate 失败）：不让
-            // 播放页死掉，弹失败框，用户点引擎按钮切 mpv 还能看。
-            SpiderLog.log("native mpvplayer exo view null, show fail");
-            showFailDialog("Media3 视图建不出来，切 mpv 再试");
-            return;
-        }
         String loadUrl = currentLoadUrl;
         if (loadUrl == null || loadUrl.length() == 0) loadUrl = currentPlayUrl;
         if (loadUrl == null || loadUrl.length() == 0) {
@@ -2498,20 +2459,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 lp.gravity = Gravity.CENTER;
                 surfaceView.setLayoutParams(lp);
             }
-            // Media3 的 PlayerView 也一起铺满（之前这里只管 mpv 的
-            // SurfaceView，Media3 切小窗时 PlayerView 没跟着重算，也会只剩一半）。
-            if (exoPlayerView != null) {
-                FrameLayout.LayoutParams plp =
-                        (FrameLayout.LayoutParams) exoPlayerView.getLayoutParams();
-                if (plp != null && (plp.width != ViewGroup.LayoutParams.MATCH_PARENT
-                        || plp.height != ViewGroup.LayoutParams.MATCH_PARENT
-                        || plp.gravity != Gravity.CENTER)) {
-                    plp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                    plp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-                    plp.gravity = Gravity.CENTER;
-                    exoPlayerView.setLayoutParams(plp);
-                }
-            }
             return;
         }
         // fix12：全框档位 surface 直接铺满 videoBox（MPV 的 keepaspect=no
@@ -3702,10 +3649,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             int boxH = videoBox == null ? -1 : videoBox.getHeight();
             int svW = surfaceView == null ? -1 : surfaceView.getWidth();
             int svH = surfaceView == null ? -1 : surfaceView.getHeight();
-            // Media3 的 PlayerView 尺寸（Media3 播的时候 SurfaceView 是藏起来的，
-            // 它的旧尺寸没意义，得看 PlayerView）。
-            int pvW = exoPlayerView == null ? -1 : exoPlayerView.getWidth();
-            int pvH = exoPlayerView == null ? -1 : exoPlayerView.getHeight();
             String frame = "?";
             if (holder != null) {
                 android.graphics.Rect r = holder.getSurfaceFrame();
@@ -3716,7 +3659,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     + " win=" + winW + "x" + winH
                     + " box=" + boxW + "x" + boxH
                     + " surfView=" + svW + "x" + svH
-                    + " playerView=" + pvW + "x" + pvH
                     + " surfFrame=" + frame
                     + " video=" + videoW + "x" + videoH
                     + " aspect=" + ASPECT_LABELS[aspectMode]);
@@ -3930,14 +3872,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 videoBox.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        // 窗口尺寸稳定后，再按小窗尺寸重算一次 videoBox：进小窗那一下
-                        // applyVideoAspect 可能跑在窗口改尺寸之前，videoBox 拿的还是
-                        // 窗口模式的旧高度，小窗里就只剩一半；这里按最终尺寸重算才能铺满。
-                        // 全屏进小窗本来就是 MATCH_PARENT，所以全屏进小窗一直正常。
-                        applyVideoAspect();
-                        // 强制再量一次：光改 LayoutParams 不保证立刻重算，videoBox
-                        // 和里面的 surface/PlayerView 得真正按小窗尺寸量过才行。
-                        if (videoBox != null) videoBox.requestLayout();
                         layoutSurfaceToVideoAspect();
                         // fix14：只加诊断，不改行为——窗口尺寸稳定后的数，
                         // 凭这行 win/box/surfView/surfFrame 下轮定是哪一层
@@ -3946,56 +3880,21 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         // fix15：窗口稳定后把当前 surface 尺寸告诉 MPV，让
                         // VO 按新尺寸重算 viewport；只在还处在小窗里时做。
                         // fix19：设完立刻读回验证，VO 没跟上就切 vo 重建 VO。
-                        // 2026-12-05：别用 surfaceView 的尺寸——它可能还是
-                        // 旧的（Media3 模式下它是藏起来的，根本不量；mpv
-                        // 模式下布局也可能还没跑完），videoBox 的尺寸才是
-                        // 准的（上面 diag 里 box 已经跟上窗口了）。
-                        if (isPipNow() && surfaceView != null && videoBox != null) {
-                            int sw = videoBox.getWidth();
-                            int sh = videoBox.getHeight();
-                            if (sw > 0 && sh > 0) {
-                                setMpvSurfaceSize(sw, sh);
-                                switchVoForPip(sw, sh);
-                                // mpv 也一样：SurfaceView 的 surface 是独立窗口，
-                                // 进小窗时它根本没跟着 View 缩到 774x324，还停在
-                                // 窗口模式的旧尺寸，VO 按 774x324 画的帧只占它
-                                // 下半截（截图同款：上半黑、下半是画面）。直接
-                                // 把 surface 定死成小窗尺寸，逼它按新尺寸建。
-                                // 出小窗时要 setFixedSize(0,0) 恢复自动。
-                                if (holder != null) {
-                                    try {
-                                        holder.setFixedSize(sw, sh);
-                                        SpiderLog.log("native mpvplayer pip surface fixed " + sw + "x" + sh);
-                                    } catch (Throwable e) {
-                                        SpiderLog.log("native mpvplayer fail surface fixed " + e);
-                                    }
-                                }
-                            }
+                        if (isPipNow() && surfaceView != null) {
+                            int sw = surfaceView.getWidth();
+                            int sh = surfaceView.getHeight();
+                            setMpvSurfaceSize(sw, sh);
+                            switchVoForPip(sw, sh);
                         }
-                        // Media3：PlayerView 现在是 TextureView（exo_player_view.xml），
-                        // 它是普通 View，跟布局同步改尺寸，不用重挂；之前 SurfaceView
-                        // 时代的重挂（setPlayer(null)+setPlayer）在这里反而会
-                        // 把刚建好的 surface 弄乱，删掉。
                     }
                 }, 500);
             }
         } else {
             // fix16（B）：点小窗 X 关闭时系统可能直接 finish 掉 Activity，
-            // 这里立刻销毁播放器，别等 onStop/onDestroy，免得声音继续播。
-            // 注意：Media3 引擎时也要放掉 ExoPlayer，只 destroyMpv() 的话
-            // ExoPlayer 还在播，声音停不掉。
+            // 这里立刻销毁 MPV，别等 onStop/onDestroy，免得声音继续播。
             SpiderLog.log("native mpvplayer pip exit finishing=" + isFinishing());
             if (isFinishing()) {
                 destroyMpv();
-                releaseExoPlayer();
-            }
-            // 出小窗：把进小窗时定死的 surface 尺寸放开，恢复自动，
-            // 不然 surface 一直卡在小窗尺寸，回来还是半个画面。
-            if (holder != null) {
-                try {
-                    holder.setFixedSize(0, 0);
-                } catch (Throwable ignored) {
-                }
             }
             // 出小窗：详情区和控制条按正常状态恢复
             if (detailScroll != null && fullscreenMode == 0) {

@@ -2906,6 +2906,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         sttRunning = true;
         // 模型好了，状态行（“正在准备语音模型…”）不要了，识别出的句子从头开始。
         clearLrcList();
+        lrcCurIdx = -1;
         sttPartialIdx = -1;
         sttLastPartial = "";
     }
@@ -2920,6 +2921,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (lrcList != null) lrcList.removeAllViews();
         if (lrcLineViews != null) lrcLineViews.clear();
         if (lrcTexts != null) lrcTexts.clear();
+        if (lrcTimes != null) lrcTimes.clear();
         if (lrcScroll != null) lrcScroll.scrollTo(0, 0);
     }
 
@@ -3337,6 +3339,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void updateLyricsLine(double posSec) {
         if (lyricsOverlay == null
                 || lyricsOverlay.getVisibility() != View.VISIBLE) return;
+        // 语音转文字模式：行高亮由识别回调（sttHighlightLine）管，不走时间算行。
+        // 不拦的话，它会用上一首歌残留的 lrcTimes 算出行号，把 lrcCurIdx 写成
+        // STT 列表里不存在的下标，下一次重置“上一行”就 IndexOutOfBounds 闪退。
+        if (sttMode) return;
         if (lrcTimes == null || lrcTimes.size() == 0) return;
         int idx;
         if (lrcIsPoetry) {
@@ -3356,7 +3362,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 先把旧的当前行/上下行恢复成默认（新当前行下面会再设，不怕重复）。
         if (lrcCurIdx >= 0 && lrcLineViews != null) {
             if (lrcCurIdx < lrcLineViews.size()) resetLrcLine(lrcLineViews.get(lrcCurIdx));
-            if (lrcCurIdx > 0) resetLrcLine(lrcLineViews.get(lrcCurIdx - 1));
+            if (lrcCurIdx > 0 && lrcCurIdx - 1 < lrcLineViews.size()) resetLrcLine(lrcLineViews.get(lrcCurIdx - 1));
             if (lrcCurIdx + 1 < lrcLineViews.size()) resetLrcLine(lrcLineViews.get(lrcCurIdx + 1));
         }
         lrcCurIdx = idx;

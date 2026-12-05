@@ -1818,6 +1818,16 @@ public class ReadEngine {
      */
     private static void fillBookFromItem(ReadBook b, ReadSource src, Object itemObj, String body,
             String baseUrl, String finalUrl, boolean useExploreRules) {
+        // JsonPath（JsonSmart）返回的列表条目是 Map（net.minidev.json.JSONObject），
+        // 不是 org.json.JSONObject——不转的话下面 instanceof JSONObject 走不到，
+        // name 会变成 {book_id=..., title=...} 这种 Map 的 toString，
+        // bookUrl 也取不到（回退成分类地址，目录就空了）。
+        if (itemObj instanceof Map) {
+            try {
+                itemObj = new JSONObject((Map<?, ?>) itemObj);
+            } catch (Throwable ignored) {
+            }
+        }
         if (itemObj instanceof JSONObject) {
             JSONObject item = (JSONObject) itemObj;
             b.name = safeEval(body, baseUrl, fieldRule(src, "name", useExploreRules), item, null, "list.name");

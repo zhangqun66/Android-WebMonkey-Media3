@@ -1240,11 +1240,14 @@ public class MusicUiManager {
                 "};" +
                 "window.onNativeTimeUpdate=function(cur,dur,playing){_nCur=cur;_nDur=dur;if(playing){_nPaused=false;_nEnded=false;if(!isPlaying){isPlaying=true;if(typeof updatePlayState==='function')updatePlayState();}}_nFire('timeupdate');};" +
                 "window.onNativePrepared=function(dur){_nDur=dur;_nFire('loadedmetadata');};" +
-                "window.onNativePlaying=function(){_nPaused=false;_nEnded=false;if(!isPlaying){isPlaying=true;if(typeof updatePlayState==='function')updatePlayState();}_nFire('play');};" +
+                "window.onNativePlaying=function(){_nPaused=false;_nEnded=false;initUrlPlayed=true;initUrlTried=false;if(!isPlaying){isPlaying=true;if(typeof updatePlayState==='function')updatePlayState();}_nFire('play');};" +
                 "window.onNativeEnded=function(){_nEnded=true;_nPaused=true;isPlaying=false;if(typeof updatePlayState==='function')updatePlayState();_nFire('ended');};" +
-                "window.onNativeError=function(msg){if(window.AndroidBridge)window.AndroidBridge.logAudio('native error '+msg);_nPaused=true;isPlaying=false;if(typeof updatePlayState==='function')updatePlayState();_nFire('error');};" +
+                "window.onNativeError=function(msg){if(window.AndroidBridge)window.AndroidBridge.logAudio('native error '+msg);_nPaused=true;isPlaying=false;if(typeof updatePlayState==='function')updatePlayState();_nFire('error');if(initUrlTried&&!initUrlPlayed){initUrlTried=false;if(window.AndroidBridge)window.AndroidBridge.logAudio('init url fail, re-resolve idx='+currentPlayIndex);playIndex(currentPlayIndex);}};" +
                 "window.onNativePaused=function(){_nPaused=true;isPlaying=false;if(typeof updatePlayState==='function')updatePlayState();_nFire('pause');};" +
                 "var autoNextTimer=null;" +
+                // 初进播放器时 vUrl 直播的标记：直链是歌开始播那会儿解析的，
+                // 听了一会儿再点进来可能已过期；播失败就走 playIndex 重解析。
+                "var initUrlTried=false,initUrlPlayed=false;" +
                 // ★★★ 核心切歌触发器：防抖锁，保证切歌只切一次，绝不连跳 ★★★
                 "function autoNextTrack(){" +
                 "if(autoNextTimer)return;" +
@@ -1495,7 +1498,7 @@ public class MusicUiManager {
                 "var hasValidUrl = (vUrl && vUrl !== '' && vUrl !== 'null' && vUrl !== 'undefined');" +
                 "if(window.AndroidBridge)window.AndroidBridge.logAudio('init hasValidUrl='+hasValidUrl+' vUrlLen='+(vUrl?vUrl.length:0)+' start='+currentPlayIndex);" +
                 "if(hasValidUrl){" +
-                "audio.src=vUrl;audio.play().then(()=>{isPlaying=true;startProgressTimer();updatePlayState();}).catch((err)=>{if(window.AndroidBridge)window.AndroidBridge.logAudio('init play reject '+err);if(err&&err.name!=='AbortError'&&currentPlayIndex===" + startIndex + ")playIndex(currentPlayIndex);});" +
+                "initUrlTried=true;initUrlPlayed=false;audio.src=vUrl;audio.play().then(()=>{isPlaying=true;startProgressTimer();updatePlayState();}).catch((err)=>{initUrlTried=false;if(window.AndroidBridge)window.AndroidBridge.logAudio('init play reject '+err);if(err&&err.name!=='AbortError'&&currentPlayIndex===" + startIndex + ")playIndex(currentPlayIndex);});" +
                 "}else if(playlistData && playlistData.length > 0){" +
                 "playIndex(currentPlayIndex);" +
                 "}" +

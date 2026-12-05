@@ -1286,17 +1286,22 @@ public class ReadRule {
         }
         try {
             ReadContext ctx = jsonContext(body, jsonRoot);
-            if (ctx == null) return null;
-            return ctx.read(r);
-        } catch (Throwable t) {
-            // 回退：简单 $.a.b
-            try {
-                Object root = jsonRoot;
-                if (root == null && body != null) root = ReadEngine.parseJson(body);
-                return ReadEngine.jsonPath(root, r);
-            } catch (Throwable ignored) {
-                return null;
+            if (ctx != null) {
+                Object v = ctx.read(r);
+                if (v != null) return v;
+                // ctx.read 返回 null（路径不存在且未抛异常）：继续走下面的
+                // jsonPath 回退，用条目本身（jsonRoot）再算一次，避免
+                // {{$.book_id}} 这类条目字段在整页 body 里取空。
             }
+        } catch (Throwable ignored) {
+        }
+        // 回退：简单 $.a.b（jsonRoot 是条目时直接取条目字段；为空时才用整页 body）
+        try {
+            Object root = jsonRoot;
+            if (root == null && body != null) root = ReadEngine.parseJson(body);
+            return ReadEngine.jsonPath(root, r);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -1304,6 +1309,13 @@ public class ReadRule {
         try {
             if (jsonRoot instanceof ReadContext) {
                 return (ReadContext) jsonRoot;
+            } else if (jsonRoot instanceof JSONObject || jsonRoot instanceof JSONArray) {
+                // 条目本身就是 JSONObject/JSONArray（列表条目、详情体）时，
+                // 优先用条目做上下文——否则 $.book_id 这类条目字段会在整页
+                // body 里找（整页没有顶层 book_id），取出来是空。
+                // 注意：JsonSmart 不认 org.json.JSONObject，不能直接
+                // JsonPath.parse(jsonRoot)，须先转字符串再解析。
+                return JsonPath.parse(jsonRoot.toString());
             } else if (body != null && ReadEngine.isJson(body)) {
                 return JsonPath.parse(body);
             } else if (jsonRoot != null) {

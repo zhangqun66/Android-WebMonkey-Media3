@@ -3641,7 +3641,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         tv.setTextColor(0xFFFFFFFF);
         tv.setTypeface(null, Typeface.BOLD);
         tv.setShadowLayer(16f, 0f, 0f, 0xCCFF2D87);
-        tv.animate().scaleX(1.3f).scaleY(1.3f).setDuration(300).start();
+        // STT 字幕别放大：1.3 倍的字宽会超出屏幕（换行也兜不住，字从两边被切掉）；
+        // 白+加粗+粉光已经够显眼了。歌词才用卡拉 OK 放大。
+        float s = sttMode ? 1.0f : 1.3f;
+        tv.animate().scaleX(s).scaleY(s).setDuration(300).start();
     }
 
     /** 歌词行设成上一行/下一行（稍亮、稍大 1.02）。 */

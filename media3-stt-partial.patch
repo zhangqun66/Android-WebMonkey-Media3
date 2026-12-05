@@ -1,0 +1,227 @@
+From e6cd5252921686945c48b43c4f8bb07c0c45df3a Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 09:06:23 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20STT=20=E8=BE=B9=E8=AF=BB=E8=BE=B9?=
+ =?UTF-8?q?=E5=87=BA=E5=8D=8A=E5=8F=A5=E5=BF=AB=E7=85=A7=EF=BC=8CSTT=20?=
+ =?UTF-8?q?=E5=BD=93=E5=89=8D=E8=A1=8C=E4=B8=8D=E6=94=BE=E5=A4=A7=201.3=20?=
+ =?UTF-8?q?=E5=80=8D?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../spider/SpiderMpvPlayerActivity.java       |   5 +-
+ .../webmonkey/spider/SpiderSenseVoice.java    | 102 ++++++++++++++++--
+ 2 files changed, 95 insertions(+), 12 deletions(-)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 14c5e55..ff1ec6c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3641,7 +3641,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         tv.setTextColor(0xFFFFFFFF);
+         tv.setTypeface(null, Typeface.BOLD);
+         tv.setShadowLayer(16f, 0f, 0f, 0xCCFF2D87);
+-        tv.animate().scaleX(1.3f).scaleY(1.3f).setDuration(300).start();
++        // STT 字幕别放大：1.3 倍的字宽会超出屏幕（换行也兜不住，字从两边被切掉）；
++        // 白+加粗+粉光已经够显眼了。歌词才用卡拉 OK 放大。
++        float s = sttMode ? 1.0f : 1.3f;
++        tv.animate().scaleX(s).scaleY(s).setDuration(300).start();
+     }
+ 
+     /** 歌词行设成上一行/下一行（稍亮、稍大 1.02）。 */
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+index 7421593..abe7a40 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+@@ -30,7 +30,9 @@ import java.net.HttpURLConnection;
+ import java.net.URL;
+ import java.nio.ByteBuffer;
+ import java.security.MessageDigest;
++import java.util.ArrayList;
+ import java.util.Arrays;
++import java.util.List;
+ import java.util.concurrent.LinkedBlockingQueue;
+ import java.util.concurrent.TimeUnit;
+ 
+@@ -53,7 +55,7 @@ import java.util.concurrent.TimeUnit;
+ public class SpiderSenseVoice {
+     public interface Listener {
+         void onSttReady();              // 模型就绪，可以开始识别
+-        void onSttPartial(String text); // 半句（还在变）；SenseVoice 非流式，不回调
++        void onSttPartial(String text); // 半句（还在变）：当前这段的快照，2.5 秒发一次
+         void onSttFinal(String text);   // 一句定稿
+         void onSttStatus(String msg);   // 状态（下载进度/出错）
+     }
+@@ -103,10 +105,31 @@ public class SpiderSenseVoice {
+     // 解码队列 + 解码线程：SenseVoice 解一句要几百毫秒，同步解会堵住识别线程，
+     // PCM 在队列里越攒越多，字就“停了堆一起出”。解码挪到单独线程，识别线程只管
+     // 喂 VAD 断句，VAD 一直跟得上实时音频；解码在另一个线程慢慢解。
+-    private final LinkedBlockingQueue<float[]> decodeQueue = new LinkedBlockingQueue<float[]>();
++    /** 解码任务：final 是一句定稿（VAD 断好的段），partial 是当前这段的快照（边读边出）。 */
++    private static class DecodeTask {
++        final float[] samples;
++        final boolean partial;
++        DecodeTask(float[] samples, boolean partial) {
++            this.samples = samples;
++            this.partial = partial;
++        }
++    }
++    private final LinkedBlockingQueue<DecodeTask> decodeQueue = new LinkedBlockingQueue<DecodeTask>();
+     private Thread decodeThread;
+     private volatile boolean decoding = false;
+ 
++    // 半句快照：识别线程把喂给 VAD 的 PCM 也攒一份，定时把当前这段的快照送去解码，
++    // 字就边读边出，不用等 VAD 一段结束。定稿（VAD 段）出来时清掉，重新攒下一段。
++    private final List<float[]> partialBuf = new ArrayList<float[]>();
++    private int partialBufSamples = 0;
++    private long lastPartialMs = 0;
++    // 半句节流：最快 2.5 秒发一次，最少 1.5 秒音频才解，最多只解最近 4 秒，
++    // 解码队列里已有 2 个任务就跳过，别堆起来。
++    private static final long PARTIAL_INTERVAL_MS = 2500;
++    private static final int PARTIAL_MIN_SAMPLES = 24000;   // 1.5 秒 @16k
++    private static final int PARTIAL_MAX_SAMPLES = 64000;   // 4 秒 @16k
++    private static final int PARTIAL_QUEUE_LIMIT = 2;
++
+     // 最近解完的一句时长（毫秒），给 SRT 反推开始时间用（没有 partial 时）。
+     private volatile long lastSegmentDurationMs = 0;
+ 
+@@ -235,6 +258,11 @@ public class SpiderSenseVoice {
+         running = true;
+         pcmQueue.clear();
+         decodeQueue.clear();
++        synchronized (partialBuf) {
++            partialBuf.clear();
++            partialBufSamples = 0;
++        }
++        lastPartialMs = 0;
+         lastSegmentDurationMs = 0;
+         try { if (vad != null) vad.reset(); } catch (Throwable ignored) {}
+         decoding = true;
+@@ -258,6 +286,10 @@ public class SpiderSenseVoice {
+         running = false;
+         decoding = false;
+         pcmQueue.clear();
++        synchronized (partialBuf) {
++            partialBuf.clear();
++            partialBufSamples = 0;
++        }
+         if (workerThread != null) {
+             try { workerThread.join(1000); } catch (Throwable ignored) {}
+             workerThread = null;
+@@ -316,6 +348,7 @@ public class SpiderSenseVoice {
+             // 没新音频（停顿/暂停）也把 VAD 里攒的句子吐出来，别一直攥着。
+             if (chunk == null) {
+                 decodeVadSegments();
++                maybePartialDecode();
+                 continue;
+             }
+             if (srcSampleRate <= 0 || srcChannels <= 0) continue;
+@@ -356,7 +389,13 @@ public class SpiderSenseVoice {
+                 SpiderLog.log("native mpvplayer stt vad fail " + e);
+                 continue;
+             }
++            // 也攒一份给半句快照用（floats 每轮都是新数组，直接放进去就行）。
++            synchronized (partialBuf) {
++                partialBuf.add(floats);
++                partialBufSamples += floats.length;
++            }
+             decodeVadSegments();
++            maybePartialDecode();
+         }
+         // 停了：VAD 里剩的半句也吐出来解掉。
+         try { if (vad != null) vad.flush(); } catch (Throwable ignored) {}
+@@ -367,6 +406,7 @@ public class SpiderSenseVoice {
+     private void decodeVadSegments() {
+         if (vad == null || recognizer == null) return;
+         try {
++            boolean popped = false;
+             while (!vad.empty()) {
+                 SpeechSegment seg = vad.front();
+                 vad.pop();
+@@ -374,33 +414,73 @@ public class SpiderSenseVoice {
+                 float[] samples = seg.getSamples();
+                 if (samples == null || samples.length < 1600) continue; // 短于 0.1 秒不要
+                 lastSegmentDurationMs = samples.length * 1000L / SAMPLE_RATE;
++                popped = true;
+                 // 解码队列太长（解码跟不上）就丢最旧的，别越攒越多。
+                 while (decodeQueue.size() > 10) decodeQueue.poll();
+-                decodeQueue.offer(Arrays.copyOf(samples, samples.length));
++                decodeQueue.offer(new DecodeTask(Arrays.copyOf(samples, samples.length), false));
++            }
++            // 定稿出来了，半句快照清掉重新攒下一段（段尾到弹出之间喂的那一点
++            // 新音频也一起清了，顶多少半句开头一两百毫秒，定稿会补回来）。
++            if (popped) {
++                synchronized (partialBuf) {
++                    partialBuf.clear();
++                    partialBufSamples = 0;
++                }
+             }
+         } catch (Throwable e) {
+             SpiderLog.log("native mpvplayer stt decode segments fail " + e);
+         }
+     }
+ 
+-    /** 解码线程：从解码队列取句子，SenseVoice 解码，定稿。 */
++    /** 半句快照：当前这段攒够了、时间到了、解码不忙，就把最近几秒的音频快照送去解码，
++     *  字边读边出。解码跟不上时跳过，别堆队列。 */
++    private void maybePartialDecode() {
++        if (vad == null || recognizer == null || !decoding) return;
++        long now = System.currentTimeMillis();
++        if (now - lastPartialMs < PARTIAL_INTERVAL_MS) return;
++        float[] snap;
++        synchronized (partialBuf) {
++            if (partialBufSamples < PARTIAL_MIN_SAMPLES) return;
++            if (decodeQueue.size() >= PARTIAL_QUEUE_LIMIT) return;
++            lastPartialMs = now;
++            // 只取最近 PARTIAL_MAX_SAMPLES 个采样（4 秒），别越解越长。
++            int take = Math.min(partialBufSamples, PARTIAL_MAX_SAMPLES);
++            snap = new float[take];
++            int pos = take;
++            for (int i = partialBuf.size() - 1; i >= 0 && pos > 0; i--) {
++                float[] chunk = partialBuf.get(i);
++                int n = Math.min(chunk.length, pos);
++                System.arraycopy(chunk, chunk.length - n, snap, pos - n, n);
++                pos -= n;
++            }
++        }
++        decodeQueue.offer(new DecodeTask(snap, true));
++    }
++
++    /** 解码线程：从解码队列取句子，SenseVoice 解码，定稿发 final，快照发 partial。 */
+     private void decodeLoop() {
+         while (decoding || !decodeQueue.isEmpty()) {
+-            float[] samples;
++            DecodeTask task;
+             try {
+-                samples = decodeQueue.poll(100, TimeUnit.MILLISECONDS);
++                task = decodeQueue.poll(100, TimeUnit.MILLISECONDS);
+             } catch (InterruptedException e) {
+                 continue;
+             }
+-            if (samples == null) continue;
++            if (task == null || task.samples == null) continue;
+             long t0 = System.currentTimeMillis();
+-            String text = decodeSamples(samples);
++            String text = decodeSamples(task.samples);
+             long ms = System.currentTimeMillis() - t0;
+             if (text != null && text.length() > 0) {
+-                SpiderLog.log("native mpvplayer stt final " + ms + "ms " + text);
+-                postFinal(text);
++                if (task.partial) {
++                    SpiderLog.log("native mpvplayer stt partial " + ms + "ms " + text);
++                    postPartial(text);
++                } else {
++                    SpiderLog.log("native mpvplayer stt final " + ms + "ms " + text);
++                    postFinal(text);
++                }
+             } else {
+-                SpiderLog.log("native mpvplayer stt decode empty " + ms + "ms samples=" + samples.length);
++                SpiderLog.log("native mpvplayer stt decode empty " + ms + "ms samples=" + task.samples.length
++                        + (task.partial ? " partial" : ""));
+             }
+         }
+     }
+-- 
+2.43.0
+

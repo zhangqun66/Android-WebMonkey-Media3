@@ -123,6 +123,7 @@ public class SpiderSenseVoice {
     private final List<float[]> partialBuf = new ArrayList<float[]>();
     private int partialBufSamples = 0;
     private long lastPartialMs = 0;
+    private int lastPartialBufSamples = 0; // 上次发半句时缓冲里有多少采样，没长就不重解
     // 半句节流：最快 2.5 秒发一次，最少 1.5 秒音频才解，最多只解最近 4 秒，
     // 解码队列里已有 2 个任务就跳过，别堆起来。
     private static final long PARTIAL_INTERVAL_MS = 2500;
@@ -263,6 +264,7 @@ public class SpiderSenseVoice {
             partialBufSamples = 0;
         }
         lastPartialMs = 0;
+        lastPartialBufSamples = 0;
         lastSegmentDurationMs = 0;
         try { if (vad != null) vad.reset(); } catch (Throwable ignored) {}
         decoding = true;
@@ -290,6 +292,7 @@ public class SpiderSenseVoice {
             partialBuf.clear();
             partialBufSamples = 0;
         }
+        lastPartialBufSamples = 0;
         if (workerThread != null) {
             try { workerThread.join(1000); } catch (Throwable ignored) {}
             workerThread = null;
@@ -426,6 +429,7 @@ public class SpiderSenseVoice {
                     partialBuf.clear();
                     partialBufSamples = 0;
                 }
+                lastPartialBufSamples = 0;
             }
         } catch (Throwable e) {
             SpiderLog.log("native mpvplayer stt decode segments fail " + e);
@@ -441,8 +445,12 @@ public class SpiderSenseVoice {
         float[] snap;
         synchronized (partialBuf) {
             if (partialBufSamples < PARTIAL_MIN_SAMPLES) return;
+            // 音频停了（暂停/没新 PCM），缓冲没长就别重解同一段，白白烧 CPU，
+            // 解一次还越来越慢。定稿清缓冲时会把 lastPartialBufSamples 归零。
+            if (partialBufSamples <= lastPartialBufSamples) return;
             if (decodeQueue.size() >= PARTIAL_QUEUE_LIMIT) return;
             lastPartialMs = now;
+            lastPartialBufSamples = partialBufSamples;
             // 只取最近 PARTIAL_MAX_SAMPLES 个采样（4 秒），别越解越长。
             int take = Math.min(partialBufSamples, PARTIAL_MAX_SAMPLES);
             snap = new float[take];

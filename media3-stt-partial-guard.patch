@@ -1,0 +1,67 @@
+From db0a8e7adbfd2aa0fd012a53156c5df4a3536a90 Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 09:38:55 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20STT=20=E5=8D=8A=E5=8F=A5=E7=BC=93?=
+ =?UTF-8?q?=E5=86=B2=E6=B2=A1=E9=95=BF=E5=B0=B1=E4=B8=8D=E9=87=8D=E8=A7=A3?=
+ =?UTF-8?q?=EF=BC=8C=E5=85=8D=E5=BE=97=E6=9A=82=E5=81=9C=E6=97=B6=E5=90=8C?=
+ =?UTF-8?q?=E4=B8=80=E5=8F=A5=E5=8F=8D=E5=A4=8D=E8=A7=A3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../warren_bank/webmonkey/spider/SpiderSenseVoice.java    | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+index 0095f9e..7df2a42 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+@@ -123,6 +123,7 @@ public class SpiderSenseVoice {
+     private final List<float[]> partialBuf = new ArrayList<float[]>();
+     private int partialBufSamples = 0;
+     private long lastPartialMs = 0;
++    private int lastPartialBufSamples = 0; // 上次发半句时缓冲里有多少采样，没长就不重解
+     // 半句节流：最快 2.5 秒发一次，最少 1.5 秒音频才解，最多只解最近 4 秒，
+     // 解码队列里已有 2 个任务就跳过，别堆起来。
+     private static final long PARTIAL_INTERVAL_MS = 2500;
+@@ -263,6 +264,7 @@ public class SpiderSenseVoice {
+             partialBufSamples = 0;
+         }
+         lastPartialMs = 0;
++        lastPartialBufSamples = 0;
+         lastSegmentDurationMs = 0;
+         try { if (vad != null) vad.reset(); } catch (Throwable ignored) {}
+         decoding = true;
+@@ -290,6 +292,7 @@ public class SpiderSenseVoice {
+             partialBuf.clear();
+             partialBufSamples = 0;
+         }
++        lastPartialBufSamples = 0;
+         if (workerThread != null) {
+             try { workerThread.join(1000); } catch (Throwable ignored) {}
+             workerThread = null;
+@@ -426,6 +429,7 @@ public class SpiderSenseVoice {
+                     partialBuf.clear();
+                     partialBufSamples = 0;
+                 }
++                lastPartialBufSamples = 0;
+             }
+         } catch (Throwable e) {
+             SpiderLog.log("native mpvplayer stt decode segments fail " + e);
+@@ -441,8 +445,12 @@ public class SpiderSenseVoice {
+         float[] snap;
+         synchronized (partialBuf) {
+             if (partialBufSamples < PARTIAL_MIN_SAMPLES) return;
++            // 音频停了（暂停/没新 PCM），缓冲没长就别重解同一段，白白烧 CPU，
++            // 解一次还越来越慢。定稿清缓冲时会把 lastPartialBufSamples 归零。
++            if (partialBufSamples <= lastPartialBufSamples) return;
+             if (decodeQueue.size() >= PARTIAL_QUEUE_LIMIT) return;
+             lastPartialMs = now;
++            lastPartialBufSamples = partialBufSamples;
+             // 只取最近 PARTIAL_MAX_SAMPLES 个采样（4 秒），别越解越长。
+             int take = Math.min(partialBufSamples, PARTIAL_MAX_SAMPLES);
+             snap = new float[take];
+-- 
+2.43.0
+

@@ -143,7 +143,7 @@ public class PureTermuxSpider extends Spider {
             isPythonReady = false;
         }
 
-        Init.execute(() -> Init.post(this::openDialogSafely, 500));
+        uiHandler.postDelayed(this::openDialogSafely, 500);
     }
 
     private String getSingleFolderResult() {
@@ -230,9 +230,35 @@ public class PureTermuxSpider extends Spider {
         return "{\"parse\":0,\"url\":\"\"}";
     }
 
+    // 替代 sojar 的 Init.getActivity()（Init 是 sojar 1191 行的大杂烩，只为
+    // 这两个调用不值得搬）：用反射找当前前台 Activity；找不到返回 null。
+    private static Activity getCurrentActivity() {
+        try {
+            Class<?> cls = Class.forName("android.app.ActivityThread");
+            Object thread = cls.getMethod("currentActivityThread").invoke(null);
+            Field f = cls.getDeclaredField("mActivities");
+            f.setAccessible(true);
+            Map map = (Map) f.get(thread);
+            if (map != null) {
+                for (Object obj : map.values()) {
+                    Class<?> cls2 = obj.getClass();
+                    Field pausedF = cls2.getDeclaredField("paused");
+                    pausedF.setAccessible(true);
+                    if (!pausedF.getBoolean(obj)) {
+                        Field actF = cls2.getDeclaredField("activity");
+                        actF.setAccessible(true);
+                        Activity a = (Activity) actF.get(obj);
+                        if (a != null && !a.isFinishing()) return a;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     private void openDialogSafely() {
         uiHandler.post(() -> {
-            Activity activity = Init.getActivity();
+            Activity activity = getCurrentActivity();
             if (activity != null && !activity.isFinishing()) {
                 if (currentMainDialog != null && currentMainDialog.isShowing()) {
                     return;

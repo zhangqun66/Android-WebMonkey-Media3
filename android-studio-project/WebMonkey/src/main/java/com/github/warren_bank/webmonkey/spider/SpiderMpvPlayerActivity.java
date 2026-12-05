@@ -2953,17 +2953,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void onSttPartial(final String text) {
         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
         if (!sttMode || text == null) return;
+        final String clean = stripSttSpaces(text);
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                if (text.length() == 0 || text.equals(sttLastPartial)) return;
-                sttLastPartial = text;
-                SpiderLog.log("native mpvplayer stt partial " + text);
+                if (clean.length() == 0 || clean.equals(sttLastPartial)) return;
+                sttLastPartial = clean;
+                SpiderLog.log("native mpvplayer stt partial " + clean);
                 if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
-                    lrcLineViews.get(sttPartialIdx).setText(text);
+                    lrcLineViews.get(sttPartialIdx).setText(clean);
                 } else {
-                    TextView tv = sttAppendLine(text);
+                    TextView tv = sttAppendLine(clean);
                     sttPartialIdx = lrcLineViews.size() - 1;
-                    tv.setText(text);
+                    tv.setText(clean);
                 }
                 sttHighlightLine(sttPartialIdx);
                 sttScrollToLine(sttPartialIdx);
@@ -2971,21 +2972,46 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         });
     }
 
+    /** Vosk 按词切分、字和字之间带空格（“扭打 饱和 的”），中文本来没空格，
+     *  显示前去掉中文之间的空格；拉丁字母/数字之间的空格保留，免得英文单词粘连。 */
+    private static String stripSttSpaces(String text) {
+        if (text == null || text.indexOf(' ') < 0) return text;
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == ' ') {
+                char prev = i > 0 ? text.charAt(i - 1) : 0;
+                char next = i + 1 < text.length() ? text.charAt(i + 1) : 0;
+                if (isSttCjk(prev) && isSttCjk(next)) continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static boolean isSttCjk(char c) {
+        return (c >= 0x4E00 && c <= 0x9FFF)   // CJK 统一汉字
+                || (c >= 0x3400 && c <= 0x4DBF)   // CJK 扩展 A
+                || (c >= 0x3000 && c <= 0x303F)   // CJK 标点
+                || (c >= 0xFF00 && c <= 0xFFEF);  // 全角字符
+    }
+
     /** STT：一句定稿。正在识别的那行定稿（变回默认样式），下一句再开新行。 */
     private void onSttFinal(final String text) {
         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
         if (!sttMode || text == null || text.length() == 0) return;
-        SpiderLog.log("native mpvplayer stt final " + text);
+        final String clean = stripSttSpaces(text);
+        SpiderLog.log("native mpvplayer stt final " + clean);
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 int idx = -1;
                 if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
                     TextView tv = lrcLineViews.get(sttPartialIdx);
-                    tv.setText(text);
+                    tv.setText(clean);
                     idx = sttPartialIdx;
                     sttPartialIdx = -1;
                 } else {
-                    sttAppendLine(text);
+                    sttAppendLine(clean);
                     idx = lrcLineViews.size() - 1;
                 }
                 sttLastPartial = "";

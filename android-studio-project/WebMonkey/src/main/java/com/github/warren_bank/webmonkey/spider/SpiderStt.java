@@ -195,6 +195,7 @@ public class SpiderStt {
         Resampler resampler = null;
         int lastRate = 0;
         boolean firstPcmLogged = false;
+        long lastDiagMs = 0;
         while (running) {
             byte[] chunk;
             try {
@@ -248,6 +249,21 @@ public class SpiderStt {
                     lastPartial = text;
                     postPartial(text);
                 }
+            }
+            // 诊断：每 2 秒记一次音量和 Vosk 原始返回，哪怕是空的也记，
+            // 用来区分“没声音 / 有声音但 Vosk 不认 / 有结果但没显示”。
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - lastDiagMs >= 2000) {
+                lastDiagMs = nowMs;
+                double sumSq = 0;
+                for (int i = 0; i < pcm16k.length; i++) {
+                    double v = pcm16k[i];
+                    sumSq += v * v;
+                }
+                int rms = pcm16k.length > 0 ? (int) Math.sqrt(sumSq / pcm16k.length) : 0;
+                String rawPartial = safeGetPartialResult();
+                SpiderLog.log("native mpvplayer stt diag rms=" + rms
+                        + " raw=" + (rawPartial == null ? "null" : rawPartial));
             }
         }
         // 停了，把最后一句定稿。

@@ -3312,11 +3312,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         tv.setTextColor(0x8CFFFFFF);
         tv.setTextSize(16);
         tv.setGravity(Gravity.CENTER);
-        tv.setMaxLines(1);
-        tv.setEllipsize(TextUtils.TruncateAt.END);
+        // STT 是 transcript：按屏幕宽度自动换行，别锁死一行截掉（原来
+        // setMaxLines(1)+省略号，长句只剩半句）。行高 WRAP_CONTENT，
+        // 最短不低于一行高，短句还是 46dp 间距，长句自己长高。
+        tv.setMinHeight(lineH);
         tv.setShadowLayer(4f, 0f, 2f, 0xE6000000);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, lineH);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lrcList.addView(tv, lp);
         if (lrcLineViews == null) lrcLineViews = new ArrayList<TextView>();
         lrcLineViews.add(tv);
@@ -3340,16 +3342,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (idx + 1 < lrcLineViews.size()) setLrcLineNear(lrcLineViews.get(idx + 1));
     }
 
-    /** STT：平滑滚动，把第 idx 行送到滚动区 42% 的高度（和歌词一样）。 */
+    /** STT：平滑滚动，把第 idx 行送到滚动区 42% 的高度（和歌词一样）。
+     *  行高不固定了（长句会换行长高），用该行实际位置算，不用 idx*行高。 */
     private void sttScrollToLine(final int idx) {
         if (lrcScroll == null) return;
         lrcScroll.post(new Runnable() {
             @Override public void run() {
-                if (lrcScroll == null) return;
-                float density = getResources().getDisplayMetrics().density;
-                int lineH = (int) (LRC_LINE_H_DP * density);
+                if (lrcScroll == null || lrcLineViews == null
+                        || idx < 0 || idx >= lrcLineViews.size()) return;
+                View v = lrcLineViews.get(idx);
                 int viewH = lrcScroll.getHeight();
-                int targetY = (int) (idx * lineH - viewH * 0.42 + lineH / 2);
+                int targetY = v.getTop() - (int) (viewH * 0.42) + v.getHeight() / 2;
                 if (targetY < 0) targetY = 0;
                 lrcScroll.smoothScrollTo(0, targetY);
             }

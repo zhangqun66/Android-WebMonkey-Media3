@@ -1,0 +1,127 @@
+From f0548b179e8b65fb34c69faae773f3d1bbc70bf6 Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 06:31:27 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20STT=E8=AF=86=E5=88=AB=E8=B7=9F=E4=B8=8D?=
+ =?UTF-8?q?=E4=B8=8A=EF=BC=8C=E6=94=92200ms=E4=B8=80=E6=89=B9=E5=86=8D?=
+ =?UTF-8?q?=E5=96=82Vosk?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../webmonkey/spider/SpiderStt.java           | 69 +++++++++++++------
+ 1 file changed, 48 insertions(+), 21 deletions(-)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+index 7d8907a..1dd697d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+@@ -185,8 +185,8 @@ public class SpiderStt {
+     public void feedPcmRaw(byte[] data, int len) {
+         if (!running || data == null || len <= 0) return;
+         byte[] copy = Arrays.copyOf(data, len);
+-        // 队列太长就丢旧的（识别跟不上时别越攒越多）。
+-        if (pcmQueue.size() > 50) pcmQueue.clear();
++        // 队列太长就丢最旧的几块（识别跟不上时别越攒越多），别一把全清。
++        while (pcmQueue.size() > 50) pcmQueue.poll();
+         pcmQueue.offer(copy);
+     }
+ 
+@@ -195,6 +195,11 @@ public class SpiderStt {
+         Resampler resampler = null;
+         int lastRate = 0;
+         boolean firstPcmLogged = false;
++        // 攒一批 16k PCM 再喂 Vosk（约 200ms 一批）：原来每小块（约 10ms）调一次
++        // acceptWaveForm、查一次 partial（还要解析 JSON），一秒上百次 JNI+JSON，
++        // 识别跟不上，音频越攒越多。改成 200ms 一批，JNI 和查 partial 降到一秒 5 次。
++        short[] batch = new short[8192];
++        int batchLen = 0;
+         while (running) {
+             byte[] chunk;
+             try {
+@@ -202,7 +207,11 @@ public class SpiderStt {
+             } catch (InterruptedException e) {
+                 continue;
+             }
+-            if (chunk == null) continue;
++            // 没新音频（停顿/静音）也把攒的喂进去，别一直攥着。
++            if (chunk == null) {
++                if (batchLen > 0) batchLen = sttFeedBatch(batch, batchLen);
++                continue;
++            }
+             if (srcSampleRate <= 0 || srcChannels <= 0) continue;
+             // 转 16k 单声道 short。单块出问题只跳过这一块，别杀掉整个线程。
+             short[] mono;
+@@ -230,33 +239,51 @@ public class SpiderStt {
+                 SpiderLog.log("native mpvplayer stt first pcm rate=" + srcSampleRate
+                         + " ch=" + srcChannels);
+             }
+-            boolean isFinal;
+-            try {
+-                isFinal = recognizer.acceptWaveForm(pcm16k, pcm16k.length);
+-            } catch (Throwable e) {
+-                continue;
++            // 攒进批里，满 200ms（16k * 0.2 = 3200 采样）再喂一次。
++            if (batchLen + pcm16k.length > batch.length) {
++                int newCap = batch.length * 2;
++                while (newCap < batchLen + pcm16k.length) newCap *= 2;
++                batch = Arrays.copyOf(batch, newCap);
+             }
+-            if (isFinal) {
+-                String text = parseText(safeGetResult());
+-                if (text != null && text.length() > 0) {
+-                    lastPartial = "";
+-                    postFinal(text);
+-                }
+-            } else {
+-                String text = parsePartial(safeGetPartialResult());
+-                if (text != null && !text.equals(lastPartial)) {
+-                    lastPartial = text;
+-                    postPartial(text);
+-                }
++            System.arraycopy(pcm16k, 0, batch, batchLen, pcm16k.length);
++            batchLen += pcm16k.length;
++            if (batchLen >= 3200) {
++                batchLen = sttFeedBatch(batch, batchLen);
+             }
+         }
+-        // 停了，把最后一句定稿。
++        // 停了：先把攒的喂完，再把最后一句定稿。
++        if (batchLen > 0) sttFeedBatch(batch, batchLen);
+         try {
+             String text = parseText(recognizer.getFinalResult());
+             if (text != null && text.length() > 0) postFinal(text);
+         } catch (Throwable ignored) {}
+     }
+ 
++    /** 把一批 16k PCM 喂给 Vosk，处理 final/partial。返回 0（批已消费）。 */
++    private int sttFeedBatch(short[] batch, int len) {
++        if (len <= 0) return 0;
++        boolean isFinal;
++        try {
++            isFinal = recognizer.acceptWaveForm(batch, len);
++        } catch (Throwable e) {
++            return 0;
++        }
++        if (isFinal) {
++            String text = parseText(safeGetResult());
++            if (text != null && text.length() > 0) {
++                lastPartial = "";
++                postFinal(text);
++            }
++        } else {
++            String text = parsePartial(safeGetPartialResult());
++            if (text != null && !text.equals(lastPartial)) {
++                lastPartial = text;
++                postPartial(text);
++            }
++        }
++        return 0;
++    }
++
+     private String safeGetResult() {
+         try { return recognizer.getResult(); } catch (Throwable ignored) { return null; }
+     }
+-- 
+2.43.0
+

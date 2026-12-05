@@ -498,6 +498,10 @@ public class SpiderSenseVoice {
         OfflineStream stream = null;
         try {
             stream = recognizer.createStream();
+            // ITN（标点）要每个 stream 单独开：新版 sherpa-onnx 的 use_itn 是从
+            // stream 的 option 读的，模型配置里开了也不一定接得上。显式开，
+            // raw 输出里才有逗号句号。值是 "1"（GetOptionInt 读整数）。
+            try { stream.setOption("use_itn", "1"); } catch (Throwable ignored) {}
             stream.acceptWaveform(samples, SAMPLE_RATE);
             recognizer.decode(stream);
             OfflineRecognizerResult result = recognizer.getResult(stream);

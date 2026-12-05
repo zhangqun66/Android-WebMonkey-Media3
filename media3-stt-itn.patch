@@ -1,0 +1,32 @@
+From 3dd59a6241798b9c117745b584aac077fd6414ae Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 09:46:52 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20STT=20=E6=AF=8F=E4=B8=AA=E8=A7=A3?=
+ =?UTF-8?q?=E7=A0=81=20stream=20=E6=98=BE=E5=BC=8F=E5=BC=80=20use=5Fitn?=
+ =?UTF-8?q?=EF=BC=8C=E8=AE=A9=E6=A8=A1=E5=9E=8B=E5=87=BA=E6=A0=87=E7=82=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../github/warren_bank/webmonkey/spider/SpiderSenseVoice.java | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+index 7df2a42..f719f5e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+@@ -498,6 +498,10 @@ public class SpiderSenseVoice {
+         OfflineStream stream = null;
+         try {
+             stream = recognizer.createStream();
++            // ITN（标点）要每个 stream 单独开：新版 sherpa-onnx 的 use_itn 是从
++            // stream 的 option 读的，模型配置里开了也不一定接得上。显式开，
++            // raw 输出里才有逗号句号。值是 "1"（GetOptionInt 读整数）。
++            try { stream.setOption("use_itn", "1"); } catch (Throwable ignored) {}
+             stream.acceptWaveform(samples, SAMPLE_RATE);
+             recognizer.decode(stream);
+             OfflineRecognizerResult result = recognizer.getResult(stream);
+-- 
+2.43.0
+

@@ -1,36 +1,22 @@
-# STT 边读边出 + 当前行不超宽 (Media3 仓库，基线 f1763f1 = 换行那版)
+# 诊断：模型原样输出有没有标点 (Media3 仓库，基线 78e5f97)
 
-## 症状
-1. 字要等 VAD 一段结束才蹦出来，读到什么不能马上写在字幕上。
-2. 中间当前行放大 1.3 倍，字宽超出屏幕，换行也兜不住，字从两边被切掉。
+## 目的
+回答“是不是我们程序把符号吃了”：在 SenseVoice 模型吐出文本后、去标签
+去空格之前，先把原样记一行日志。如果原样里就没有标点，就是模型没给，
+不是我们程序吃的；如果原样里有标点、去完没了，就是我们程序吃的。
 
-## 根因
-1. SenseVoice 是非流式模型：VAD 一段结束（0.7 秒静音或 15 秒上限）才送去
-   解码，解完才发 final；`onSttPartial` 接口早就在 Activity 里接好了，
-   但引擎从来没调过它。
-2. `setLrcLineActive` 把当前行 scale 1.3 倍，TextView 布局宽不变，画出来的
-   字宽是 1.3 倍，从两边溢出屏幕。
-
-## 改动（2 个文件）
-1. `SpiderSenseVoice.java`——半句快照：
-   - 识别线程把喂给 VAD 的 PCM 也攒一份（partialBuf）。
-   - 每 2.5 秒、攒够 1.5 秒音频、解码队列不忙（<2 个任务）时，把最近 4 秒
-     音频快照送去解码，发 `onSttPartial`，字边读边出。
-   - 解码队列改成 `DecodeTask`（带 partial/final 标记），解码线程分开发
-     partial 和 final。
-   - VAD 定稿段出来时清掉快照缓冲，重新攒下一段；start/stop 也清。
-   - Activity 的 `onSttPartial` 本来就接好了：半句更新同一行，定稿替换它。
-2. `SpiderMpvPlayerActivity.setLrcLineActive`：STT 模式下当前行不放大
-   （1.0 倍），白+加粗+粉光已经够显眼；歌词模式仍用 1.3 倍卡拉 OK 放大。
+## 改动（1 个文件：SpiderSenseVoice.java，1 行）
+`decodeSamples` 里 `result.getText()` 拿到后，记一行：
+`native mpvplayer stt raw [原样文本]`
 
 ## 验证
-- 补丁在 f1763f1（用户推的换行版）的全新克隆上 `git apply --check` 通过。
-- javac 检查：改动处零报错；其余报错是沙盒缺 Android SDK / Media3 /
-  mpv / okhttp / catvod 依赖，旧代码也一样，与本次改动无关。
-- 注意：半句是快照解出来的 provisional 文本（可能和定稿略有出入），
-  定稿一到就替换成准的。半句只上屏，不进 SRT（SRT 还是定稿）。
+- 补丁在 78e5f97 的全新克隆上 `git apply --check` 通过。
+- 只有一行 `SpiderLog.log`（文件里到处都在用），无编译风险。
 
 ## 测试
-装好后进听书点开 STT：字应该 2–3 秒一跳地往外冒，不用等一段说完；
-当前行不再从两边切掉，整句都在屏宽内换行显示。看日志应有
-`stt partial ...ms` 的行，定稿仍是 `stt final ...ms`。
+装好后进听书点开 STT，听几句，看日志里 `stt raw [...]` 那行：
+- 方括号里有逗号句号 → 模型给了标点，是我们程序吃掉的，把这行日志
+  发回来，我修去标签/去空格那两处。
+- 方括号里也没有标点 → 模型就没给，ITN 没起作用，我再想办法让模型
+  出标点（或换路子）。
+确认后可把这行诊断删掉。

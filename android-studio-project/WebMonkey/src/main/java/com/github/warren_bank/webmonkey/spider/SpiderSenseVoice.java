@@ -496,6 +496,9 @@ public class SpiderSenseVoice {
             if (result == null) return null;
             String text = result.getText();
             if (text == null) return null;
+            // 诊断：模型原样输出（去标签、去空格之前），看标点是不是模型就没给，
+            // 还是我们程序吃掉了。确认后可删掉这一行。
+            SpiderLog.log("native mpvplayer stt raw [" + text + "]");
             text = stripSenseVoiceTags(text.trim());
             return text.length() > 0 ? text : null;
         } catch (Throwable e) {

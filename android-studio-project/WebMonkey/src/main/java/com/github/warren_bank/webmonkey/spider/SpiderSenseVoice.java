@@ -1,5 +1,6 @@
 package com.github.warren_bank.webmonkey.spider;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -119,6 +120,18 @@ public class SpiderSenseVoice {
                 && new File(dir, "silero_vad.onnx").length() == VAD_SIZE;
     }
 
+    /** 系统当前可用内存（MB），加载模型前记进日志定位 OOM；拿不到返回 -1。 */
+    private long availMemMB() {
+        try {
+            ActivityManager am = (ActivityManager) appContext.getSystemService(Context.ACTIVITY_SERVICE);
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return mi.availMem / 1024 / 1024;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
     /** 模型是否已加载（能开始识别）。 */
     public boolean isPrepared() {
         return prepared && recognizer != null && vad != null;
@@ -162,6 +175,11 @@ public class SpiderSenseVoice {
                         }
                     }
                     postStatus("正在加载 SenseVoice 模型…");
+                    // 推理线程 4→1 省内存：237MB 模型加载时进程会被杀（无
+                    // crash.txt，native 崩或 OOM），SenseVoice 解码很快，
+                    // 1 线程逐句解也远快于实时。加载前后同步记日志并落盘，
+                    // native 崩了也能定位死在哪、还剩多少内存。
+                    SpiderLog.logSync("native mpvplayer stt loading recognizer memAvail=" + availMemMB() + "MB");
                     OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
                     sv.setModel(modelFile.getAbsolutePath());
                     sv.setLanguage("zh");
@@ -169,7 +187,7 @@ public class SpiderSenseVoice {
                     OfflineModelConfig mc = new OfflineModelConfig();
                     mc.setSenseVoice(sv);
                     mc.setTokens(tokensFile.getAbsolutePath());
-                    mc.setNumThreads(4);
+                    mc.setNumThreads(1);
                     FeatureConfig fc = new FeatureConfig();
                     fc.setSampleRate(SAMPLE_RATE);
                     fc.setFeatureDim(80);
@@ -178,6 +196,7 @@ public class SpiderSenseVoice {
                     rc.setModelConfig(mc);
                     rc.setDecodingMethod("greedy_search");
                     recognizer = new OfflineRecognizer(appContext.getAssets(), rc);
+                    SpiderLog.logSync("native mpvplayer stt recognizer loaded memAvail=" + availMemMB() + "MB");
                     SileroVadModelConfig svc = new SileroVadModelConfig(
                             vadFile.getAbsolutePath(), VAD_THRESHOLD,
                             VAD_MIN_SILENCE_S, VAD_MIN_SPEECH_S,
@@ -187,6 +206,7 @@ public class SpiderSenseVoice {
                     vc.setSampleRate(SAMPLE_RATE);
                     vc.setNumThreads(1);
                     vad = new Vad(appContext.getAssets(), vc);
+                    SpiderLog.logSync("native mpvplayer stt vad loaded memAvail=" + availMemMB() + "MB");
                     prepared = true;
                     preparing = false;
                     postReady();

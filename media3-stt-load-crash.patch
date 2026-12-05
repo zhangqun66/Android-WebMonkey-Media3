@@ -1,0 +1,125 @@
+From 4272d99fa8b4f7c3794c61e9c98907675d65f9cb Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 08:08:34 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20SenseVoice=20=E5=8A=A0=E8=BD=BD=E6=A8=A1?=
+ =?UTF-8?q?=E5=9E=8B=E9=97=AA=E9=80=80=E2=80=94=E2=80=94=E6=8E=A8=E7=90=86?=
+ =?UTF-8?q?=E7=BA=BF=E7=A8=8B=E9=99=8D=E5=88=B01=E7=9C=81=E5=86=85?=
+ =?UTF-8?q?=E5=AD=98=EF=BC=8C=E5=8A=A0=E8=BD=BD=E5=89=8D=E5=90=8E=E5=90=8C?=
+ =?UTF-8?q?=E6=AD=A5=E8=90=BD=E7=9B=98=E5=AE=9A=E4=BD=8D?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../webmonkey/spider/SpiderLog.java           | 27 +++++++++++++++++++
+ .../webmonkey/spider/SpiderSenseVoice.java    | 22 ++++++++++++++-
+ 2 files changed, 48 insertions(+), 1 deletion(-)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLog.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLog.java
+index e461748..dca857a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLog.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLog.java
+@@ -73,6 +73,33 @@ public class SpiderLog {
+         }
+     }
+ 
++    /**
++     * 同步刷盘：把 pending 的日志立刻写进文件（调用线程直接写，不等后台
++     * 写线程那最多 1 秒的间隔）。native 崩溃 / OOM 被杀前调它，关键日志
++     * 才不会丢。pending 为空或还没初始化时什么都不做。
++     */
++    public static void flushSync() {
++        String chunk;
++        Context ctx;
++        synchronized (lock) {
++            if (pending.length() == 0 || appContext == null) return;
++            chunk = pending.toString();
++            pending.setLength(0);
++            ctx = appContext;
++        }
++        try {
++            writeChunk(ctx, chunk);
++        } catch (Throwable e) {
++            Log.w(TAG, "flushSync failed: " + e.getMessage());
++        }
++    }
++
++    /** 记一行并立刻落盘（给 native 调用前的关键定位日志用）。 */
++    public static void logSync(String msg) {
++        log(msg);
++        flushSync();
++    }
++
+     private static void startWriterLocked() {
+         if (writerStarted) return;
+         writerStarted = true;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+index c229a92..6cfc126 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+@@ -1,5 +1,6 @@
+ package com.github.warren_bank.webmonkey.spider;
+ 
++import android.app.ActivityManager;
+ import android.content.Context;
+ import android.os.Handler;
+ import android.os.Looper;
+@@ -119,6 +120,18 @@ public class SpiderSenseVoice {
+                 && new File(dir, "silero_vad.onnx").length() == VAD_SIZE;
+     }
+ 
++    /** 系统当前可用内存（MB），加载模型前记进日志定位 OOM；拿不到返回 -1。 */
++    private long availMemMB() {
++        try {
++            ActivityManager am = (ActivityManager) appContext.getSystemService(Context.ACTIVITY_SERVICE);
++            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
++            am.getMemoryInfo(mi);
++            return mi.availMem / 1024 / 1024;
++        } catch (Throwable ignored) {
++            return -1;
++        }
++    }
++
+     /** 模型是否已加载（能开始识别）。 */
+     public boolean isPrepared() {
+         return prepared && recognizer != null && vad != null;
+@@ -162,6 +175,11 @@ public class SpiderSenseVoice {
+                         }
+                     }
+                     postStatus("正在加载 SenseVoice 模型…");
++                    // 推理线程 4→1 省内存：237MB 模型加载时进程会被杀（无
++                    // crash.txt，native 崩或 OOM），SenseVoice 解码很快，
++                    // 1 线程逐句解也远快于实时。加载前后同步记日志并落盘，
++                    // native 崩了也能定位死在哪、还剩多少内存。
++                    SpiderLog.logSync("native mpvplayer stt loading recognizer memAvail=" + availMemMB() + "MB");
+                     OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
+                     sv.setModel(modelFile.getAbsolutePath());
+                     sv.setLanguage("zh");
+@@ -169,7 +187,7 @@ public class SpiderSenseVoice {
+                     OfflineModelConfig mc = new OfflineModelConfig();
+                     mc.setSenseVoice(sv);
+                     mc.setTokens(tokensFile.getAbsolutePath());
+-                    mc.setNumThreads(4);
++                    mc.setNumThreads(1);
+                     FeatureConfig fc = new FeatureConfig();
+                     fc.setSampleRate(SAMPLE_RATE);
+                     fc.setFeatureDim(80);
+@@ -178,6 +196,7 @@ public class SpiderSenseVoice {
+                     rc.setModelConfig(mc);
+                     rc.setDecodingMethod("greedy_search");
+                     recognizer = new OfflineRecognizer(appContext.getAssets(), rc);
++                    SpiderLog.logSync("native mpvplayer stt recognizer loaded memAvail=" + availMemMB() + "MB");
+                     SileroVadModelConfig svc = new SileroVadModelConfig(
+                             vadFile.getAbsolutePath(), VAD_THRESHOLD,
+                             VAD_MIN_SILENCE_S, VAD_MIN_SPEECH_S,
+@@ -187,6 +206,7 @@ public class SpiderSenseVoice {
+                     vc.setSampleRate(SAMPLE_RATE);
+                     vc.setNumThreads(1);
+                     vad = new Vad(appContext.getAssets(), vc);
++                    SpiderLog.logSync("native mpvplayer stt vad loaded memAvail=" + availMemMB() + "MB");
+                     prepared = true;
+                     preparing = false;
+                     postReady();
+-- 
+2.43.0
+

@@ -1,32 +1,37 @@
-# 详情页 site not found 修复 (Media3 仓库，基线 219f541)
+# SenseVoice 开 STT 就重启修复 (Media3 仓库，基线 fa29fee)
 
 ## 症状
-冷启动后（或应用被系统杀掉重开后），点视频进详情页报
-`site not found: TSty`，详情为空；但首页能正常加载 TSty 的内容。
+点开“语音转文字”后约 1 秒，整个应用进程重开（python prestart、
+verify 从头跑）。两次都一样（07:42、08:04）。没有 Download/crash.txt，
+说明不是 Java 层闪退，是 native 崩或系统因内存不足杀掉进程。
+模型文件本身没问题（07:42 下完后大小 + SHA-256 校验通过了才继续）。
 
-## 原因
-详情页恢复时先拿到了 App 启动时 verify 建的内置 3 站 SiteApi
-（线路配置还没应用），这份 api 里没有 TSty；首页是后加载的，
-`applyLine` 已经把共用 SiteApi 换成了线路的 86 站，所以首页正常。
+## 崩点
+`SpiderSenseVoice.prepareAsync()` 里 `new OfflineRecognizer(...)`
+加载 237MB 模型那一步。07:42 那次“正在加载 SenseVoice 模型…”
+打出来之后就重开，`postReady` 从没到过；08:04 那次连这行都没落盘，
+因为 SpiderLog 是异步写（最多 1 秒写一次），进程被杀时最后几行丢了。
 
-## 改动（3 个文件）
-1. `spider/SpiderDetailActivity.java` — `loadDetail()` 里第一次
-   `detailContent` 报 "site not found" 时，强制重拉一次当前线路
-   （重建共用 SiteApi）再重试一次；重试还失败就按原样报错，不循环。
-2. `spider/SpiderLine.java` — 新增 `applyLineForced(Context)`：
-   清掉 `applyLine` 的缓存键（文件签名 + URL 10 分钟 TTL）再调
-   `applyLine`，保证重试时真的重建，不走缓存。
-3. `spider/SiteApi.java` — 五个接口（home/category/detail/player/search）
-   的 "site not found" 日志都加上当时配置里的站点数 `configSites=`：
-   再出问题看日志一眼就知道拿的是 3 站的旧 api 还是 86 站的线路 api。
+## 改动（2 个文件）
+1. `spider/SpiderSenseVoice.java`
+   - 推理线程 `setNumThreads(4)` → `1`：省内存。SenseVoice 解码很快，
+     1 线程逐句解也远快于实时。
+   - 加载前后同步记日志并立刻落盘：
+     `loading recognizer memAvail=xxxMB` → `recognizer loaded` →
+     `vad loaded`。再崩也能看到死在哪、还剩多少内存。
+   - 新增 `availMemMB()`（ActivityManager 拿系统可用内存）。
+2. `spider/SpiderLog.java`
+   - 新增 `flushSync()`（把 pending 日志立刻写进文件，不等后台写线程）
+     和 `logSync(msg)`（记一行并立刻落盘）。
 
 ## 验证
-- 补丁在 219f541 的全新克隆上 `git apply --check` 通过。
-- javac 检查：改动的三处（重试逻辑、applyLineForced、configSites 日志）
-  零报错；其余报错全是沙盒缺 Android SDK/ Media3 / mpv 等依赖，
+- 补丁在 fa29fee 的全新克隆上 `git apply --check` 通过。
+- javac 检查：改动的三段（flushSync/logSync、availMemMB、加载块）
+  零报错；其余报错是沙盒缺 Android SDK（API 29 的 MediaStore 等），
   与本次改动无关。
 
 ## 测试
-装好后：杀掉应用重开 → 直接点《十日终焉》进详情，应该一次打开。
-如果还报 site not found，把 spider-debug.txt 里带 `configSites=` 的那行
-发过来（3 = 旧 api，86 = 线路 api），再往下查。
+装好后进听书点开 STT：
+- 如果识别开始逐句出字，说明就是内存/线程问题，修好了。
+- 如果还是重启，把 spider-debug.txt 里带 `memAvail=` 的最后几行发过来：
+  能看到死在 recognizer 还是 vad、当时还剩多少内存，再往下查。

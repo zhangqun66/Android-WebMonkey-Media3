@@ -73,6 +73,33 @@ public class SpiderLog {
         }
     }
 
+    /**
+     * 同步刷盘：把 pending 的日志立刻写进文件（调用线程直接写，不等后台
+     * 写线程那最多 1 秒的间隔）。native 崩溃 / OOM 被杀前调它，关键日志
+     * 才不会丢。pending 为空或还没初始化时什么都不做。
+     */
+    public static void flushSync() {
+        String chunk;
+        Context ctx;
+        synchronized (lock) {
+            if (pending.length() == 0 || appContext == null) return;
+            chunk = pending.toString();
+            pending.setLength(0);
+            ctx = appContext;
+        }
+        try {
+            writeChunk(ctx, chunk);
+        } catch (Throwable e) {
+            Log.w(TAG, "flushSync failed: " + e.getMessage());
+        }
+    }
+
+    /** 记一行并立刻落盘（给 native 调用前的关键定位日志用）。 */
+    public static void logSync(String msg) {
+        log(msg);
+        flushSync();
+    }
+
     private static void startWriterLocked() {
         if (writerStarted) return;
         writerStarted = true;

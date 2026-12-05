@@ -81,6 +81,12 @@ public class ReadNovelSource implements INovelSource {
         }).start();
     }
 
+    /** 阅读器里那颗星（收藏）现在直接管书架：返回这本书的完整对象，星星点亮
+     *  时就把它原样加进 ReadStore 书架，不再只记个名字。 */
+    public ReadBook getBook() {
+        return book;
+    }
+
     @Override
     public String getBookAuthor() {
         return book != null && book.author != null ? book.author : "";

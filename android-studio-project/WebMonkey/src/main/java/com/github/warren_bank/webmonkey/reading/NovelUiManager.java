@@ -336,41 +336,32 @@ public class NovelUiManager {
         } catch (Exception e) {}
     }
 
+    // 星星现在直接管书架（ReadStore），不再写阅读器自己的收藏文件：
+    // 以前星星只写 novel_collect_*.json，书架页（ReadStore）读不到，
+    // 点了“已加入书架”书架页却看不到这本书。统一之后，星星亮 = 在书架上，
+    // 星星灭 = 不在书架上，首页和阅读器看到的是同一份。
+    private ReadBook currentReadBook() {
+        if (mSource instanceof ReadNovelSource) {
+            ReadBook b = ((ReadNovelSource) mSource).getBook();
+            if (b != null) return b;
+        }
+        ReadBook rb = new ReadBook();
+        rb.bookUrl = currentBookId;
+        rb.name = currentBookTitle;
+        rb.coverUrl = currentBookCover;
+        return rb;
+    }
+
     private void toggleCollect(Activity act) {
         try {
-            boolean isCollected = false;
-            int removeIndex = -1;
-            for (int i = 0; i < collectList.length(); i++) {
-                JSONObject b = collectList.getJSONObject(i);
-                if (b.optString("bookId").equals(currentBookId)) {
-                    isCollected = true;
-                    removeIndex = i;
-                    break;
-                }
-            }
-
-            if (isCollected) {
-                JSONArray newList = new JSONArray();
-                for (int i = 0; i < collectList.length(); i++) {
-                    if (i != removeIndex) newList.put(collectList.get(i));
-                }
-                collectList = newList;
+            boolean isOnShelf = ReadStore.isOnShelf(mContext, currentBookId);
+            if (isOnShelf) {
+                ReadStore.removeFromShelf(mContext, currentBookId);
                 Toast.makeText(act, "已从书架移出", Toast.LENGTH_SHORT).show();
             } else {
-                JSONObject b = new JSONObject();
-                b.put("bookId", currentBookId);
-                b.put("bookTitle", currentBookTitle);
-                b.put("bookCover", currentBookCover);
-                b.put("updateTime", System.currentTimeMillis());
-                String title = (chapterList.size() > currentChapterIndex) ? chapterList.get(currentChapterIndex).title : "未开始";
-                b.put("lastChapter", title);
-                collectList.put(b);
+                ReadStore.addToShelf(mContext, currentReadBook());
                 Toast.makeText(act, "已加入书架", Toast.LENGTH_SHORT).show();
             }
-
-            FileWriter fw = new FileWriter(new File(mContext.getFilesDir(), collectFileName));
-            fw.write(collectList.toString());
-            fw.close();
             updateCollectBtnState();
         } catch (Exception e) {}
     }
@@ -378,13 +369,7 @@ public class NovelUiManager {
     private void updateCollectBtnState() {
         if (collectBtn == null) return;
         boolean isCollected = false;
-        for (int i = 0; i < collectList.length(); i++) {
-            JSONObject b = collectList.optJSONObject(i);
-            if (b != null && b.optString("bookId").equals(currentBookId)) {
-                isCollected = true;
-                break;
-            }
-        }
+        try { isCollected = ReadStore.isOnShelf(mContext, currentBookId); } catch (Throwable ignored) {}
         collectBtn.setImageResource(isCollected ? android.R.drawable.star_big_on : android.R.drawable.star_big_off);
     }
 

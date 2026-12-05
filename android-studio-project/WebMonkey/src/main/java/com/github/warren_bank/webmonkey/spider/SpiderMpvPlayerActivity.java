@@ -78,6 +78,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -938,7 +939,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void ensureExoPlayer() {
         if (exoPlayer != null) return;
         disableExoTlsVerify();
+        // 软解兜底（和 TVBox 一样）：硬解建不出来（比如 2542x1080 超出
+        // 手机 c2.qti.avc.decoder 的能力）时，自动退回系统软解
+        // （OMX.google.h264.decoder），还留在 Media3 里播，不用切 mpv。
+        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this);
+        renderersFactory.setEnableDecoderFallback(true);
         exoPlayer = new ExoPlayer.Builder(this)
+                .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(
                         new DefaultMediaSourceFactory(buildExoDataSourceFactory()))
                 .build();

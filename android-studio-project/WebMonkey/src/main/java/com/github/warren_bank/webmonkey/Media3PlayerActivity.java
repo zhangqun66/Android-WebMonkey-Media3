@@ -39,6 +39,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -915,7 +916,12 @@ public class Media3PlayerActivity extends Activity {
 
     DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
 
+    // 软解兜底（和 TVBox 一样）：硬解建不出来时自动退回系统软解
+    // （OMX.google.h264.decoder），还留在 Media3 里播。
+    DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this);
+    renderersFactory.setEnableDecoderFallback(true);
     player = new ExoPlayer.Builder(this)
+      .setRenderersFactory(renderersFactory)
       .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
       .build();
 

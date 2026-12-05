@@ -18,6 +18,7 @@ import android.content.res.Configuration;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -57,9 +58,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FileReader;
+import java.io.InputStream;
 import java.io.OutputStreamWriter;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -205,10 +208,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 当前行大字居中、下一行小字在下面，切行淡入，和音乐播放器里一个样子。
     // 有视频画面时不显示（歌词仍走原来的小字幕）。
     private LinearLayout lyricsOverlay;
+    private TextView tvLrcPrev;
     private TextView tvLrcCur;
     private TextView tvLrcNext;
     // 动态背景：纯音频+歌词时的画面底（深色渐变 + 漂浮光斑），和歌词浮层一起显/隐。
     private LyricsBgView lyricsBg;
+    // 随机背景图：每首歌从 picsum 拉一张不同的图（seed 按集+时间），
+    // 失败就退回封面/渐变。randomBgForEp 记这张图是给哪集的，换集才重拉。
+    private String randomBgForEp = "";
+    private boolean randomBgFetching = false;
     private ArrayList<Long> lrcTimes;
     private ArrayList<String> lrcTexts;
     private int lrcCurIdx = -1;
@@ -458,6 +466,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         float density = getResources().getDisplayMetrics().density;
         lyricsOverlay.setPadding((int) (16 * density), (int) (8 * density),
                 (int) (16 * density), (int) (28 * density));
+        tvLrcPrev = new TextView(this);
+        tvLrcPrev.setTextColor(0xFF80858F);
+        tvLrcPrev.setTextSize(14);
+        tvLrcPrev.setGravity(Gravity.CENTER);
+        tvLrcPrev.setMaxLines(1);
+        tvLrcPrev.setEllipsize(TextUtils.TruncateAt.END);
+        lyricsOverlay.addView(tvLrcPrev, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         tvLrcCur = new TextView(this);
         tvLrcCur.setTextColor(0xFFFFFFFF);
         tvLrcCur.setTextSize(30);
@@ -465,9 +482,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         tvLrcCur.setGravity(Gravity.CENTER);
         tvLrcCur.setMaxLines(2);
         tvLrcCur.setShadowLayer(6f, 0f, 2f, 0xFF000000);
-        lyricsOverlay.addView(tvLrcCur, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams lrcCurLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lrcCurLp.topMargin = (int) (10 * density);
+        lyricsOverlay.addView(tvLrcCur, lrcCurLp);
         tvLrcNext = new TextView(this);
         tvLrcNext.setTextColor(0xFFB0B5C0);
         tvLrcNext.setTextSize(16);
@@ -2714,6 +2733,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         lrcCurIdx = -2;
         lyricsOverlay.setVisibility(View.VISIBLE);
         if (lyricsBg != null) lyricsBg.setVisibility(View.VISIBLE);
+        // 歌词浮层出来了，中间那个小方块封面就藏掉，整屏交给动态背景+歌词。
+        hideCover();
+        // 每首歌一张不同的动态背景图（失败就留着封面/渐变兜底）。
+        fetchRandomBg();
         maybeSetBgCover();
         setSmallSubtitlesVisible(false);
         SpiderLog.log("native mpvplayer lyrics overlay on lines=" + lrcTimes.size());
@@ -2721,6 +2744,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** 藏歌词浮层，并把原来的小字幕恢复显示（视频画面本来就没关过字幕）。 */
     private void hideLyricsOverlay() {
+        randomBgForEp = "";
         if (lyricsOverlay != null) lyricsOverlay.setVisibility(View.GONE);
         if (lyricsBg != null) {
             lyricsBg.setVisibility(View.GONE);
@@ -2747,6 +2771,81 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (src == null || src.isRecycled()) return;
         Bitmap blurred = blurBitmap(src);
         if (blurred != null) lyricsBg.setCoverBitmap(blurred);
+    }
+
+    /**
+     * 动态背景图：每首歌从 picsum.photos 拉一张不同的图（seed 按集+时间，
+     * 每次访问都不同），模糊+压暗后铺满当背景。换集才重拉；同一首歌
+     * 只拉一次（randomBgFetching 防重复）；失败（超时/无网/解码失败）
+     * 就留着封面/渐变兜底，不弹错、不黑屏。下载在后台线程，图到了
+     * 回 UI 线程换上；中途换集了就把旧图丢掉。
+     */
+    private void fetchRandomBg() {
+        if (lyricsBg == null) return;
+        final String epKey = (epUrl != null && epUrl.length() > 0) ? epUrl
+                : (currentPlayUrl != null ? currentPlayUrl : "");
+        if (epKey.length() == 0) return;
+        if (epKey.equals(randomBgForEp) || randomBgFetching) return;
+        randomBgFetching = true;
+        randomBgForEp = epKey;
+        final String seed = "wm" + System.currentTimeMillis() + Math.abs(epKey.hashCode());
+        new Thread(new Runnable() {
+            @Override public void run() {
+                Bitmap blurred = null;
+                HttpURLConnection conn = null;
+                InputStream in = null;
+                try {
+                    URL u = new URL("https://picsum.photos/seed/" + seed + "/1280/720");
+                    conn = (HttpURLConnection) u.openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(10000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.connect();
+                    if (conn.getResponseCode() == 200) {
+                        in = conn.getInputStream();
+                        // 先读成字节再解码：decodeStream 直读网络流在个别机型上会失败。
+                        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                        byte[] tmp = new byte[8192];
+                        int n;
+                        while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
+                        byte[] data = buf.toByteArray();
+                        Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
+                        if (bmp != null) {
+                            blurred = blurBitmap(bmp);
+                            bmp.recycle();
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    try { if (in != null) in.close(); } catch (Throwable ignored) {}
+                    if (conn != null) conn.disconnect();
+                }
+                final Bitmap result = blurred;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        randomBgFetching = false;
+                        if (result == null) {
+                            SpiderLog.log("native mpvplayer random bg fail");
+                            return;
+                        }
+                        if (destroyed || lyricsBg == null) {
+                            result.recycle();
+                            return;
+                        }
+                        String curKey = (epUrl != null && epUrl.length() > 0) ? epUrl
+                                : (currentPlayUrl != null ? currentPlayUrl : "");
+                        if (!epKey.equals(curKey)
+                                || lyricsOverlay == null
+                                || lyricsOverlay.getVisibility() != View.VISIBLE) {
+                            result.recycle();
+                            return;
+                        }
+                        lyricsBg.setCoverBitmap(result);
+                        SpiderLog.log("native mpvplayer random bg ok seed=" + seed);
+                    }
+                });
+            }
+        }).start();
     }
 
     /**
@@ -2868,21 +2967,30 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
         if (idx == lrcCurIdx) return;
         lrcCurIdx = idx;
+        String prev = idx > 0 ? lrcTexts.get(idx - 1) : "";
         String cur = idx >= 0 ? lrcTexts.get(idx) : "";
         String next = (idx + 1 < lrcTexts.size()) ? lrcTexts.get(idx + 1) : "";
+        if (tvLrcPrev != null) tvLrcPrev.setText(prev);
         tvLrcCur.setText(cur);
         tvLrcNext.setText(next);
-        AlphaAnimation fade = new AlphaAnimation(0f, 1f);
-        fade.setDuration(250);
-        tvLrcCur.startAnimation(fade);
-        tvLrcNext.startAnimation(fade);
+        // 像音乐播放器那样滚动切行：当前行从下方滑上来+淡入，上一行/下一行淡入。
+        float density = getResources().getDisplayMetrics().density;
+        tvLrcCur.setTranslationY(20 * density);
+        tvLrcCur.setAlpha(0f);
+        tvLrcCur.animate().translationY(0f).alpha(1f).setDuration(300).start();
+        if (tvLrcPrev != null) {
+            tvLrcPrev.setAlpha(0f);
+            tvLrcPrev.animate().alpha(1f).setDuration(300).start();
+        }
+        tvLrcNext.setAlpha(0f);
+        tvLrcNext.animate().alpha(1f).setDuration(300).start();
     }
 
     /**
-     * 动态背景（纯音频+歌词时才显示）：深色竖向渐变 + 漂浮光斑（bokeh）。
-     * 轻量：一张 128px 的共用辉光图、22 个光斑、约 15fps 刷新；动画只在
-     * View 可见时跑（onVisibilityChanged 起/停），有视频画面时不显示、
-     * 不耗电。背景够暗、光斑透明度低，歌词大字压在上面依然清晰。
+     * 动态背景（纯音频+歌词时才显示）：深色竖向渐变 + 漂浮光斑（bokeh）
+     * + 飘落的树叶 + 雨丝。约 30fps 刷新；动画只在 View 可见时跑
+     * （onVisibilityChanged 起/停），有视频画面时不显示、不耗电。
+     * 背景够暗、粒子透明度低，歌词大字压在上面依然清晰。
      */
     private static class LyricsBgView extends View {
         // 光斑颜色（柔和的金/粉/青/紫）。
@@ -2890,13 +2998,38 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 0xFFFFD166, 0xFFFF5C8A, 0xFF4ECDC4, 0xFF9B7EDE
         };
         private static final int SPOT_COUNT = 22;
-        private static final long FRAME_MS = 66; // 约 15fps，慢速漂浮够用
+        // 树叶颜色（秋天的橙/黄/绿/红）。
+        private static final int[] LEAF_COLORS = {
+                0xFFFF9E4F, 0xFFFFD166, 0xFF7FB069, 0xFFE15554
+        };
+        private static final int LEAF_COUNT = 10;
+        private static final int RAIN_COUNT = 40;
+        private static final long FRAME_MS = 33; // 约 30fps，树叶雨滴才顺滑
 
         private final Paint gradPaint = new Paint();
         private final Paint coverPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final Bitmap glowBitmap;
         private final Paint[] glowPaints = new Paint[GLOW_COLORS.length];
+        private final Paint leafPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF tmpRect = new RectF();
+        // 树叶：归一化位置/大小/下落速度/摇摆/旋转/颜色（构造时随机一次）。
+        private final float[] leafX = new float[LEAF_COUNT];
+        private final float[] leafY = new float[LEAF_COUNT];
+        private final float[] leafSize = new float[LEAF_COUNT]; // 长半轴，dp
+        private final float[] leafVy = new float[LEAF_COUNT]; // 下落速度，/秒
+        private final float[] leafSway = new float[LEAF_COUNT]; // 横向摇摆幅度，dp
+        private final float[] leafFreq = new float[LEAF_COUNT]; // 摇摆频率，Hz
+        private final float[] leafPhase = new float[LEAF_COUNT];
+        private final float[] leafRot = new float[LEAF_COUNT]; // 旋转速度，度/秒
+        private final float[] leafRot0 = new float[LEAF_COUNT]; // 初始角度，度
+        private final int[] leafColor = new int[LEAF_COUNT];
+        // 雨丝：归一化位置/长度/下落速度/透明度（构造时随机一次）。
+        private final float[] rainX = new float[RAIN_COUNT];
+        private final float[] rainY = new float[RAIN_COUNT];
+        private final float[] rainLen = new float[RAIN_COUNT]; // 长度，dp
+        private final float[] rainVy = new float[RAIN_COUNT]; // 下落速度，/秒
+        private final float[] rainAlpha = new float[RAIN_COUNT];
         // 背景封面（已模糊+压暗过的图；没有时为 null，只画渐变+粒子）。
         private Bitmap coverBitmap;
 
@@ -2951,6 +3084,28 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 p.setColorFilter(new PorterDuffColorFilter(
                         GLOW_COLORS[i], PorterDuff.Mode.SRC_IN));
                 glowPaints[i] = p;
+            }
+            for (int i = 0; i < LEAF_COUNT; i++) {
+                leafX[i] = rnd.nextFloat();
+                leafY[i] = rnd.nextFloat();
+                leafSize[i] = (7 + rnd.nextFloat() * 9) * density; // 7~16dp
+                leafVy[i] = 0.02f + rnd.nextFloat() * 0.03f; // 0.02~0.05/秒
+                leafSway[i] = (10 + rnd.nextFloat() * 20) * density;
+                leafFreq[i] = 0.2f + rnd.nextFloat() * 0.4f;
+                leafPhase[i] = rnd.nextFloat() * (float) (Math.PI * 2);
+                leafRot[i] = (rnd.nextFloat() - 0.5f) * 120f; // -60~60度/秒
+                leafRot0[i] = rnd.nextFloat() * 360f;
+                leafColor[i] = LEAF_COLORS[rnd.nextInt(LEAF_COLORS.length)];
+            }
+            rainPaint.setStyle(Paint.Style.STROKE);
+            rainPaint.setStrokeWidth(2 * density);
+            rainPaint.setStrokeCap(Paint.Cap.ROUND);
+            for (int i = 0; i < RAIN_COUNT; i++) {
+                rainX[i] = rnd.nextFloat();
+                rainY[i] = rnd.nextFloat();
+                rainLen[i] = (12 + rnd.nextFloat() * 14) * density; // 12~26dp
+                rainVy[i] = 0.35f + rnd.nextFloat() * 0.35f; // 0.35~0.70/秒
+                rainAlpha[i] = 0.15f + rnd.nextFloat() * 0.25f; // 0.15~0.40
             }
         }
 
@@ -3012,6 +3167,35 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 p.setAlpha((int) (a * 255));
                 tmpRect.set(px - r, py - r, px + r, py + r);
                 canvas.drawBitmap(glowBitmap, null, tmpRect, p);
+            }
+            // 树叶：慢慢飘落，落到底回到上面；横向摇摆 + 自转；画成 2:1 的
+            // 旋转椭圆，小尺寸下就是一片叶子。
+            for (int i = 0; i < LEAF_COUNT; i++) {
+                float y = (leafY[i] + leafVy[i] * t) % 1.0f;
+                float x = leafX[i] + (leafSway[i] / w)
+                        * (float) Math.sin(leafFreq[i] * t * (float) (Math.PI * 2) + leafPhase[i]);
+                float px = x * w;
+                float py = y * h;
+                float a = leafRot0[i] + leafRot[i] * t;
+                float rx = leafSize[i];
+                float ry = leafSize[i] * 0.5f;
+                leafPaint.setColor(leafColor[i]);
+                leafPaint.setAlpha(200);
+                canvas.save();
+                canvas.translate(px, py);
+                canvas.rotate(a);
+                canvas.drawOval(-rx, -ry, rx, ry, leafPaint);
+                canvas.restore();
+            }
+            // 雨丝：斜着快速下落，落到底回到上面；半透明细线。
+            rainPaint.setColor(0xFFBFD9FF);
+            for (int i = 0; i < RAIN_COUNT; i++) {
+                float y = (rainY[i] + rainVy[i] * t) % 1.0f;
+                float px = rainX[i] * w;
+                float py = y * h;
+                float len = rainLen[i];
+                rainPaint.setAlpha((int) (rainAlpha[i] * 255));
+                canvas.drawLine(px, py, px - len * 0.18f, py + len, rainPaint);
             }
         }
 

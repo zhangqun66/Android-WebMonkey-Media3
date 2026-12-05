@@ -9,6 +9,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -31,6 +32,8 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -64,6 +67,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -245,6 +249,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private int sttPartialIdx = -1;
     private String sttLastPartial = "";
     private SpiderStt.Tap sttTap;
+    // AI 纠错 + SRT 导出：Agnes OpenAI 兼容接口，设置存在 spider_ui 里（key 不写进代码）。
+    private boolean sttAiEnabled = false;
+    private String sttAiBaseUrl = "https://apihub.agnes-ai.com/v1";
+    private String sttAiKey = "";
+    private String sttAiModel = "agnes-3.0-flash";
+    private ArrayList<SttSrtEntry> sttSrtEntries = new ArrayList<SttSrtEntry>();
+    private long sttSentenceStartMs = 0;
+
+    /** SRT 一句：开始/结束毫秒 + 文本 + 对应显示行（AI 纠错回来按行号更新）。 */
+    private static class SttSrtEntry {
+        long startMs;
+        long endMs;
+        String text;
+        int lineIdx;
+        SttSrtEntry(long s, long e, String t, int l) { startMs = s; endMs = e; text = t; lineIdx = l; }
+    }
     // 直通分流器的回调：格式记给 SpiderStt，PCM 入队给识别；识别没开就丢掉。
     private final SpiderStt.Tap.PcmListener sttPcmListener =
             new SpiderStt.Tap.PcmListener() {
@@ -406,6 +426,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 这里运行时标题也清掉，防止按运行时标题显示的 ROM 仍有“影视”二字。
         setTitle("");
         aspectMode = loadAspectMode();
+        loadSttAiPrefs();
         Intent in = getIntent();
         if (in != null) {
             siteKey = safeStr(in.getStringExtra("siteKey"));
@@ -2813,6 +2834,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             sttPartialIdx = -1;
             sttLastPartial = "";
             clearLrcList();
+            sttSrtEntries.clear();
+            sttSentenceStartMs = 0;
             lyricsOverlay.setVisibility(View.VISIBLE);
             if (lyricsBg != null) lyricsBg.setVisibility(View.VISIBLE);
             hideCover();
@@ -2964,12 +2987,254 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 } else {
                     TextView tv = sttAppendLine(clean);
                     sttPartialIdx = lrcLineViews.size() - 1;
+                    sttSentenceStartMs = sttCurrentPosMs();
                     tv.setText(clean);
                 }
                 sttHighlightLine(sttPartialIdx);
                 sttScrollToLine(sttPartialIdx);
             }
         });
+    }
+
+    /** AI 纠错设置：从 spider_ui 读（key 只存手机本地，不写进代码）。 */
+    private void loadSttAiPrefs() {
+        try {
+            SharedPreferences p = getSharedPreferences(SpiderTheme.PREFS, Context.MODE_PRIVATE);
+            sttAiEnabled = p.getBoolean("stt_ai_enabled", false);
+            sttAiBaseUrl = p.getString("stt_ai_base_url", "https://apihub.agnes-ai.com/v1");
+            if (sttAiBaseUrl == null || sttAiBaseUrl.length() == 0) sttAiBaseUrl = "https://apihub.agnes-ai.com/v1";
+            sttAiKey = p.getString("stt_ai_key", "");
+            if (sttAiKey == null) sttAiKey = "";
+            sttAiModel = p.getString("stt_ai_model", "agnes-3.0-flash");
+            if (sttAiModel == null || sttAiModel.length() == 0) sttAiModel = "agnes-3.0-flash";
+        } catch (Throwable ignored) {}
+    }
+
+    private void saveSttAiPrefs() {
+        try {
+            SharedPreferences p = getSharedPreferences(SpiderTheme.PREFS, Context.MODE_PRIVATE);
+            SharedPreferences.Editor e = p.edit();
+            e.putBoolean("stt_ai_enabled", sttAiEnabled);
+            e.putString("stt_ai_base_url", sttAiBaseUrl);
+            e.putString("stt_ai_key", sttAiKey);
+            e.putString("stt_ai_model", sttAiModel);
+            e.apply();
+        } catch (Throwable ignored) {}
+    }
+
+    /** AI 纠错开关（⚙ 设置里切），存进 spider_ui，下次打开还在。 */
+    private void setSttAiEnabled(boolean on) {
+        sttAiEnabled = on;
+        saveSttAiPrefs();
+        if (on && (sttAiKey == null || sttAiKey.length() == 0)) {
+            Toast.makeText(this, "AI纠错已开，先在“AI Key”里填 key", Toast.LENGTH_LONG).show();
+        }
+        SpiderLog.log("native mpvplayer stt ai enabled=" + on);
+    }
+
+    /** 设置列表里 AI 地址显示短一点（只留 host，完整值点进去改）。 */
+    private String shortAiBaseUrl() {
+        String u = sttAiBaseUrl == null ? "" : sttAiBaseUrl;
+        u = u.replace("https://", "").replace("http://", "");
+        if (u.length() > 24) u = u.substring(0, 24) + "...";
+        return u;
+    }
+
+    /** AI 设置输入框：0=地址，1=Key，2=模型。Key 不回显在设置列表里，只显示“已设置”。 */
+    private void showSttAiInput(final int kind) {
+        String title;
+        String cur;
+        if (kind == 0) { title = "AI地址"; cur = sttAiBaseUrl; }
+        else if (kind == 1) { title = "AI Key"; cur = sttAiKey; }
+        else { title = "AI模型"; cur = sttAiModel; }
+        final EditText et = new EditText(this);
+        et.setText(cur == null ? "" : cur);
+        et.setSingleLine(true);
+        et.setTextSize(14);
+        int pad = dp(16);
+        et.setPadding(pad, pad, pad, pad);
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle(title);
+        b.setView(et);
+        b.setPositiveButton("保存", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface dialog, int which) {
+                String v = et.getText() == null ? "" : et.getText().toString().trim();
+                if (kind == 0) {
+                    if (v.length() == 0) v = "https://apihub.agnes-ai.com/v1";
+                    sttAiBaseUrl = v;
+                } else if (kind == 1) {
+                    sttAiKey = v;
+                } else {
+                    if (v.length() == 0) v = "agnes-3.0-flash";
+                    sttAiModel = v;
+                }
+                saveSttAiPrefs();
+                SpiderLog.log("native mpvplayer stt ai set kind=" + kind);
+            }
+        });
+        b.setNegativeButton("取消", null);
+        try { b.show(); } catch (Throwable e) { SpiderLog.log("native mpvplayer stt ai input fail " + e); }
+    }
+
+    /** STT 当前播放位置（毫秒）：Media3 读 exoPlayer，mpv 读 time-pos。 */
+    private long sttCurrentPosMs() {
+        try {
+            if (isExoActive() && exoPlayer != null) {
+                long ms = exoPlayer.getCurrentPosition();
+                return ms > 0 ? ms : 0;
+            }
+            double s = propDouble("time-pos");
+            return s > 0 ? (long) (s * 1000) : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /** 毫秒 → SRT 时间戳 HH:MM:SS,mmm。 */
+    private static String sttSrtTime(long ms) {
+        if (ms < 0) ms = 0;
+        long h = ms / 3600000;
+        long m = (ms % 3600000) / 60000;
+        long s = (ms % 60000) / 1000;
+        long r = ms % 1000;
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", h, m, s, r);
+    }
+
+    /** AI 纠错：一句定稿后发给 Agnes（OpenAI 兼容接口）改错字，回来更新那行和 SRT。失败就留原文。 */
+    private void sttCorrectAsync(final int entryIdx, final int lineIdx, final String raw) {
+        final String baseUrl = sttAiBaseUrl;
+        final String key = sttAiKey;
+        final String model = sttAiModel;
+        // 上一句当上下文，纠错更准。
+        final String prev = entryIdx > 0 && entryIdx - 1 < sttSrtEntries.size()
+                ? sttSrtEntries.get(entryIdx - 1).text : "";
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String fixed = null;
+                HttpURLConnection conn = null;
+                try {
+                    String url = baseUrl;
+                    if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+                    url = url + "/chat/completions";
+                    JSONObject req = new JSONObject();
+                    req.put("model", model);
+                    req.put("temperature", 0.2);
+                    JSONArray msgs = new JSONArray();
+                    JSONObject sys = new JSONObject();
+                    sys.put("role", "system");
+                    sys.put("content", "你是一个中文语音识别纠错助手。用户会给你一句语音识别转写的中文句子（可能带有上下文）。请修正其中的同音错字、漏字、多字和不通顺之处，只输出修正后的完整句子，不要加任何解释或多余文字。如果句子已经正确，原样输出。");
+                    msgs.put(sys);
+                    JSONObject usr = new JSONObject();
+                    usr.put("role", "user");
+                    String content = prev.length() > 0 ? ("上下文：" + prev + "\n待修正：" + raw) : ("待修正：" + raw);
+                    usr.put("content", content);
+                    msgs.put(usr);
+                    req.put("messages", msgs);
+                    byte[] body = req.toString().getBytes("UTF-8");
+                    conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(15000);
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("Authorization", "Bearer " + key);
+                    conn.setRequestProperty("Accept", "application/json");
+                    OutputStream os = conn.getOutputStream();
+                    try { os.write(body); } finally { try { os.close(); } catch (Throwable ignored) {} }
+                    int code = conn.getResponseCode();
+                    if (code == 200) {
+                        InputStream in = conn.getInputStream();
+                        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                        byte[] tmp = new byte[8192];
+                        int n;
+                        while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
+                        try { in.close(); } catch (Throwable ignored) {}
+                        String resp = new String(buf.toByteArray(), "UTF-8");
+                        JSONObject obj = new JSONObject(resp);
+                        JSONArray choices = obj.optJSONArray("choices");
+                        if (choices != null && choices.length() > 0) {
+                            JSONObject ch0 = choices.optJSONObject(0);
+                            if (ch0 != null) {
+                                JSONObject msg = ch0.optJSONObject("message");
+                                if (msg != null) {
+                                    String c = msg.optString("content", "");
+                                    if (c != null) {
+                                        c = stripSttSpaces(c.trim());
+                                        if (c.length() > 0) fixed = c;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        SpiderLog.log("native mpvplayer stt ai code=" + code);
+                    }
+                } catch (Throwable e) {
+                    SpiderLog.log("native mpvplayer stt ai fail: " + e);
+                } finally {
+                    if (conn != null) { try { conn.disconnect(); } catch (Throwable ignored) {} }
+                }
+                if (fixed != null && !fixed.equals(raw)) {
+                    final String out = fixed;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            // 只在那句还是原文时才换（用户切集/清屏后不乱改）。
+                            if (entryIdx >= 0 && entryIdx < sttSrtEntries.size()
+                                    && raw.equals(sttSrtEntries.get(entryIdx).text)) {
+                                sttSrtEntries.get(entryIdx).text = out;
+                                if (lineIdx >= 0 && lineIdx < lrcLineViews.size()) {
+                                    lrcLineViews.get(lineIdx).setText(out);
+                                }
+                                SpiderLog.log("native mpvplayer stt ai fixed: " + out);
+                            }
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    /** 导出 SRT：把本集定稿的句子（纠错后的文本）按时间戳写成 .srt，存到下载目录。 */
+    private void exportSttSrt() {
+        if (sttSrtEntries == null || sttSrtEntries.size() == 0) {
+            Toast.makeText(this, "还没有识别出的句子", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < sttSrtEntries.size(); i++) {
+            SttSrtEntry e = sttSrtEntries.get(i);
+            sb.append(i + 1).append("\n");
+            sb.append(sttSrtTime(e.startMs)).append(" --> ").append(sttSrtTime(e.endMs)).append("\n");
+            sb.append(e.text).append("\n\n");
+        }
+        String name = "stt_" + System.currentTimeMillis() + ".srt";
+        try {
+            String base = (title != null && title.length() > 0) ? title : (epName != null ? epName : "");
+            base = base.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+            if (base.length() > 0) name = "stt_" + base + "_" + System.currentTimeMillis() + ".srt";
+        } catch (Throwable ignored) {}
+        boolean ok = false;
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            values.put(MediaStore.Downloads.MIME_TYPE, "application/x-subrip");
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri != null) {
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                if (out != null) {
+                    try { out.write(sb.toString().getBytes("UTF-8")); } finally { try { out.close(); } catch (Throwable ignored) {} }
+                    ok = true;
+                }
+            }
+        } catch (Throwable e) {
+            SpiderLog.log("native mpvplayer stt srt export fail: " + e);
+        }
+        if (ok) {
+            Toast.makeText(this, "SRT 已导出到下载目录：" + name, Toast.LENGTH_LONG).show();
+            SpiderLog.log("native mpvplayer stt srt export ok " + name + " lines=" + sttSrtEntries.size());
+        } else {
+            Toast.makeText(this, "SRT 导出失败", Toast.LENGTH_SHORT).show();
+        }
     }
 
     /** Vosk 按词切分、字和字之间带空格（“扭打 饱和 的”），中文本来没空格，
@@ -3017,6 +3282,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 sttLastPartial = "";
                 sttHighlightLine(idx);
                 sttScrollToLine(idx);
+                // 记一句 SRT：开始=这句第一个 partial 到达时的位置，结束=定稿时的位置。
+                long endMs = sttCurrentPosMs();
+                long startMs = sttSentenceStartMs;
+                if (endMs < startMs) endMs = startMs;
+                sttSrtEntries.add(new SttSrtEntry(startMs, endMs, clean, idx));
+                int entryIdx = sttSrtEntries.size() - 1;
+                if (sttAiEnabled && sttAiKey != null && sttAiKey.length() > 0) {
+                    sttCorrectAsync(entryIdx, idx, clean);
+                }
             }
         });
     }
@@ -4149,6 +4423,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (showMusic) itemList.add("进入音乐播放器");
         // 语音转文字只在纯音频时出现（听书/音乐）：开=实时识别滚字幕，关=回歌词/古诗词。
         if (showMusic) itemList.add("语音转文字：" + (sttEnabled ? "开" : "关"));
+        // AI 纠错 + SRT 导出（同属 STT，只在纯音频时出现）。
+        if (showMusic) itemList.add("AI纠错：" + (sttAiEnabled ? "开" : "关"));
+        if (showMusic) itemList.add("AI地址：" + shortAiBaseUrl());
+        if (showMusic) itemList.add("AI Key：" + (sttAiKey != null && sttAiKey.length() > 0 ? "已设置" : "未设置"));
+        if (showMusic) itemList.add("AI模型：" + sttAiModel);
+        if (showMusic) itemList.add("导出SRT字幕");
         final String[] items = itemList.toArray(new String[itemList.size()]);
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle("播放设置");
@@ -4173,6 +4453,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     enterMusicPlayer();
                 } else if (which == 8 && showMusic) {
                     setSttEnabled(!sttEnabled);
+                } else if (which == 9 && showMusic) {
+                    setSttAiEnabled(!sttAiEnabled);
+                } else if (which == 10 && showMusic) {
+                    showSttAiInput(0);
+                } else if (which == 11 && showMusic) {
+                    showSttAiInput(1);
+                } else if (which == 12 && showMusic) {
+                    showSttAiInput(2);
+                } else if (which == 13 && showMusic) {
+                    exportSttSrt();
                 }
             }
         });

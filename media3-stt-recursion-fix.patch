@@ -1,0 +1,20 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 5e14bf6..83ad3c5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -2874,11 +2874,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             }
+ 
+             @Override public void onSttPartial(String text) {
+-                onSttPartial(text);
++                // 不加限定会调到匿名类自己的方法（无限递归，栈溢出后被
++                // postPartial 的 catch 吃掉），外面显示方法一次都跑不到。
++                SpiderMpvPlayerActivity.this.onSttPartial(text);
+             }
+ 
+             @Override public void onSttFinal(String text) {
+-                onSttFinal(text);
++                SpiderMpvPlayerActivity.this.onSttFinal(text);
+             }
+ 
+             @Override public void onSttStatus(String msg) {

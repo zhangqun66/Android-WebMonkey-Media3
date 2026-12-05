@@ -120,8 +120,9 @@ android {
 
 dependencies {
   implementation 'androidx.media3:media3-exoplayer:1.5.1'
-  // 语音转文字（听书）：离线 Vosk 中文识别，模型首次用时下载（42MB），不打进 APK。
-  implementation 'com.alphacephei:vosk-android:0.3.47'
+  // 语音转文字（听书）：离线 SenseVoice 中文识别（sherpa-onnx，JitPack），
+  // 模型首次用时下载（237MB），不打进 APK。Vosk 已换掉。
+  implementation 'com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.6'
   implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
   implementation 'androidx.media3:media3-exoplayer-dash:1.5.1'
   implementation 'androidx.media3:media3-ui:1.5.1'

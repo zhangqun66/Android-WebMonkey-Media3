@@ -1,0 +1,677 @@
+diff --git a/android-studio-project/WebMonkey/build.gradle b/android-studio-project/WebMonkey/build.gradle
+index e02bbde..dfaa934 100644
+--- a/android-studio-project/WebMonkey/build.gradle
++++ b/android-studio-project/WebMonkey/build.gradle
+@@ -120,8 +120,9 @@ android {
+ 
+ dependencies {
+   implementation 'androidx.media3:media3-exoplayer:1.5.1'
+-  // 语音转文字（听书）：离线 Vosk 中文识别，模型首次用时下载（42MB），不打进 APK。
+-  implementation 'com.alphacephei:vosk-android:0.3.47'
++  // 语音转文字（听书）：离线 SenseVoice 中文识别（sherpa-onnx，JitPack），
++  // 模型首次用时下载（237MB），不打进 APK。Vosk 已换掉。
++  implementation 'com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.6'
+   implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+   implementation 'androidx.media3:media3-exoplayer-dash:1.5.1'
+   implementation 'androidx.media3:media3-ui:1.5.1'
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 2606bb7..b5ccacf 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -239,16 +239,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private ArrayList<Long> lrcTimes;
+     private ArrayList<String> lrcTexts;
+     private int lrcCurIdx = -1;
+-    // 语音转文字（听书）：Media3 直通分流器（SpiderStt.Tap）分流 PCM -> SpiderStt
+-    //（Vosk 离线中文），识别出的句子走歌词滚动列表。开关在 ⚙ 设置里，
++    // 语音转文字（听书）：Media3 直通分流器（SpiderSenseVoice.Tap）分流 PCM -> SpiderSenseVoice
++    //（SenseVoice 离线中文，sherpa-onnx），识别出的句子走歌词滚动列表。开关在 ⚙ 设置里，
+     // 默认关；只走 Media3（默认播放器），mpv 取不到 PCM。
+     private boolean sttEnabled = false;
+-    private SpiderStt stt;
++    private SpiderSenseVoice stt;
+     private boolean sttRunning = false;
+     private boolean sttMode = false;
+     private int sttPartialIdx = -1;
+     private String sttLastPartial = "";
+-    private SpiderStt.Tap sttTap;
++    private SpiderSenseVoice.Tap sttTap;
+     // AI 纠错 + SRT 导出：Agnes OpenAI 兼容接口，设置存在 spider_ui 里（key 不写进代码）。
+     private boolean sttAiEnabled = false;
+     private String sttAiBaseUrl = "https://apihub.agnes-ai.com/v1";
+@@ -265,9 +265,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         int lineIdx;
+         SttSrtEntry(long s, long e, String t, int l) { startMs = s; endMs = e; text = t; lineIdx = l; }
+     }
+-    // 直通分流器的回调：格式记给 SpiderStt，PCM 入队给识别；识别没开就丢掉。
+-    private final SpiderStt.Tap.PcmListener sttPcmListener =
+-            new SpiderStt.Tap.PcmListener() {
++    // 直通分流器的回调：格式记给 SpiderSenseVoice，PCM 入队给识别；识别没开就丢掉。
++    private final SpiderSenseVoice.Tap.PcmListener sttPcmListener =
++            new SpiderSenseVoice.Tap.PcmListener() {
+         @Override
+         public void onPcmFormat(int sampleRateHz, int channelCount, int encoding) {
+             if (stt != null) stt.onAudioFormat(sampleRateHz, channelCount, encoding);
+@@ -1129,9 +1129,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             @Override
+             protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput,
+                     boolean enableAudioTrackPlaybackParams) {
+-                // 语音转文字：把直通分流器插进音频链，分流一份 PCM 给 SpiderStt
++                // 语音转文字：把直通分流器插进音频链，分流一份 PCM 给 SpiderSenseVoice
+                 //（直通，不改声音、不影响播放；没开识别就丢掉）。
+-                sttTap = new SpiderStt.Tap(sttPcmListener);
++                sttTap = new SpiderSenseVoice.Tap(sttPcmListener);
+                 return new DefaultAudioSink.Builder(context)
+                         .setAudioProcessors(new AudioProcessor[]{sttTap})
+                         .setEnableFloatOutput(enableFloatOutput)
+@@ -2891,7 +2891,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     private void ensureStt() {
+         if (stt != null) return;
+-        stt = new SpiderStt(this, new SpiderStt.Listener() {
++        stt = new SpiderSenseVoice(this, new SpiderSenseVoice.Listener() {
+             @Override public void onSttReady() {
+                 if (sttEnabled && sttMode) sttStartIfNeeded();
+             }
+@@ -3270,7 +3270,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         runOnUiThread(new Runnable() {
+             @Override public void run() {
+                 int idx = -1;
+-                if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
++                boolean hadPartial = sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size();
++                if (hadPartial) {
+                     TextView tv = lrcLineViews.get(sttPartialIdx);
+                     tv.setText(clean);
+                     idx = sttPartialIdx;
+@@ -3283,8 +3284,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 sttHighlightLine(idx);
+                 sttScrollToLine(idx);
+                 // 记一句 SRT：开始=这句第一个 partial 到达时的位置，结束=定稿时的位置。
++                // SenseVoice 只发 final（没有逐字 partial），没有 partial 行时
++                // sttSentenceStartMs 是旧值。用引擎记的本句时长反推开始时间。
+                 long endMs = sttCurrentPosMs();
+                 long startMs = sttSentenceStartMs;
++                if (!hadPartial && stt != null) {
++                    long dur = stt.getLastSegmentDurationMs();
++                    if (dur > 0) startMs = endMs - dur;
++                }
++                if (startMs < 0) startMs = 0;
+                 if (endMs < startMs) endMs = startMs;
+                 sttSrtEntries.add(new SttSrtEntry(startMs, endMs, clean, idx));
+                 int entryIdx = sttSrtEntries.size() - 1;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+similarity index 53%
+rename from android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+rename to android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+index 1dd697d..c229a92 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+@@ -8,47 +8,78 @@ import androidx.media3.common.C;
+ import androidx.media3.common.audio.AudioProcessor;
+ import androidx.media3.common.audio.BaseAudioProcessor;
+ 
+-import java.nio.ByteBuffer;
+-
+-import org.json.JSONObject;
+-import org.vosk.Model;
+-import org.vosk.Recognizer;
++import com.k2fsa.sherpa.onnx.FeatureConfig;
++import com.k2fsa.sherpa.onnx.OfflineModelConfig;
++import com.k2fsa.sherpa.onnx.OfflineRecognizer;
++import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
++import com.k2fsa.sherpa.onnx.OfflineRecognizerResult;
++import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig;
++import com.k2fsa.sherpa.onnx.OfflineStream;
++import com.k2fsa.sherpa.onnx.SileroVadModelConfig;
++import com.k2fsa.sherpa.onnx.SpeechSegment;
++import com.k2fsa.sherpa.onnx.Vad;
++import com.k2fsa.sherpa.onnx.VadModelConfig;
+ 
+ import java.io.BufferedInputStream;
+-import java.io.BufferedOutputStream;
+ import java.io.File;
+ import java.io.FileInputStream;
+ import java.io.FileOutputStream;
+-import java.io.IOException;
+ import java.io.InputStream;
+ import java.net.HttpURLConnection;
+ import java.net.URL;
++import java.nio.ByteBuffer;
++import java.security.MessageDigest;
+ import java.util.Arrays;
+ import java.util.concurrent.LinkedBlockingQueue;
+ import java.util.concurrent.TimeUnit;
+-import java.util.zip.ZipEntry;
+-import java.util.zip.ZipInputStream;
+ 
+ /**
+- * 听书语音转文字：离线 Vosk 中文小模型，实时把 Media3 播的声音转成文字。
+- * 音频由 SpiderMpvPlayerActivity 里的 TeeAudioProcessor 分流出来（PCM），
+- * 这里转成 16k 单声道喂给识别，半句/定稿回调到主线程，界面拿去滚动显示。
+- * 模型 42MB，首次用时下载一次、解压缓存，之后全程离线。mpv 那路取不到
+- * PCM，所以只走 Media3（默认播放器），听书默认就是 Media3。
++ * 听书语音转文字：离线 SenseVoice 中文模型（sherpa-onnx），实时把 Media3 播的声音转成文字。
++ * 替代原来的 Vosk 小模型：SenseVoice 是阿里开源的 Transformer 模型，中文准得多，
++ * 支持粤语，自动加标点；sherpa-onnx 是开源推理库（Apache-2.0），没有 license 绑定。
++ *
++ * 流程：Media3 的 Tap 分流 PCM -> 转 16k 单声道 float -> Silero VAD 按静音断句
++ * （约 700ms 静音收一句）-> 每句调 SenseVoice 离线解码 -> 定稿回调到主线程，
++ * 界面拿去滚动显示。SenseVoice 是非流式模型，没有逐字 partial，字是一句一句出
++ * （onSttPartial 不回调，只回调 onSttFinal）；AI 纠错和 SRT 导出都只吃 final，
++ * 所以不受影响。SRT 的开始时间用本句时长反推（见 getLastSegmentDurationMs）。
++ *
++ * 模型 237MB，首次用时下载一次、缓存，之后全程离线。模型文件是单个下的
++ * （HuggingFace 直链），没用 GitHub 的 tar.bz2——Android 自带 zip 但没有
++ * bzip2，解不开 tar.bz2。mpv 那路取不到 PCM，所以只走 Media3（默认播放器），
++ * 听书默认就是 Media3。
+  */
+-public class SpiderStt {
++public class SpiderSenseVoice {
+     public interface Listener {
+         void onSttReady();              // 模型就绪，可以开始识别
+-        void onSttPartial(String text); // 半句（还在变）
++        void onSttPartial(String text); // 半句（还在变）；SenseVoice 非流式，不回调
+         void onSttFinal(String text);   // 一句定稿
+         void onSttStatus(String msg);   // 状态（下载进度/出错）
+     }
+ 
+-    public static final String MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip";
+-    public static final String MODEL_URL_MIRROR = "https://www.fun123.cn/static/models/vosk-model-small-cn-0.22.zip";
+-    public static final String MODEL_DIR_NAME = "vosk-model-small-cn-0.22";
++    // 模型文件：HuggingFace 直链（和 GitHub tar.bz2 里是同一个文件）。
++    public static final String MODEL_URL = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/main/model.int8.onnx";
++    public static final String TOKENS_URL = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/main/tokens.txt";
++    public static final String VAD_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
++    public static final String MODEL_DIR_NAME = "sensevoice-zh-en-ja-ko-yue-int8-2025-09-09";
+     public static final int SAMPLE_RATE = 16000;
+ 
++    // 模型文件大小 + SHA-256（2026-12-06 核对过，下完校验用）。
++    public static final long MODEL_SIZE = 237115547L;
++    public static final String MODEL_SHA256 = "12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d";
++    public static final long TOKENS_SIZE = 315894L;
++    public static final String TOKENS_SHA256 = "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc";
++    public static final long VAD_SIZE = 643854L;
++    public static final String VAD_SHA256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6";
++
++    // VAD 参数（照 fcitx5-sensevoice）：512 采样一帧，静音 700ms 收一句，
++    // 最短 0.25 秒才算一句话，一句最长 30 秒（长独白不断句也照常解）。
++    private static final float VAD_THRESHOLD = 0.5f;
++    private static final float VAD_MIN_SILENCE_S = 0.7f;
++    private static final float VAD_MIN_SPEECH_S = 0.25f;
++    private static final int VAD_WINDOW_SIZE = 512;
++    private static final float VAD_MAX_SPEECH_S = 30.0f;
++
+     private final Context appContext;
+     private final Listener listener;
+     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+@@ -57,8 +88,8 @@ public class SpiderStt {
+     private volatile boolean prepared = false;
+     private volatile boolean running = false;
+ 
+-    private Model model;
+-    private Recognizer recognizer;
++    private OfflineRecognizer recognizer;
++    private Vad vad;
+     private Thread workerThread;
+ 
+     // 原始 PCM 队列（音频线程放，识别线程取）。只存 byte[]，格式由 onAudioFormat 记。
+@@ -67,23 +98,30 @@ public class SpiderStt {
+     private volatile int srcChannels = 0;
+     private volatile int srcEncoding = 0;
+ 
+-    private volatile String lastPartial = "";
++    // 最近解完的一句时长（毫秒），给 SRT 反推开始时间用（没有 partial 时）。
++    private volatile long lastSegmentDurationMs = 0;
+ 
+-    public SpiderStt(Context context, Listener listener) {
++    public SpiderSenseVoice(Context context, Listener listener) {
+         this.appContext = context.getApplicationContext();
+         this.listener = listener;
+     }
+ 
+-    /** 模型在不在（已下载解压好）。 */
++    /** 最近解完的一句时长（毫秒）。SRT 导出时，没有 partial 就用它反推开始时间。 */
++    public long getLastSegmentDurationMs() {
++        return lastSegmentDurationMs;
++    }
++
++    /** 模型在不在（三个文件都下好、大小对得上）。 */
+     public boolean isModelReady() {
+         File dir = new File(appContext.getFilesDir(), MODEL_DIR_NAME);
+-        return new File(dir, "am/final.mdl").exists()
+-                || new File(dir, "conf/model.conf").exists();
++        return new File(dir, "model.int8.onnx").length() == MODEL_SIZE
++                && new File(dir, "tokens.txt").length() == TOKENS_SIZE
++                && new File(dir, "silero_vad.onnx").length() == VAD_SIZE;
+     }
+ 
+     /** 模型是否已加载（能开始识别）。 */
+     public boolean isPrepared() {
+-        return prepared && recognizer != null;
++        return prepared && recognizer != null && vad != null;
+     }
+ 
+     /** 音频格式知不知道（采样率/声道都记下来了）。 */
+@@ -91,7 +129,7 @@ public class SpiderStt {
+         return srcSampleRate > 0 && srcChannels > 0;
+     }
+ 
+-    /** 异步准备模型（下载+解压+加载），好了回调 onSttReady。 */
++    /** 异步准备模型（下载+校验+加载），好了回调 onSttReady。 */
+     public void prepareAsync() {
+         if (prepared || preparing) return;
+         preparing = true;
+@@ -99,32 +137,62 @@ public class SpiderStt {
+             @Override public void run() {
+                 try {
+                     File modelDir = new File(appContext.getFilesDir(), MODEL_DIR_NAME);
++                    File modelFile = new File(modelDir, "model.int8.onnx");
++                    File tokensFile = new File(modelDir, "tokens.txt");
++                    File vadFile = new File(modelDir, "silero_vad.onnx");
+                     if (!isModelReady()) {
+-                        postStatus("正在下载语音模型（42MB）…");
+-                        File zipFile = new File(appContext.getFilesDir(), MODEL_DIR_NAME + ".zip");
+-                        boolean ok = downloadFile(MODEL_URL, zipFile);
+-                        if (!ok) {
+-                            postStatus("官网下载失败，换镜像再试…");
+-                            ok = downloadFile(MODEL_URL_MIRROR, zipFile);
++                        modelDir.mkdirs();
++                        postStatus("正在下载 SenseVoice 模型（237MB）…");
++                        if (!downloadFile(MODEL_URL, modelFile, MODEL_SIZE, MODEL_SHA256, 10 * 1024 * 1024)) {
++                            postStatus("SenseVoice 模型下载失败，请检查网络后重试");
++                            preparing = false;
++                            return;
++                        }
++                        postStatus("正在下载 tokens…");
++                        if (!downloadFile(TOKENS_URL, tokensFile, TOKENS_SIZE, TOKENS_SHA256, 0)) {
++                            postStatus("tokens 下载失败，请检查网络后重试");
++                            preparing = false;
++                            return;
+                         }
+-                        if (!ok) {
+-                            postStatus("语音模型下载失败，请检查网络后重试");
++                        postStatus("正在下载 VAD 模型…");
++                        if (!downloadFile(VAD_URL, vadFile, VAD_SIZE, VAD_SHA256, 0)) {
++                            postStatus("VAD 模型下载失败，请检查网络后重试");
+                             preparing = false;
+                             return;
+                         }
+-                        postStatus("正在解压语音模型…");
+-                        unzip(zipFile, appContext.getFilesDir());
+-                        try { zipFile.delete(); } catch (Throwable ignored) {}
+                     }
+-                    postStatus("正在加载语音模型…");
+-                    model = new Model(modelDir.getAbsolutePath());
+-                    recognizer = new Recognizer(model, SAMPLE_RATE);
++                    postStatus("正在加载 SenseVoice 模型…");
++                    OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
++                    sv.setModel(modelFile.getAbsolutePath());
++                    sv.setLanguage("zh");
++                    sv.setUseInverseTextNormalization(true);
++                    OfflineModelConfig mc = new OfflineModelConfig();
++                    mc.setSenseVoice(sv);
++                    mc.setTokens(tokensFile.getAbsolutePath());
++                    mc.setNumThreads(4);
++                    FeatureConfig fc = new FeatureConfig();
++                    fc.setSampleRate(SAMPLE_RATE);
++                    fc.setFeatureDim(80);
++                    OfflineRecognizerConfig rc = new OfflineRecognizerConfig();
++                    rc.setFeatConfig(fc);
++                    rc.setModelConfig(mc);
++                    rc.setDecodingMethod("greedy_search");
++                    recognizer = new OfflineRecognizer(appContext.getAssets(), rc);
++                    SileroVadModelConfig svc = new SileroVadModelConfig(
++                            vadFile.getAbsolutePath(), VAD_THRESHOLD,
++                            VAD_MIN_SILENCE_S, VAD_MIN_SPEECH_S,
++                            VAD_WINDOW_SIZE, VAD_MAX_SPEECH_S);
++                    VadModelConfig vc = new VadModelConfig();
++                    vc.setSileroVadModelConfig(svc);
++                    vc.setSampleRate(SAMPLE_RATE);
++                    vc.setNumThreads(1);
++                    vad = new Vad(appContext.getAssets(), vc);
+                     prepared = true;
+                     preparing = false;
+                     postReady();
+                 } catch (Throwable e) {
+                     preparing = false;
+-                    postStatus("语音模型加载失败：" + e.getMessage());
++                    postStatus("SenseVoice 加载失败：" + e.getMessage());
+                     SpiderLog.log("native mpvplayer stt prepare fail " + e);
+                 }
+             }
+@@ -136,8 +204,8 @@ public class SpiderStt {
+         if (!isPrepared() || running) return;
+         running = true;
+         pcmQueue.clear();
+-        lastPartial = "";
+-        try { recognizer.reset(); } catch (Throwable ignored) {}
++        lastSegmentDurationMs = 0;
++        try { if (vad != null) vad.reset(); } catch (Throwable ignored) {}
+         workerThread = new Thread(new Runnable() {
+             @Override public void run() {
+                 sttLoop();
+@@ -152,7 +220,7 @@ public class SpiderStt {
+         running = false;
+         pcmQueue.clear();
+         if (workerThread != null) {
+-            try { workerThread.join(500); } catch (Throwable ignored) {}
++            try { workerThread.join(1000); } catch (Throwable ignored) {}
+             workerThread = null;
+         }
+         SpiderLog.log("native mpvplayer stt stop");
+@@ -161,10 +229,10 @@ public class SpiderStt {
+     /** 彻底释放（退出播放页时）。 */
+     public void release() {
+         stop();
+-        try { if (recognizer != null) recognizer.close(); } catch (Throwable ignored) {}
++        try { if (vad != null) vad.release(); } catch (Throwable ignored) {}
++        vad = null;
++        try { if (recognizer != null) recognizer.release(); } catch (Throwable ignored) {}
+         recognizer = null;
+-        try { if (model != null) model.close(); } catch (Throwable ignored) {}
+-        model = null;
+         prepared = false;
+         preparing = false;
+     }
+@@ -190,16 +258,11 @@ public class SpiderStt {
+         pcmQueue.offer(copy);
+     }
+ 
+-    // ---- 识别线程 ----
++    // ---- 识别线程：VAD 断句 -> 每句 SenseVoice 解码 -> 定稿 ----
+     private void sttLoop() {
+         Resampler resampler = null;
+         int lastRate = 0;
+         boolean firstPcmLogged = false;
+-        // 攒一批 16k PCM 再喂 Vosk（约 200ms 一批）：原来每小块（约 10ms）调一次
+-        // acceptWaveForm、查一次 partial（还要解析 JSON），一秒上百次 JNI+JSON，
+-        // 识别跟不上，音频越攒越多。改成 200ms 一批，JNI 和查 partial 降到一秒 5 次。
+-        short[] batch = new short[8192];
+-        int batchLen = 0;
+         while (running) {
+             byte[] chunk;
+             try {
+@@ -207,9 +270,9 @@ public class SpiderStt {
+             } catch (InterruptedException e) {
+                 continue;
+             }
+-            // 没新音频（停顿/静音）也把攒的喂进去，别一直攥着。
++            // 没新音频（停顿/暂停）也把 VAD 里攒的句子吐出来，别一直攥着。
+             if (chunk == null) {
+-                if (batchLen > 0) batchLen = sttFeedBatch(batch, batchLen);
++                decodeVadSegments();
+                 continue;
+             }
+             if (srcSampleRate <= 0 || srcChannels <= 0) continue;
+@@ -239,75 +302,85 @@ public class SpiderStt {
+                 SpiderLog.log("native mpvplayer stt first pcm rate=" + srcSampleRate
+                         + " ch=" + srcChannels);
+             }
+-            // 攒进批里，满 200ms（16k * 0.2 = 3200 采样）再喂一次。
+-            if (batchLen + pcm16k.length > batch.length) {
+-                int newCap = batch.length * 2;
+-                while (newCap < batchLen + pcm16k.length) newCap *= 2;
+-                batch = Arrays.copyOf(batch, newCap);
++            // short -> float（归一化到 [-1, 1)），喂给 VAD。
++            float[] floats = new float[pcm16k.length];
++            for (int i = 0; i < pcm16k.length; i++) {
++                floats[i] = pcm16k[i] / 32768.0f;
+             }
+-            System.arraycopy(pcm16k, 0, batch, batchLen, pcm16k.length);
+-            batchLen += pcm16k.length;
+-            if (batchLen >= 3200) {
+-                batchLen = sttFeedBatch(batch, batchLen);
++            try {
++                if (vad != null) vad.acceptWaveform(floats);
++            } catch (Throwable e) {
++                SpiderLog.log("native mpvplayer stt vad fail " + e);
++                continue;
+             }
++            decodeVadSegments();
+         }
+-        // 停了：先把攒的喂完，再把最后一句定稿。
+-        if (batchLen > 0) sttFeedBatch(batch, batchLen);
+-        try {
+-            String text = parseText(recognizer.getFinalResult());
+-            if (text != null && text.length() > 0) postFinal(text);
+-        } catch (Throwable ignored) {}
++        // 停了：VAD 里剩的半句也吐出来解掉。
++        try { if (vad != null) vad.flush(); } catch (Throwable ignored) {}
++        decodeVadSegments();
+     }
+ 
+-    /** 把一批 16k PCM 喂给 Vosk，处理 final/partial。返回 0（批已消费）。 */
+-    private int sttFeedBatch(short[] batch, int len) {
+-        if (len <= 0) return 0;
+-        boolean isFinal;
++    /** 把 VAD 里已断好的句子逐句解码，文本发 final。 */
++    private void decodeVadSegments() {
++        if (vad == null || recognizer == null) return;
+         try {
+-            isFinal = recognizer.acceptWaveForm(batch, len);
+-        } catch (Throwable e) {
+-            return 0;
+-        }
+-        if (isFinal) {
+-            String text = parseText(safeGetResult());
+-            if (text != null && text.length() > 0) {
+-                lastPartial = "";
+-                postFinal(text);
+-            }
+-        } else {
+-            String text = parsePartial(safeGetPartialResult());
+-            if (text != null && !text.equals(lastPartial)) {
+-                lastPartial = text;
+-                postPartial(text);
++            while (!vad.empty()) {
++                SpeechSegment seg = vad.front();
++                vad.pop();
++                if (seg == null) continue;
++                float[] samples = seg.getSamples();
++                if (samples == null || samples.length < 1600) continue; // 短于 0.1 秒不要
++                lastSegmentDurationMs = samples.length * 1000L / SAMPLE_RATE;
++                String text = decodeSamples(samples);
++                if (text != null && text.length() > 0) {
++                    SpiderLog.log("native mpvplayer stt final " + text);
++                    postFinal(text);
++                }
+             }
++        } catch (Throwable e) {
++            SpiderLog.log("native mpvplayer stt decode segments fail " + e);
+         }
+-        return 0;
+     }
+ 
+-    private String safeGetResult() {
+-        try { return recognizer.getResult(); } catch (Throwable ignored) { return null; }
+-    }
+-
+-    private String safeGetPartialResult() {
+-        try { return recognizer.getPartialResult(); } catch (Throwable ignored) { return null; }
+-    }
+-
+-    private static String parseText(String json) {
+-        if (json == null) return null;
++    /** 一句音频（float 16k 单声道）交给 SenseVoice 解码，返回干净文本。 */
++    private String decodeSamples(float[] samples) {
++        OfflineStream stream = null;
+         try {
+-            return new JSONObject(json).optString("text", "");
+-        } catch (Throwable ignored) {
++            stream = recognizer.createStream();
++            stream.acceptWaveform(samples, SAMPLE_RATE);
++            recognizer.decode(stream);
++            OfflineRecognizerResult result = recognizer.getResult(stream);
++            if (result == null) return null;
++            String text = result.getText();
++            if (text == null) return null;
++            text = stripSenseVoiceTags(text.trim());
++            return text.length() > 0 ? text : null;
++        } catch (Throwable e) {
++            SpiderLog.log("native mpvplayer stt decode fail " + e);
+             return null;
++        } finally {
++            try { if (stream != null) stream.release(); } catch (Throwable ignored) {}
+         }
+     }
+ 
+-    private static String parsePartial(String json) {
+-        if (json == null) return null;
+-        try {
+-            return new JSONObject(json).optString("partial", "");
+-        } catch (Throwable ignored) {
+-            return null;
++    /** SenseVoice 有时会把 <|zh|><|NEUTRAL|><|Speech|><|withitn|> 这类标记带进
++     *  文本里，去掉，只留正文。没有标记时原样返回。 */
++    private static String stripSenseVoiceTags(String text) {
++        if (text == null || text.indexOf("<|") < 0) return text;
++        StringBuilder sb = new StringBuilder(text.length());
++        int i = 0;
++        while (i < text.length()) {
++            int j = text.indexOf("<|", i);
++            if (j < 0) {
++                sb.append(text, i, text.length());
++                break;
++            }
++            sb.append(text, i, j);
++            int k = text.indexOf("|>", j + 2);
++            if (k < 0) break;
++            i = k + 2;
+         }
++        return sb.toString().trim();
+     }
+ 
+     /** 原始 PCM 转单声道 short（16-bit 或 float 都接；其它编码跳过）。 */
+@@ -404,7 +477,10 @@ public class SpiderStt {
+         }
+     }
+ 
+-    private boolean downloadFile(String urlStr, File outFile) {
++    /** 下一个文件，下完校验大小 + SHA-256（不对就删掉、算失败，下次重下）。
++     *  reportEveryBytes <= 0 不报进度，否则每下够这么多字节报一次（大模型别刷屏）。 */
++    private boolean downloadFile(String urlStr, File outFile, long expectedSize,
++                                 String expectedSha256, long reportEveryBytes) {
+         HttpURLConnection conn = null;
+         InputStream in = null;
+         FileOutputStream out = null;
+@@ -412,12 +488,13 @@ public class SpiderStt {
+             URL url = new URL(urlStr);
+             conn = (HttpURLConnection) url.openConnection();
+             conn.setConnectTimeout(15000);
+-            conn.setReadTimeout(30000);
++            conn.setReadTimeout(60000);
+             conn.setInstanceFollowRedirects(true);
+             conn.connect();
+             int code = conn.getResponseCode();
+             if (code < 200 || code >= 300) return false;
+-            int total = conn.getContentLength();
++            long total = conn.getContentLength();
++            if (total <= 0) total = expectedSize;
+             in = new BufferedInputStream(conn.getInputStream());
+             out = new FileOutputStream(outFile);
+             byte[] buf = new byte[8192];
+@@ -427,13 +504,25 @@ public class SpiderStt {
+             while ((n = in.read(buf)) != -1) {
+                 out.write(buf, 0, n);
+                 done += n;
+-                if (total > 0 && done - lastReport > 1024 * 1024) {
++                if (reportEveryBytes > 0 && done - lastReport >= reportEveryBytes) {
+                     lastReport = done;
+-                    postStatus("正在下载语音模型…" + (done / 1024 / 1024) + "MB/" + (total / 1024 / 1024) + "MB");
++                    postStatus("正在下载 SenseVoice 模型…" + (done / 1024 / 1024) + "MB/"
++                            + (total / 1024 / 1024) + "MB");
+                 }
+             }
+             out.flush();
+-            return total <= 0 || done >= total;
++            try { out.close(); } catch (Throwable ignored) {}
++            out = null;
++            if (expectedSize > 0 && done != expectedSize) return false;
++            if (expectedSha256 != null && expectedSha256.length() > 0) {
++                String sha = sha256Hex(outFile);
++                if (!expectedSha256.equalsIgnoreCase(sha)) {
++                    try { outFile.delete(); } catch (Throwable ignored) {}
++                    SpiderLog.log("native mpvplayer stt download sha mismatch " + urlStr);
++                    return false;
++                }
++            }
++            return true;
+         } catch (Throwable e) {
+             SpiderLog.log("native mpvplayer stt download fail " + e);
+             return false;
+@@ -444,34 +533,26 @@ public class SpiderStt {
+         }
+     }
+ 
+-    private void unzip(File zipFile, File destDir) throws IOException {
+-        ZipInputStream zis = null;
++    /** 文件的 SHA-256（小写 hex），算不出来返回 null。 */
++    private static String sha256Hex(File file) {
++        InputStream in = null;
+         try {
+-            zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)));
+-            ZipEntry entry;
++            MessageDigest md = MessageDigest.getInstance("SHA-256");
++            in = new BufferedInputStream(new FileInputStream(file));
+             byte[] buf = new byte[8192];
+-            String destPath = destDir.getCanonicalPath();
+-            while ((entry = zis.getNextEntry()) != null) {
+-                File outFile = new File(destDir, entry.getName());
+-                String outPath = outFile.getCanonicalPath();
+-                if (!outPath.startsWith(destPath + File.separator)) {
+-                    throw new IOException("bad zip entry: " + entry.getName());
+-                }
+-                if (entry.isDirectory()) {
+-                    outFile.mkdirs();
+-                } else {
+-                    File parent = outFile.getParentFile();
+-                    if (parent != null) parent.mkdirs();
+-                    FileOutputStream fos = new FileOutputStream(outFile);
+-                    BufferedOutputStream bos = new BufferedOutputStream(fos);
+-                    int n;
+-                    while ((n = zis.read(buf)) != -1) bos.write(buf, 0, n);
+-                    bos.close();
+-                }
+-                zis.closeEntry();
++            int n;
++            while ((n = in.read(buf)) != -1) md.update(buf, 0, n);
++            byte[] digest = md.digest();
++            StringBuilder sb = new StringBuilder(digest.length * 2);
++            for (byte b : digest) {
++                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
++                sb.append(Character.forDigit(b & 0xF, 16));
+             }
++            return sb.toString();
++        } catch (Throwable ignored) {
++            return null;
+         } finally {
+-            if (zis != null) zis.close();
++            try { if (in != null) in.close(); } catch (Throwable ignored) {}
+         }
+     }
+ 
+@@ -479,9 +560,8 @@ public class SpiderStt {
+      * 直通的音频分流器（代替 TeeAudioProcessor）：把解出来的 PCM 原样送去播放，
+      * 同时分流一份给识别。onConfigure 在播放一开始就调，格式当场记下来——
+      * TeeAudioProcessor 的 sink.flush() 只在 seek/重置/播完时才调，正常播放
+-     * 根本不调，格式永远记不下来，识别线程就把所有音频都跳过了（00:12 那次
+-     * 一句字都没有就是这个原因）。格式存在 currentFormat 里，STT 后开也能
+-     * 从 Tap 上现取。
++     * 根本不调，格式永远记不下来，识别线程就把所有音频都跳过了。格式存在
++     * currentFormat 里，STT 后开也能从 Tap 上现取。
+      */
+     public static class Tap extends BaseAudioProcessor {
+         public interface PcmListener {
+diff --git a/android-studio-project/build.gradle b/android-studio-project/build.gradle
+index 4da0fa4..fcf949a 100644
+--- a/android-studio-project/build.gradle
++++ b/android-studio-project/build.gradle
+@@ -34,6 +34,8 @@ allprojects {
+     // 2026-12-05：同上，项目依赖也先走阿里云镜像，防 Maven Central 429。
+     maven { url 'https://maven.aliyun.com/repository/public' }
+     mavenCentral()
++    // 语音转文字：sherpa-onnx 只在 JitPack 上（com.github.k2-fsa.sherpa-onnx）。
++    maven { url 'https://jitpack.io' }
+     // 第 7 期 fix2：同上，删掉 jcenter()（Gradle 9 已删此方法）。
+   }
+ }

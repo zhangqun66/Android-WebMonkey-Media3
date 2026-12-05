@@ -34,6 +34,8 @@ allprojects {
     // 2026-12-05：同上，项目依赖也先走阿里云镜像，防 Maven Central 429。
     maven { url 'https://maven.aliyun.com/repository/public' }
     mavenCentral()
+    // 语音转文字：sherpa-onnx 只在 JitPack 上（com.github.k2-fsa.sherpa-onnx）。
+    maven { url 'https://jitpack.io' }
     // 第 7 期 fix2：同上，删掉 jcenter()（Gradle 9 已删此方法）。
   }
 }

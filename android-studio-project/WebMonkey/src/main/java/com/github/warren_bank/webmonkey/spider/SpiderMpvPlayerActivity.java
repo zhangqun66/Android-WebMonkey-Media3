@@ -239,16 +239,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private ArrayList<Long> lrcTimes;
     private ArrayList<String> lrcTexts;
     private int lrcCurIdx = -1;
-    // 语音转文字（听书）：Media3 直通分流器（SpiderStt.Tap）分流 PCM -> SpiderStt
-    //（Vosk 离线中文），识别出的句子走歌词滚动列表。开关在 ⚙ 设置里，
+    // 语音转文字（听书）：Media3 直通分流器（SpiderSenseVoice.Tap）分流 PCM -> SpiderSenseVoice
+    //（SenseVoice 离线中文，sherpa-onnx），识别出的句子走歌词滚动列表。开关在 ⚙ 设置里，
     // 默认关；只走 Media3（默认播放器），mpv 取不到 PCM。
     private boolean sttEnabled = false;
-    private SpiderStt stt;
+    private SpiderSenseVoice stt;
     private boolean sttRunning = false;
     private boolean sttMode = false;
     private int sttPartialIdx = -1;
     private String sttLastPartial = "";
-    private SpiderStt.Tap sttTap;
+    private SpiderSenseVoice.Tap sttTap;
     // AI 纠错 + SRT 导出：Agnes OpenAI 兼容接口，设置存在 spider_ui 里（key 不写进代码）。
     private boolean sttAiEnabled = false;
     private String sttAiBaseUrl = "https://apihub.agnes-ai.com/v1";
@@ -265,9 +265,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         int lineIdx;
         SttSrtEntry(long s, long e, String t, int l) { startMs = s; endMs = e; text = t; lineIdx = l; }
     }
-    // 直通分流器的回调：格式记给 SpiderStt，PCM 入队给识别；识别没开就丢掉。
-    private final SpiderStt.Tap.PcmListener sttPcmListener =
-            new SpiderStt.Tap.PcmListener() {
+    // 直通分流器的回调：格式记给 SpiderSenseVoice，PCM 入队给识别；识别没开就丢掉。
+    private final SpiderSenseVoice.Tap.PcmListener sttPcmListener =
+            new SpiderSenseVoice.Tap.PcmListener() {
         @Override
         public void onPcmFormat(int sampleRateHz, int channelCount, int encoding) {
             if (stt != null) stt.onAudioFormat(sampleRateHz, channelCount, encoding);
@@ -1129,9 +1129,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             @Override
             protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput,
                     boolean enableAudioTrackPlaybackParams) {
-                // 语音转文字：把直通分流器插进音频链，分流一份 PCM 给 SpiderStt
+                // 语音转文字：把直通分流器插进音频链，分流一份 PCM 给 SpiderSenseVoice
                 //（直通，不改声音、不影响播放；没开识别就丢掉）。
-                sttTap = new SpiderStt.Tap(sttPcmListener);
+                sttTap = new SpiderSenseVoice.Tap(sttPcmListener);
                 return new DefaultAudioSink.Builder(context)
                         .setAudioProcessors(new AudioProcessor[]{sttTap})
                         .setEnableFloatOutput(enableFloatOutput)
@@ -2891,7 +2891,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     private void ensureStt() {
         if (stt != null) return;
-        stt = new SpiderStt(this, new SpiderStt.Listener() {
+        stt = new SpiderSenseVoice(this, new SpiderSenseVoice.Listener() {
             @Override public void onSttReady() {
                 if (sttEnabled && sttMode) sttStartIfNeeded();
             }
@@ -3270,7 +3270,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 int idx = -1;
-                if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
+                boolean hadPartial = sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size();
+                if (hadPartial) {
                     TextView tv = lrcLineViews.get(sttPartialIdx);
                     tv.setText(clean);
                     idx = sttPartialIdx;
@@ -3283,8 +3284,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 sttHighlightLine(idx);
                 sttScrollToLine(idx);
                 // 记一句 SRT：开始=这句第一个 partial 到达时的位置，结束=定稿时的位置。
+                // SenseVoice 只发 final（没有逐字 partial），没有 partial 行时
+                // sttSentenceStartMs 是旧值。用引擎记的本句时长反推开始时间。
                 long endMs = sttCurrentPosMs();
                 long startMs = sttSentenceStartMs;
+                if (!hadPartial && stt != null) {
+                    long dur = stt.getLastSegmentDurationMs();
+                    if (dur > 0) startMs = endMs - dur;
+                }
+                if (startMs < 0) startMs = 0;
                 if (endMs < startMs) endMs = startMs;
                 sttSrtEntries.add(new SttSrtEntry(startMs, endMs, clean, idx));
                 int entryIdx = sttSrtEntries.size() - 1;

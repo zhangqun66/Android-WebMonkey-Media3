@@ -242,12 +242,45 @@ public class ReadingExploreActivity extends Activity {
         tvBack.setVisibility(View.VISIBLE);
         chipBar.setVisibility(View.GONE);
         tvTitle.setText("发现 · " + curSource.name);
-        curCats = ReadEngine.exploreCategories(curSource);
+        // 分类可能是 @js:（要联网跑 JS），不能在主线程直接算——放后台线程，好了再回主线程刷列表。
+        // 以前这里直接在主线程调 exploreCategories，@js: 里的 java.ajax 一联网就
+        // NetworkOnMainThreadException，分类直接变空（“这个书源没有可浏览的分类”）。
+        tvStatus.setText("正在拉分类…");
         labels.clear();
-        for (int i = 0; i < curCats.size(); i++) labels.add(curCats.get(i)[0]);
-        tvStatus.setText(curCats.isEmpty() ? "这个书源没有可浏览的分类" : "共 " + curCats.size() + " 个分类");
         listView.setAdapter(textAdapter);
         textAdapter.notifyDataSetChanged();
+        final ReadSource src = curSource;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final List<String[]> cats = ReadEngine.exploreCategories(src);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (curSource != src) return;
+                            curCats = cats;
+                            labels.clear();
+                            for (int i = 0; i < curCats.size(); i++) labels.add(curCats.get(i)[0]);
+                            tvStatus.setText(curCats.isEmpty() ? "这个书源没有可浏览的分类" : "共 " + curCats.size() + " 个分类");
+                            listView.setAdapter(textAdapter);
+                            textAdapter.notifyDataSetChanged();
+                        }
+                    });
+                } catch (final Throwable t) {
+                    com.github.warren_bank.webmonkey.spider.SpiderLog.log("native reading exploreCategories fail src=" + src.name + " err=" + t);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (curSource != src) return;
+                            tvStatus.setText("分类拉取失败：" + t.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
     }
 
     private void showBooks(final String catName, final String catUrl) {

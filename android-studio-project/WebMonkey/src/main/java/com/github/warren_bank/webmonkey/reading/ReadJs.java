@@ -46,12 +46,13 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * ReadJs：Legado @js: 规则的纯 Java 移植（第二阶段）。
  *
- * 用 Legado 原版同款引擎 Rhino（org.mozilla:rhino:1.7.13，纯 Java，
+ * 用 Legado 原版同款引擎 Rhino（org.mozilla:rhino:1.7.14，纯 Java，
  * 无 native、无 Kotlin、无 AndroidX），不用 QuickJS：QuickJS 的
  * wrapper 在本项目里只被 catvod 的 jar 内部用，Java 侧没有公开的
  * 桥接 API 可查，而 Legado 的 JS 代码本来就是按 Rhino 的 Java 互调
  * 写的（java.ajax、java.connect、source.get/put……），用 Rhino
- * 才能原样跑。
+ * 才能原样跑。1.7.13 有模板字面量 bug（反引号里的 ${} 不替换，
+ * 直接当原文），1.7.14 才修好，所以必须用 1.7.14。
  *
  * 对应 refgd/legado 的 JsExtensions / JsEncodeUtils / RegexJsExtensions /
  * AnalyzeRule.evalJS / AnalyzeUrl.evalJS / SharedJsScope / RhinoScriptEngine：
@@ -118,9 +119,9 @@ import javax.crypto.spec.SecretKeySpec;
  * - refreshExplore()：咱们没有发现缓存（exploreCategories 每次现算），
  *   no-op 返回 true 并记日志。
  * - 编译缓存：16 条 LRU，Script 对象跨 Context 复用。
- * - Rhino 是 1.7.13，没有 1.7.14 的 FEATURE_ENABLE_JAVA_MAP_ACCESS；
- *   实测 1.7.13 的 NativeJavaObject 本来就能用 map.key 访问 Java Map，
- *   所以 infoMap / searchParams 直接绑 Java Map 即可，无需该 flag。
+ * - Rhino 是 1.7.14，已有 FEATURE_ENABLE_JAVA_MAP_ACCESS；实测
+ *   NativeJavaObject 本来就能用 map.key 访问 Java Map，所以 infoMap /
+ *   searchParams 直接绑 Java Map 即可，无需开该 flag。
  *
  * 明确不支持：webJs / webView（要 WebView 跑页面 JS，本模块没有 WebView
  * 登录流程）、openVideoPlayer / startBrowser（那是阅读 App 的 UI 动作，
@@ -2739,9 +2740,8 @@ public class ReadJs {
             return cx;
         }
         // 注意：不重写 hasFeature 开 FEATURE_ENABLE_JAVA_MAP_ACCESS——
-        // 那是 Rhino 1.7.14 才有的常量，1.7.13 里索引 14 是 FEATURE_V8_EXTENSIONS。
-        // 实测 1.7.13 的 NativeJavaObject 本来就能用 map.key 访问 Java Map，
-        // 所以不需要该 flag。
+        // 1.7.14 已有该常量，但实测 NativeJavaObject 本来就能用 map.key
+        // 访问 Java Map，所以不需要该 flag。
         protected void observeInstructionCount(Context cx, int instructionCount) {
             if (System.currentTimeMillis() > deadlineMs) {
                 throw new RuntimeException("JS 执行超时（30 秒）");

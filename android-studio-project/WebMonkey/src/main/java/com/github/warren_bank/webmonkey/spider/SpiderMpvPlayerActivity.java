@@ -3623,7 +3623,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     /** 歌词行恢复成默认（暗灰、不加粗、不放大、暗影）。 */
     private void resetLrcLine(TextView tv) {
         if (tv == null) return;
-        tv.setTextColor(0x8CFFFFFF);
+        // STT 模式是逐句 transcript，旧行也要能看清，别调太暗（原来 55%
+        // 在花的背景上看不清，用户只看得到当前行和上一行）；歌词模式才用
+        // 55% 的淡出。当前行是 100% 白+加粗+1.3 倍+粉光，仍最显眼。
+        tv.setTextColor(sttMode ? 0xD9FFFFFF : 0x8CFFFFFF);
         tv.setTypeface(null, Typeface.NORMAL);
         tv.setShadowLayer(4f, 0f, 2f, 0xE6000000);
         tv.animate().scaleX(1f).scaleY(1f).setDuration(300).start();

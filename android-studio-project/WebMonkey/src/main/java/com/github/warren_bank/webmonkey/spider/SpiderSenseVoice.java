@@ -74,12 +74,13 @@ public class SpiderSenseVoice {
     public static final String VAD_SHA256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6";
 
     // VAD 参数（照 fcitx5-sensevoice）：512 采样一帧，静音 700ms 收一句，
-    // 最短 0.25 秒才算一句话，一句最长 30 秒（长独白不断句也照常解）。
+    // 最短 0.25 秒才算一句话，一句最长 15 秒（长独白不断句也照常解；原来 30 秒，
+    // 一大段攒一起解要 7 秒多，字还堆成一行）。
     private static final float VAD_THRESHOLD = 0.5f;
     private static final float VAD_MIN_SILENCE_S = 0.7f;
     private static final float VAD_MIN_SPEECH_S = 0.25f;
     private static final int VAD_WINDOW_SIZE = 512;
-    private static final float VAD_MAX_SPEECH_S = 30.0f;
+    private static final float VAD_MAX_SPEECH_S = 15.0f;
 
     private final Context appContext;
     private final Listener listener;

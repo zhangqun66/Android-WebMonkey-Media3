@@ -1,0 +1,60 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
+index 6cb2576..0191afc 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
+@@ -105,6 +105,10 @@ public class MusicUiManager {
+     private MediaPlayer nativePlayer;
+     private boolean nativePrepared = false;
+     private String nativeCurrentUrl = "";
++    /** fix：播完自动切歌的兜底。原生 onCompletion 对部分流式 MP3 不可靠，
++     * JS 的进度兜底又依赖 duration/位置回传；这里在位置轮询里直接判尾
++     * （播到最后 0.8 秒），每首歌只触发一次。 */
++    private boolean nativeEndFired = false;
+ 
+     private void evalJs(final String js) {
+         mHandler.post(new Runnable() {
+@@ -126,7 +130,20 @@ public class MusicUiManager {
+                 try { durMs = nativePlayer.getDuration(); } catch (Throwable ignored) {}
+                 try { playing = nativePlayer.isPlaying(); } catch (Throwable ignored) {}
+                 evalJs("window.onNativeTimeUpdate&&window.onNativeTimeUpdate(" + (posMs / 1000.0) + "," + (durMs / 1000.0) + "," + playing + ")");
++                // fix：位置轮询里判尾。onCompletion 对部分流式 MP3 不触发，
++                // 这里播到最后 0.8 秒就直接走播完流程（每首歌只一次），
++                // 触发 JS 的 autoNextTrack 切下一首。
++                if (!nativeEndFired && playing && durMs > 0 && posMs >= durMs - 800) {
++                    nativeEndFired = true;
++                    SpiderLog.log("native music pos end pos=" + posMs + " dur=" + durMs);
++                    stopNativePosUpdates();
++                    evalJs("window.onNativeEnded&&window.onNativeEnded()");
++                    return;
++                }
++                // 没在播也继续轮询（1s），免得一次 isPlaying()==false
++                // 就把轮询停掉、再也醒不过来；播完/出错/释放时会停掉。
+                 if (playing) mHandler.postDelayed(this, 250);
++                else mHandler.postDelayed(this, 1000);
+             } catch (Throwable ignored) {}
+         }
+     };
+@@ -181,6 +198,7 @@ public class MusicUiManager {
+                         });
+                         nativePlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                             @Override public void onCompletion(MediaPlayer mp) {
++                                nativeEndFired = true;
+                                 stopNativePosUpdates();
+                                 evalJs("window.onNativeEnded&&window.onNativeEnded()");
+                             }
+@@ -198,6 +216,7 @@ public class MusicUiManager {
+                     if (nativePrepared && url.equals(nativeCurrentUrl)) {
+                         try {
+                             if (!nativePlayer.isPlaying()) nativePlayer.start();
++                            nativeEndFired = false;
+                             evalJs("window.onNativePlaying&&window.onNativePlaying()");
+                             startNativePosUpdates();
+                         } catch (Throwable ignored) {}
+@@ -205,6 +224,7 @@ public class MusicUiManager {
+                     }
+                     nativePrepared = false;
+                     nativeCurrentUrl = url;
++                    nativeEndFired = false;
+                     try { nativePlayer.reset(); } catch (Throwable ignored) {}
+                     Map<String, String> hdrs = audioHeaders;
+                     if (hdrs != null && !hdrs.isEmpty()) {

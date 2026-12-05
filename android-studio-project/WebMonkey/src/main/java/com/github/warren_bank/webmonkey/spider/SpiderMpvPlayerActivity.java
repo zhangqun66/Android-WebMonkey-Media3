@@ -39,6 +39,7 @@ import android.text.TextWatcher;
 import android.text.TextUtils;
 import android.util.Rational;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -496,10 +497,36 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         lrcScroll.setVerticalScrollBarEnabled(false);
         lrcScroll.setVerticalFadingEdgeEnabled(true);
         lrcScroll.setFadingEdgeLength((int) (60 * density));
-        lrcScroll.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleControls();
+        // 点按出控制条：ScrollView 的 OnClickListener 不可靠（它要先判滚动，
+        // 手指点按常被当成滚动开头吃掉，按钮就出不来），这里自己判点按——
+        // 按下+抬起位移小（<12dp）、时间短（<500ms）就是点按，切控制条显/隐；
+        // 滑动时放行，ScrollView 正常滚动。点按被吃掉，ScrollView 的
+        // OnClickListener 不会再触发，不会重复切换。
+        lrcScroll.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private long downMs;
+            @Override public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = ev.getX();
+                        downY = ev.getY();
+                        downMs = SystemClock.uptimeMillis();
+                        return false;
+                    case MotionEvent.ACTION_UP: {
+                        float dx = ev.getX() - downX;
+                        float dy = ev.getY() - downY;
+                        float slop = 12 * getResources().getDisplayMetrics().density;
+                        long dt = SystemClock.uptimeMillis() - downMs;
+                        if (dx * dx + dy * dy < slop * slop && dt < 500) {
+                            toggleControls();
+                            return true;
+                        }
+                        return false;
+                    }
+                    default:
+                        return false;
+                }
             }
         });
         lrcList = new LinearLayout(this);

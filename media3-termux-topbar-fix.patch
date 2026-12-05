@@ -1,0 +1,12 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_home.xml b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_home.xml
+index 31a70a4..4acfe06 100644
+--- a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_home.xml
++++ b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_home.xml
+@@ -67,6 +67,7 @@
+                     android:textSize="12.5sp"
+                     android:textStyle="bold"
+                     android:singleLine="true"
++                    android:maxWidth="100dp"
+                     android:ellipsize="end" />
+ 
+                 <TextView

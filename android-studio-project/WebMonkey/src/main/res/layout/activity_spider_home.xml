@@ -67,6 +67,7 @@
                     android:textSize="12.5sp"
                     android:textStyle="bold"
                     android:singleLine="true"
+                    android:maxWidth="100dp"
                     android:ellipsize="end" />
 
                 <TextView

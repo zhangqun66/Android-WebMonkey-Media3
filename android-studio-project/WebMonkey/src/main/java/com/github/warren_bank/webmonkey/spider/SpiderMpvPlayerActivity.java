@@ -3179,12 +3179,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     final String out = fixed;
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            // 只改 SRT 条目，不动屏幕上已显示的那行（不要后台改输出）。
+                            // AI 纠错回来：SRT 条目和屏幕上那行一起换成带标点的版本。
                             // 只在那句还是原文时才换（用户切集/清屏后不乱改）。
                             if (entryIdx >= 0 && entryIdx < sttSrtEntries.size()
                                     && raw.equals(sttSrtEntries.get(entryIdx).text)) {
                                 sttSrtEntries.get(entryIdx).text = out;
-                                SpiderLog.log("native mpvplayer stt ai fixed (srt only): " + out);
+                                if (lineIdx >= 0 && lrcLineViews != null && lineIdx < lrcLineViews.size()) {
+                                    TextView tv = lrcLineViews.get(lineIdx);
+                                    if (tv != null && raw.equals(tv.getText().toString())) tv.setText(out);
+                                }
+                                SpiderLog.log("native mpvplayer stt ai fixed: " + out);
                             }
                         }
                     });

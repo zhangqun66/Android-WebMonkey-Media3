@@ -1,28 +1,22 @@
-# STT 让模型出标点：每个解码 stream 显式开 use_itn (Media3 仓库，基线 9ac8822)
+# STT AI 纠错也换屏幕定稿行（带标点）(Media3 仓库，基线 8c39c52)
 
-## 症状
-`stt raw [...]` 证实模型原样输出就没有标点，不是我们程序吃的。
-模型配置里 `useInverseTextNormalization(true)` 是开了的，但没起作用。
+## 背景
+模型本身不出标点（ITN 模型配置和 stream 级 setOption 都试过，raw 里还是没有）。
+屏幕上要标点，只能用 AI 纠错的结果。用户已同意：定稿行 AI 回来就换一次。
 
-## 根因
-新版 sherpa-onnx 的 use_itn 是从每个 `OfflineStream` 的 option 读的
-（`GetOptionInt("use_itn", model_default)`），模型配置只是默认值，
-不一定接得上。用 javap 对过真 AAR（sherpa-onnx v1.13.6）：
-`OfflineStream` 确实有 `setOption(String, String)` / `getOption(String)`。
-
-## 改动（1 个文件：SpiderSenseVoice.java，4 行）
-`decodeSamples` 里建 stream 后显式开：
-`stream.setOption("use_itn", "1")`（值是 "1"，GetOptionInt 读整数）。
-每次解码（半句快照和定稿）都走这里，所以都生效。
+## 改动（1 个文件：SpiderMpvPlayerActivity.java，6 行）
+`sttCorrectAsync` 的 UI 回调里，AI 纠错回来后：
+- SRT 条目换成纠错后的文本（原来就这样）；
+- 屏幕上那行（lineIdx，onSttFinal 传进来的行号）也换成纠错后的文本。
+护栏不变：只在那句还是原文时才换（SRT 条目和屏幕那行都还是 raw 才换），
+用户切集/清屏后不乱改。日志行改成 `stt ai fixed: ...`（不再是 srt only）。
 
 ## 验证
-- 补丁在 9ac8822（guard 版）的全新克隆上 `git apply --check` 通过。
-- javac 检查：改动处零报错（stub 已按真 AAR 补上 setOption/getOption）；
-  其余报错是沙盒缺 Android SDK（API 29 的 MediaStore 等），与本次改动无关。
-- 注意：这是第一次试 stream 级 ITN，手机上能不能出标点要看日志验证。
-  如果 raw 里还是没标点，说明这条路也不通，再想别的办法。
+- 补丁在 8c39c52（ITN 版）的全新克隆上 `git apply --check` 通过。
+- javac 检查：改动行（3179–3192）零报错；其余报错是沙盒缺 Media3/mpv/
+  okhttp 等库（老问题），与本次改动无关。
 
 ## 测试
-装好后进听书点开 STT，看日志里 `stt raw [...]` 方括号里有没有逗号句号：
-- 有了 → ITN 通了，屏幕上的字就带标点了。
-- 还是没有 → 把几行 raw 日志发回来，我再查。
+装好后进听书点开 STT（AI纠错要开着，Key 已设）：
+- 定稿那行先出原文，几秒后换成带标点的版本（日志 `stt ai fixed: ...`）。
+- 半句还是边读边出，不受影响。

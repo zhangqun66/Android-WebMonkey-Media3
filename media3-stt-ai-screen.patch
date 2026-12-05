@@ -1,0 +1,41 @@
+From b2df08b0689ec33adc2372bb3ca3f3b3a8a1d3a1 Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 09:55:39 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20STT=20AI=20=E7=BA=A0=E9=94=99=E5=9B=9E?=
+ =?UTF-8?q?=E6=9D=A5=E4=B9=9F=E6=8A=8A=E5=B1=8F=E5=B9=95=E5=AE=9A=E7=A8=BF?=
+ =?UTF-8?q?=E8=A1=8C=E6=8D=A2=E6=88=90=E5=B8=A6=E6=A0=87=E7=82=B9=E7=9A=84?=
+ =?UTF-8?q?=E7=89=88=E6=9C=AC?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../webmonkey/spider/SpiderMpvPlayerActivity.java         | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index ff1ec6c..e0fb204 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3179,12 +3179,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     final String out = fixed;
+                     runOnUiThread(new Runnable() {
+                         @Override public void run() {
+-                            // 只改 SRT 条目，不动屏幕上已显示的那行（不要后台改输出）。
++                            // AI 纠错回来：SRT 条目和屏幕上那行一起换成带标点的版本。
+                             // 只在那句还是原文时才换（用户切集/清屏后不乱改）。
+                             if (entryIdx >= 0 && entryIdx < sttSrtEntries.size()
+                                     && raw.equals(sttSrtEntries.get(entryIdx).text)) {
+                                 sttSrtEntries.get(entryIdx).text = out;
+-                                SpiderLog.log("native mpvplayer stt ai fixed (srt only): " + out);
++                                if (lineIdx >= 0 && lrcLineViews != null && lineIdx < lrcLineViews.size()) {
++                                    TextView tv = lrcLineViews.get(lineIdx);
++                                    if (tv != null && raw.equals(tv.getText().toString())) tv.setText(out);
++                                }
++                                SpiderLog.log("native mpvplayer stt ai fixed: " + out);
+                             }
+                         }
+                     });
+-- 
+2.43.0
+

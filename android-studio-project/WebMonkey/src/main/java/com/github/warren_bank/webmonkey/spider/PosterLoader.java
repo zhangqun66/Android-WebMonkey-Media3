@@ -19,7 +19,8 @@ import java.util.concurrent.Executors;
  * - 内存 LRU 缓存（最大内存的 1/8），滑回来不用重新下；
  * - 按目标宽度 360px 降采样解码，省内存；
  * - ImageView 打上 url 当 tag，加载完先对 tag，GridView 复用时不会串图；
- * - 不发 Referer（和 WebView 版 referrerpolicy="no-referrer" 一致）。
+ * - 不发 Referer（和 WebView 版 referrerpolicy="no-referrer" 一致）；
+ *   但 404 时会带同源 Referer 再试一次（部分图床防盗链，没 Referer 回 404）。
  */
 public class PosterLoader {
 
@@ -85,6 +86,21 @@ public class PosterLoader {
     }
 
     private static Bitmap download(String urlStr) {
+        // 先按原来方式下一遍（不带 Referer）；很多源的图这样就能下。
+        Bitmap bmp = downloadOnce(urlStr, null);
+        if (bmp != null) return bmp;
+        // 404 再试一次，带上同源 Referer：部分图床做防盗链，没 Referer
+        // 直接回 404（不是图真的没了）。Referer 用图自己的源站，最通用。
+        try {
+            URL u = new URL(urlStr);
+            String referer = u.getProtocol() + "://" + u.getHost() + "/";
+            return downloadOnce(urlStr, referer);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Bitmap downloadOnce(String urlStr, String referer) {
         HttpURLConnection conn = null;
         InputStream is = null;
         try {
@@ -94,14 +110,14 @@ public class PosterLoader {
             conn.setReadTimeout(15000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36");
+            if (referer != null) conn.setRequestProperty("Referer", referer);
             conn.connect();
             int code = conn.getResponseCode();
             if (code / 100 != 2) {
-                // 失败要写进 spider-debug.txt（之前只写 logcat，手机上看不到，
-                // 列表没图时日志里一点痕迹都没有）。只记 code + 域名，省地方。
-                String host = "";
-                try { host = url.getHost(); } catch (Throwable ignored) {}
-                SpiderLog.log("poster fail http=" + code + " host=" + host);
+                // 失败要写进 spider-debug.txt。404 时记完整 URL，方便拿去
+                // curl 测到底是图死了还是防盗链（只记域名不够用）。
+                SpiderLog.log("poster fail http=" + code
+                        + (referer != null ? " referer=1" : "") + " url=" + urlStr);
                 return null;
             }
             // 一次读完，再从字节数组里解两次（先量尺寸降采样，再真解码），只连一次网

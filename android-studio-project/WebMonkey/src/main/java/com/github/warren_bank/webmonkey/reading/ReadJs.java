@@ -207,6 +207,9 @@ public class ReadJs {
     /** cache 绑定用的内存表（跨 eval 共享，不落盘；落盘后补）。 */
     private static final Map<String, String> CACHE_STR = new ConcurrentHashMap<String, String>();
     private static final Map<String, byte[]> CACHE_BYTES = new ConcurrentHashMap<String, byte[]>();
+    /** putFile 存的原始对象（String/byte[]），getFile 原样返回（Legado 同款）。
+     *  只放内存；落盘仍走 CACHE_BYTES + 文件（读盘时按首字节标记还原类型）。 */
+    private static final Map<String, Object> CACHE_FILE_OBJ = new ConcurrentHashMap<String, Object>();
 
     public static void setContext(ReadSource src, ReadBook book, ReadBook.ReadChapter chapter) {
         CURRENT.set(new JsContext(src, book, chapter));
@@ -984,6 +987,7 @@ public class ReadJs {
             if (key == null) return;
             CACHE_STR.remove(key);
             CACHE_BYTES.remove(key);
+            CACHE_FILE_OBJ.remove(key);
             deleteJsCacheFile(key);
         }
         public int getInt(String key) {
@@ -1003,43 +1007,113 @@ public class ReadJs {
             byte[] b = CACHE_BYTES.get(key);
             if (b != null) return b;
             // putFile 落过盘的，这里也能读到（读一次后进内存）。
-            b = getFile(key);
-            if (b != null) return b;
+            Object o = getFile(key);
+            if (o instanceof byte[]) return (byte[]) o;
+            if (o instanceof String) {
+                try { return ((String) o).getBytes("UTF-8"); } catch (Throwable t) { return null; }
+            }
+            if (o != null) {
+                try { return String.valueOf(o).getBytes("UTF-8"); } catch (Throwable t) { return null; }
+            }
             String s = CACHE_STR.get(key);
             if (s == null) return null;
             try { return s.getBytes("UTF-8"); } catch (Throwable t) { return null; }
         }
-        /** putFile：value 可以是 byte[] / String / JS 数字数组；写内存 + 落盘。 */
+        /** putFile：value 可以是 byte[] / String / JS 数组；写内存 + 落盘。
+         *  JS 字符串数组按 JS toString 拼成文本存（以前按数字转字节，全变 0）。
+         *  落盘首字节 'S'=文本 / 'B'=二进制，老文件无标记当二进制。 */
         public void putFile(String key, Object data) {
             if (key == null || data == null) return;
             try {
                 byte[] bytes;
+                boolean isText;
+                Object storedObj;
                 if (data instanceof byte[]) {
                     bytes = (byte[]) data;
+                    isText = false;
+                    storedObj = data;
                 } else if (data instanceof String) {
                     bytes = ((String) data).getBytes("UTF-8");
+                    isText = true;
+                    storedObj = data;
                 } else if (data instanceof NativeArray) {
                     NativeArray a = (NativeArray) data;
-                    bytes = new byte[(int) a.getLength()];
-                    for (int i = 0; i < bytes.length; i++) {
+                    boolean allNum = true;
+                    for (int i = 0; i < (int) a.getLength(); i++) {
                         Object v = a.get(i, a);
-                        bytes[i] = (byte) (v instanceof Number ? ((Number) v).intValue() : 0);
+                        if (!(v instanceof Number)) { allNum = false; break; }
+                    }
+                    if (allNum) {
+                        bytes = new byte[(int) a.getLength()];
+                        for (int i = 0; i < bytes.length; i++) {
+                            Object v = a.get(i, a);
+                            bytes[i] = (byte) ((Number) v).intValue();
+                        }
+                        isText = false;
+                        storedObj = bytes;
+                    } else {
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < (int) a.getLength(); i++) {
+                            if (i > 0) sb.append(',');
+                            Object v = a.get(i, a);
+                            String vs;
+                            try { vs = Context.toString(v); } catch (Throwable ignored) { vs = String.valueOf(v); }
+                            sb.append(vs == null ? "" : vs);
+                        }
+                        String s = sb.toString();
+                        bytes = s.getBytes("UTF-8");
+                        isText = true;
+                        storedObj = s;
                     }
                 } else {
-                    bytes = String.valueOf(data).getBytes("UTF-8");
+                    String s = String.valueOf(data);
+                    bytes = s.getBytes("UTF-8");
+                    isText = true;
+                    storedObj = s;
                 }
                 CACHE_BYTES.put(key, bytes);
-                writeJsCacheFile(key, bytes);
+                CACHE_FILE_OBJ.put(key, storedObj);
+                byte[] disk = new byte[bytes.length + 1];
+                disk[0] = (byte) (isText ? 'S' : 'B');
+                System.arraycopy(bytes, 0, disk, 1, bytes.length);
+                writeJsCacheFile(key, disk);
             } catch (Throwable ignored) {
             }
         }
-        /** getFile：先内存，没有再读盘；找不到返回 null（Legado 同款）。 */
-        public byte[] getFile(String key) {
+        /** putFile 三参版（Legado 同款：cache.putFile(key, value, expiry)）。
+         *  expiry 暂不实现过期（只存不过期），先让带过期参数的源能跑起来。 */
+        public void putFile(String key, Object data, Object expiry) {
+            putFile(key, data);
+        }
+        /** getFile：先内存，没有再读盘；找不到返回 null（Legado 同款：原样返回存入的对象）。
+         *  文本（String/字符串数组）返回 String，二进制返回 byte[]。 */
+        public Object getFile(String key) {
             if (key == null) return null;
+            Object o = CACHE_FILE_OBJ.get(key);
+            if (o != null) return o;
             byte[] b = CACHE_BYTES.get(key);
             if (b != null) return b;
             b = readJsCacheFile(key);
-            if (b != null) CACHE_BYTES.put(key, b);
+            if (b == null || b.length == 0) return null;
+            if (b[0] == (byte) 'S') {
+                try {
+                    String s = new String(b, 1, b.length - 1, "UTF-8");
+                    CACHE_FILE_OBJ.put(key, s);
+                    byte[] raw = s.getBytes("UTF-8");
+                    CACHE_BYTES.put(key, raw);
+                    return s;
+                } catch (Throwable ignored) {
+                    return b;
+                }
+            }
+            if (b[0] == (byte) 'B') {
+                byte[] raw = new byte[b.length - 1];
+                System.arraycopy(b, 1, raw, 0, raw.length);
+                CACHE_BYTES.put(key, raw);
+                CACHE_FILE_OBJ.put(key, raw);
+                return raw;
+            }
+            CACHE_BYTES.put(key, b);
             return b;
         }
     }

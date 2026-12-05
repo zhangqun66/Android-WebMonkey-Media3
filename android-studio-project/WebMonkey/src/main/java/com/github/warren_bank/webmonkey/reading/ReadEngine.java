@@ -2382,6 +2382,28 @@ public class ReadEngine {
         if (raw == null) return out;
         raw = raw.trim();
         if (raw.length() == 0) return out;
+        // @js:/<js> 的 exploreUrl：先跑 JS 取返回值，再按下面的规则解析。
+        // 以前这里不跑 JS，整段 JS 源码被当成地址逐行去抓（酷我小说就是这么坏的：
+        // 抓 http://appi.kuwo.cn/if(sort==null){ 这种地址，全 301/0 条）。
+        if (startsWithIgnoreCase(raw, "@js:") || startsWithIgnoreCase(raw, "<js>")) {
+            try {
+                ReadJs.setContext(src, null, null);
+                String code = raw;
+                if (startsWithIgnoreCase(code, "<js>")) {
+                    int s = code.indexOf('>') + 1;
+                    int e = code.toLowerCase().lastIndexOf("</js>");
+                    if (e > s) code = code.substring(s, e);
+                    code = "@js:" + code;
+                }
+                String evaled = ReadJs.evalToString(code, "", src == null || src.url == null ? "" : src.url);
+                if (evaled == null) return out;
+                raw = evaled.trim();
+            } catch (Throwable t) {
+                com.github.warren_bank.webmonkey.spider.SpiderLog.log("native reading exploreCategories js fail src=" + srcName(src) + " err=" + t);
+                return out;
+            }
+            if (raw.length() == 0) return out;
+        }
         if (raw.startsWith("{")) {
             try {
                 JSONObject o = new JSONObject(raw);

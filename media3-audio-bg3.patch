@@ -1,0 +1,415 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index fbe4bc5..f7449b4 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -44,7 +44,6 @@ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.Window;
+ import android.view.WindowManager;
+-import android.view.animation.AlphaAnimation;
+ import android.widget.Button;
+ import android.widget.EditText;
+ import android.widget.FrameLayout;
+@@ -205,18 +204,28 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private ImageView ivCover;
+     private String posterUrl = "";
+     // 歌词浮层：纯音频且有 lrc 时，把 videoBox 空出来的画面区利用起来——
+-    // 当前行大字居中、下一行小字在下面，切行淡入，和音乐播放器里一个样子。
+-    // 有视频画面时不显示（歌词仍走原来的小字幕）。
++    // 照音乐播放器的样子：全部歌词行排成一列滚动，当前行居中、放大 1.14 倍、
++    // 加粗、粉紫光晕，上下行稍亮稍大，其余行暗灰；切行时列表平滑滚动，
++    // 把当前行送到 42% 高度。有视频画面时不显示（歌词仍走原来的小字幕）。
+     private LinearLayout lyricsOverlay;
+-    private TextView tvLrcPrev;
+-    private TextView tvLrcCur;
+-    private TextView tvLrcNext;
++    private ScrollView lrcScroll;
++    private LinearLayout lrcList;
++    private ArrayList<TextView> lrcLineViews;
++    private static final int LRC_LINE_H_DP = 46;
+     // 动态背景：纯音频+歌词时的画面底（深色渐变 + 漂浮光斑），和歌词浮层一起显/隐。
+     private LyricsBgView lyricsBg;
+     // 随机背景图：每首歌从 picsum 拉一张不同的图（seed 按集+时间），
+     // 失败就退回封面/渐变。randomBgForEp 记这张图是给哪集的，换集才重拉。
+     private String randomBgForEp = "";
+     private boolean randomBgFetching = false;
++    // 背景图轮换：浮层显示时每 10 秒拉一张新图（淡入），藏起来就停。
++    private static final long RANDOM_BG_ROTATE_MS = 10000;
++    private final Runnable randomBgRotateRunnable = new Runnable() {
++        @Override public void run() {
++            fetchRandomBg(true);
++            handler.postDelayed(this, RANDOM_BG_ROTATE_MS);
++        }
++    };
+     private ArrayList<Long> lrcTimes;
+     private ArrayList<String> lrcTexts;
+     private int lrcCurIdx = -1;
+@@ -457,47 +466,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         videoBox.addView(ivCover, new FrameLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT,
+                 ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+-        // 歌词浮层：贴 videoBox 底部（封面缩到上半区时正好落在露出的下半区），
++        // 歌词浮层：铺满 videoBox（和音乐播放器一样，歌词列表占满画面区），
+         // 默认隐藏；点它和点画面一样切换控制条显/隐。转圈盖在它上面。
++        // 里面是 ScrollView + 全部歌词行（滚动列表），上下边缘渐隐。
+         lyricsOverlay = new LinearLayout(this);
+         lyricsOverlay.setOrientation(LinearLayout.VERTICAL);
+-        lyricsOverlay.setGravity(Gravity.CENTER);
+         lyricsOverlay.setVisibility(View.GONE);
+         float density = getResources().getDisplayMetrics().density;
+-        lyricsOverlay.setPadding((int) (16 * density), (int) (8 * density),
+-                (int) (16 * density), (int) (28 * density));
+-        tvLrcPrev = new TextView(this);
+-        tvLrcPrev.setTextColor(0xFF80858F);
+-        tvLrcPrev.setTextSize(14);
+-        tvLrcPrev.setGravity(Gravity.CENTER);
+-        tvLrcPrev.setMaxLines(1);
+-        tvLrcPrev.setEllipsize(TextUtils.TruncateAt.END);
+-        lyricsOverlay.addView(tvLrcPrev, new LinearLayout.LayoutParams(
++        lyricsOverlay.setPadding((int) (16 * density), 0,
++                (int) (16 * density), 0);
++        lrcScroll = new ScrollView(this);
++        lrcScroll.setVerticalScrollBarEnabled(false);
++        lrcScroll.setVerticalFadingEdgeEnabled(true);
++        lrcScroll.setFadingEdgeLength((int) (60 * density));
++        lrcScroll.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View v) {
++                toggleControls();
++            }
++        });
++        lrcList = new LinearLayout(this);
++        lrcList.setOrientation(LinearLayout.VERTICAL);
++        lrcList.setGravity(Gravity.CENTER_HORIZONTAL);
++        lrcScroll.addView(lrcList, new ViewGroup.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT,
+                 ViewGroup.LayoutParams.WRAP_CONTENT));
+-        tvLrcCur = new TextView(this);
+-        tvLrcCur.setTextColor(0xFFFFFFFF);
+-        tvLrcCur.setTextSize(30);
+-        tvLrcCur.setTypeface(null, Typeface.BOLD);
+-        tvLrcCur.setGravity(Gravity.CENTER);
+-        tvLrcCur.setMaxLines(2);
+-        tvLrcCur.setShadowLayer(6f, 0f, 2f, 0xFF000000);
+-        LinearLayout.LayoutParams lrcCurLp = new LinearLayout.LayoutParams(
++        lyricsOverlay.addView(lrcScroll, new LinearLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT,
+-                ViewGroup.LayoutParams.WRAP_CONTENT);
+-        lrcCurLp.topMargin = (int) (10 * density);
+-        lyricsOverlay.addView(tvLrcCur, lrcCurLp);
+-        tvLrcNext = new TextView(this);
+-        tvLrcNext.setTextColor(0xFFB0B5C0);
+-        tvLrcNext.setTextSize(16);
+-        tvLrcNext.setGravity(Gravity.CENTER);
+-        tvLrcNext.setMaxLines(1);
+-        tvLrcNext.setEllipsize(TextUtils.TruncateAt.END);
+-        LinearLayout.LayoutParams lrcNextLp = new LinearLayout.LayoutParams(
+-                ViewGroup.LayoutParams.MATCH_PARENT,
+-                ViewGroup.LayoutParams.WRAP_CONTENT);
+-        lrcNextLp.topMargin = (int) (18 * density);
+-        lyricsOverlay.addView(tvLrcNext, lrcNextLp);
++                ViewGroup.LayoutParams.MATCH_PARENT));
+         lyricsOverlay.setOnClickListener(new View.OnClickListener() {
+             @Override
+             public void onClick(View v) {
+@@ -506,7 +502,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         });
+         videoBox.addView(lyricsOverlay, new FrameLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT,
+-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
++                ViewGroup.LayoutParams.MATCH_PARENT));
+         // fix29：处理中转圈——大号 indeterminate，居中盖在 surface 上面；
+         // 默认藏起来，解析/嗅探/等起播时显示，播起来或失败时藏。
+         spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleLarge);
+@@ -2731,12 +2727,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+         // 下一次 updateProgress 强制重算当前行（切集后 lrcCurIdx 还是上一集的）。
+         lrcCurIdx = -2;
++        buildLrcList();
+         lyricsOverlay.setVisibility(View.VISIBLE);
+         if (lyricsBg != null) lyricsBg.setVisibility(View.VISIBLE);
+         // 歌词浮层出来了，中间那个小方块封面就藏掉，整屏交给动态背景+歌词。
+         hideCover();
+-        // 每首歌一张不同的动态背景图（失败就留着封面/渐变兜底）。
+-        fetchRandomBg();
++        // 每首歌一张不同的动态背景图（失败就留着封面/渐变兜底），之后每 10 秒换一张。
++        fetchRandomBg(false);
++        startRandomBgRotate();
+         maybeSetBgCover();
+         setSmallSubtitlesVisible(false);
+         SpiderLog.log("native mpvplayer lyrics overlay on lines=" + lrcTimes.size());
+@@ -2744,6 +2742,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** 藏歌词浮层，并把原来的小字幕恢复显示（视频画面本来就没关过字幕）。 */
+     private void hideLyricsOverlay() {
++        stopRandomBgRotate();
+         randomBgForEp = "";
+         if (lyricsOverlay != null) lyricsOverlay.setVisibility(View.GONE);
+         if (lyricsBg != null) {
+@@ -2780,12 +2779,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+      * 就留着封面/渐变兜底，不弹错、不黑屏。下载在后台线程，图到了
+      * 回 UI 线程换上；中途换集了就把旧图丢掉。
+      */
+-    private void fetchRandomBg() {
++    private void fetchRandomBg(boolean force) {
+         if (lyricsBg == null) return;
+         final String epKey = (epUrl != null && epUrl.length() > 0) ? epUrl
+                 : (currentPlayUrl != null ? currentPlayUrl : "");
+         if (epKey.length() == 0) return;
+-        if (epKey.equals(randomBgForEp) || randomBgFetching) return;
++        // force=true 是 10 秒轮换：同一首歌也要拉一张新的；没在拉才拉。
++        if ((!force && epKey.equals(randomBgForEp)) || randomBgFetching) return;
+         randomBgFetching = true;
+         randomBgForEp = epKey;
+         final String seed = "wm" + System.currentTimeMillis() + Math.abs(epKey.hashCode());
+@@ -2848,6 +2848,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }).start();
+     }
+ 
++    /** 背景图轮换起/停（浮层显示时每 10 秒拉一张新图，藏起来就停）。 */
++    private void startRandomBgRotate() {
++        handler.removeCallbacks(randomBgRotateRunnable);
++        handler.postDelayed(randomBgRotateRunnable, RANDOM_BG_ROTATE_MS);
++    }
++
++    private void stopRandomBgRotate() {
++        handler.removeCallbacks(randomBgRotateRunnable);
++    }
++
+     /**
+      * 快速模糊：先缩到很小再放大（双线性过滤 → 柔和模糊），再压暗 35%，
+      * 歌词大字压在上面可读。目标尺寸封顶 540px，够糊就行，不占内存。
+@@ -2952,8 +2962,67 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     }
+ 
+     /**
+-     * 每 500ms 进度轮询里跟一句：按当前秒数找到歌词行，行变了才换字，
+-     * 当前行淡入、下一行直接换。播到第一行之前当前行留空、下一行显示第一句。
++     * 按音乐播放器的样子建歌词列表：全部歌词行排成一列，每行 46dp 高、
++     * 16sp、暗灰、居中、单行省略、暗影；当前行切行时再加亮/放大/光晕。
++     * 建完先滚到顶，等 updateProgress 算出当前行再滚到 42% 高度。
++     */
++    private void buildLrcList() {
++        if (lrcList == null) return;
++        lrcList.removeAllViews();
++        if (lrcLineViews == null) lrcLineViews = new ArrayList<TextView>();
++        lrcLineViews.clear();
++        if (lrcTexts == null) return;
++        float density = getResources().getDisplayMetrics().density;
++        int lineH = (int) (LRC_LINE_H_DP * density);
++        for (int i = 0; i < lrcTexts.size(); i++) {
++            TextView tv = new TextView(this);
++            tv.setText(lrcTexts.get(i));
++            tv.setTextColor(0x8CFFFFFF);
++            tv.setTextSize(16);
++            tv.setGravity(Gravity.CENTER);
++            tv.setMaxLines(1);
++            tv.setEllipsize(TextUtils.TruncateAt.END);
++            tv.setShadowLayer(4f, 0f, 2f, 0xE6000000);
++            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++                    ViewGroup.LayoutParams.MATCH_PARENT, lineH);
++            lrcList.addView(tv, lp);
++            lrcLineViews.add(tv);
++        }
++        if (lrcScroll != null) lrcScroll.scrollTo(0, 0);
++    }
++
++    /** 歌词行恢复成默认（暗灰、不加粗、不放大、暗影）。 */
++    private void resetLrcLine(TextView tv) {
++        if (tv == null) return;
++        tv.setTextColor(0x8CFFFFFF);
++        tv.setTypeface(null, Typeface.NORMAL);
++        tv.setShadowLayer(4f, 0f, 2f, 0xE6000000);
++        tv.animate().scaleX(1f).scaleY(1f).setDuration(300).start();
++    }
++
++    /** 歌词行设成当前行（白、加粗、放大 1.14、粉色光晕）。 */
++    private void setLrcLineActive(TextView tv) {
++        if (tv == null) return;
++        tv.setTextColor(0xFFFFFFFF);
++        tv.setTypeface(null, Typeface.BOLD);
++        tv.setShadowLayer(16f, 0f, 0f, 0xCCFF2D87);
++        tv.animate().scaleX(1.14f).scaleY(1.14f).setDuration(300).start();
++    }
++
++    /** 歌词行设成上一行/下一行（稍亮、稍大 1.02）。 */
++    private void setLrcLineNear(TextView tv) {
++        if (tv == null) return;
++        tv.setTextColor(0xD9FFFFFF);
++        tv.setTypeface(null, Typeface.NORMAL);
++        tv.setShadowLayer(4f, 0f, 2f, 0xE6000000);
++        tv.animate().scaleX(1.02f).scaleY(1.02f).setDuration(300).start();
++    }
++
++    /**
++     * 每 500ms 进度轮询里跟一句：按当前秒数找到歌词行，行变了才换高亮——
++     * 旧的当前行/上下行恢复默认，新的当前行白+加粗+放大 1.14+粉色光晕，
++     * 上下行稍亮稍大，列表平滑滚动把当前行送到 42% 高度（音乐播放器同款）。
++     * 播到第一行之前不亮任何行，滚到顶。
+      */
+     private void updateLyricsLine(double posSec) {
+         if (lyricsOverlay == null
+@@ -2966,24 +3035,36 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             else break;
+         }
+         if (idx == lrcCurIdx) return;
++        // 先把旧的当前行/上下行恢复成默认（新当前行下面会再设，不怕重复）。
++        if (lrcCurIdx >= 0 && lrcLineViews != null) {
++            if (lrcCurIdx < lrcLineViews.size()) resetLrcLine(lrcLineViews.get(lrcCurIdx));
++            if (lrcCurIdx > 0) resetLrcLine(lrcLineViews.get(lrcCurIdx - 1));
++            if (lrcCurIdx + 1 < lrcLineViews.size()) resetLrcLine(lrcLineViews.get(lrcCurIdx + 1));
++        }
+         lrcCurIdx = idx;
+-        String prev = idx > 0 ? lrcTexts.get(idx - 1) : "";
+-        String cur = idx >= 0 ? lrcTexts.get(idx) : "";
+-        String next = (idx + 1 < lrcTexts.size()) ? lrcTexts.get(idx + 1) : "";
+-        if (tvLrcPrev != null) tvLrcPrev.setText(prev);
+-        tvLrcCur.setText(cur);
+-        tvLrcNext.setText(next);
+-        // 像音乐播放器那样滚动切行：当前行从下方滑上来+淡入，上一行/下一行淡入。
+-        float density = getResources().getDisplayMetrics().density;
+-        tvLrcCur.setTranslationY(20 * density);
+-        tvLrcCur.setAlpha(0f);
+-        tvLrcCur.animate().translationY(0f).alpha(1f).setDuration(300).start();
+-        if (tvLrcPrev != null) {
+-            tvLrcPrev.setAlpha(0f);
+-            tvLrcPrev.animate().alpha(1f).setDuration(300).start();
++        if (idx < 0 || lrcLineViews == null || idx >= lrcLineViews.size()) {
++            if (lrcScroll != null) lrcScroll.smoothScrollTo(0, 0);
++            return;
++        }
++        // 音乐播放器的高亮：当前行白+加粗+放大 1.14+粉色光晕，上下行稍亮稍大。
++        setLrcLineActive(lrcLineViews.get(idx));
++        if (idx > 0) setLrcLineNear(lrcLineViews.get(idx - 1));
++        if (idx + 1 < lrcLineViews.size()) setLrcLineNear(lrcLineViews.get(idx + 1));
++        // 平滑滚动，把当前行送到滚动区 42% 的高度（和音乐播放器一样）。
++        if (lrcScroll != null) {
++            final int targetIdx = idx;
++            lrcScroll.post(new Runnable() {
++                @Override public void run() {
++                    if (lrcScroll == null) return;
++                    float density = getResources().getDisplayMetrics().density;
++                    int lineH = (int) (LRC_LINE_H_DP * density);
++                    int viewH = lrcScroll.getHeight();
++                    int targetY = (int) (targetIdx * lineH - viewH * 0.42 + lineH / 2);
++                    if (targetY < 0) targetY = 0;
++                    lrcScroll.smoothScrollTo(0, targetY);
++                }
++            });
+         }
+-        tvLrcNext.setAlpha(0f);
+-        tvLrcNext.animate().alpha(1f).setDuration(300).start();
+     }
+ 
+     /**
+@@ -3032,16 +3113,54 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         private final float[] rainAlpha = new float[RAIN_COUNT];
+         // 背景封面（已模糊+压暗过的图；没有时为 null，只画渐变+粒子）。
+         private Bitmap coverBitmap;
+-
+-        /** 设背景封面（已模糊+压暗过的图；传 null 回到纯渐变）。旧图 recycle 掉。 */
++        // 换图时的淡入：新图先画在旧图上面，800ms 内从透明淡到不透明，
++        // 淡完旧图 recycle、新图接班。第一张图直接上，不淡入。
++        private Bitmap nextCoverBitmap;
++        private long coverFadeStartMs = 0;
++        private static final long COVER_FADE_MS = 800;
++
++        /** 设背景封面（已模糊+压暗过的图；传 null 回到纯渐变）。
++         * 第一张直接上；换图时新图 800ms 淡入，淡完旧图 recycle。
++         * 传 null 时两张都清掉。 */
+         public void setCoverBitmap(Bitmap bmp) {
+-            if (coverBitmap != null && coverBitmap != bmp) {
+-                try { coverBitmap.recycle(); } catch (Throwable ignored) {}
++            if (bmp == null) {
++                if (nextCoverBitmap != null) {
++                    try { nextCoverBitmap.recycle(); } catch (Throwable ignored) {}
++                    nextCoverBitmap = null;
++                }
++                if (coverBitmap != null) {
++                    try { coverBitmap.recycle(); } catch (Throwable ignored) {}
++                    coverBitmap = null;
++                }
++                coverFadeStartMs = 0;
++                invalidate();
++                return;
++            }
++            if (coverBitmap == null || coverBitmap.isRecycled()) {
++                coverBitmap = bmp;
++                nextCoverBitmap = null;
++                coverFadeStartMs = 0;
++                invalidate();
++                return;
++            }
++            if (nextCoverBitmap != null && nextCoverBitmap != bmp) {
++                try { nextCoverBitmap.recycle(); } catch (Throwable ignored) {}
+             }
+-            coverBitmap = bmp;
++            nextCoverBitmap = bmp;
++            coverFadeStartMs = SystemClock.uptimeMillis();
+             invalidate();
+         }
+ 
++        /** 把一张封面图 CENTER_CROP 铺满（coverPaint 的 alpha 由调用方定）。 */
++        private void drawCoverCenterCrop(Canvas canvas, Bitmap bmp, int w, int h) {
++            float scale = Math.max((float) w / bmp.getWidth(),
++                    (float) h / bmp.getHeight());
++            float dw = bmp.getWidth() * scale;
++            float dh = bmp.getHeight() * scale;
++            tmpRect.set((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f);
++            canvas.drawBitmap(bmp, null, tmpRect, coverPaint);
++        }
++
+         public Bitmap getCoverBitmap() {
+             return coverBitmap;
+         }
+@@ -3138,18 +3257,32 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             int h = getHeight();
+             if (w <= 0 || h <= 0) return;
+             // 有封面时先铺满（CENTER_CROP），再压一层深色渐变（半透明，封面隐约透出）；
+-            // 没封面时渐变不透明，就是纯深色底。
++            // 没封面时渐变不透明，就是纯深色底。换图时新图 800ms 从透明淡入。
++            coverPaint.setAlpha(255);
++            boolean hasCover = false;
+             if (coverBitmap != null && !coverBitmap.isRecycled()) {
+-                float scale = Math.max((float) w / coverBitmap.getWidth(),
+-                        (float) h / coverBitmap.getHeight());
+-                float dw = coverBitmap.getWidth() * scale;
+-                float dh = coverBitmap.getHeight() * scale;
+-                tmpRect.set((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f);
+-                canvas.drawBitmap(coverBitmap, null, tmpRect, coverPaint);
+-                gradPaint.setAlpha(200);
+-            } else {
+-                gradPaint.setAlpha(255);
++                drawCoverCenterCrop(canvas, coverBitmap, w, h);
++                hasCover = true;
++            }
++            if (nextCoverBitmap != null && !nextCoverBitmap.isRecycled()) {
++                float progress = (SystemClock.uptimeMillis() - coverFadeStartMs) / (float) COVER_FADE_MS;
++                if (progress >= 1f) {
++                    try { coverBitmap.recycle(); } catch (Throwable ignored) {}
++                    coverBitmap = nextCoverBitmap;
++                    nextCoverBitmap = null;
++                    coverFadeStartMs = 0;
++                    coverPaint.setAlpha(255);
++                    drawCoverCenterCrop(canvas, coverBitmap, w, h);
++                    hasCover = true;
++                } else {
++                    if (progress < 0f) progress = 0f;
++                    coverPaint.setAlpha((int) (progress * 255));
++                    drawCoverCenterCrop(canvas, nextCoverBitmap, w, h);
++                    coverPaint.setAlpha(255);
++                    hasCover = true;
++                }
+             }
++            gradPaint.setAlpha(hasCover ? 200 : 255);
+             canvas.drawRect(0, 0, w, h, gradPaint);
+             float t = (SystemClock.uptimeMillis() - startMs) / 1000f;
+             for (int i = 0; i < SPOT_COUNT; i++) {
+@@ -4841,6 +4974,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // 第 8 期：进度轮询和自动隐藏的 Handler 必须在这里撤掉，不许泄漏。
+         handler.removeCallbacks(progressUpdater);
+         handler.removeCallbacks(hideControlsRunnable);
++        handler.removeCallbacks(randomBgRotateRunnable);
+         cancelBgNotification();
+         destroySniffer();
+         releaseExoPlayer();

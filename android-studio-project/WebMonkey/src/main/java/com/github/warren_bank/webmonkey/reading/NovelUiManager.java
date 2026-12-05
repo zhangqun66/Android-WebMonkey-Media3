@@ -138,6 +138,8 @@ public class NovelUiManager {
     private String ttsVoice = "";
     private int fontSize = 24;
     private float lineSpacing = 1.5f;
+    private int paragraphSpacing = 1; // 段间距：段与段之间的空行数（0/1/2），默认 1
+    private int indentChars = 2;      // 首行缩进：全角空格个数（0/2），默认 2
     private int bgColor = 0xFFF4ECD8;
     private int textColor = Color.BLACK;
     private boolean isNightMode = false;
@@ -661,6 +663,58 @@ public class NovelUiManager {
         }
     }
 
+    // 词典解析：clients5 返回的 JSON 里，[1] 是词典（词性 + 释义），
+    // 每条形如 {"pos":"名词","entry":[{"word":"苹果","reverse_translation":["apple"]}]}。
+    // 只取前 3 个词性、每词性前 4 个释义；结构不对就返回空列表，只显示译文。
+    private List<String> parseDictLines(JSONArray root) {
+        List<String> out = new ArrayList<>();
+        try {
+            if (root.length() > 1 && root.get(1) instanceof JSONArray) {
+                JSONArray dict = root.getJSONArray(1);
+                for (int i = 0; i < dict.length() && out.size() < 3; i++) {
+                    JSONObject entry = dict.optJSONObject(i);
+                    if (entry == null) continue;
+                    String pos = entry.optString("pos", "");
+                    JSONArray items = entry.optJSONArray("entry");
+                    if (items == null) continue;
+                    StringBuilder line = new StringBuilder();
+                    if (!pos.isEmpty()) line.append(pos).append(" ");
+                    int count = 0;
+                    for (int j = 0; j < items.length() && count < 4; j++) {
+                        JSONObject item = items.optJSONObject(j);
+                        if (item == null) continue;
+                        String w = item.optString("word", "");
+                        if (w.isEmpty()) continue;
+                        if (count > 0) line.append("；");
+                        line.append(w);
+                        count++;
+                    }
+                    if (count > 0) out.add(line.toString());
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    // 例句解析：[13] 是例句，形如 {"example":[{"text":"..."}]}，最多取 2 条。
+    private List<String> parseExampleLines(JSONArray root) {
+        List<String> out = new ArrayList<>();
+        try {
+            if (root.length() > 13 && root.get(13) instanceof JSONObject) {
+                JSONArray list = root.getJSONObject(13).optJSONArray("example");
+                if (list != null) {
+                    for (int i = 0; i < list.length() && out.size() < 2; i++) {
+                        JSONObject item = list.optJSONObject(i);
+                        if (item == null) continue;
+                        String t = item.optString("text", "");
+                        if (!t.isEmpty()) out.add(t);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
     // ==========================================
     //      划词翻译引擎 (谷歌极速隐藏版)
     // ==========================================
@@ -670,9 +724,13 @@ public class NovelUiManager {
                 // 智能识别：包含中文则翻译为英文，纯外文则翻译为简体中文
                 String targetLang = text.matches(".*[\\u4e00-\\u9fa5]+.*") ? "en" : "zh-CN";
                 String result = "";
+                List<String> dictLines = new ArrayList<>();
+                List<String> examples = new ArrayList<>();
 
-                // 改用 clients5.google.com 划词翻译隐藏接口，防封杀极其稳定
-                URL url = new URL("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" + targetLang + "&q=" + URLEncoder.encode(text, "UTF-8"));
+                // 改用 clients5.google.com 划词翻译隐藏接口，防封杀极其稳定；
+                // dt=t 译文、dt=bd 词典（词性+释义）、dt=ex 例句，一次全拿回来，
+                // 以前只拿了译文，所以气泡里光秃秃一句话。
+                URL url = new URL("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" + targetLang + "&dt=t&dt=bd&dt=md&dt=ex&q=" + URLEncoder.encode(text, "UTF-8"));
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
@@ -705,6 +763,8 @@ public class NovelUiManager {
                             result = (String) firstElement;
                         }
                     }
+                    dictLines = parseDictLines(jsonArray);
+                    examples = parseExampleLines(jsonArray);
                 }
 
                 if (!result.isEmpty()) {
@@ -713,7 +773,9 @@ public class NovelUiManager {
                     // 原生气泡不需要转义，直接删了）。
                     final String finalOrig = text;
                     final String finalTrans = result;
-                    mHandler.post(() -> showTranslatePopup(finalOrig, finalTrans));
+                    final List<String> finalDict = dictLines;
+                    final List<String> finalExamples = examples;
+                    mHandler.post(() -> showTranslatePopup(finalOrig, finalTrans, finalDict, finalExamples));
                 }
             } catch (Exception e) {
                 mHandler.post(() -> Toast.makeText(mContext, "划词翻译失败，请检查网络", Toast.LENGTH_SHORT).show());
@@ -825,7 +887,8 @@ public class NovelUiManager {
         sb.setSpan(new AbsoluteSizeSpan(Math.round(fontSize * 1.1f), true), titleStart, titleStart + title.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         for (int i = 0; i < currentSegments.size(); i++) {
             int segStart = sb.length();
-            sb.append((char) 0x3000).append((char) 0x3000).append(currentSegments.get(i));
+            for (int k = 0; k < indentChars; k++) sb.append((char) 0x3000);
+            sb.append(currentSegments.get(i));
             int segEnd = sb.length();
             segmentRanges.add(new int[]{segStart, segEnd});
             if (isBilingual && translatedSegments.size() == currentSegments.size()) {
@@ -835,7 +898,8 @@ public class NovelUiManager {
                 sb.setSpan(new ForegroundColorSpan(0xFF888888), trStart, trEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 sb.setSpan(new AbsoluteSizeSpan(Math.round(fontSize * 0.85f), true), trStart, trEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
-            sb.append("\n\n");
+            sb.append("\n");
+            for (int k = 0; k < paragraphSpacing; k++) sb.append("\n");
         }
         readerSpannable = sb;
         readerText.setText(sb);
@@ -862,23 +926,68 @@ public class NovelUiManager {
 
     /** 划词翻译结果气泡（原生 PopupWindow，替代原来 WebView 里那个 tooltip div）：
      *  显示译文，下面是“复制原文 / 复制译文”，尽量贴在选词下面。 */
-    private void showTranslatePopup(final String orig, final String trans) {
+    // 划词翻译结果气泡：原文（加粗）+ 译文 + 词典释义（词性+多义）+ 例句 + 朗读/复制。
+    // 以前只显示一句话译文，原文都看不到，所以显得简陋；现在是一张小词典卡片。
+    private void showTranslatePopup(final String orig, final String trans,
+                                    final List<String> dictLines, final List<String> examples) {
         Activity act = getActivity();
         if (act == null || readerText == null) return;
         dismissTranslatePopup();
+        ScrollView scroll = new ScrollView(act);
         LinearLayout layout = new LinearLayout(act);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setBackgroundColor(0xF21E1E1E);
         int pad = dpToPx(act, 12);
         layout.setPadding(pad, pad, pad, pad);
+        // 原文（加粗，18sp）
+        TextView tvOrig = new TextView(act);
+        tvOrig.setText(orig);
+        tvOrig.setTextColor(Color.WHITE);
+        tvOrig.setTextSize(18);
+        tvOrig.getPaint().setFakeBoldText(true);
+        layout.addView(tvOrig);
+        // 译文（16sp）
         TextView tv = new TextView(act);
         tv.setText(trans);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(16);
+        tv.setPadding(0, dpToPx(act, 4), 0, 0);
         layout.addView(tv);
+        // 词典释义（灰白，14sp，每词性一行）
+        if (dictLines != null) {
+            for (String line : dictLines) {
+                TextView tvDict = new TextView(act);
+                tvDict.setText(line);
+                tvDict.setTextColor(0xFFCCCCCC);
+                tvDict.setTextSize(14);
+                tvDict.setPadding(0, dpToPx(act, 4), 0, 0);
+                layout.addView(tvDict);
+            }
+        }
+        // 例句（灰色斜体，13sp，最多 2 条）
+        if (examples != null) {
+            for (String ex : examples) {
+                TextView tvEx = new TextView(act);
+                tvEx.setText("“" + ex + "”");
+                tvEx.setTextColor(0xFF999999);
+                tvEx.setTextSize(13);
+                tvEx.setPadding(0, dpToPx(act, 4), 0, 0);
+                layout.addView(tvEx);
+            }
+        }
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.END);
+        TextView btnSpeak = new TextView(act);
+        btnSpeak.setText("朗读");
+        btnSpeak.setTextColor(0xFFFFC107);
+        btnSpeak.setPadding(0, dpToPx(act, 8), dpToPx(act, 20), 0);
+        btnSpeak.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                speakWord(orig);
+            }
+        });
         TextView copyOrig = new TextView(act);
         copyOrig.setText("复制原文");
         copyOrig.setTextColor(0xFF4CAF50);
@@ -901,10 +1010,12 @@ public class NovelUiManager {
                 dismissTranslatePopup();
             }
         });
+        row.addView(btnSpeak);
         row.addView(copyOrig);
         row.addView(copyTrans);
         layout.addView(row);
-        translatePopup = new PopupWindow(layout, dpToPx(act, 300), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        scroll.addView(layout);
+        translatePopup = new PopupWindow(scroll, dpToPx(act, 320), dpToPx(act, 420), true);
         translatePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         int[] loc = new int[2];
         readerText.getLocationOnScreen(loc);
@@ -918,6 +1029,41 @@ public class NovelUiManager {
         } catch (Throwable ignored) {
         }
         translatePopup.showAtLocation(readerText, Gravity.NO_GRAVITY, loc[0] + dpToPx(act, 40), y);
+    }
+
+    // 朗读划出来的词：按内容语言选发音（中文/英文），用一个空的回调盖掉
+    // 朗读整章的进度回调，免得读完一个词就把整章朗读往后推一段。
+    private void speakWord(final String text) {
+        Activity act = getActivity();
+        if (act == null) return;
+        if (!ttsInitialized) {
+            initTTS(act);
+            mHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    speakWordNow(text);
+                }
+            }, 800);
+            return;
+        }
+        speakWordNow(text);
+    }
+
+    private void speakWordNow(String text) {
+        if (tts == null || !ttsInitialized) return;
+        try {
+            if (text.matches(".*[\\u4e00-\\u9fa5]+.*")) tts.setLanguage(Locale.CHINA);
+            else tts.setLanguage(Locale.US);
+            tts.setSpeechRate(ttsSpeed);
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String s) {}
+                @Override public void onDone(String s) {}
+                @Override public void onError(String s) {}
+            });
+            HashMap<String, String> params = new HashMap<>();
+            params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "word");
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, params);
+        } catch (Exception ignored) {}
     }
 
     private void dismissTranslatePopup() {
@@ -1332,6 +1478,12 @@ public class NovelUiManager {
             @Override public void onDone(String s) { currentSegmentIndex++; readNextSegment(); }
             @Override public void onError(String s) { currentSegmentIndex++; readNextSegment(); }
         });
+        // 每段按内容语言选发音：划词朗读改过语言后，整章朗读不会一直用错的发音。
+        try {
+            String seg = currentSegments.get(currentSegmentIndex);
+            if (seg.matches(".*[\\u4e00-\\u9fa5]+.*")) tts.setLanguage(Locale.CHINA);
+            else tts.setLanguage(Locale.US);
+        } catch (Throwable ignored) {}
         tts.speak(currentSegments.get(currentSegmentIndex), TextToSpeech.QUEUE_FLUSH, params);
     }
 
@@ -1984,6 +2136,75 @@ public class NovelUiManager {
         rowFont.addView(labelFont); rowFont.addView(fontStepper);
         panel.addView(rowFont);
 
+        // 2. 行距（1.0 - 2.5，步进 0.1）
+        LinearLayout rowLine = new LinearLayout(act);
+        rowLine.setGravity(Gravity.CENTER_VERTICAL);
+        rowLine.setPadding(0, 0, 0, dpToPx(act, 20));
+        TextView labelLine = new TextView(act);
+        labelLine.setText("行距"); labelLine.setTextColor(0xFF888888); labelLine.setTextSize(16);
+        labelLine.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(act, 65), -2));
+        LinearLayout lineStepper = new LinearLayout(act);
+        lineStepper.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(act, 42), 1.0f));
+        lineStepper.setBackground(getRoundedBg(0xFFE8E8E8, 10));
+        lineStepper.setGravity(Gravity.CENTER);
+        TextView btnLineSub = new TextView(act); btnLineSub.setText("－");
+        btnLineSub.setPadding(40, 0, 40, 0); btnLineSub.setTextColor(Color.BLACK);
+        btnLineSub.setOnClickListener(v -> { if (lineSpacing > 1.0f) { lineSpacing = Math.round((lineSpacing - 0.1f) * 10) / 10.0f; refreshSettingDialog(dialog, act); } });
+        TextView tvLine = new TextView(act); tvLine.setText(String.valueOf(lineSpacing)); tvLine.getPaint().setFakeBoldText(true);
+        tvLine.setTextColor(Color.BLACK); tvLine.setTextSize(16);
+        TextView btnLineAdd = new TextView(act); btnLineAdd.setText("＋");
+        btnLineAdd.setPadding(40, 0, 40, 0); btnLineAdd.setTextColor(Color.BLACK);
+        btnLineAdd.setOnClickListener(v -> { if (lineSpacing < 2.5f) { lineSpacing = Math.round((lineSpacing + 0.1f) * 10) / 10.0f; refreshSettingDialog(dialog, act); } });
+        lineStepper.addView(btnLineSub); lineStepper.addView(tvLine); lineStepper.addView(btnLineAdd);
+        rowLine.addView(labelLine); rowLine.addView(lineStepper);
+        panel.addView(rowLine);
+
+        // 3. 段距（段与段之间的空行，0/1/2）
+        LinearLayout rowPara = new LinearLayout(act);
+        rowPara.setGravity(Gravity.CENTER_VERTICAL);
+        rowPara.setPadding(0, 0, 0, dpToPx(act, 20));
+        TextView labelPara = new TextView(act);
+        labelPara.setText("段距"); labelPara.setTextColor(0xFF888888); labelPara.setTextSize(16);
+        labelPara.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(act, 65), -2));
+        LinearLayout paraStepper = new LinearLayout(act);
+        paraStepper.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(act, 42), 1.0f));
+        paraStepper.setBackground(getRoundedBg(0xFFE8E8E8, 10));
+        paraStepper.setGravity(Gravity.CENTER);
+        TextView btnParaSub = new TextView(act); btnParaSub.setText("－");
+        btnParaSub.setPadding(40, 0, 40, 0); btnParaSub.setTextColor(Color.BLACK);
+        btnParaSub.setOnClickListener(v -> { if (paragraphSpacing > 0) { paragraphSpacing--; refreshSettingDialog(dialog, act); } });
+        TextView tvPara = new TextView(act); tvPara.setText(paragraphSpacing + " 行"); tvPara.getPaint().setFakeBoldText(true);
+        tvPara.setTextColor(Color.BLACK); tvPara.setTextSize(16);
+        TextView btnParaAdd = new TextView(act); btnParaAdd.setText("＋");
+        btnParaAdd.setPadding(40, 0, 40, 0); btnParaAdd.setTextColor(Color.BLACK);
+        btnParaAdd.setOnClickListener(v -> { if (paragraphSpacing < 2) { paragraphSpacing++; refreshSettingDialog(dialog, act); } });
+        paraStepper.addView(btnParaSub); paraStepper.addView(tvPara); paraStepper.addView(btnParaAdd);
+        rowPara.addView(labelPara); rowPara.addView(paraStepper);
+        panel.addView(rowPara);
+
+        // 4. 首行缩进（0 字 / 2 字）
+        LinearLayout rowIndent = new LinearLayout(act);
+        rowIndent.setGravity(Gravity.CENTER_VERTICAL);
+        rowIndent.setPadding(0, 0, 0, dpToPx(act, 20));
+        TextView labelIndent = new TextView(act);
+        labelIndent.setText("缩进"); labelIndent.setTextColor(0xFF888888); labelIndent.setTextSize(16);
+        labelIndent.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(act, 65), -2));
+        LinearLayout indentStepper = new LinearLayout(act);
+        indentStepper.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(act, 42), 1.0f));
+        indentStepper.setBackground(getRoundedBg(0xFFE8E8E8, 10));
+        indentStepper.setGravity(Gravity.CENTER);
+        TextView btnIndentSub = new TextView(act); btnIndentSub.setText("－");
+        btnIndentSub.setPadding(40, 0, 40, 0); btnIndentSub.setTextColor(Color.BLACK);
+        btnIndentSub.setOnClickListener(v -> { if (indentChars > 0) { indentChars = 0; refreshSettingDialog(dialog, act); } });
+        TextView tvIndent = new TextView(act); tvIndent.setText(indentChars == 0 ? "无" : indentChars + " 字"); tvIndent.getPaint().setFakeBoldText(true);
+        tvIndent.setTextColor(Color.BLACK); tvIndent.setTextSize(16);
+        TextView btnIndentAdd = new TextView(act); btnIndentAdd.setText("＋");
+        btnIndentAdd.setPadding(40, 0, 40, 0); btnIndentAdd.setTextColor(Color.BLACK);
+        btnIndentAdd.setOnClickListener(v -> { if (indentChars < 2) { indentChars = 2; refreshSettingDialog(dialog, act); } });
+        indentStepper.addView(btnIndentSub); indentStepper.addView(tvIndent); indentStepper.addView(btnIndentAdd);
+        rowIndent.addView(labelIndent); rowIndent.addView(indentStepper);
+        panel.addView(rowIndent);
+
         // 2. 背景选择
         LinearLayout rowBg = new LinearLayout(act);
         rowBg.setGravity(Gravity.CENTER_VERTICAL);
@@ -2244,6 +2465,9 @@ public class NovelUiManager {
         try {
             JSONObject json = new JSONObject();
             json.put("fontSize", fontSize);
+            json.put("lineSpacing", (double) lineSpacing);
+            json.put("paragraphSpacing", paragraphSpacing);
+            json.put("indentChars", indentChars);
             json.put("bgColor", bgColor);
             json.put("bgImage", bgImagePath);
             json.put("ttsSpeed", (double)ttsSpeed);
@@ -2264,6 +2488,9 @@ public class NovelUiManager {
                 JSONObject json = new JSONObject(br.readLine());
                 br.close();
                 fontSize = json.optInt("fontSize", 24);
+                lineSpacing = (float) json.optDouble("lineSpacing", 1.5);
+                paragraphSpacing = json.optInt("paragraphSpacing", 1);
+                indentChars = json.optInt("indentChars", 2);
                 bgColor = json.optInt("bgColor", 0xFFF4ECD8);
                 bgImagePath = json.optString("bgImage", "");
                 ttsSpeed = (float)json.optDouble("ttsSpeed", 1.0);

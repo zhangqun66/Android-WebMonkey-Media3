@@ -5,6 +5,10 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.media3.common.C;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.common.audio.BaseAudioProcessor;
+
+import java.nio.ByteBuffer;
 
 import org.json.JSONObject;
 import org.vosk.Model;
@@ -80,6 +84,11 @@ public class SpiderStt {
     /** 模型是否已加载（能开始识别）。 */
     public boolean isPrepared() {
         return prepared && recognizer != null;
+    }
+
+    /** 音频格式知不知道（采样率/声道都记下来了）。 */
+    public boolean isFormatKnown() {
+        return srcSampleRate > 0 && srcChannels > 0;
     }
 
     /** 异步准备模型（下载+解压+加载），好了回调 onSttReady。 */
@@ -160,12 +169,16 @@ public class SpiderStt {
         preparing = false;
     }
 
-    /** 音频格式变了（TeeAudioProcessor flush 时调）：记下来，清掉旧格式的残音频。 */
+    /** 音频格式变了：记下来，清掉旧格式的残音频。 */
     public void onAudioFormat(int sampleRateHz, int channelCount, int encoding) {
+        if (sampleRateHz == srcSampleRate && channelCount == srcChannels
+                && encoding == srcEncoding) return;
         srcSampleRate = sampleRateHz;
         srcChannels = channelCount;
         srcEncoding = encoding;
         pcmQueue.clear();
+        SpiderLog.log("native mpvplayer stt format rate=" + sampleRateHz
+                + " ch=" + channelCount + " enc=" + encoding);
     }
 
     /** 喂原始 PCM（音频线程调，只入队、不阻塞）。 */
@@ -181,6 +194,7 @@ public class SpiderStt {
     private void sttLoop() {
         Resampler resampler = null;
         int lastRate = 0;
+        boolean firstPcmLogged = false;
         while (running) {
             byte[] chunk;
             try {
@@ -199,6 +213,11 @@ public class SpiderStt {
             }
             short[] pcm16k = resampler.process(mono, mono.length);
             if (pcm16k == null || pcm16k.length == 0) continue;
+            if (!firstPcmLogged) {
+                firstPcmLogged = true;
+                SpiderLog.log("native mpvplayer stt first pcm rate=" + srcSampleRate
+                        + " ch=" + srcChannels);
+            }
             boolean isFinal;
             try {
                 isFinal = recognizer.acceptWaveForm(pcm16k, pcm16k.length);
@@ -410,6 +429,69 @@ public class SpiderStt {
             }
         } finally {
             if (zis != null) zis.close();
+        }
+    }
+
+    /**
+     * 直通的音频分流器（代替 TeeAudioProcessor）：把解出来的 PCM 原样送去播放，
+     * 同时分流一份给识别。onConfigure 在播放一开始就调，格式当场记下来——
+     * TeeAudioProcessor 的 sink.flush() 只在 seek/重置/播完时才调，正常播放
+     * 根本不调，格式永远记不下来，识别线程就把所有音频都跳过了（00:12 那次
+     * 一句字都没有就是这个原因）。格式存在 currentFormat 里，STT 后开也能
+     * 从 Tap 上现取。
+     */
+    public static class Tap extends BaseAudioProcessor {
+        public interface PcmListener {
+            void onPcmFormat(int sampleRateHz, int channelCount, int encoding);
+            void onPcmData(byte[] data, int len);
+        }
+
+        private final PcmListener listener;
+        private volatile AudioProcessor.AudioFormat currentFormat;
+
+        public Tap(PcmListener listener) {
+            this.listener = listener;
+        }
+
+        /** 当前音频格式（onConfigure 记的；还没配好返回 null）。 */
+        public AudioProcessor.AudioFormat getCurrentFormat() {
+            return currentFormat;
+        }
+
+        @Override
+        protected AudioProcessor.AudioFormat onConfigure(AudioProcessor.AudioFormat inputAudioFormat) {
+            currentFormat = inputAudioFormat;
+            if (listener != null) {
+                listener.onPcmFormat(inputAudioFormat.sampleRate,
+                        inputAudioFormat.channelCount, inputAudioFormat.encoding);
+            }
+            return inputAudioFormat; // 直通，不改格式
+        }
+
+        @Override
+        public void queueInput(ByteBuffer inputBuffer) {
+            int remaining = inputBuffer.remaining();
+            if (remaining == 0) return;
+            if (listener != null) {
+                ByteBuffer copy = inputBuffer.duplicate();
+                byte[] data = new byte[remaining];
+                copy.get(data);
+                listener.onPcmData(data, remaining);
+            }
+            // 直通：原样写到输出。
+            ByteBuffer out = replaceOutputBuffer(remaining);
+            out.put(inputBuffer);
+            out.flip();
+        }
+
+        @Override
+        protected void onFlush() {
+            // flush 时格式不变；下次 onConfigure 会重报。
+        }
+
+        @Override
+        protected void onReset() {
+            currentFormat = null;
         }
     }
 

@@ -69,7 +69,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
@@ -101,7 +100,6 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
-import androidx.media3.exoplayer.audio.TeeAudioProcessor;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
@@ -237,7 +235,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private ArrayList<Long> lrcTimes;
     private ArrayList<String> lrcTexts;
     private int lrcCurIdx = -1;
-    // 语音转文字（听书）：Media3 TeeAudioProcessor 分流 PCM -> SpiderStt
+    // 语音转文字（听书）：Media3 直通分流器（SpiderStt.Tap）分流 PCM -> SpiderStt
     //（Vosk 离线中文），识别出的句子走歌词滚动列表。开关在 ⚙ 设置里，
     // 默认关；只走 Media3（默认播放器），mpv 取不到 PCM。
     private boolean sttEnabled = false;
@@ -246,23 +244,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private boolean sttMode = false;
     private int sttPartialIdx = -1;
     private String sttLastPartial = "";
-    private TeeAudioProcessor sttTeeProcessor;
-    // TeeAudioProcessor 的分流口：PCM 原样入队给 SpiderStt，识别没开就丢掉。
-    private final TeeAudioProcessor.AudioBufferSink sttAudioSink =
-            new TeeAudioProcessor.AudioBufferSink() {
+    private SpiderStt.Tap sttTap;
+    // 直通分流器的回调：格式记给 SpiderStt，PCM 入队给识别；识别没开就丢掉。
+    private final SpiderStt.Tap.PcmListener sttPcmListener =
+            new SpiderStt.Tap.PcmListener() {
         @Override
-        public void flush(int sampleRateHz, int channelCount, int encoding) {
+        public void onPcmFormat(int sampleRateHz, int channelCount, int encoding) {
             if (stt != null) stt.onAudioFormat(sampleRateHz, channelCount, encoding);
         }
 
         @Override
-        public void handleBuffer(ByteBuffer buffer) {
+        public void onPcmData(byte[] data, int len) {
             if (stt == null || !sttRunning) return;
-            int remaining = buffer.remaining();
-            if (remaining <= 0) return;
-            byte[] data = new byte[remaining];
-            buffer.get(data);
-            stt.feedPcmRaw(data, remaining);
+            stt.feedPcmRaw(data, len);
         }
     };
     // 没歌词时不放原图封面，改成古诗词滚动：每行 4 秒，循环播。
@@ -1114,11 +1108,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             @Override
             protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput,
                     boolean enableAudioTrackPlaybackParams) {
-                // 语音转文字：把 TeeAudioProcessor 插进音频链，分流一份 PCM
-                // 给 SpiderStt（直通，不改声音、不影响播放；没开识别就丢掉）。
-                sttTeeProcessor = new TeeAudioProcessor(sttAudioSink);
+                // 语音转文字：把直通分流器插进音频链，分流一份 PCM 给 SpiderStt
+                //（直通，不改声音、不影响播放；没开识别就丢掉）。
+                sttTap = new SpiderStt.Tap(sttPcmListener);
                 return new DefaultAudioSink.Builder(context)
-                        .setAudioProcessors(new AudioProcessor[]{sttTeeProcessor})
+                        .setAudioProcessors(new AudioProcessor[]{sttTap})
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build();
@@ -2902,6 +2896,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             return;
         }
         if (sttRunning) return;
+        // 格式从 Tap 现取（onConfigure 在开 STT 前就调过了，flush 又不报格式，
+        // 不现取就永远不知道采样率，识别线程会把音频全跳过）。
+        if (!stt.isFormatKnown() && sttTap != null) {
+            try {
+                AudioProcessor.AudioFormat fmt = sttTap.getCurrentFormat();
+                if (fmt != null && fmt.sampleRate > 0 && fmt.channelCount > 0) {
+                    stt.onAudioFormat(fmt.sampleRate, fmt.channelCount, fmt.encoding);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         stt.start();
         sttRunning = true;
         // 模型好了，状态行（“正在准备语音模型…”）不要了，识别出的句子从头开始。
@@ -2950,6 +2955,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             @Override public void run() {
                 if (text.length() == 0 || text.equals(sttLastPartial)) return;
                 sttLastPartial = text;
+                SpiderLog.log("native mpvplayer stt partial " + text);
                 if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
                     lrcLineViews.get(sttPartialIdx).setText(text);
                 } else {
@@ -2967,6 +2973,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void onSttFinal(final String text) {
         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
         if (!sttMode || text == null || text.length() == 0) return;
+        SpiderLog.log("native mpvplayer stt final " + text);
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 int idx = -1;

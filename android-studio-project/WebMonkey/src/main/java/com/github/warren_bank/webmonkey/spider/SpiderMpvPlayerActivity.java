@@ -22,6 +22,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
@@ -218,17 +219,33 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 失败就退回封面/渐变。randomBgForEp 记这张图是给哪集的，换集才重拉。
     private String randomBgForEp = "";
     private boolean randomBgFetching = false;
-    // 背景图轮换：浮层显示时每 10 秒拉一张新图（淡入），藏起来就停。
-    private static final long RANDOM_BG_ROTATE_MS = 10000;
-    private final Runnable randomBgRotateRunnable = new Runnable() {
+    // 意境轮换：浮层显示时每 10 秒换一个意境模板，藏起来就停。
+    // 背景图一首歌一张就够了（高斯模糊了，换不换没关系），换的是意境。
+    private static final long THEME_ROTATE_MS = 10000;
+    private final Runnable themeRotateRunnable = new Runnable() {
         @Override public void run() {
-            fetchRandomBg(true);
-            handler.postDelayed(this, RANDOM_BG_ROTATE_MS);
+            if (lyricsBg != null) lyricsBg.nextTheme();
+            handler.postDelayed(this, THEME_ROTATE_MS);
         }
     };
     private ArrayList<Long> lrcTimes;
     private ArrayList<String> lrcTexts;
     private int lrcCurIdx = -1;
+    // 没歌词时不放原图封面，改成古诗词滚动：每行 4 秒，循环播。
+    private boolean lrcIsPoetry = false;
+    private static final long POETRY_LINE_MS = 4000;
+    private static final String[] POETRY_LINES = {
+            "静夜思 · 李白", "床前明月光，", "疑是地上霜。", "举头望明月，", "低头思故乡。",
+            "春晓 · 孟浩然", "春眠不觉晓，", "处处闻啼鸟。", "夜来风雨声，", "花落知多少。",
+            "登鹳雀楼 · 王之涣", "白日依山尽，", "黄河入海流。", "欲穷千里目，", "更上一层楼。",
+            "相思 · 王维", "红豆生南国，", "春来发几枝。", "愿君多采撷，", "此物最相思。",
+            "江雪 · 柳宗元", "千山鸟飞绝，", "万径人踪灭。", "孤舟蓑笠翁，", "独钓寒江雪。",
+            "枫桥夜泊 · 张继", "月落乌啼霜满天，", "江枫渔火对愁眠。", "姑苏城外寒山寺，", "夜半钟声到客船。",
+            "悯农 · 李绅", "锄禾日当午，", "汗滴禾下土。", "谁知盘中餐，", "粒粒皆辛苦。",
+            "咏鹅 · 骆宾王", "鹅鹅鹅，", "曲项向天歌。", "白毛浮绿水，", "红掌拨清波。",
+            "早发白帝城 · 李白", "朝辞白帝彩云间，", "千里江陵一日还。", "两岸猿声啼不住，", "轻舟已过万重山。",
+            "望庐山瀑布 · 李白", "日照香炉生紫烟，", "遥看瀑布挂前川。", "飞流直下三千尺，", "疑是银河落九天。"
+    };
     private TextView tvTitle;
     private TextView tvCur;
     private TextView tvTotal;
@@ -2710,20 +2727,25 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     /**
-     * 歌词浮层：纯音频（isAudioOnly）且本集有 lrc 时显示——解析一次歌词行，
-     * 浮层盖在 videoBox 底部；有视频画面、没歌词、歌词解析出 0 行时都隐藏。
+     * 歌词浮层：纯音频（isAudioOnly）时显示——有 lrc 就解析歌词行，
+     * 没歌词就不放原图封面，改成古诗词滚动；有视频画面时隐藏。
      * 起播（mpv FILE_LOADED / Media3 READY）时调一次；切集解析时先藏旧歌词。
      */
     private void refreshLyricsOverlay() {
         if (lyricsOverlay == null) return;
-        if (!isAudioOnly() || currentLrc == null || currentLrc.length() == 0) {
+        if (!isAudioOnly()) {
             hideLyricsOverlay();
             return;
         }
-        parseLrcLines(stripLrcTags(currentLrc));
-        if (lrcTimes == null || lrcTimes.size() == 0) {
-            hideLyricsOverlay();
-            return;
+        lrcIsPoetry = false;
+        boolean hasLrc = currentLrc != null && currentLrc.length() > 0;
+        if (hasLrc) {
+            parseLrcLines(stripLrcTags(currentLrc));
+        }
+        if (!hasLrc || lrcTimes == null || lrcTimes.size() == 0) {
+            // 没歌词：不放原图封面，改成古诗词滚动。
+            buildPoetryLyrics();
+            SpiderLog.log("native mpvplayer lyrics overlay poetry lines=" + lrcTexts.size());
         }
         // 下一次 updateProgress 强制重算当前行（切集后 lrcCurIdx 还是上一集的）。
         lrcCurIdx = -2;
@@ -2732,17 +2754,29 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (lyricsBg != null) lyricsBg.setVisibility(View.VISIBLE);
         // 歌词浮层出来了，中间那个小方块封面就藏掉，整屏交给动态背景+歌词。
         hideCover();
-        // 每首歌一张不同的动态背景图（失败就留着封面/渐变兜底），之后每 10 秒换一张。
-        fetchRandomBg(false);
-        startRandomBgRotate();
+        // 每首歌一张不同的动态背景图（失败就留着封面/渐变兜底），之后每 10 秒换一个意境。
+        fetchRandomBg();
+        startThemeRotate();
         maybeSetBgCover();
         setSmallSubtitlesVisible(false);
         SpiderLog.log("native mpvplayer lyrics overlay on lines=" + lrcTimes.size());
     }
 
+    /** 没歌词时用的古诗词：每行 4 秒，updateLyricsLine 里按时间取模循环。 */
+    private void buildPoetryLyrics() {
+        lrcIsPoetry = true;
+        lrcTimes = new ArrayList<Long>();
+        lrcTexts = new ArrayList<String>();
+        for (int i = 0; i < POETRY_LINES.length; i++) {
+            lrcTimes.add((long) i * POETRY_LINE_MS);
+            lrcTexts.add(POETRY_LINES[i]);
+        }
+    }
+
     /** 藏歌词浮层，并把原来的小字幕恢复显示（视频画面本来就没关过字幕）。 */
     private void hideLyricsOverlay() {
-        stopRandomBgRotate();
+        stopThemeRotate();
+        lrcIsPoetry = false;
         randomBgForEp = "";
         if (lyricsOverlay != null) lyricsOverlay.setVisibility(View.GONE);
         if (lyricsBg != null) {
@@ -2779,13 +2813,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * 就留着封面/渐变兜底，不弹错、不黑屏。下载在后台线程，图到了
      * 回 UI 线程换上；中途换集了就把旧图丢掉。
      */
-    private void fetchRandomBg(boolean force) {
+    private void fetchRandomBg() {
         if (lyricsBg == null) return;
         final String epKey = (epUrl != null && epUrl.length() > 0) ? epUrl
                 : (currentPlayUrl != null ? currentPlayUrl : "");
         if (epKey.length() == 0) return;
-        // force=true 是 10 秒轮换：同一首歌也要拉一张新的；没在拉才拉。
-        if ((!force && epKey.equals(randomBgForEp)) || randomBgFetching) return;
+        if (epKey.equals(randomBgForEp) || randomBgFetching) return;
         randomBgFetching = true;
         randomBgForEp = epKey;
         final String seed = "wm" + System.currentTimeMillis() + Math.abs(epKey.hashCode());
@@ -2848,14 +2881,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }).start();
     }
 
-    /** 背景图轮换起/停（浮层显示时每 10 秒拉一张新图，藏起来就停）。 */
-    private void startRandomBgRotate() {
-        handler.removeCallbacks(randomBgRotateRunnable);
-        handler.postDelayed(randomBgRotateRunnable, RANDOM_BG_ROTATE_MS);
+    /** 意境轮换起/停（浮层显示时每 10 秒换一个意境，藏起来就停）。 */
+    private void startThemeRotate() {
+        handler.removeCallbacks(themeRotateRunnable);
+        handler.postDelayed(themeRotateRunnable, THEME_ROTATE_MS);
     }
 
-    private void stopRandomBgRotate() {
-        handler.removeCallbacks(randomBgRotateRunnable);
+    private void stopThemeRotate() {
+        handler.removeCallbacks(themeRotateRunnable);
     }
 
     /**
@@ -3000,13 +3033,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         tv.animate().scaleX(1f).scaleY(1f).setDuration(300).start();
     }
 
-    /** 歌词行设成当前行（白、加粗、放大 1.14、粉色光晕）。 */
+    /** 歌词行设成当前行（白、加粗、放大 1.3、粉色光晕）。 */
     private void setLrcLineActive(TextView tv) {
         if (tv == null) return;
         tv.setTextColor(0xFFFFFFFF);
         tv.setTypeface(null, Typeface.BOLD);
         tv.setShadowLayer(16f, 0f, 0f, 0xCCFF2D87);
-        tv.animate().scaleX(1.14f).scaleY(1.14f).setDuration(300).start();
+        tv.animate().scaleX(1.3f).scaleY(1.3f).setDuration(300).start();
     }
 
     /** 歌词行设成上一行/下一行（稍亮、稍大 1.02）。 */
@@ -3020,7 +3053,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /**
      * 每 500ms 进度轮询里跟一句：按当前秒数找到歌词行，行变了才换高亮——
-     * 旧的当前行/上下行恢复默认，新的当前行白+加粗+放大 1.14+粉色光晕，
+     * 旧的当前行/上下行恢复默认，新的当前行白+加粗+放大 1.3+粉色光晕，
      * 上下行稍亮稍大，列表平滑滚动把当前行送到 42% 高度（音乐播放器同款）。
      * 播到第一行之前不亮任何行，滚到顶。
      */
@@ -3028,13 +3061,21 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (lyricsOverlay == null
                 || lyricsOverlay.getVisibility() != View.VISIBLE) return;
         if (lrcTimes == null || lrcTimes.size() == 0) return;
-        long posMs = (long) (posSec * 1000);
-        int idx = -1;
-        for (int i = 0; i < lrcTimes.size(); i++) {
-            if (lrcTimes.get(i) <= posMs) idx = i;
-            else break;
+        int idx;
+        if (lrcIsPoetry) {
+            // 古诗词：每行 4 秒，到末尾回到开头循环。
+            idx = (lrcTexts == null || lrcTexts.size() == 0) ? -1
+                    : (int) ((posSec * 1000) / POETRY_LINE_MS) % lrcTexts.size();
+        } else {
+            long posMs = (long) (posSec * 1000);
+            idx = -1;
+            for (int i = 0; i < lrcTimes.size(); i++) {
+                if (lrcTimes.get(i) <= posMs) idx = i;
+                else break;
+            }
         }
         if (idx == lrcCurIdx) return;
+        final boolean wrapped = lrcIsPoetry && idx >= 0 && idx < lrcCurIdx;
         // 先把旧的当前行/上下行恢复成默认（新当前行下面会再设，不怕重复）。
         if (lrcCurIdx >= 0 && lrcLineViews != null) {
             if (lrcCurIdx < lrcLineViews.size()) resetLrcLine(lrcLineViews.get(lrcCurIdx));
@@ -3046,11 +3087,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             if (lrcScroll != null) lrcScroll.smoothScrollTo(0, 0);
             return;
         }
-        // 音乐播放器的高亮：当前行白+加粗+放大 1.14+粉色光晕，上下行稍亮稍大。
+        // 音乐播放器的高亮：当前行白+加粗+放大 1.3+粉色光晕，上下行稍亮稍大。
         setLrcLineActive(lrcLineViews.get(idx));
         if (idx > 0) setLrcLineNear(lrcLineViews.get(idx - 1));
         if (idx + 1 < lrcLineViews.size()) setLrcLineNear(lrcLineViews.get(idx + 1));
         // 平滑滚动，把当前行送到滚动区 42% 的高度（和音乐播放器一样）。
+        // 古诗词循环回卷时直接跳到顶，不做长距离回滚动画。
         if (lrcScroll != null) {
             final int targetIdx = idx;
             lrcScroll.post(new Runnable() {
@@ -3061,7 +3103,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     int viewH = lrcScroll.getHeight();
                     int targetY = (int) (targetIdx * lineH - viewH * 0.42 + lineH / 2);
                     if (targetY < 0) targetY = 0;
-                    lrcScroll.smoothScrollTo(0, targetY);
+                    if (wrapped) lrcScroll.scrollTo(0, targetY);
+                    else lrcScroll.smoothScrollTo(0, targetY);
                 }
             });
         }
@@ -3069,7 +3112,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /**
      * 动态背景（纯音频+歌词时才显示）：深色竖向渐变 + 漂浮光斑（bokeh）
-     * + 飘落的树叶 + 雨丝。约 30fps 刷新；动画只在 View 可见时跑
+     * + 每 10 秒轮换一个意境模板：0 秋叶细雨（树叶+雨丝）、1 海洋（气泡
+     * + 波浪）、2 飞鸟暮空（飞鸟+云）、3 荷塘（涟漪+荷叶）、4 水波潋滟
+     * （微光波纹+涟漪）。约 30fps 刷新；动画只在 View 可见时跑
      * （onVisibilityChanged 起/停），有视频画面时不显示、不耗电。
      * 背景够暗、粒子透明度低，歌词大字压在上面依然清晰。
      */
@@ -3087,8 +3132,54 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         private static final int RAIN_COUNT = 40;
         private static final long FRAME_MS = 33; // 约 30fps，树叶雨滴才顺滑
 
+        // 意境模板：0 秋叶细雨、1 海洋、2 飞鸟暮空、3 荷塘、4 水波潋滟。
+        // 每种有自己的渐变色（上/中/下）+ 粒子，光斑通用。
+        public static final int THEME_COUNT = 5;
+        private static final int[][] THEME_GRADIENTS = {
+                {0xFF141526, 0xFF1E1B33, 0xFF0B0B14}, // 秋叶细雨
+                {0xFF0A2A5C, 0xFF14508C, 0xFF061224}, // 海洋
+                {0xFF2E3A67, 0xFFC96F4A, 0xFF191423}, // 飞鸟暮空
+                {0xFF14382E, 0xFF2D6A4F, 0xFF08170F}, // 荷塘
+                {0xFF0B1D33, 0xFF14486B, 0xFF050A14}, // 水波潋滟
+        };
+        private int theme = 0;
+
+        public int getTheme() {
+            return theme;
+        }
+
+        public void setTheme(int t) {
+            int nt = ((t % THEME_COUNT) + THEME_COUNT) % THEME_COUNT;
+            if (nt == theme) return;
+            theme = nt;
+            updateGradient();
+            invalidate();
+        }
+
+        public void nextTheme() {
+            setTheme(theme + 1);
+        }
+
+        private void updateGradient() {
+            int h = getHeight();
+            if (h <= 0) return;
+            int[] g = THEME_GRADIENTS[theme];
+            gradPaint.setShader(new LinearGradient(0, 0, 0, h,
+                    new int[]{g[0], g[1], g[2]},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        }
+
+        private final float density;
         private final Paint gradPaint = new Paint();
         private final Paint coverPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Paint bubblePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint birdPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cloudPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ripplePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint lotusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint flowerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path wavePath = new Path();
         private final Bitmap glowBitmap;
         private final Paint[] glowPaints = new Paint[GLOW_COLORS.length];
         private final Paint leafPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3111,6 +3202,40 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         private final float[] rainLen = new float[RAIN_COUNT]; // 长度，dp
         private final float[] rainVy = new float[RAIN_COUNT]; // 下落速度，/秒
         private final float[] rainAlpha = new float[RAIN_COUNT];
+        // 海洋：气泡（上浮）+ 波浪线。
+        private static final int BUBBLE_COUNT = 15;
+        private final float[] bubX = new float[BUBBLE_COUNT];
+        private final float[] bubY = new float[BUBBLE_COUNT];
+        private final float[] bubR = new float[BUBBLE_COUNT]; // 半径，dp
+        private final float[] bubVy = new float[BUBBLE_COUNT]; // 上浮速度，/秒
+        private final float[] bubSway = new float[BUBBLE_COUNT];
+        private final float[] bubPhase = new float[BUBBLE_COUNT];
+        // 飞鸟：鸟（横飞 + 翅膀扇动）+ 云（慢漂）。
+        private static final int BIRD_COUNT = 5;
+        private final float[] birdX = new float[BIRD_COUNT];
+        private final float[] birdY = new float[BIRD_COUNT];
+        private final float[] birdSpeed = new float[BIRD_COUNT]; // 横飞速度，/秒
+        private final float[] birdSize = new float[BIRD_COUNT]; // 半翼展，dp
+        private final float[] birdFlap = new float[BIRD_COUNT]; // 扇动频率，Hz
+        private final float[] birdPhase = new float[BIRD_COUNT];
+        private static final int CLOUD_COUNT = 4;
+        private final float[] cloudX = new float[CLOUD_COUNT];
+        private final float[] cloudY = new float[CLOUD_COUNT];
+        private final float[] cloudR = new float[CLOUD_COUNT]; // 半径，dp
+        private final float[] cloudSpeed = new float[CLOUD_COUNT];
+        // 荷塘/水波：涟漪（扩散圆环）+ 荷叶（漂浮椭圆）。
+        private static final int RIPPLE_COUNT = 6;
+        private final float[] ripX = new float[RIPPLE_COUNT];
+        private final float[] ripY = new float[RIPPLE_COUNT];
+        private final float[] ripMaxR = new float[RIPPLE_COUNT]; // 最大半径，dp
+        private final float[] ripSpeed = new float[RIPPLE_COUNT]; // 扩散速度，/秒
+        private final float[] ripPhase = new float[RIPPLE_COUNT];
+        private static final int LOTUS_COUNT = 5;
+        private final float[] lotX = new float[LOTUS_COUNT];
+        private final float[] lotY = new float[LOTUS_COUNT];
+        private final float[] lotR = new float[LOTUS_COUNT]; // 半径，dp
+        private final float[] lotSway = new float[LOTUS_COUNT];
+        private final float[] lotPhase = new float[LOTUS_COUNT];
         // 背景封面（已模糊+压暗过的图；没有时为 null，只画渐变+粒子）。
         private Bitmap coverBitmap;
         // 换图时的淡入：新图先画在旧图上面，800ms 内从透明淡到不透明，
@@ -3184,7 +3309,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
         public LyricsBgView(Context context) {
             super(context);
-            float density = context.getResources().getDisplayMetrics().density;
+            density = context.getResources().getDisplayMetrics().density;
             java.util.Random rnd = new java.util.Random();
             for (int i = 0; i < SPOT_COUNT; i++) {
                 spotX[i] = rnd.nextFloat();
@@ -3226,6 +3351,52 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 rainVy[i] = 0.35f + rnd.nextFloat() * 0.35f; // 0.35~0.70/秒
                 rainAlpha[i] = 0.15f + rnd.nextFloat() * 0.25f; // 0.15~0.40
             }
+            bubblePaint.setStyle(Paint.Style.STROKE);
+            bubblePaint.setStrokeWidth(2 * density);
+            for (int i = 0; i < BUBBLE_COUNT; i++) {
+                bubX[i] = rnd.nextFloat();
+                bubY[i] = rnd.nextFloat();
+                bubR[i] = (4 + rnd.nextFloat() * 8) * density; // 4~12dp
+                bubVy[i] = 0.02f + rnd.nextFloat() * 0.03f; // 0.02~0.05/秒
+                bubSway[i] = (6 + rnd.nextFloat() * 10) * density;
+                bubPhase[i] = rnd.nextFloat() * (float) (Math.PI * 2);
+            }
+            wavePaint.setStyle(Paint.Style.STROKE);
+            wavePaint.setStrokeWidth(2 * density);
+            birdPaint.setStyle(Paint.Style.STROKE);
+            birdPaint.setStrokeWidth(2.5f * density);
+            birdPaint.setStrokeCap(Paint.Cap.ROUND);
+            birdPaint.setColor(0xFFE8E8E8);
+            for (int i = 0; i < BIRD_COUNT; i++) {
+                birdX[i] = rnd.nextFloat();
+                birdY[i] = 0.12f + rnd.nextFloat() * 0.35f;
+                birdSpeed[i] = 0.02f + rnd.nextFloat() * 0.03f; // 0.02~0.05/秒
+                birdSize[i] = (10 + rnd.nextFloat() * 8) * density; // 10~18dp
+                birdFlap[i] = 2f + rnd.nextFloat() * 2f; // 2~4Hz
+                birdPhase[i] = rnd.nextFloat() * (float) (Math.PI * 2);
+            }
+            for (int i = 0; i < CLOUD_COUNT; i++) {
+                cloudX[i] = rnd.nextFloat();
+                cloudY[i] = 0.08f + rnd.nextFloat() * 0.25f;
+                cloudR[i] = (20 + rnd.nextFloat() * 20) * density; // 20~40dp
+                cloudSpeed[i] = 0.005f + rnd.nextFloat() * 0.01f;
+            }
+            ripplePaint.setStyle(Paint.Style.STROKE);
+            ripplePaint.setStrokeWidth(2 * density);
+            for (int i = 0; i < RIPPLE_COUNT; i++) {
+                ripX[i] = 0.15f + rnd.nextFloat() * 0.7f;
+                ripY[i] = 0.3f + rnd.nextFloat() * 0.6f;
+                ripMaxR[i] = (30 + rnd.nextFloat() * 30) * density; // 30~60dp
+                ripSpeed[i] = 0.2f + rnd.nextFloat() * 0.15f;
+                ripPhase[i] = rnd.nextFloat();
+            }
+            for (int i = 0; i < LOTUS_COUNT; i++) {
+                lotX[i] = 0.1f + rnd.nextFloat() * 0.8f;
+                lotY[i] = 0.6f + rnd.nextFloat() * 0.35f;
+                lotR[i] = (14 + rnd.nextFloat() * 10) * density; // 14~24dp
+                lotSway[i] = (8 + rnd.nextFloat() * 12) * density;
+                lotPhase[i] = rnd.nextFloat() * (float) (Math.PI * 2);
+            }
         }
 
         /** 白色径向辉光图（128px，中心亮、四周透明），光斑共用、着色后画。 */
@@ -3243,11 +3414,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
-            if (w > 0 && h > 0) {
-                gradPaint.setShader(new LinearGradient(0, 0, 0, h,
-                        new int[]{0xFF141526, 0xFF1E1B33, 0xFF0B0B14},
-                        new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-            }
+            updateGradient();
         }
 
         @Override
@@ -3301,35 +3468,155 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 tmpRect.set(px - r, py - r, px + r, py + r);
                 canvas.drawBitmap(glowBitmap, null, tmpRect, p);
             }
-            // 树叶：慢慢飘落，落到底回到上面；横向摇摆 + 自转；画成 2:1 的
-            // 旋转椭圆，小尺寸下就是一片叶子。
-            for (int i = 0; i < LEAF_COUNT; i++) {
-                float y = (leafY[i] + leafVy[i] * t) % 1.0f;
-                float x = leafX[i] + (leafSway[i] / w)
-                        * (float) Math.sin(leafFreq[i] * t * (float) (Math.PI * 2) + leafPhase[i]);
+            // 意境粒子：秋叶细雨是树叶+雨丝，其余意境各有自己的画法。
+            if (theme == 0) {
+                // 树叶：慢慢飘落，落到底回到上面；横向摇摆 + 自转；画成 2:1 的
+                // 旋转椭圆，小尺寸下就是一片叶子。
+                for (int i = 0; i < LEAF_COUNT; i++) {
+                    float y = (leafY[i] + leafVy[i] * t) % 1.0f;
+                    float x = leafX[i] + (leafSway[i] / w)
+                            * (float) Math.sin(leafFreq[i] * t * (float) (Math.PI * 2) + leafPhase[i]);
+                    float px = x * w;
+                    float py = y * h;
+                    float a = leafRot0[i] + leafRot[i] * t;
+                    float rx = leafSize[i];
+                    float ry = leafSize[i] * 0.5f;
+                    leafPaint.setColor(leafColor[i]);
+                    leafPaint.setAlpha(200);
+                    canvas.save();
+                    canvas.translate(px, py);
+                    canvas.rotate(a);
+                    canvas.drawOval(-rx, -ry, rx, ry, leafPaint);
+                    canvas.restore();
+                }
+                // 雨丝：斜着快速下落，落到底回到上面；半透明细线。
+                rainPaint.setColor(0xFFBFD9FF);
+                for (int i = 0; i < RAIN_COUNT; i++) {
+                    float y = (rainY[i] + rainVy[i] * t) % 1.0f;
+                    float px = rainX[i] * w;
+                    float py = y * h;
+                    float len = rainLen[i];
+                    rainPaint.setAlpha((int) (rainAlpha[i] * 255));
+                    canvas.drawLine(px, py, px - len * 0.18f, py + len, rainPaint);
+                }
+            } else if (theme == 1) {
+                drawOcean(canvas, w, h, t);
+            } else if (theme == 2) {
+                drawBirds(canvas, w, h, t);
+            } else if (theme == 3) {
+                drawPond(canvas, w, h, t);
+            } else {
+                drawRipple(canvas, w, h, t);
+            }
+        }
+
+        /** 海洋：气泡上浮 + 三条波浪线在底部起伏。 */
+        private void drawOcean(Canvas canvas, int w, int h, float t) {
+            for (int i = 0; i < BUBBLE_COUNT; i++) {
+                float y = (bubY[i] - bubVy[i] * t) % 1.0f;
+                if (y < 0) y += 1.0f;
+                float x = bubX[i] + (bubSway[i] / w)
+                        * (float) Math.sin(t * 0.8f + bubPhase[i]);
+                bubblePaint.setAlpha(110);
+                canvas.drawCircle(x * w, y * h, bubR[i], bubblePaint);
+            }
+            wavePaint.setColor(0xFF7FB3D5);
+            wavePaint.setAlpha(90);
+            for (int k = 0; k < 3; k++) {
+                float baseY = h * (0.72f + k * 0.09f);
+                float amp = (5 + k * 2) * density;
+                drawSineWave(canvas, w, baseY, amp, 2f + k, t * 0.6f + k * 1.3f);
+            }
+        }
+
+        /** 飞鸟暮空：鸟横飞（翅膀扇动）+ 云慢漂。 */
+        private void drawBirds(Canvas canvas, int w, int h, float t) {
+            cloudPaint.setColor(0xFFFFFFFF);
+            for (int i = 0; i < CLOUD_COUNT; i++) {
+                float x = (cloudX[i] + cloudSpeed[i] * t) % 1.15f;
+                if (x > 1.1f) x -= 1.15f;
+                float cx = x * w;
+                float cy = cloudY[i] * h;
+                float r = cloudR[i];
+                cloudPaint.setAlpha(36);
+                canvas.drawCircle(cx, cy, r, cloudPaint);
+                canvas.drawCircle(cx + r * 0.8f, cy + r * 0.25f, r * 0.7f, cloudPaint);
+                canvas.drawCircle(cx - r * 0.8f, cy + r * 0.25f, r * 0.7f, cloudPaint);
+            }
+            birdPaint.setAlpha(220);
+            for (int i = 0; i < BIRD_COUNT; i++) {
+                float x = (birdX[i] + birdSpeed[i] * t) % 1.15f;
+                if (x > 1.1f) x -= 1.15f;
                 float px = x * w;
-                float py = y * h;
-                float a = leafRot0[i] + leafRot[i] * t;
-                float rx = leafSize[i];
-                float ry = leafSize[i] * 0.5f;
-                leafPaint.setColor(leafColor[i]);
-                leafPaint.setAlpha(200);
-                canvas.save();
-                canvas.translate(px, py);
-                canvas.rotate(a);
-                canvas.drawOval(-rx, -ry, rx, ry, leafPaint);
-                canvas.restore();
+                float py = birdY[i] * h;
+                float s = birdSize[i];
+                float flap = (float) Math.sin(birdFlap[i] * t * (float) (Math.PI * 2) + birdPhase[i]);
+                float wing = s * (0.35f + 0.4f * flap);
+                canvas.drawLine(px - s, py - wing, px, py, birdPaint);
+                canvas.drawLine(px, py, px + s, py - wing, birdPaint);
             }
-            // 雨丝：斜着快速下落，落到底回到上面；半透明细线。
-            rainPaint.setColor(0xFFBFD9FF);
-            for (int i = 0; i < RAIN_COUNT; i++) {
-                float y = (rainY[i] + rainVy[i] * t) % 1.0f;
-                float px = rainX[i] * w;
-                float py = y * h;
-                float len = rainLen[i];
-                rainPaint.setAlpha((int) (rainAlpha[i] * 255));
-                canvas.drawLine(px, py, px - len * 0.18f, py + len, rainPaint);
+        }
+
+        /** 荷塘：涟漪扩散 + 荷叶漂浮（前两片叶上各有一朵小荷花）。 */
+        private void drawPond(Canvas canvas, int w, int h, float t) {
+            drawRipples(canvas, w, h, t, 0xFF9FD8B4);
+            for (int i = 0; i < LOTUS_COUNT; i++) {
+                float x = lotX[i] + (lotSway[i] / w)
+                        * (float) Math.sin(t * 0.4f + lotPhase[i]);
+                float px = x * w;
+                float py = lotY[i] * h;
+                float r = lotR[i];
+                lotusPaint.setColor(0xFF2D6A4F);
+                lotusPaint.setAlpha(220);
+                canvas.drawOval(px - r, py - r * 0.45f, px + r, py + r * 0.45f, lotusPaint);
+                if (i < 2) {
+                    flowerPaint.setColor(0xFFFF8FAB);
+                    flowerPaint.setAlpha(230);
+                    for (int k = 0; k < 5; k++) {
+                        float ang = (float) (k * Math.PI * 2 / 5);
+                        canvas.drawCircle(px + (float) Math.cos(ang) * r * 0.4f,
+                                py - r * 0.5f + (float) Math.sin(ang) * r * 0.25f,
+                                r * 0.22f, flowerPaint);
+                    }
+                    flowerPaint.setColor(0xFFFFD166);
+                    canvas.drawCircle(px, py - r * 0.5f, r * 0.18f, flowerPaint);
+                }
             }
+        }
+
+        /** 水波潋滟：几条微光正弦线闪烁 + 涟漪。 */
+        private void drawRipple(Canvas canvas, int w, int h, float t) {
+            wavePaint.setColor(0xFF8FD0E8);
+            for (int k = 0; k < 5; k++) {
+                float baseY = h * (0.2f + k * 0.15f);
+                float amp = (4 + k) * density;
+                float a = 50 + 40 * (float) Math.sin(t * 0.9f + k * 1.7f);
+                wavePaint.setAlpha((int) a);
+                drawSineWave(canvas, w, baseY, amp, 1.5f + k * 0.6f, t * 0.5f + k);
+            }
+            drawRipples(canvas, w, h, t, 0xFF8FD0E8);
+        }
+
+        /** 涟漪：从固定点扩散的圆环，扩到最大后回到原点、透明度渐隐。 */
+        private void drawRipples(Canvas canvas, int w, int h, float t, int color) {
+            ripplePaint.setColor(color);
+            for (int i = 0; i < RIPPLE_COUNT; i++) {
+                float progress = (t * ripSpeed[i] + ripPhase[i]) % 1.0f;
+                float radius = progress * ripMaxR[i];
+                ripplePaint.setAlpha((int) ((1 - progress) * 110));
+                canvas.drawCircle(ripX[i] * w, ripY[i] * h, radius, ripplePaint);
+            }
+        }
+
+        /** 一条横向正弦波线（波浪/水波用）。 */
+        private void drawSineWave(Canvas canvas, int w, float baseY, float amp, float freq, float phase) {
+            wavePath.reset();
+            for (int x = 0; x <= w; x += 8) {
+                float y = baseY + amp * (float) Math.sin((x / (float) w) * freq * (float) (Math.PI * 2) + phase);
+                if (x == 0) wavePath.moveTo(x, y);
+                else wavePath.lineTo(x, y);
+            }
+            canvas.drawPath(wavePath, wavePaint);
         }
 
         private void startAnim() {
@@ -4974,7 +5261,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 第 8 期：进度轮询和自动隐藏的 Handler 必须在这里撤掉，不许泄漏。
         handler.removeCallbacks(progressUpdater);
         handler.removeCallbacks(hideControlsRunnable);
-        handler.removeCallbacks(randomBgRotateRunnable);
+        handler.removeCallbacks(themeRotateRunnable);
         cancelBgNotification();
         destroySniffer();
         releaseExoPlayer();

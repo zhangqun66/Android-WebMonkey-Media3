@@ -1,0 +1,52 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_home.xml b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_home.xml
+index 4acfe06..aafcb2a 100644
+--- a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_home.xml
++++ b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_home.xml
+@@ -20,9 +20,15 @@
+         android:orientation="vertical">
+ 
+         <!-- 顶栏：源药丸 + 搜索框/搜索按钮 + 主题按钮 + 关闭按钮（上 padding 代码里设为状态栏高+6dp） -->
++        <!-- 顶栏包一层横滑：内容超宽时可以左右滑，按钮再也不会被挤出屏幕看不见 -->
++        <HorizontalScrollView
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:scrollbars="none"
++            android:fillViewport="true">
+         <LinearLayout
+             android:id="@+id/header_bar"
+-            android:layout_width="match_parent"
++            android:layout_width="wrap_content"
+             android:layout_height="wrap_content"
+             android:orientation="horizontal"
+             android:gravity="center_vertical"
+@@ -80,9 +86,8 @@
+             </LinearLayout>
+ 
+             <LinearLayout
+-                android:layout_width="0dp"
++                android:layout_width="150dp"
+                 android:layout_height="wrap_content"
+-                android:layout_weight="1"
+                 android:layout_marginRight="6dp"
+                 android:orientation="horizontal"
+                 android:gravity="center_vertical">
+@@ -135,9 +140,9 @@
+                 android:layout_height="32dp"
+                 android:layout_marginRight="6dp"
+                 android:background="@drawable/bg_spider_btn"
+-                android:text="🖥️"
++                android:text="终端"
+                 android:textColor="#dfe3ee"
+-                android:textSize="13sp"
++                android:textSize="11sp"
+                 android:minWidth="0dp"
+                 android:paddingLeft="0dp"
+                 android:paddingRight="0dp" />
+@@ -154,6 +159,7 @@
+                 android:paddingLeft="0dp"
+                 android:paddingRight="0dp" />
+         </LinearLayout>
++        </HorizontalScrollView>
+ 
+         <!-- 顶栏下一条 1dp 分隔线（颜色代码里按 theme.border 设） -->
+         <View

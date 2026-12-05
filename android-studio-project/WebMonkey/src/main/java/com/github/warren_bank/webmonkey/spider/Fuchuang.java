@@ -728,12 +728,15 @@ public class Fuchuang {
             final int idx = i;
             TextView tab = new TextView(sAppCtx);
             tab.setText(TAB_TITLES[i]);
-            tab.setTextSize(13);
-            tab.setPadding(dp(14), dp(7), dp(14), dp(7));
+            // 2026-12-05：四个页签必须一屏全显示——页签条横滑在浮窗面板里
+            // 滑不动（顶栏也一样），第四个“🖥️ 终端”会被挡在屏外看不到。
+            // 字 13→12、左右内边距 14→8、间距 6→4，四个刚好挤进一屏。
+            tab.setTextSize(12);
+            tab.setPadding(dp(8), dp(7), dp(8), dp(7));
             tab.setClickable(true);
             tab.setOnClickListener(v -> switchTab(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.rightMargin = dp(6);
+            lp.rightMargin = dp(4);
             tabBar.addView(tab, lp);
             sTabViews[i] = tab;
         }

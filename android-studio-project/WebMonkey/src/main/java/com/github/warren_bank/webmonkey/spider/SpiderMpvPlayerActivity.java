@@ -1047,7 +1047,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 // → 切到 mpv 重播本集：mpv 硬解失败会自动退回软解，能播。
                 // 持久化切到 mpv（这类超宽视频 Media3 在这台手机上都播
                 // 不了），顶栏引擎按钮同步；想回 Media3 点按钮再切。
-                int errCode = error.getErrorCode();
+                // 注意：PlaybackException 的 errorCode 是公开字段，
+                // 没有 getErrorCode() 方法（之前写错了，35/36/37 三次
+                // 构建都卡在这里）。
+                int errCode = error.errorCode;
                 if ((errCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                         || errCode == PlaybackException.ERROR_CODE_DECODING_FAILED
                         || errCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)

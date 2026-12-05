@@ -148,7 +148,6 @@ public class SpiderHomeActivity extends Activity {
     private EditText etSearch;
     private Button btnSearch;
     private Button btnTheme;
-    private Button btnTermux;
     private Button btnClose;
     private Button btnAllCats;
     private Button btnFilterFab;
@@ -216,7 +215,6 @@ public class SpiderHomeActivity extends Activity {
         etSearch = (EditText) findViewById(R.id.et_search);
         btnSearch = (Button) findViewById(R.id.btn_search);
         btnTheme = (Button) findViewById(R.id.btn_theme);
-        btnTermux = (Button) findViewById(R.id.btn_termux);
         btnClose = (Button) findViewById(R.id.btn_close);
         btnAllCats = (Button) findViewById(R.id.btn_all_cats);
         btnFilterFab = (Button) findViewById(R.id.btn_filter_fab);
@@ -395,22 +393,6 @@ public class SpiderHomeActivity extends Activity {
             @Override
             public void onClick(View v) {
                 finish();
-            }
-        });
-        // Termux 超级控制台（移植自 sojar 的 PureTermuxSpider）：三页——
-        // 脚本调试（应用内终端，跑 shell/Python、测源接口）/ 服务托管
-        // （服务调试）/ 实时终端（WebView 连 ttyd，http://127.0.0.1:7681，
-        // 要先在真 Termux 里跑起 ttyd，面板自己会提示）。
-        btnTermux.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                try {
-                    PureTermuxSpider.launchPanel(SpiderHomeActivity.this);
-                } catch (Throwable e) {
-                    SpiderLog.log("native home termux panel fail " + e);
-                    Toast.makeText(SpiderHomeActivity.this,
-                            "打开终端失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                }
             }
         });
         btnFilterFab.setOnClickListener(new View.OnClickListener() {

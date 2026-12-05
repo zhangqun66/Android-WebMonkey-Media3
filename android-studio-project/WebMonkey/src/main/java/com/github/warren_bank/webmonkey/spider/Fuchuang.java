@@ -23,6 +23,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -45,7 +46,7 @@ public class Fuchuang {
     private static final String SP = "fc_cache";
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final ExecutorService WORKER = Executors.newCachedThreadPool();
-    private static final String[] TAB_TITLES = {"🔍 源内搜索", "🕷️ 数据爬取", "🔎 搜索爬取"};
+    private static final String[] TAB_TITLES = {"🔍 源内搜索", "🕷️ 数据爬取", "🔎 搜索爬取", "🖥️ 终端"};
     private static final int MAX_CACHED = 300;
 
     private static final long FC_A0 = 0x7B737272L;
@@ -76,8 +77,8 @@ public class Fuchuang {
     private static volatile ViewGroup sPinnedRoot = null;
     private static volatile WeakReference<Activity> sPinnedOwnerRef = new WeakReference<>(null);
 
-    private static final View[] sPages = new View[3];
-    private static final TextView[] sTabViews = new TextView[3];
+    private static final View[] sPages = new View[4];
+    private static final TextView[] sTabViews = new TextView[4];
 
     private static TextView sTypeBtn, sSrcBtn;
     private static String sGroupsJson = "";
@@ -756,6 +757,9 @@ public class Fuchuang {
         } catch (Throwable t) {
             sPages[2] = buildErrorPage("搜索爬取加载失败：" + t.getMessage());
         }
+        // 终端页：三页全在 PureTermuxSpider 里（脚本调试/服务托管/实时终端），
+        // 这里只放一个入口按钮，点它打开终端面板（全屏对话框盖在浮窗面板上）。
+        sPages[3] = buildTermuxPage();
         for (int i = 0; i < sPages.length; i++) {
             sPages[i].setVisibility(i == sCurTab ? View.VISIBLE : View.GONE);
             ctn.addView(sPages[i], new FrameLayout.LayoutParams(-1, -1));
@@ -792,6 +796,38 @@ public class Fuchuang {
             }, 150);
         }
         return panel;
+    }
+
+    private static View buildTermuxPage() {
+        LinearLayout page = new LinearLayout(sAppCtx);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER);
+        page.setPadding(dp(20), dp(20), dp(20), dp(20));
+        TextView tv = new TextView(sAppCtx);
+        tv.setText("🖥️ Termux 超级控制台\n\n脚本调试：应用内终端，跑 shell / Python、测源接口\n服务托管：服务列表、启停、端口、日志\n实时终端：连 ttyd（127.0.0.1:7681），要先在真 Termux 里跑起 ttyd");
+        tv.setTextColor(Color.argb(220, 200, 220, 255));
+        tv.setTextSize(14);
+        tv.setGravity(Gravity.CENTER);
+        page.addView(tv);
+        Button btn = new Button(sAppCtx);
+        btn.setText("打开终端");
+        btn.setTextSize(15);
+        btn.setTextColor(Color.WHITE);
+        btn.setBackground(round(dp(12), Color.parseColor("#1E88E5"), 0, 0));
+        btn.setPadding(dp(28), dp(10), dp(28), dp(10));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
+        bp.topMargin = dp(18);
+        bp.gravity = Gravity.CENTER;
+        btn.setOnClickListener(v -> {
+            try {
+                Activity act = sLastAct;
+                if (act != null && !act.isFinishing()) {
+                    PureTermuxSpider.launchPanel(act);
+                }
+            } catch (Throwable ignored) {}
+        });
+        page.addView(btn, bp);
+        return page;
     }
 
     private static View buildErrorPage(String msg) {

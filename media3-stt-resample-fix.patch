@@ -1,0 +1,46 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+index ca9fad4..7d8907a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+@@ -204,14 +204,26 @@ public class SpiderStt {
+             }
+             if (chunk == null) continue;
+             if (srcSampleRate <= 0 || srcChannels <= 0) continue;
+-            // 转 16k 单声道 short。
+-            short[] mono = toMono16(chunk, srcSampleRate, srcChannels, srcEncoding);
++            // 转 16k 单声道 short。单块出问题只跳过这一块，别杀掉整个线程。
++            short[] mono;
++            try {
++                mono = toMono16(chunk, srcSampleRate, srcChannels, srcEncoding);
++            } catch (Throwable e) {
++                SpiderLog.log("native mpvplayer stt chunk fail " + e);
++                continue;
++            }
+             if (mono == null || mono.length == 0) continue;
+             if (resampler == null || lastRate != srcSampleRate) {
+                 resampler = new Resampler(srcSampleRate);
+                 lastRate = srcSampleRate;
+             }
+-            short[] pcm16k = resampler.process(mono, mono.length);
++            short[] pcm16k;
++            try {
++                pcm16k = resampler.process(mono, mono.length);
++            } catch (Throwable e) {
++                SpiderLog.log("native mpvplayer stt resample fail " + e);
++                continue;
++            }
+             if (pcm16k == null || pcm16k.length == 0) continue;
+             if (!firstPcmLogged) {
+                 firstPcmLogged = true;
+@@ -346,7 +358,11 @@ public class SpiderStt {
+                 out[outLen++] = (short) (a + (b - a) * frac);
+                 readPos += ratio;
+             }
++            // readPos 每步加 ratio（44.1k->16k 是 2.76），退出循环时可能冲过
++            // bufLen，consumed 就比 bufLen 大，arraycopy 长度成负数就崩。
++            // 夹住：最多清掉现有的 bufLen，超出的余数留在 readPos 里等下一块。
+             int consumed = (int) readPos;
++            if (consumed > bufLen) consumed = bufLen;
+             if (consumed > 0) {
+                 System.arraycopy(buf, consumed, buf, 0, bufLen - consumed);
+                 bufLen -= consumed;

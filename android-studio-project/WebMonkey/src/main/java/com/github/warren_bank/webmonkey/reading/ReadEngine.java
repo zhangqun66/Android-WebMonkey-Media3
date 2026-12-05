@@ -2097,6 +2097,15 @@ public class ReadEngine {
         for (int i = 0; i < items.size(); i++) {
             Object itemObj = items.get(i);
             ReadBook.ReadChapter c = new ReadBook.ReadChapter();
+            // 和 fillBookFromItem 同一个坑：JsonPath 返回的条目是 Map，
+            // 不是 org.json.JSONObject——不转的话下面 instanceof 走不到，
+            // 6069 章全被 continue 掉，目录就是空的。
+            if (itemObj instanceof Map) {
+                try {
+                    itemObj = new JSONObject((Map<?, ?>) itemObj);
+                } catch (Throwable ignored) {
+                }
+            }
             if (itemObj instanceof JSONObject) {
                 JSONObject item = (JSONObject) itemObj;
                 c.name = safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "chapterName"), item, null, "toc.chapterName");

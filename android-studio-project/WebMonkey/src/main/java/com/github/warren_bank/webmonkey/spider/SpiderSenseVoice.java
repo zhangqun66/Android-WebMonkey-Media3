@@ -99,6 +99,13 @@ public class SpiderSenseVoice {
     private volatile int srcChannels = 0;
     private volatile int srcEncoding = 0;
 
+    // 解码队列 + 解码线程：SenseVoice 解一句要几百毫秒，同步解会堵住识别线程，
+    // PCM 在队列里越攒越多，字就“停了堆一起出”。解码挪到单独线程，识别线程只管
+    // 喂 VAD 断句，VAD 一直跟得上实时音频；解码在另一个线程慢慢解。
+    private final LinkedBlockingQueue<float[]> decodeQueue = new LinkedBlockingQueue<float[]>();
+    private Thread decodeThread;
+    private volatile boolean decoding = false;
+
     // 最近解完的一句时长（毫秒），给 SRT 反推开始时间用（没有 partial 时）。
     private volatile long lastSegmentDurationMs = 0;
 
@@ -228,8 +235,16 @@ public class SpiderSenseVoice {
         if (!isPrepared() || running) return;
         running = true;
         pcmQueue.clear();
+        decodeQueue.clear();
         lastSegmentDurationMs = 0;
         try { if (vad != null) vad.reset(); } catch (Throwable ignored) {}
+        decoding = true;
+        decodeThread = new Thread(new Runnable() {
+            @Override public void run() {
+                decodeLoop();
+            }
+        }, "spider-stt-decode");
+        decodeThread.start();
         workerThread = new Thread(new Runnable() {
             @Override public void run() {
                 sttLoop();
@@ -242,10 +257,15 @@ public class SpiderSenseVoice {
     /** 停止识别（保留模型，下次 start 接着用）。 */
     public void stop() {
         running = false;
+        decoding = false;
         pcmQueue.clear();
         if (workerThread != null) {
             try { workerThread.join(1000); } catch (Throwable ignored) {}
             workerThread = null;
+        }
+        if (decodeThread != null) {
+            try { decodeThread.join(2000); } catch (Throwable ignored) {}
+            decodeThread = null;
         }
         SpiderLog.log("native mpvplayer stt stop");
     }
@@ -344,7 +364,7 @@ public class SpiderSenseVoice {
         decodeVadSegments();
     }
 
-    /** 把 VAD 里已断好的句子逐句解码，文本发 final。 */
+    /** 把 VAD 里已断好的句子送进解码队列（不直接解，免得堵住识别线程）。 */
     private void decodeVadSegments() {
         if (vad == null || recognizer == null) return;
         try {
@@ -355,14 +375,34 @@ public class SpiderSenseVoice {
                 float[] samples = seg.getSamples();
                 if (samples == null || samples.length < 1600) continue; // 短于 0.1 秒不要
                 lastSegmentDurationMs = samples.length * 1000L / SAMPLE_RATE;
-                String text = decodeSamples(samples);
-                if (text != null && text.length() > 0) {
-                    SpiderLog.log("native mpvplayer stt final " + text);
-                    postFinal(text);
-                }
+                // 解码队列太长（解码跟不上）就丢最旧的，别越攒越多。
+                while (decodeQueue.size() > 10) decodeQueue.poll();
+                decodeQueue.offer(Arrays.copyOf(samples, samples.length));
             }
         } catch (Throwable e) {
             SpiderLog.log("native mpvplayer stt decode segments fail " + e);
+        }
+    }
+
+    /** 解码线程：从解码队列取句子，SenseVoice 解码，定稿。 */
+    private void decodeLoop() {
+        while (decoding || !decodeQueue.isEmpty()) {
+            float[] samples;
+            try {
+                samples = decodeQueue.poll(100, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                continue;
+            }
+            if (samples == null) continue;
+            long t0 = System.currentTimeMillis();
+            String text = decodeSamples(samples);
+            long ms = System.currentTimeMillis() - t0;
+            if (text != null && text.length() > 0) {
+                SpiderLog.log("native mpvplayer stt final " + ms + "ms " + text);
+                postFinal(text);
+            } else {
+                SpiderLog.log("native mpvplayer stt decode empty " + ms + "ms samples=" + samples.length);
+            }
         }
     }
 

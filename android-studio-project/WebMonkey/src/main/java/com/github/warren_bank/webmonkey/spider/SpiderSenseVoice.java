@@ -182,12 +182,10 @@ public class SpiderSenseVoice {
                         }
                     }
                     postStatus("正在加载 SenseVoice 模型…");
-                    // 崩点修复：AssetManager 传 null + provider="cpu"。
-                    // 参考实现 fcitx5-sensevoice 就是这么建的（只传 config，
-                    // AssetManager 省略即 null）。传真的 AssetManager +
-                    // 绝对路径文件时，native 层拿 AssetManager 去开文件路径
-                    // 就崩（memAvail 2980MB 已排除 OOM，线程降到 1 也没用）。
-                    // 传 null 后 native 直接用 fopen 读文件路径。
+                    // 识别线程 4：解一句 0.7–3.5 秒（1 线程跑满才跟得上实时，
+                    // 用户说“还是感觉卡住了”）。加载闪退是 AssetManager 的问题
+                    // （已改传 null），不是线程数，解码用 4 线程提速。
+                    // VAD 保持 1 线程（轻量，不是瓶颈）。
                     SpiderLog.logSync("native mpvplayer stt loading recognizer memAvail=" + availMemMB() + "MB");
                     OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
                     sv.setModel(modelFile.getAbsolutePath());
@@ -196,7 +194,7 @@ public class SpiderSenseVoice {
                     OfflineModelConfig mc = new OfflineModelConfig();
                     mc.setSenseVoice(sv);
                     mc.setTokens(tokensFile.getAbsolutePath());
-                    mc.setNumThreads(1);
+                    mc.setNumThreads(4);
                     mc.setProvider("cpu");
                     FeatureConfig fc = new FeatureConfig();
                     fc.setSampleRate(SAMPLE_RATE);

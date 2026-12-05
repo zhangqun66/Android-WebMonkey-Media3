@@ -1,0 +1,81 @@
+From c270a388c70e0882a7de31567d43efca4cb02744 Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 08:34:48 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20AI=20=E7=BA=A0=E9=94=99=E5=8F=AA?=
+ =?UTF-8?q?=E6=94=B9=20SRT=20=E4=B8=8D=E5=8A=A8=E5=B1=8F=E5=B9=95=E6=98=BE?=
+ =?UTF-8?q?=E7=A4=BA=EF=BC=8C=E8=AF=86=E5=88=AB=E7=BA=BF=E7=A8=8B=201=20?=
+ =?UTF-8?q?=E5=9B=9E=E5=88=B0=204=20=E6=8F=90=E9=80=9F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../webmonkey/spider/SpiderMpvPlayerActivity.java    | 10 +++++-----
+ .../webmonkey/spider/SpiderSenseVoice.java           | 12 +++++-------
+ 2 files changed, 10 insertions(+), 12 deletions(-)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index b5ccacf..3d44f07 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3100,7 +3100,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         return String.format(Locale.US, "%02d:%02d:%02d,%03d", h, m, s, r);
+     }
+ 
+-    /** AI 纠错：一句定稿后发给 Agnes（OpenAI 兼容接口）改错字，回来更新那行和 SRT。失败就留原文。 */
++    /** AI 纠错：一句定稿后发给 Agnes（OpenAI 兼容接口）改错字，只改 SRT 条目，
++     *  不动屏幕上已显示的那行——用户要求不要后台改输出。屏幕只显示原文一次。
++     *  失败就留原文。 */
+     private void sttCorrectAsync(final int entryIdx, final int lineIdx, final String raw) {
+         final String baseUrl = sttAiBaseUrl;
+         final String key = sttAiKey;
+@@ -3177,14 +3179,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     final String out = fixed;
+                     runOnUiThread(new Runnable() {
+                         @Override public void run() {
++                            // 只改 SRT 条目，不动屏幕上已显示的那行（不要后台改输出）。
+                             // 只在那句还是原文时才换（用户切集/清屏后不乱改）。
+                             if (entryIdx >= 0 && entryIdx < sttSrtEntries.size()
+                                     && raw.equals(sttSrtEntries.get(entryIdx).text)) {
+                                 sttSrtEntries.get(entryIdx).text = out;
+-                                if (lineIdx >= 0 && lineIdx < lrcLineViews.size()) {
+-                                    lrcLineViews.get(lineIdx).setText(out);
+-                                }
+-                                SpiderLog.log("native mpvplayer stt ai fixed: " + out);
++                                SpiderLog.log("native mpvplayer stt ai fixed (srt only): " + out);
+                             }
+                         }
+                     });
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+index c89785c..7e70213 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+@@ -182,12 +182,10 @@ public class SpiderSenseVoice {
+                         }
+                     }
+                     postStatus("正在加载 SenseVoice 模型…");
+-                    // 崩点修复：AssetManager 传 null + provider="cpu"。
+-                    // 参考实现 fcitx5-sensevoice 就是这么建的（只传 config，
+-                    // AssetManager 省略即 null）。传真的 AssetManager +
+-                    // 绝对路径文件时，native 层拿 AssetManager 去开文件路径
+-                    // 就崩（memAvail 2980MB 已排除 OOM，线程降到 1 也没用）。
+-                    // 传 null 后 native 直接用 fopen 读文件路径。
++                    // 识别线程 4：解一句 0.7–3.5 秒（1 线程跑满才跟得上实时，
++                    // 用户说“还是感觉卡住了”）。加载闪退是 AssetManager 的问题
++                    // （已改传 null），不是线程数，解码用 4 线程提速。
++                    // VAD 保持 1 线程（轻量，不是瓶颈）。
+                     SpiderLog.logSync("native mpvplayer stt loading recognizer memAvail=" + availMemMB() + "MB");
+                     OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
+                     sv.setModel(modelFile.getAbsolutePath());
+@@ -196,7 +194,7 @@ public class SpiderSenseVoice {
+                     OfflineModelConfig mc = new OfflineModelConfig();
+                     mc.setSenseVoice(sv);
+                     mc.setTokens(tokensFile.getAbsolutePath());
+-                    mc.setNumThreads(1);
++                    mc.setNumThreads(4);
+                     mc.setProvider("cpu");
+                     FeatureConfig fc = new FeatureConfig();
+                     fc.setSampleRate(SAMPLE_RATE);
+-- 
+2.43.0
+

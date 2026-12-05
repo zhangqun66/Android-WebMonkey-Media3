@@ -3100,7 +3100,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         return String.format(Locale.US, "%02d:%02d:%02d,%03d", h, m, s, r);
     }
 
-    /** AI 纠错：一句定稿后发给 Agnes（OpenAI 兼容接口）改错字，回来更新那行和 SRT。失败就留原文。 */
+    /** AI 纠错：一句定稿后发给 Agnes（OpenAI 兼容接口）改错字，只改 SRT 条目，
+     *  不动屏幕上已显示的那行——用户要求不要后台改输出。屏幕只显示原文一次。
+     *  失败就留原文。 */
     private void sttCorrectAsync(final int entryIdx, final int lineIdx, final String raw) {
         final String baseUrl = sttAiBaseUrl;
         final String key = sttAiKey;
@@ -3177,14 +3179,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     final String out = fixed;
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
+                            // 只改 SRT 条目，不动屏幕上已显示的那行（不要后台改输出）。
                             // 只在那句还是原文时才换（用户切集/清屏后不乱改）。
                             if (entryIdx >= 0 && entryIdx < sttSrtEntries.size()
                                     && raw.equals(sttSrtEntries.get(entryIdx).text)) {
                                 sttSrtEntries.get(entryIdx).text = out;
-                                if (lineIdx >= 0 && lineIdx < lrcLineViews.size()) {
-                                    lrcLineViews.get(lineIdx).setText(out);
-                                }
-                                SpiderLog.log("native mpvplayer stt ai fixed: " + out);
+                                SpiderLog.log("native mpvplayer stt ai fixed (srt only): " + out);
                             }
                         }
                     });

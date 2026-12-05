@@ -1,30 +1,25 @@
-# STT 字“停了堆一起出”修复 (Media3 仓库，基线 95e31c6)
+# AI 纠错只改 SRT、不动屏幕 + 识别线程提速 (Media3 仓库，基线 831f7c8)
 
-## 症状
-AssetManager 修复后模型能加载、字也出来了，但字不是跟着声音一句一句出，
-而是停一会、然后好几句一起冒出来——和最开始 Vosk 那会“识别来不及”一样。
+## 改动 1：AI 纠错不再后台改屏幕输出
+以前：一句定稿先显示原文，几秒后 AI 回来把屏幕上那行换成纠错后的版本
+（`lrcLineViews.setText`），字在眼前变来变去。
+现在：`sttCorrectAsync` 回来只改 SRT 条目（`sttSrtEntries`），屏幕上那行
+永远不动。屏幕只显示 SenseVoice 原文一次；导出的 .srt 还是纠错后的版本。
+日志改成 `stt ai fixed (srt only): ...`。
 
-## 根因
-SenseVoice 解一句要几百毫秒，`decodeVadSegments()` 是在识别线程里同步解的。
-解的时候识别线程被堵住，PCM 在 pcmQueue 里越攒越多；解完一次吐好几句。
-VAD 断句本身没问题（字能出来），是解码把识别线程拖住了。
-
-## 改动（1 个文件：SpiderSenseVoice.java）
-- 新增解码队列 `decodeQueue` + 解码线程 `spider-stt-decode`。
-- `decodeVadSegments()` 不再直接解，只把断好的句子推进解码队列
-  （队列超过 10 句丢最旧的，别越攒越多）。
-- `decodeLoop()` 在解码线程里取句子、调 SenseVoice 解、发 final。
-  识别线程只管喂 VAD 断句，一直跟得上实时音频。
-- `start()` 起解码线程，`stop()` 等它把队列里剩下的解完再收
-  （join 2 秒）。
-- 日志里 `stt final` 现在带解码耗时（`xxxms`），能看出解一句要多久；
-  解出来是空的会记 `stt decode empty xxxms samples=...`。
+## 改动 2：识别线程 1 → 4，解码提速
+日志里解一句要 0.7–3.5 秒（1 线程跑满才跟得上实时，用户说“还是感觉卡住了”）。
+加载闪退是 AssetManager 的问题（已改传 null），不是线程数，所以解码线程
+可以加回 4。VAD 保持 1 线程（轻量，不是瓶颈）。
+（骁龙 680 是 8 核，4 线程解码没问题；模型已加载，权重是共享的。）
 
 ## 验证
-- 补丁在 95e31c6 的全新克隆上 `git apply --check` 通过。
-- javac 检查：改动处零报错；其余报错是沙盒缺 Android SDK
-  （API 29 的 MediaStore 等），与本次改动无关。
+- 补丁在 831f7c8 的全新克隆上 `git apply --check` 通过。
+- javac 检查：改动处（sttCorrectAsync、加载块）零报错；其余报错是沙盒缺
+  Android SDK / Media3 / mpv / okhttp 依赖，旧代码也一样，与本次改动无关。
 
 ## 测试
-装好后进听书点开 STT，字应该一句一句跟着声音出，不再停了堆一起。
-如果还觉得慢，把带 `stt final ...ms` 的几行发过来，看解一句到底要多少毫秒。
+装好后进听书点开 STT：
+- 屏幕上的字出现后不再变来变去；导出 SRT 时里面是纠错后的版本。
+- `stt final ...ms` 的毫秒数应该比以前小（4 线程解码），字跟得更紧。
+  如果还卡，把带 `stt final ...ms` 的几行发过来。

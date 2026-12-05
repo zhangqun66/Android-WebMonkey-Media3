@@ -186,7 +186,10 @@ public class ReadUi {
     public static void roundDialogWindow(android.app.Dialog dialog, Context ctx) {
         try {
             if (dialog != null && dialog.getWindow() != null) {
-                dialog.getWindow().setBackgroundDrawable(rounded(ctx, ReadTheme.CARD, 16));
+                // 描边不能省：CARD（0xFF141416）和页面底 BG（0xFF080808）几乎
+                // 一个色，没描边窗体边缘就融进背景里，整个弹窗“隐形”。
+                dialog.getWindow().setBackgroundDrawable(
+                        roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, 16));
             }
         } catch (Throwable ignored) {
         }
@@ -195,9 +198,30 @@ public class ReadUi {
     /** 带圆角窗体的列表菜单（长按菜单用）：标题 + 选项，点选项回调。 */
     public static android.app.Dialog showItemDialog(android.app.Activity act, String title, String[] items,
             android.content.DialogInterface.OnClickListener listener) {
+        // 标题和选项的字色必须自己定白字：系统 AlertDialog 的字色跟 App 主题走，
+        // 浅色主题下是深字，配上深色窗体（CARD 近黑）就看不见了——这就是书架
+        // 长按菜单“隐形”的原因：窗体在、字在，就是深字压深底，一个字都看不清。
+        android.widget.TextView titleView = new android.widget.TextView(act);
+        titleView.setText(title);
+        titleView.setTextColor(ReadTheme.TEXT);
+        titleView.setTextSize(18);
+        int pad = dp(act, 16);
+        titleView.setPadding(pad, pad, pad, pad);
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<String>(act,
+                android.R.layout.simple_list_item_1, items) {
+            @Override
+            public android.view.View getView(int position, android.view.View convertView,
+                    android.view.ViewGroup parent) {
+                android.view.View v = super.getView(position, convertView, parent);
+                if (v instanceof android.widget.TextView) {
+                    ((android.widget.TextView) v).setTextColor(ReadTheme.TEXT);
+                }
+                return v;
+            }
+        };
         android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(act)
-                .setTitle(title)
-                .setItems(items, listener)
+                .setCustomTitle(titleView)
+                .setAdapter(adapter, listener)
                 .create();
         dlg.show();
         roundDialogWindow(dlg, act);

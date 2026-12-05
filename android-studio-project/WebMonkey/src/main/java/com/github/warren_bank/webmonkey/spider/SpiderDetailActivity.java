@@ -256,15 +256,30 @@ public class SpiderDetailActivity extends Activity {
                         return;
                     }
                     String json = api.detailContent(siteKey, vodId);
-                    final String err = api.getLastError();
+                    String err = api.getLastError();
+                    // 冷启动恢复的详情页可能先拿到 verify 建的内置 3 站 SiteApi
+                    //（线路还没应用），这时 detailContent 报 "site not found"。
+                    // 强制重拉一次当前线路（重建共用 SiteApi）再重试一次；
+                    // 重试还失败就按原样报错，不循环。
+                    if ((json == null || "{}".equals(json.trim()))
+                            && err != null && err.contains("site not found")) {
+                        SpiderLog.log("native detail site not found, forcing line re-apply and retry site=" + siteKey);
+                        SpiderLine.applyLineForced(SpiderDetailActivity.this);
+                        api = SpiderHelper.getApi(SpiderDetailActivity.this);
+                        if (api != null) {
+                            json = api.detailContent(siteKey, vodId);
+                            err = api.getLastError();
+                        }
+                    }
+                    final String errFinal = err;
                     final SpiderHelper.Vod v = SpiderHelper.parseDetail(json);
-                    SpiderLog.log("native detail detailContent done hasVod=" + (v != null) + " err=" + err);
+                    SpiderLog.log("native detail detailContent done hasVod=" + (v != null) + " err=" + errFinal);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             progress.setVisibility(View.GONE);
                             if (v == null) {
-                                postError("详情为空" + (err.length() > 0 ? "\n" + err : ""));
+                                postError("详情为空" + (errFinal.length() > 0 ? "\n" + errFinal : ""));
                                 return;
                             }
                             render(v);

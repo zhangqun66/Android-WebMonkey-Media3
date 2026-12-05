@@ -219,7 +219,7 @@ public class SiteApi {
             Site site = config.getSite(siteKey);
             if (site == null) {
                 lastError = "site not found: " + siteKey;
-                SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError);
+                SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
                 return "{}";
             }
             Spider spider = getSpider(site);
@@ -231,7 +231,7 @@ public class SiteApi {
         } catch (Throwable e) {
             lastError = String.valueOf(e);
             if (e.getCause() != null) lastError += " caused by " + e.getCause();
-            SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError);
+            SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
             Log.e(TAG, "homeContent failed: " + siteKey, e);
             return "{}";
         }
@@ -317,7 +317,7 @@ public class SiteApi {
             Site site = config.getSite(siteKey);
             if (site == null) {
                 lastError = "site not found: " + siteKey;
-                SpiderLog.log("SiteApi categoryContent " + siteKey + " fail: " + lastError);
+                SpiderLog.log("SiteApi categoryContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
                 return "{}";
             }
             Spider spider = getSpider(site);
@@ -336,7 +336,7 @@ public class SiteApi {
         } catch (Throwable e) {
             lastError = String.valueOf(e);
             if (e.getCause() != null) lastError += " caused by " + e.getCause();
-            SpiderLog.log("SiteApi categoryContent " + siteKey + " fail: " + lastError);
+            SpiderLog.log("SiteApi categoryContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
             Log.e(TAG, "categoryContent failed: " + siteKey, e);
             return "{}";
         }
@@ -350,7 +350,7 @@ public class SiteApi {
             Site site = config.getSite(siteKey);
             if (site == null) {
                 lastError = "site not found: " + siteKey;
-                SpiderLog.log("SiteApi detailContent " + siteKey + " fail: " + lastError);
+                SpiderLog.log("SiteApi detailContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
                 return "{}";
             }
             Spider spider = getSpider(site);
@@ -362,7 +362,7 @@ public class SiteApi {
         } catch (Throwable e) {
             lastError = String.valueOf(e);
             if (e.getCause() != null) lastError += " caused by " + e.getCause();
-            SpiderLog.log("SiteApi detailContent " + siteKey + " fail: " + lastError);
+            SpiderLog.log("SiteApi detailContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
             Log.e(TAG, "detailContent failed: " + siteKey, e);
             return "{}";
         }
@@ -376,7 +376,7 @@ public class SiteApi {
             Site site = config.getSite(siteKey);
             if (site == null) {
                 lastError = "site not found: " + siteKey;
-                SpiderLog.log("SiteApi playerContent " + siteKey + " fail: " + lastError);
+                SpiderLog.log("SiteApi playerContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
                 return "{}";
             }
             Spider spider = getSpider(site);
@@ -391,7 +391,7 @@ public class SiteApi {
         } catch (Throwable e) {
             lastError = String.valueOf(e);
             if (e.getCause() != null) lastError += " caused by " + e.getCause();
-            SpiderLog.log("SiteApi playerContent " + siteKey + " fail: " + lastError);
+            SpiderLog.log("SiteApi playerContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
             Log.e(TAG, "playerContent failed: " + siteKey, e);
             return "{}";
         }
@@ -405,7 +405,7 @@ public class SiteApi {
             Site site = config.getSite(siteKey);
             if (site == null) {
                 lastError = "site not found: " + siteKey;
-                SpiderLog.log("SiteApi searchContent " + siteKey + " fail: " + lastError);
+                SpiderLog.log("SiteApi searchContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
                 return "{}";
             }
             Spider spider = getSpider(site);
@@ -425,7 +425,7 @@ public class SiteApi {
         } catch (Throwable e) {
             lastError = String.valueOf(e);
             if (e.getCause() != null) lastError += " caused by " + e.getCause();
-            SpiderLog.log("SiteApi searchContent " + siteKey + " fail: " + lastError);
+            SpiderLog.log("SiteApi searchContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
             Log.e(TAG, "searchContent failed: " + siteKey, e);
             return "{}";
         }

@@ -1,0 +1,176 @@
+From 0fe0b91031a8a8f3442184336198783e4bc77c29 Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 07:50:39 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20=E8=AF=A6=E6=83=85=E9=A1=B5=20site=20not?=
+ =?UTF-8?q?=20found=20=E6=97=B6=E5=BC=BA=E5=88=B6=E9=87=8D=E6=8B=89?=
+ =?UTF-8?q?=E7=BA=BF=E8=B7=AF=E5=86=8D=E9=87=8D=E8=AF=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../warren_bank/webmonkey/spider/SiteApi.java | 20 +++++++++---------
+ .../spider/SpiderDetailActivity.java          | 21 ++++++++++++++++---
+ .../webmonkey/spider/SpiderLine.java          | 14 +++++++++++++
+ 3 files changed, 42 insertions(+), 13 deletions(-)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index 7ff346d..65550e9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -219,7 +219,7 @@ public class SiteApi {
+             Site site = config.getSite(siteKey);
+             if (site == null) {
+                 lastError = "site not found: " + siteKey;
+-                SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError);
++                SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
+@@ -231,7 +231,7 @@ public class SiteApi {
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);
+             if (e.getCause() != null) lastError += " caused by " + e.getCause();
+-            SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError);
++            SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+             Log.e(TAG, "homeContent failed: " + siteKey, e);
+             return "{}";
+         }
+@@ -317,7 +317,7 @@ public class SiteApi {
+             Site site = config.getSite(siteKey);
+             if (site == null) {
+                 lastError = "site not found: " + siteKey;
+-                SpiderLog.log("SiteApi categoryContent " + siteKey + " fail: " + lastError);
++                SpiderLog.log("SiteApi categoryContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
+@@ -336,7 +336,7 @@ public class SiteApi {
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);
+             if (e.getCause() != null) lastError += " caused by " + e.getCause();
+-            SpiderLog.log("SiteApi categoryContent " + siteKey + " fail: " + lastError);
++            SpiderLog.log("SiteApi categoryContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+             Log.e(TAG, "categoryContent failed: " + siteKey, e);
+             return "{}";
+         }
+@@ -350,7 +350,7 @@ public class SiteApi {
+             Site site = config.getSite(siteKey);
+             if (site == null) {
+                 lastError = "site not found: " + siteKey;
+-                SpiderLog.log("SiteApi detailContent " + siteKey + " fail: " + lastError);
++                SpiderLog.log("SiteApi detailContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
+@@ -362,7 +362,7 @@ public class SiteApi {
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);
+             if (e.getCause() != null) lastError += " caused by " + e.getCause();
+-            SpiderLog.log("SiteApi detailContent " + siteKey + " fail: " + lastError);
++            SpiderLog.log("SiteApi detailContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+             Log.e(TAG, "detailContent failed: " + siteKey, e);
+             return "{}";
+         }
+@@ -376,7 +376,7 @@ public class SiteApi {
+             Site site = config.getSite(siteKey);
+             if (site == null) {
+                 lastError = "site not found: " + siteKey;
+-                SpiderLog.log("SiteApi playerContent " + siteKey + " fail: " + lastError);
++                SpiderLog.log("SiteApi playerContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
+@@ -391,7 +391,7 @@ public class SiteApi {
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);
+             if (e.getCause() != null) lastError += " caused by " + e.getCause();
+-            SpiderLog.log("SiteApi playerContent " + siteKey + " fail: " + lastError);
++            SpiderLog.log("SiteApi playerContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+             Log.e(TAG, "playerContent failed: " + siteKey, e);
+             return "{}";
+         }
+@@ -405,7 +405,7 @@ public class SiteApi {
+             Site site = config.getSite(siteKey);
+             if (site == null) {
+                 lastError = "site not found: " + siteKey;
+-                SpiderLog.log("SiteApi searchContent " + siteKey + " fail: " + lastError);
++                SpiderLog.log("SiteApi searchContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
+@@ -425,7 +425,7 @@ public class SiteApi {
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);
+             if (e.getCause() != null) lastError += " caused by " + e.getCause();
+-            SpiderLog.log("SiteApi searchContent " + siteKey + " fail: " + lastError);
++            SpiderLog.log("SiteApi searchContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
+             Log.e(TAG, "searchContent failed: " + siteKey, e);
+             return "{}";
+         }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index c8e4c6e..2cbf198 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -256,15 +256,30 @@ public class SpiderDetailActivity extends Activity {
+                         return;
+                     }
+                     String json = api.detailContent(siteKey, vodId);
+-                    final String err = api.getLastError();
++                    String err = api.getLastError();
++                    // 冷启动恢复的详情页可能先拿到 verify 建的内置 3 站 SiteApi
++                    //（线路还没应用），这时 detailContent 报 "site not found"。
++                    // 强制重拉一次当前线路（重建共用 SiteApi）再重试一次；
++                    // 重试还失败就按原样报错，不循环。
++                    if ((json == null || "{}".equals(json.trim()))
++                            && err != null && err.contains("site not found")) {
++                        SpiderLog.log("native detail site not found, forcing line re-apply and retry site=" + siteKey);
++                        SpiderLine.applyLineForced(SpiderDetailActivity.this);
++                        api = SpiderHelper.getApi(SpiderDetailActivity.this);
++                        if (api != null) {
++                            json = api.detailContent(siteKey, vodId);
++                            err = api.getLastError();
++                        }
++                    }
++                    final String errFinal = err;
+                     final SpiderHelper.Vod v = SpiderHelper.parseDetail(json);
+-                    SpiderLog.log("native detail detailContent done hasVod=" + (v != null) + " err=" + err);
++                    SpiderLog.log("native detail detailContent done hasVod=" + (v != null) + " err=" + errFinal);
+                     runOnUiThread(new Runnable() {
+                         @Override
+                         public void run() {
+                             progress.setVisibility(View.GONE);
+                             if (v == null) {
+-                                postError("详情为空" + (err.length() > 0 ? "\n" + err : ""));
++                                postError("详情为空" + (errFinal.length() > 0 ? "\n" + errFinal : ""));
+                                 return;
+                             }
+                             render(v);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLine.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLine.java
+index 00df0fc..fa8c8cd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLine.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLine.java
+@@ -312,6 +312,20 @@ public class SpiderLine {
+         }
+     }
+ 
++    /**
++     * 强制重拉一次当前线路（绕过 applyLine 的缓存：文件签名缓存 + URL 10 分钟
++     * TTL），重建共用 SiteApi。详情页等入口在冷启动恢复时可能先拿到 verify
++     * 建的内置 3 站 SiteApi（线路还没应用），调 detailContent 就报
++     * "site not found"，这时调它重建一次再重试就能好。只清缓存键再调
++     * applyLine，读配置、补 jar、setApi 的逻辑全复用，不另写一份。
++     */
++    public static boolean applyLineForced(Context ctx) {
++        cachedLinePref = null;
++        cachedFileSig = null;
++        cachedUrlAppliedAt = 0;
++        return applyLine(ctx);
++    }
++
+     public static boolean applyLine(Context ctx) {
+         Line line = getSavedLine(ctx);
+         String pref = line.toPref();
+-- 
+2.43.0
+

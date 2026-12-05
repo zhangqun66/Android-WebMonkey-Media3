@@ -312,6 +312,20 @@ public class SpiderLine {
         }
     }
 
+    /**
+     * 强制重拉一次当前线路（绕过 applyLine 的缓存：文件签名缓存 + URL 10 分钟
+     * TTL），重建共用 SiteApi。详情页等入口在冷启动恢复时可能先拿到 verify
+     * 建的内置 3 站 SiteApi（线路还没应用），调 detailContent 就报
+     * "site not found"，这时调它重建一次再重试就能好。只清缓存键再调
+     * applyLine，读配置、补 jar、setApi 的逻辑全复用，不另写一份。
+     */
+    public static boolean applyLineForced(Context ctx) {
+        cachedLinePref = null;
+        cachedFileSig = null;
+        cachedUrlAppliedAt = 0;
+        return applyLine(ctx);
+    }
+
     public static boolean applyLine(Context ctx) {
         Line line = getSavedLine(ctx);
         String pref = line.toPref();

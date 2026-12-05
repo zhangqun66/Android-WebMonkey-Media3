@@ -1,0 +1,821 @@
+diff --git a/android-studio-project/WebMonkey/build.gradle b/android-studio-project/WebMonkey/build.gradle
+index 3e0ac5f..e02bbde 100644
+--- a/android-studio-project/WebMonkey/build.gradle
++++ b/android-studio-project/WebMonkey/build.gradle
+@@ -120,6 +120,8 @@ android {
+ 
+ dependencies {
+   implementation 'androidx.media3:media3-exoplayer:1.5.1'
++  // 语音转文字（听书）：离线 Vosk 中文识别，模型首次用时下载（42MB），不打进 APK。
++  implementation 'com.alphacephei:vosk-android:0.3.47'
+   implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+   implementation 'androidx.media3:media3-exoplayer-dash:1.5.1'
+   implementation 'androidx.media3:media3-ui:1.5.1'
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 9540f2e..51e59db 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -69,6 +69,7 @@ import java.net.HttpURLConnection;
+ import java.net.URL;
+ import java.security.cert.CertificateException;
+ import java.security.cert.X509Certificate;
++import java.nio.ByteBuffer;
+ import java.util.ArrayList;
+ import java.util.HashMap;
+ import java.util.Locale;
+@@ -86,6 +87,7 @@ import dev.jdtech.mpv.MPVLib;
+ 
+ import androidx.media3.common.AudioAttributes;
+ import androidx.media3.common.C;
++import androidx.media3.common.audio.AudioProcessor;
+ import androidx.media3.common.MediaItem;
+ import androidx.media3.common.MimeTypes;
+ import androidx.media3.common.PlaybackException;
+@@ -97,6 +99,9 @@ import androidx.media3.datasource.DefaultDataSource;
+ import androidx.media3.datasource.DefaultHttpDataSource;
+ import androidx.media3.exoplayer.DefaultRenderersFactory;
+ import androidx.media3.exoplayer.ExoPlayer;
++import androidx.media3.exoplayer.audio.AudioSink;
++import androidx.media3.exoplayer.audio.DefaultAudioSink;
++import androidx.media3.exoplayer.audio.TeeAudioProcessor;
+ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+ import androidx.media3.ui.AspectRatioFrameLayout;
+ import androidx.media3.ui.PlayerView;
+@@ -232,6 +237,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private ArrayList<Long> lrcTimes;
+     private ArrayList<String> lrcTexts;
+     private int lrcCurIdx = -1;
++    // 语音转文字（听书）：Media3 TeeAudioProcessor 分流 PCM -> SpiderStt
++    //（Vosk 离线中文），识别出的句子走歌词滚动列表。开关在 ⚙ 设置里，
++    // 默认关；只走 Media3（默认播放器），mpv 取不到 PCM。
++    private boolean sttEnabled = false;
++    private SpiderStt stt;
++    private boolean sttRunning = false;
++    private boolean sttMode = false;
++    private int sttPartialIdx = -1;
++    private String sttLastPartial = "";
++    private TeeAudioProcessor sttTeeProcessor;
++    // TeeAudioProcessor 的分流口：PCM 原样入队给 SpiderStt，识别没开就丢掉。
++    private final TeeAudioProcessor.AudioBufferSink sttAudioSink =
++            new TeeAudioProcessor.AudioBufferSink() {
++        @Override
++        public void flush(int sampleRateHz, int channelCount, int encoding) {
++            if (stt != null) stt.onAudioFormat(sampleRateHz, channelCount, encoding);
++        }
++
++        @Override
++        public void handleBuffer(ByteBuffer buffer) {
++            if (stt == null || !sttRunning) return;
++            int remaining = buffer.remaining();
++            if (remaining <= 0) return;
++            byte[] data = new byte[remaining];
++            buffer.get(data);
++            stt.feedPcmRaw(data, remaining);
++        }
++    };
+     // 没歌词时不放原图封面，改成古诗词滚动：每行 4 秒，循环播。
+     private boolean lrcIsPoetry = false;
+     private static final long POETRY_LINE_MS = 4000;
+@@ -1077,7 +1110,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // 软解兜底（和 TVBox 一样）：硬解建不出来（比如 2542x1080 超出
+         // 手机 c2.qti.avc.decoder 的能力）时，自动退回系统软解
+         // （OMX.google.h264.decoder），还留在 Media3 里播，不用切 mpv。
+-        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this);
++        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this) {
++            @Override
++            protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput,
++                    boolean enableAudioTrackPlaybackParams) {
++                // 语音转文字：把 TeeAudioProcessor 插进音频链，分流一份 PCM
++                // 给 SpiderStt（直通，不改声音、不影响播放；没开识别就丢掉）。
++                sttTeeProcessor = new TeeAudioProcessor(sttAudioSink);
++                return new DefaultAudioSink.Builder(context)
++                        .setAudioProcessors(new AudioProcessor[]{sttTeeProcessor})
++                        .setEnableFloatOutput(enableFloatOutput)
++                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
++                        .build();
++            }
++        };
+         renderersFactory.setEnableDecoderFallback(true);
+         exoPlayer = new ExoPlayer.Builder(this)
+                 .setRenderersFactory(renderersFactory)
+@@ -2754,8 +2800,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     }
+ 
+     /**
+-     * 歌词浮层：纯音频（isAudioOnly）时显示——有 lrc 就解析歌词行，
+-     * 没歌词就不放原图封面，改成古诗词滚动；有视频画面时隐藏。
++     * 歌词浮层：纯音频（isAudioOnly）时显示——开了语音转文字就显示识别结果
++     * （优先于歌词/古诗词）；有 lrc 就解析歌词行，没歌词就不放原图封面，
++     * 改成古诗词滚动；有视频画面时隐藏。
+      * 起播（mpv FILE_LOADED / Media3 READY）时调一次；切集解析时先藏旧歌词。
+      */
+     private void refreshLyricsOverlay() {
+@@ -2764,6 +2811,26 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             hideLyricsOverlay();
+             return;
+         }
++        // 语音转文字优先：开了就显示识别结果，不走歌词/古诗词。
++        if (sttEnabled) {
++            sttMode = true;
++            lrcIsPoetry = false;
++            lrcCurIdx = -1;
++            sttPartialIdx = -1;
++            sttLastPartial = "";
++            clearLrcList();
++            lyricsOverlay.setVisibility(View.VISIBLE);
++            if (lyricsBg != null) lyricsBg.setVisibility(View.VISIBLE);
++            hideCover();
++            fetchRandomBg();
++            startThemeRotate();
++            maybeSetBgCover();
++            setSmallSubtitlesVisible(false);
++            sttStartIfNeeded();
++            SpiderLog.log("native mpvplayer lyrics overlay stt");
++            return;
++        }
++        sttMode = false;
+         lrcIsPoetry = false;
+         boolean hasLrc = currentLrc != null && currentLrc.length() > 0;
+         if (hasLrc) {
+@@ -2789,6 +2856,187 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         SpiderLog.log("native mpvplayer lyrics overlay on lines=" + lrcTimes.size());
+     }
+ 
++    // ================= 语音转文字（听书） =================
++
++    /** 语音转文字开关（⚙ 设置里切）。开：准备模型、刷新浮层进 STT 模式；关：停识别、回歌词/古诗词。 */
++    private void setSttEnabled(boolean on) {
++        sttEnabled = on;
++        if (on) {
++            ensureStt();
++            if (stt != null) stt.prepareAsync();
++            SpiderLog.log("native mpvplayer stt enabled");
++        } else {
++            sttStop();
++            SpiderLog.log("native mpvplayer stt disabled");
++        }
++        refreshLyricsOverlay();
++    }
++
++    private void ensureStt() {
++        if (stt != null) return;
++        stt = new SpiderStt(this, new SpiderStt.Listener() {
++            @Override public void onSttReady() {
++                if (sttEnabled && sttMode) sttStartIfNeeded();
++            }
++
++            @Override public void onSttPartial(String text) {
++                onSttPartial(text);
++            }
++
++            @Override public void onSttFinal(String text) {
++                onSttFinal(text);
++            }
++
++            @Override public void onSttStatus(String msg) {
++                sttShowStatusLine(msg);
++                SpiderLog.log("native mpvplayer stt status " + msg);
++            }
++        });
++    }
++
++    /** 模型就绪就开始识别（只在 STT 模式里调）。 */
++    private void sttStartIfNeeded() {
++        if (!sttEnabled || stt == null) return;
++        if (!stt.isPrepared()) {
++            sttShowStatusLine("正在准备语音模型…");
++            return;
++        }
++        if (sttRunning) return;
++        stt.start();
++        sttRunning = true;
++        // 模型好了，状态行（“正在准备语音模型…”）不要了，识别出的句子从头开始。
++        clearLrcList();
++        sttPartialIdx = -1;
++        sttLastPartial = "";
++    }
++
++    private void sttStop() {
++        if (stt != null) stt.stop();
++        sttRunning = false;
++    }
++
++    /** 清空歌词列表（切集 / 切 STT 模式时，旧行不要了）。 */
++    private void clearLrcList() {
++        if (lrcList != null) lrcList.removeAllViews();
++        if (lrcLineViews != null) lrcLineViews.clear();
++        if (lrcTexts != null) lrcTexts.clear();
++        if (lrcScroll != null) lrcScroll.scrollTo(0, 0);
++    }
++
++    /** STT：模型还没好（下载/加载中），在列表里显示一行状态，好了自动开始。 */
++    private void sttShowStatusLine(final String msg) {
++        if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
++        if (!sttMode) return;
++        runOnUiThread(new Runnable() {
++            @Override public void run() {
++                if (lrcLineViews == null || lrcLineViews.size() == 0) {
++                    sttAppendLine(msg);
++                    sttHighlightLine(0);
++                } else {
++                    TextView tv = lrcLineViews.get(0);
++                    tv.setText(msg);
++                }
++            }
++        });
++    }
++
++    /** STT：半句（还在变）。有半句行就改它，没有就新加一行。 */
++    private void onSttPartial(final String text) {
++        if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
++        if (!sttMode || text == null) return;
++        runOnUiThread(new Runnable() {
++            @Override public void run() {
++                if (text.length() == 0 || text.equals(sttLastPartial)) return;
++                sttLastPartial = text;
++                if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
++                    lrcLineViews.get(sttPartialIdx).setText(text);
++                } else {
++                    TextView tv = sttAppendLine(text);
++                    sttPartialIdx = lrcLineViews.size() - 1;
++                    tv.setText(text);
++                }
++                sttHighlightLine(sttPartialIdx);
++                sttScrollToLine(sttPartialIdx);
++            }
++        });
++    }
++
++    /** STT：一句定稿。正在识别的那行定稿（变回默认样式），下一句再开新行。 */
++    private void onSttFinal(final String text) {
++        if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
++        if (!sttMode || text == null || text.length() == 0) return;
++        runOnUiThread(new Runnable() {
++            @Override public void run() {
++                int idx = -1;
++                if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
++                    TextView tv = lrcLineViews.get(sttPartialIdx);
++                    tv.setText(text);
++                    idx = sttPartialIdx;
++                    sttPartialIdx = -1;
++                } else {
++                    sttAppendLine(text);
++                    idx = lrcLineViews.size() - 1;
++                }
++                sttLastPartial = "";
++                sttHighlightLine(idx);
++                sttScrollToLine(idx);
++            }
++        });
++    }
++
++    /** STT：像 buildLrcList 那样加一行，返回 TextView。 */
++    private TextView sttAppendLine(String text) {
++        float density = getResources().getDisplayMetrics().density;
++        int lineH = (int) (LRC_LINE_H_DP * density);
++        TextView tv = new TextView(this);
++        tv.setText(text);
++        tv.setTextColor(0x8CFFFFFF);
++        tv.setTextSize(16);
++        tv.setGravity(Gravity.CENTER);
++        tv.setMaxLines(1);
++        tv.setEllipsize(TextUtils.TruncateAt.END);
++        tv.setShadowLayer(4f, 0f, 2f, 0xE6000000);
++        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT, lineH);
++        lrcList.addView(tv, lp);
++        if (lrcLineViews == null) lrcLineViews = new ArrayList<TextView>();
++        lrcLineViews.add(tv);
++        if (lrcTexts == null) lrcTexts = new ArrayList<String>();
++        lrcTexts.add(text);
++        return tv;
++    }
++
++    /** STT：高亮某一行（当前行），旧的当前行/上下行恢复默认。 */
++    private void sttHighlightLine(int idx) {
++        if (lrcLineViews == null) return;
++        if (lrcCurIdx >= 0 && lrcCurIdx < lrcLineViews.size() && lrcCurIdx != idx) {
++            resetLrcLine(lrcLineViews.get(lrcCurIdx));
++            if (lrcCurIdx > 0) resetLrcLine(lrcLineViews.get(lrcCurIdx - 1));
++            if (lrcCurIdx + 1 < lrcLineViews.size()) resetLrcLine(lrcLineViews.get(lrcCurIdx + 1));
++        }
++        lrcCurIdx = idx;
++        if (idx < 0 || idx >= lrcLineViews.size()) return;
++        setLrcLineActive(lrcLineViews.get(idx));
++        if (idx > 0) setLrcLineNear(lrcLineViews.get(idx - 1));
++        if (idx + 1 < lrcLineViews.size()) setLrcLineNear(lrcLineViews.get(idx + 1));
++    }
++
++    /** STT：平滑滚动，把第 idx 行送到滚动区 42% 的高度（和歌词一样）。 */
++    private void sttScrollToLine(final int idx) {
++        if (lrcScroll == null) return;
++        lrcScroll.post(new Runnable() {
++            @Override public void run() {
++                if (lrcScroll == null) return;
++                float density = getResources().getDisplayMetrics().density;
++                int lineH = (int) (LRC_LINE_H_DP * density);
++                int viewH = lrcScroll.getHeight();
++                int targetY = (int) (idx * lineH - viewH * 0.42 + lineH / 2);
++                if (targetY < 0) targetY = 0;
++                lrcScroll.smoothScrollTo(0, targetY);
++            }
++        });
++    }
++
+     /** 没歌词时用的古诗词：每行 4 秒，updateLyricsLine 里按时间取模循环。 */
+     private void buildPoetryLyrics() {
+         lrcIsPoetry = true;
+@@ -2803,6 +3051,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     /** 藏歌词浮层，并把原来的小字幕恢复显示（视频画面本来就没关过字幕）。 */
+     private void hideLyricsOverlay() {
+         stopThemeRotate();
++        sttStop();
++        sttMode = false;
+         lrcIsPoetry = false;
+         randomBgForEp = "";
+         if (lyricsOverlay != null) lyricsOverlay.setVisibility(View.GONE);
+@@ -3856,6 +4106,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         itemList.add("换播放器");
+         itemList.add("后台播放");
+         if (showMusic) itemList.add("进入音乐播放器");
++        // 语音转文字只在纯音频时出现（听书/音乐）：开=实时识别滚字幕，关=回歌词/古诗词。
++        if (showMusic) itemList.add("语音转文字：" + (sttEnabled ? "开" : "关"));
+         final String[] items = itemList.toArray(new String[itemList.size()]);
+         AlertDialog.Builder b = new AlertDialog.Builder(this);
+         b.setTitle("播放设置");
+@@ -3878,6 +4130,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     startBackground();
+                 } else if (which == 7 && showMusic) {
+                     enterMusicPlayer();
++                } else if (which == 8 && showMusic) {
++                    setSttEnabled(!sttEnabled);
+                 }
+             }
+         });
+@@ -5289,6 +5543,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         handler.removeCallbacks(progressUpdater);
+         handler.removeCallbacks(hideControlsRunnable);
+         handler.removeCallbacks(themeRotateRunnable);
++        // 语音转文字：停识别、释放模型。
++        try {
++            if (stt != null) stt.release();
++        } catch (Throwable ignored) {
++        }
++        stt = null;
++        sttRunning = false;
+         cancelBgNotification();
+         destroySniffer();
+         releaseExoPlayer();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+new file mode 100644
+index 0000000..baa5a74
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+@@ -0,0 +1,447 @@
++package com.github.warren_bank.webmonkey.spider;
++
++import android.content.Context;
++import android.os.Handler;
++import android.os.Looper;
++
++import androidx.media3.common.C;
++
++import org.json.JSONObject;
++import org.vosk.Model;
++import org.vosk.Recognizer;
++
++import java.io.BufferedInputStream;
++import java.io.BufferedOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.util.Arrays;
++import java.util.concurrent.LinkedBlockingQueue;
++import java.util.concurrent.TimeUnit;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipInputStream;
++
++/**
++ * 听书语音转文字：离线 Vosk 中文小模型，实时把 Media3 播的声音转成文字。
++ * 音频由 SpiderMpvPlayerActivity 里的 TeeAudioProcessor 分流出来（PCM），
++ * 这里转成 16k 单声道喂给识别，半句/定稿回调到主线程，界面拿去滚动显示。
++ * 模型 42MB，首次用时下载一次、解压缓存，之后全程离线。mpv 那路取不到
++ * PCM，所以只走 Media3（默认播放器），听书默认就是 Media3。
++ */
++public class SpiderStt {
++    public interface Listener {
++        void onSttReady();              // 模型就绪，可以开始识别
++        void onSttPartial(String text); // 半句（还在变）
++        void onSttFinal(String text);   // 一句定稿
++        void onSttStatus(String msg);   // 状态（下载进度/出错）
++    }
++
++    public static final String MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip";
++    public static final String MODEL_URL_MIRROR = "https://www.fun123.cn/static/models/vosk-model-small-cn-0.22.zip";
++    public static final String MODEL_DIR_NAME = "vosk-model-small-cn-0.22";
++    public static final int SAMPLE_RATE = 16000;
++
++    private final Context appContext;
++    private final Listener listener;
++    private final Handler mainHandler = new Handler(Looper.getMainLooper());
++
++    private volatile boolean preparing = false;
++    private volatile boolean prepared = false;
++    private volatile boolean running = false;
++
++    private Model model;
++    private Recognizer recognizer;
++    private Thread workerThread;
++
++    // 原始 PCM 队列（音频线程放，识别线程取）。只存 byte[]，格式由 onAudioFormat 记。
++    private final LinkedBlockingQueue<byte[]> pcmQueue = new LinkedBlockingQueue<byte[]>();
++    private volatile int srcSampleRate = 0;
++    private volatile int srcChannels = 0;
++    private volatile int srcEncoding = 0;
++
++    private volatile String lastPartial = "";
++
++    public SpiderStt(Context context, Listener listener) {
++        this.appContext = context.getApplicationContext();
++        this.listener = listener;
++    }
++
++    /** 模型在不在（已下载解压好）。 */
++    public boolean isModelReady() {
++        File dir = new File(appContext.getFilesDir(), MODEL_DIR_NAME);
++        return new File(dir, "am/final.mdl").exists()
++                || new File(dir, "conf/model.conf").exists();
++    }
++
++    /** 模型是否已加载（能开始识别）。 */
++    public boolean isPrepared() {
++        return prepared && recognizer != null;
++    }
++
++    /** 异步准备模型（下载+解压+加载），好了回调 onSttReady。 */
++    public void prepareAsync() {
++        if (prepared || preparing) return;
++        preparing = true;
++        new Thread(new Runnable() {
++            @Override public void run() {
++                try {
++                    File modelDir = new File(appContext.getFilesDir(), MODEL_DIR_NAME);
++                    if (!isModelReady()) {
++                        postStatus("正在下载语音模型（42MB）…");
++                        File zipFile = new File(appContext.getFilesDir(), MODEL_DIR_NAME + ".zip");
++                        boolean ok = downloadFile(MODEL_URL, zipFile);
++                        if (!ok) {
++                            postStatus("官网下载失败，换镜像再试…");
++                            ok = downloadFile(MODEL_URL_MIRROR, zipFile);
++                        }
++                        if (!ok) {
++                            postStatus("语音模型下载失败，请检查网络后重试");
++                            preparing = false;
++                            return;
++                        }
++                        postStatus("正在解压语音模型…");
++                        unzip(zipFile, appContext.getFilesDir());
++                        try { zipFile.delete(); } catch (Throwable ignored) {}
++                    }
++                    postStatus("正在加载语音模型…");
++                    model = new Model(modelDir.getAbsolutePath());
++                    recognizer = new Recognizer(model, SAMPLE_RATE);
++                    prepared = true;
++                    preparing = false;
++                    postReady();
++                } catch (Throwable e) {
++                    preparing = false;
++                    postStatus("语音模型加载失败：" + e.getMessage());
++                    SpiderLog.log("native mpvplayer stt prepare fail " + e);
++                }
++            }
++        }).start();
++    }
++
++    /** 开始识别。 */
++    public void start() {
++        if (!isPrepared() || running) return;
++        running = true;
++        pcmQueue.clear();
++        lastPartial = "";
++        try { recognizer.reset(); } catch (Throwable ignored) {}
++        workerThread = new Thread(new Runnable() {
++            @Override public void run() {
++                sttLoop();
++            }
++        }, "spider-stt");
++        workerThread.start();
++        SpiderLog.log("native mpvplayer stt start");
++    }
++
++    /** 停止识别（保留模型，下次 start 接着用）。 */
++    public void stop() {
++        running = false;
++        pcmQueue.clear();
++        if (workerThread != null) {
++            try { workerThread.join(500); } catch (Throwable ignored) {}
++            workerThread = null;
++        }
++        SpiderLog.log("native mpvplayer stt stop");
++    }
++
++    /** 彻底释放（退出播放页时）。 */
++    public void release() {
++        stop();
++        try { if (recognizer != null) recognizer.close(); } catch (Throwable ignored) {}
++        recognizer = null;
++        try { if (model != null) model.close(); } catch (Throwable ignored) {}
++        model = null;
++        prepared = false;
++        preparing = false;
++    }
++
++    /** 音频格式变了（TeeAudioProcessor flush 时调）：记下来，清掉旧格式的残音频。 */
++    public void onAudioFormat(int sampleRateHz, int channelCount, int encoding) {
++        srcSampleRate = sampleRateHz;
++        srcChannels = channelCount;
++        srcEncoding = encoding;
++        pcmQueue.clear();
++    }
++
++    /** 喂原始 PCM（音频线程调，只入队、不阻塞）。 */
++    public void feedPcmRaw(byte[] data, int len) {
++        if (!running || data == null || len <= 0) return;
++        byte[] copy = Arrays.copyOf(data, len);
++        // 队列太长就丢旧的（识别跟不上时别越攒越多）。
++        if (pcmQueue.size() > 50) pcmQueue.clear();
++        pcmQueue.offer(copy);
++    }
++
++    // ---- 识别线程 ----
++    private void sttLoop() {
++        Resampler resampler = null;
++        int lastRate = 0;
++        while (running) {
++            byte[] chunk;
++            try {
++                chunk = pcmQueue.poll(100, TimeUnit.MILLISECONDS);
++            } catch (InterruptedException e) {
++                continue;
++            }
++            if (chunk == null) continue;
++            if (srcSampleRate <= 0 || srcChannels <= 0) continue;
++            // 转 16k 单声道 short。
++            short[] mono = toMono16(chunk, srcSampleRate, srcChannels, srcEncoding);
++            if (mono == null || mono.length == 0) continue;
++            if (resampler == null || lastRate != srcSampleRate) {
++                resampler = new Resampler(srcSampleRate);
++                lastRate = srcSampleRate;
++            }
++            short[] pcm16k = resampler.process(mono, mono.length);
++            if (pcm16k == null || pcm16k.length == 0) continue;
++            boolean isFinal;
++            try {
++                isFinal = recognizer.acceptWaveForm(pcm16k, pcm16k.length);
++            } catch (Throwable e) {
++                continue;
++            }
++            if (isFinal) {
++                String text = parseText(safeGetResult());
++                if (text != null && text.length() > 0) {
++                    lastPartial = "";
++                    postFinal(text);
++                }
++            } else {
++                String text = parsePartial(safeGetPartialResult());
++                if (text != null && !text.equals(lastPartial)) {
++                    lastPartial = text;
++                    postPartial(text);
++                }
++            }
++        }
++        // 停了，把最后一句定稿。
++        try {
++            String text = parseText(recognizer.getFinalResult());
++            if (text != null && text.length() > 0) postFinal(text);
++        } catch (Throwable ignored) {}
++    }
++
++    private String safeGetResult() {
++        try { return recognizer.getResult(); } catch (Throwable ignored) { return null; }
++    }
++
++    private String safeGetPartialResult() {
++        try { return recognizer.getPartialResult(); } catch (Throwable ignored) { return null; }
++    }
++
++    private static String parseText(String json) {
++        if (json == null) return null;
++        try {
++            return new JSONObject(json).optString("text", "");
++        } catch (Throwable ignored) {
++            return null;
++        }
++    }
++
++    private static String parsePartial(String json) {
++        if (json == null) return null;
++        try {
++            return new JSONObject(json).optString("partial", "");
++        } catch (Throwable ignored) {
++            return null;
++        }
++    }
++
++    /** 原始 PCM 转单声道 short（16-bit 或 float 都接；其它编码跳过）。 */
++    private static short[] toMono16(byte[] data, int sampleRateHz, int channelCount, int encoding) {
++        if (channelCount <= 0) return null;
++        if (encoding == C.ENCODING_PCM_16BIT) {
++            int frames = data.length / 2 / channelCount;
++            if (frames <= 0) return null;
++            short[] mono = new short[frames];
++            for (int i = 0; i < frames; i++) {
++                int sum = 0;
++                for (int ch = 0; ch < channelCount; ch++) {
++                    int off = (i * channelCount + ch) * 2;
++                    int v = (data[off] & 0xFF) | (data[off + 1] << 8);
++                    sum += v;
++                }
++                mono[i] = (short) (sum / channelCount);
++            }
++            return mono;
++        } else if (encoding == C.ENCODING_PCM_FLOAT) {
++            int frames = data.length / 4 / channelCount;
++            if (frames <= 0) return null;
++            short[] mono = new short[frames];
++            for (int i = 0; i < frames; i++) {
++                float sum = 0;
++                for (int ch = 0; ch < channelCount; ch++) {
++                    int off = (i * channelCount + ch) * 4;
++                    int bits = (data[off] & 0xFF)
++                            | ((data[off + 1] & 0xFF) << 8)
++                            | ((data[off + 2] & 0xFF) << 16)
++                            | (data[off + 3] << 24);
++                    sum += Float.intBitsToFloat(bits);
++                }
++                float avg = sum / channelCount;
++                if (avg > 1f) avg = 1f;
++                if (avg < -1f) avg = -1f;
++                mono[i] = (short) (avg * 32767);
++            }
++            return mono;
++        }
++        return null;
++    }
++
++    /** 线性插值重采样：单声道 in（inputRate）-> 单声道 16k，跨块不断（带余数）。 */
++    private static class Resampler {
++        private final double ratio; // inputRate / 16000
++        private short[] buf = new short[8192];
++        private int bufLen = 0;
++        private double readPos = 0;
++
++        Resampler(int inputRate) {
++            this.ratio = (double) inputRate / (double) SAMPLE_RATE;
++        }
++
++        short[] process(short[] in, int len) {
++            if (ratio == 1.0) {
++                return Arrays.copyOf(in, len);
++            }
++            if (bufLen + len > buf.length) {
++                int newCap = buf.length * 2;
++                while (newCap < bufLen + len) newCap *= 2;
++                buf = Arrays.copyOf(buf, newCap);
++            }
++            System.arraycopy(in, 0, buf, bufLen, len);
++            bufLen += len;
++            int outCap = (int) ((bufLen - readPos) / ratio) + 1;
++            if (outCap <= 0) return new short[0];
++            short[] out = new short[outCap];
++            int outLen = 0;
++            while (readPos + 1 < bufLen) {
++                int idx = (int) readPos;
++                double frac = readPos - idx;
++                short a = buf[idx];
++                short b = buf[idx + 1];
++                out[outLen++] = (short) (a + (b - a) * frac);
++                readPos += ratio;
++            }
++            int consumed = (int) readPos;
++            if (consumed > 0) {
++                System.arraycopy(buf, consumed, buf, 0, bufLen - consumed);
++                bufLen -= consumed;
++                readPos -= consumed;
++            }
++            return Arrays.copyOf(out, outLen);
++        }
++
++        void reset() {
++            bufLen = 0;
++            readPos = 0;
++        }
++    }
++
++    private boolean downloadFile(String urlStr, File outFile) {
++        HttpURLConnection conn = null;
++        InputStream in = null;
++        FileOutputStream out = null;
++        try {
++            URL url = new URL(urlStr);
++            conn = (HttpURLConnection) url.openConnection();
++            conn.setConnectTimeout(15000);
++            conn.setReadTimeout(30000);
++            conn.setInstanceFollowRedirects(true);
++            conn.connect();
++            int code = conn.getResponseCode();
++            if (code < 200 || code >= 300) return false;
++            int total = conn.getContentLength();
++            in = new BufferedInputStream(conn.getInputStream());
++            out = new FileOutputStream(outFile);
++            byte[] buf = new byte[8192];
++            int n;
++            long done = 0;
++            long lastReport = 0;
++            while ((n = in.read(buf)) != -1) {
++                out.write(buf, 0, n);
++                done += n;
++                if (total > 0 && done - lastReport > 1024 * 1024) {
++                    lastReport = done;
++                    postStatus("正在下载语音模型…" + (done / 1024 / 1024) + "MB/" + (total / 1024 / 1024) + "MB");
++                }
++            }
++            out.flush();
++            return total <= 0 || done >= total;
++        } catch (Throwable e) {
++            SpiderLog.log("native mpvplayer stt download fail " + e);
++            return false;
++        } finally {
++            try { if (in != null) in.close(); } catch (Throwable ignored) {}
++            try { if (out != null) out.close(); } catch (Throwable ignored) {}
++            if (conn != null) conn.disconnect();
++        }
++    }
++
++    private void unzip(File zipFile, File destDir) throws IOException {
++        ZipInputStream zis = null;
++        try {
++            zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)));
++            ZipEntry entry;
++            byte[] buf = new byte[8192];
++            String destPath = destDir.getCanonicalPath();
++            while ((entry = zis.getNextEntry()) != null) {
++                File outFile = new File(destDir, entry.getName());
++                String outPath = outFile.getCanonicalPath();
++                if (!outPath.startsWith(destPath + File.separator)) {
++                    throw new IOException("bad zip entry: " + entry.getName());
++                }
++                if (entry.isDirectory()) {
++                    outFile.mkdirs();
++                } else {
++                    File parent = outFile.getParentFile();
++                    if (parent != null) parent.mkdirs();
++                    FileOutputStream fos = new FileOutputStream(outFile);
++                    BufferedOutputStream bos = new BufferedOutputStream(fos);
++                    int n;
++                    while ((n = zis.read(buf)) != -1) bos.write(buf, 0, n);
++                    bos.close();
++                }
++                zis.closeEntry();
++            }
++        } finally {
++            if (zis != null) zis.close();
++        }
++    }
++
++    private void postReady() {
++        mainHandler.post(new Runnable() {
++            @Override public void run() {
++                try { listener.onSttReady(); } catch (Throwable ignored) {}
++            }
++        });
++    }
++
++    private void postPartial(final String text) {
++        mainHandler.post(new Runnable() {
++            @Override public void run() {
++                try { listener.onSttPartial(text); } catch (Throwable ignored) {}
++            }
++        });
++    }
++
++    private void postFinal(final String text) {
++        mainHandler.post(new Runnable() {
++            @Override public void run() {
++                try { listener.onSttFinal(text); } catch (Throwable ignored) {}
++            }
++        });
++    }
++
++    private void postStatus(final String msg) {
++        mainHandler.post(new Runnable() {
++            @Override public void run() {
++                try { listener.onSttStatus(msg); } catch (Throwable ignored) {}
++            }
++        });
++    }
++}

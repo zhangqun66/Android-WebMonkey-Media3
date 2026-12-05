@@ -69,6 +69,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
@@ -86,6 +87,7 @@ import dev.jdtech.mpv.MPVLib;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -97,6 +99,9 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.exoplayer.audio.TeeAudioProcessor;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
@@ -232,6 +237,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private ArrayList<Long> lrcTimes;
     private ArrayList<String> lrcTexts;
     private int lrcCurIdx = -1;
+    // 语音转文字（听书）：Media3 TeeAudioProcessor 分流 PCM -> SpiderStt
+    //（Vosk 离线中文），识别出的句子走歌词滚动列表。开关在 ⚙ 设置里，
+    // 默认关；只走 Media3（默认播放器），mpv 取不到 PCM。
+    private boolean sttEnabled = false;
+    private SpiderStt stt;
+    private boolean sttRunning = false;
+    private boolean sttMode = false;
+    private int sttPartialIdx = -1;
+    private String sttLastPartial = "";
+    private TeeAudioProcessor sttTeeProcessor;
+    // TeeAudioProcessor 的分流口：PCM 原样入队给 SpiderStt，识别没开就丢掉。
+    private final TeeAudioProcessor.AudioBufferSink sttAudioSink =
+            new TeeAudioProcessor.AudioBufferSink() {
+        @Override
+        public void flush(int sampleRateHz, int channelCount, int encoding) {
+            if (stt != null) stt.onAudioFormat(sampleRateHz, channelCount, encoding);
+        }
+
+        @Override
+        public void handleBuffer(ByteBuffer buffer) {
+            if (stt == null || !sttRunning) return;
+            int remaining = buffer.remaining();
+            if (remaining <= 0) return;
+            byte[] data = new byte[remaining];
+            buffer.get(data);
+            stt.feedPcmRaw(data, remaining);
+        }
+    };
     // 没歌词时不放原图封面，改成古诗词滚动：每行 4 秒，循环播。
     private boolean lrcIsPoetry = false;
     private static final long POETRY_LINE_MS = 4000;
@@ -1077,7 +1110,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 软解兜底（和 TVBox 一样）：硬解建不出来（比如 2542x1080 超出
         // 手机 c2.qti.avc.decoder 的能力）时，自动退回系统软解
         // （OMX.google.h264.decoder），还留在 Media3 里播，不用切 mpv。
-        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this);
+        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this) {
+            @Override
+            protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput,
+                    boolean enableAudioTrackPlaybackParams) {
+                // 语音转文字：把 TeeAudioProcessor 插进音频链，分流一份 PCM
+                // 给 SpiderStt（直通，不改声音、不影响播放；没开识别就丢掉）。
+                sttTeeProcessor = new TeeAudioProcessor(sttAudioSink);
+                return new DefaultAudioSink.Builder(context)
+                        .setAudioProcessors(new AudioProcessor[]{sttTeeProcessor})
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .build();
+            }
+        };
         renderersFactory.setEnableDecoderFallback(true);
         exoPlayer = new ExoPlayer.Builder(this)
                 .setRenderersFactory(renderersFactory)
@@ -2754,8 +2800,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     /**
-     * 歌词浮层：纯音频（isAudioOnly）时显示——有 lrc 就解析歌词行，
-     * 没歌词就不放原图封面，改成古诗词滚动；有视频画面时隐藏。
+     * 歌词浮层：纯音频（isAudioOnly）时显示——开了语音转文字就显示识别结果
+     * （优先于歌词/古诗词）；有 lrc 就解析歌词行，没歌词就不放原图封面，
+     * 改成古诗词滚动；有视频画面时隐藏。
      * 起播（mpv FILE_LOADED / Media3 READY）时调一次；切集解析时先藏旧歌词。
      */
     private void refreshLyricsOverlay() {
@@ -2764,6 +2811,26 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             hideLyricsOverlay();
             return;
         }
+        // 语音转文字优先：开了就显示识别结果，不走歌词/古诗词。
+        if (sttEnabled) {
+            sttMode = true;
+            lrcIsPoetry = false;
+            lrcCurIdx = -1;
+            sttPartialIdx = -1;
+            sttLastPartial = "";
+            clearLrcList();
+            lyricsOverlay.setVisibility(View.VISIBLE);
+            if (lyricsBg != null) lyricsBg.setVisibility(View.VISIBLE);
+            hideCover();
+            fetchRandomBg();
+            startThemeRotate();
+            maybeSetBgCover();
+            setSmallSubtitlesVisible(false);
+            sttStartIfNeeded();
+            SpiderLog.log("native mpvplayer lyrics overlay stt");
+            return;
+        }
+        sttMode = false;
         lrcIsPoetry = false;
         boolean hasLrc = currentLrc != null && currentLrc.length() > 0;
         if (hasLrc) {
@@ -2789,6 +2856,187 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         SpiderLog.log("native mpvplayer lyrics overlay on lines=" + lrcTimes.size());
     }
 
+    // ================= 语音转文字（听书） =================
+
+    /** 语音转文字开关（⚙ 设置里切）。开：准备模型、刷新浮层进 STT 模式；关：停识别、回歌词/古诗词。 */
+    private void setSttEnabled(boolean on) {
+        sttEnabled = on;
+        if (on) {
+            ensureStt();
+            if (stt != null) stt.prepareAsync();
+            SpiderLog.log("native mpvplayer stt enabled");
+        } else {
+            sttStop();
+            SpiderLog.log("native mpvplayer stt disabled");
+        }
+        refreshLyricsOverlay();
+    }
+
+    private void ensureStt() {
+        if (stt != null) return;
+        stt = new SpiderStt(this, new SpiderStt.Listener() {
+            @Override public void onSttReady() {
+                if (sttEnabled && sttMode) sttStartIfNeeded();
+            }
+
+            @Override public void onSttPartial(String text) {
+                onSttPartial(text);
+            }
+
+            @Override public void onSttFinal(String text) {
+                onSttFinal(text);
+            }
+
+            @Override public void onSttStatus(String msg) {
+                sttShowStatusLine(msg);
+                SpiderLog.log("native mpvplayer stt status " + msg);
+            }
+        });
+    }
+
+    /** 模型就绪就开始识别（只在 STT 模式里调）。 */
+    private void sttStartIfNeeded() {
+        if (!sttEnabled || stt == null) return;
+        if (!stt.isPrepared()) {
+            sttShowStatusLine("正在准备语音模型…");
+            return;
+        }
+        if (sttRunning) return;
+        stt.start();
+        sttRunning = true;
+        // 模型好了，状态行（“正在准备语音模型…”）不要了，识别出的句子从头开始。
+        clearLrcList();
+        sttPartialIdx = -1;
+        sttLastPartial = "";
+    }
+
+    private void sttStop() {
+        if (stt != null) stt.stop();
+        sttRunning = false;
+    }
+
+    /** 清空歌词列表（切集 / 切 STT 模式时，旧行不要了）。 */
+    private void clearLrcList() {
+        if (lrcList != null) lrcList.removeAllViews();
+        if (lrcLineViews != null) lrcLineViews.clear();
+        if (lrcTexts != null) lrcTexts.clear();
+        if (lrcScroll != null) lrcScroll.scrollTo(0, 0);
+    }
+
+    /** STT：模型还没好（下载/加载中），在列表里显示一行状态，好了自动开始。 */
+    private void sttShowStatusLine(final String msg) {
+        if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
+        if (!sttMode) return;
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (lrcLineViews == null || lrcLineViews.size() == 0) {
+                    sttAppendLine(msg);
+                    sttHighlightLine(0);
+                } else {
+                    TextView tv = lrcLineViews.get(0);
+                    tv.setText(msg);
+                }
+            }
+        });
+    }
+
+    /** STT：半句（还在变）。有半句行就改它，没有就新加一行。 */
+    private void onSttPartial(final String text) {
+        if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
+        if (!sttMode || text == null) return;
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (text.length() == 0 || text.equals(sttLastPartial)) return;
+                sttLastPartial = text;
+                if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
+                    lrcLineViews.get(sttPartialIdx).setText(text);
+                } else {
+                    TextView tv = sttAppendLine(text);
+                    sttPartialIdx = lrcLineViews.size() - 1;
+                    tv.setText(text);
+                }
+                sttHighlightLine(sttPartialIdx);
+                sttScrollToLine(sttPartialIdx);
+            }
+        });
+    }
+
+    /** STT：一句定稿。正在识别的那行定稿（变回默认样式），下一句再开新行。 */
+    private void onSttFinal(final String text) {
+        if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
+        if (!sttMode || text == null || text.length() == 0) return;
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                int idx = -1;
+                if (sttPartialIdx >= 0 && sttPartialIdx < lrcLineViews.size()) {
+                    TextView tv = lrcLineViews.get(sttPartialIdx);
+                    tv.setText(text);
+                    idx = sttPartialIdx;
+                    sttPartialIdx = -1;
+                } else {
+                    sttAppendLine(text);
+                    idx = lrcLineViews.size() - 1;
+                }
+                sttLastPartial = "";
+                sttHighlightLine(idx);
+                sttScrollToLine(idx);
+            }
+        });
+    }
+
+    /** STT：像 buildLrcList 那样加一行，返回 TextView。 */
+    private TextView sttAppendLine(String text) {
+        float density = getResources().getDisplayMetrics().density;
+        int lineH = (int) (LRC_LINE_H_DP * density);
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(0x8CFFFFFF);
+        tv.setTextSize(16);
+        tv.setGravity(Gravity.CENTER);
+        tv.setMaxLines(1);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setShadowLayer(4f, 0f, 2f, 0xE6000000);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, lineH);
+        lrcList.addView(tv, lp);
+        if (lrcLineViews == null) lrcLineViews = new ArrayList<TextView>();
+        lrcLineViews.add(tv);
+        if (lrcTexts == null) lrcTexts = new ArrayList<String>();
+        lrcTexts.add(text);
+        return tv;
+    }
+
+    /** STT：高亮某一行（当前行），旧的当前行/上下行恢复默认。 */
+    private void sttHighlightLine(int idx) {
+        if (lrcLineViews == null) return;
+        if (lrcCurIdx >= 0 && lrcCurIdx < lrcLineViews.size() && lrcCurIdx != idx) {
+            resetLrcLine(lrcLineViews.get(lrcCurIdx));
+            if (lrcCurIdx > 0) resetLrcLine(lrcLineViews.get(lrcCurIdx - 1));
+            if (lrcCurIdx + 1 < lrcLineViews.size()) resetLrcLine(lrcLineViews.get(lrcCurIdx + 1));
+        }
+        lrcCurIdx = idx;
+        if (idx < 0 || idx >= lrcLineViews.size()) return;
+        setLrcLineActive(lrcLineViews.get(idx));
+        if (idx > 0) setLrcLineNear(lrcLineViews.get(idx - 1));
+        if (idx + 1 < lrcLineViews.size()) setLrcLineNear(lrcLineViews.get(idx + 1));
+    }
+
+    /** STT：平滑滚动，把第 idx 行送到滚动区 42% 的高度（和歌词一样）。 */
+    private void sttScrollToLine(final int idx) {
+        if (lrcScroll == null) return;
+        lrcScroll.post(new Runnable() {
+            @Override public void run() {
+                if (lrcScroll == null) return;
+                float density = getResources().getDisplayMetrics().density;
+                int lineH = (int) (LRC_LINE_H_DP * density);
+                int viewH = lrcScroll.getHeight();
+                int targetY = (int) (idx * lineH - viewH * 0.42 + lineH / 2);
+                if (targetY < 0) targetY = 0;
+                lrcScroll.smoothScrollTo(0, targetY);
+            }
+        });
+    }
+
     /** 没歌词时用的古诗词：每行 4 秒，updateLyricsLine 里按时间取模循环。 */
     private void buildPoetryLyrics() {
         lrcIsPoetry = true;
@@ -2803,6 +3051,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     /** 藏歌词浮层，并把原来的小字幕恢复显示（视频画面本来就没关过字幕）。 */
     private void hideLyricsOverlay() {
         stopThemeRotate();
+        sttStop();
+        sttMode = false;
         lrcIsPoetry = false;
         randomBgForEp = "";
         if (lyricsOverlay != null) lyricsOverlay.setVisibility(View.GONE);
@@ -3856,6 +4106,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         itemList.add("换播放器");
         itemList.add("后台播放");
         if (showMusic) itemList.add("进入音乐播放器");
+        // 语音转文字只在纯音频时出现（听书/音乐）：开=实时识别滚字幕，关=回歌词/古诗词。
+        if (showMusic) itemList.add("语音转文字：" + (sttEnabled ? "开" : "关"));
         final String[] items = itemList.toArray(new String[itemList.size()]);
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle("播放设置");
@@ -3878,6 +4130,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     startBackground();
                 } else if (which == 7 && showMusic) {
                     enterMusicPlayer();
+                } else if (which == 8 && showMusic) {
+                    setSttEnabled(!sttEnabled);
                 }
             }
         });
@@ -5289,6 +5543,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         handler.removeCallbacks(progressUpdater);
         handler.removeCallbacks(hideControlsRunnable);
         handler.removeCallbacks(themeRotateRunnable);
+        // 语音转文字：停识别、释放模型。
+        try {
+            if (stt != null) stt.release();
+        } catch (Throwable ignored) {
+        }
+        stt = null;
+        sttRunning = false;
         cancelBgNotification();
         destroySniffer();
         releaseExoPlayer();

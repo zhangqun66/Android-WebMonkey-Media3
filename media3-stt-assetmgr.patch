@@ -1,0 +1,66 @@
+From 9fdf4314b2caeec0890e0a1204c3aa5411efd20e Mon Sep 17 00:00:00 2001
+From: Muse <muse@local>
+Date: Sun, 6 Dec 2026 08:16:25 +1100
+Subject: [PATCH] =?UTF-8?q?fix:=20SenseVoice=20=E5=8A=A0=E8=BD=BD=E9=97=AA?=
+ =?UTF-8?q?=E9=80=80=E2=80=94=E2=80=94AssetManager=20=E4=BC=A0=20null=20+?=
+ =?UTF-8?q?=20provider=20cpu=EF=BC=88=E5=AF=B9=E9=BD=90=20fcitx5-sensevoic?=
+ =?UTF-8?q?e=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../webmonkey/spider/SpiderSenseVoice.java       | 16 ++++++++++------
+ 1 file changed, 10 insertions(+), 6 deletions(-)
+
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+index 6cfc126..7f1b42a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+@@ -175,10 +175,12 @@ public class SpiderSenseVoice {
+                         }
+                     }
+                     postStatus("正在加载 SenseVoice 模型…");
+-                    // 推理线程 4→1 省内存：237MB 模型加载时进程会被杀（无
+-                    // crash.txt，native 崩或 OOM），SenseVoice 解码很快，
+-                    // 1 线程逐句解也远快于实时。加载前后同步记日志并落盘，
+-                    // native 崩了也能定位死在哪、还剩多少内存。
++                    // 崩点修复：AssetManager 传 null + provider="cpu"。
++                    // 参考实现 fcitx5-sensevoice 就是这么建的（只传 config，
++                    // AssetManager 省略即 null）。传真的 AssetManager +
++                    // 绝对路径文件时，native 层拿 AssetManager 去开文件路径
++                    // 就崩（memAvail 2980MB 已排除 OOM，线程降到 1 也没用）。
++                    // 传 null 后 native 直接用 fopen 读文件路径。
+                     SpiderLog.logSync("native mpvplayer stt loading recognizer memAvail=" + availMemMB() + "MB");
+                     OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
+                     sv.setModel(modelFile.getAbsolutePath());
+@@ -188,6 +190,7 @@ public class SpiderSenseVoice {
+                     mc.setSenseVoice(sv);
+                     mc.setTokens(tokensFile.getAbsolutePath());
+                     mc.setNumThreads(1);
++                    mc.setProvider("cpu");
+                     FeatureConfig fc = new FeatureConfig();
+                     fc.setSampleRate(SAMPLE_RATE);
+                     fc.setFeatureDim(80);
+@@ -195,7 +198,7 @@ public class SpiderSenseVoice {
+                     rc.setFeatConfig(fc);
+                     rc.setModelConfig(mc);
+                     rc.setDecodingMethod("greedy_search");
+-                    recognizer = new OfflineRecognizer(appContext.getAssets(), rc);
++                    recognizer = new OfflineRecognizer(null, rc);
+                     SpiderLog.logSync("native mpvplayer stt recognizer loaded memAvail=" + availMemMB() + "MB");
+                     SileroVadModelConfig svc = new SileroVadModelConfig(
+                             vadFile.getAbsolutePath(), VAD_THRESHOLD,
+@@ -205,7 +208,8 @@ public class SpiderSenseVoice {
+                     vc.setSileroVadModelConfig(svc);
+                     vc.setSampleRate(SAMPLE_RATE);
+                     vc.setNumThreads(1);
+-                    vad = new Vad(appContext.getAssets(), vc);
++                    vc.setProvider("cpu");
++                    vad = new Vad(null, vc);
+                     SpiderLog.logSync("native mpvplayer stt vad loaded memAvail=" + availMemMB() + "MB");
+                     prepared = true;
+                     preparing = false;
+-- 
+2.43.0
+

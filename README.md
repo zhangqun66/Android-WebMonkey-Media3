@@ -1,37 +1,32 @@
-# SenseVoice 开 STT 就重启修复 (Media3 仓库，基线 fa29fee)
+# SenseVoice 加载模型 native 闪退修复 (Media3 仓库，基线 617ef64)
 
 ## 症状
-点开“语音转文字”后约 1 秒，整个应用进程重开（python prestart、
-verify 从头跑）。两次都一样（07:42、08:04）。没有 Download/crash.txt，
-说明不是 Java 层闪退，是 native 崩或系统因内存不足杀掉进程。
-模型文件本身没问题（07:42 下完后大小 + SHA-256 校验通过了才继续）。
+点开 STT 约 1 秒后进程重开。同步日志证实可用内存 2980MB（不是 OOM），
+线程降到 1 也没用，崩在 `new OfflineRecognizer(...)` 里面，是 native 崩。
 
-## 崩点
-`SpiderSenseVoice.prepareAsync()` 里 `new OfflineRecognizer(...)`
-加载 237MB 模型那一步。07:42 那次“正在加载 SenseVoice 模型…”
-打出来之后就重开，`postReady` 从没到过；08:04 那次连这行都没落盘，
-因为 SpiderLog 是异步写（最多 1 秒写一次），进程被杀时最后几行丢了。
+## 根因
+`new OfflineRecognizer(appContext.getAssets(), rc)` 和
+`new Vad(appContext.getAssets(), vc)` 传了真的 AssetManager。
+sherpa-onnx 的这两个构造方法是 Kotlin 写的，AssetManager 参数可空、
+默认就是 null；参考实现 fcitx5-sensevoice 只传 config（AssetManager
+省略即 null），并显式设 `provider = "cpu"`。传真 AssetManager +
+绝对路径文件时，native 层拿 AssetManager 去开文件路径就崩。
+（用 javap 对过真 AAR 的 classes.jar 确认过构造方法和 setProvider 都存在。）
 
-## 改动（2 个文件）
-1. `spider/SpiderSenseVoice.java`
-   - 推理线程 `setNumThreads(4)` → `1`：省内存。SenseVoice 解码很快，
-     1 线程逐句解也远快于实时。
-   - 加载前后同步记日志并立刻落盘：
-     `loading recognizer memAvail=xxxMB` → `recognizer loaded` →
-     `vad loaded`。再崩也能看到死在哪、还剩多少内存。
-   - 新增 `availMemMB()`（ActivityManager 拿系统可用内存）。
-2. `spider/SpiderLog.java`
-   - 新增 `flushSync()`（把 pending 日志立刻写进文件，不等后台写线程）
-     和 `logSync(msg)`（记一行并立刻落盘）。
+## 改动（1 个文件：SpiderSenseVoice.java）
+- `new OfflineRecognizer(appContext.getAssets(), rc)` → `new OfflineRecognizer(null, rc)`
+- `new Vad(appContext.getAssets(), vc)` → `new Vad(null, vc)`
+- `mc.setProvider("cpu")`、`vc.setProvider("cpu")`（对齐参考实现）
+- 线程保持 1，同步日志（memAvail）保留不动。
 
 ## 验证
-- 补丁在 fa29fee 的全新克隆上 `git apply --check` 通过。
-- javac 检查：改动的三段（flushSync/logSync、availMemMB、加载块）
-  零报错；其余报错是沙盒缺 Android SDK（API 29 的 MediaStore 等），
-  与本次改动无关。
+- 补丁在 617ef64 的全新克隆上 `git apply --check` 通过。
+- javac 检查：改动处（175-212 行）零报错；其余报错是沙盒缺 Android
+  SDK（API 29 的 MediaStore 等），与本次改动无关。
+- 另用 javap 核对过 sherpa-onnx v1.13.6 真 AAR：OfflineRecognizer /
+  Vad 的 AssetManager 参数可空，OfflineModelConfig / VadModelConfig
+  都有 setProvider。
 
 ## 测试
-装好后进听书点开 STT：
-- 如果识别开始逐句出字，说明就是内存/线程问题，修好了。
-- 如果还是重启，把 spider-debug.txt 里带 `memAvail=` 的最后几行发过来：
-  能看到死在 recognizer 还是 vad、当时还剩多少内存，再往下查。
+装好后进听书点开 STT，应该直接开始逐句出字（不再重启）。
+如果还重启，把带 `memAvail=` / `recognizer loaded` 的最后几行发过来。

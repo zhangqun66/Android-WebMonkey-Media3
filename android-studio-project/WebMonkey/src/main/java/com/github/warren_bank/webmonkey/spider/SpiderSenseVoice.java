@@ -175,10 +175,12 @@ public class SpiderSenseVoice {
                         }
                     }
                     postStatus("正在加载 SenseVoice 模型…");
-                    // 推理线程 4→1 省内存：237MB 模型加载时进程会被杀（无
-                    // crash.txt，native 崩或 OOM），SenseVoice 解码很快，
-                    // 1 线程逐句解也远快于实时。加载前后同步记日志并落盘，
-                    // native 崩了也能定位死在哪、还剩多少内存。
+                    // 崩点修复：AssetManager 传 null + provider="cpu"。
+                    // 参考实现 fcitx5-sensevoice 就是这么建的（只传 config，
+                    // AssetManager 省略即 null）。传真的 AssetManager +
+                    // 绝对路径文件时，native 层拿 AssetManager 去开文件路径
+                    // 就崩（memAvail 2980MB 已排除 OOM，线程降到 1 也没用）。
+                    // 传 null 后 native 直接用 fopen 读文件路径。
                     SpiderLog.logSync("native mpvplayer stt loading recognizer memAvail=" + availMemMB() + "MB");
                     OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
                     sv.setModel(modelFile.getAbsolutePath());
@@ -188,6 +190,7 @@ public class SpiderSenseVoice {
                     mc.setSenseVoice(sv);
                     mc.setTokens(tokensFile.getAbsolutePath());
                     mc.setNumThreads(1);
+                    mc.setProvider("cpu");
                     FeatureConfig fc = new FeatureConfig();
                     fc.setSampleRate(SAMPLE_RATE);
                     fc.setFeatureDim(80);
@@ -195,7 +198,7 @@ public class SpiderSenseVoice {
                     rc.setFeatConfig(fc);
                     rc.setModelConfig(mc);
                     rc.setDecodingMethod("greedy_search");
-                    recognizer = new OfflineRecognizer(appContext.getAssets(), rc);
+                    recognizer = new OfflineRecognizer(null, rc);
                     SpiderLog.logSync("native mpvplayer stt recognizer loaded memAvail=" + availMemMB() + "MB");
                     SileroVadModelConfig svc = new SileroVadModelConfig(
                             vadFile.getAbsolutePath(), VAD_THRESHOLD,
@@ -205,7 +208,8 @@ public class SpiderSenseVoice {
                     vc.setSileroVadModelConfig(svc);
                     vc.setSampleRate(SAMPLE_RATE);
                     vc.setNumThreads(1);
-                    vad = new Vad(appContext.getAssets(), vc);
+                    vc.setProvider("cpu");
+                    vad = new Vad(null, vc);
                     SpiderLog.logSync("native mpvplayer stt vad loaded memAvail=" + availMemMB() + "MB");
                     prepared = true;
                     preparing = false;

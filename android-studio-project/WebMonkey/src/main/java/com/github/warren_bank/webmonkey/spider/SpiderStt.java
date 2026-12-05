@@ -536,6 +536,7 @@ public class SpiderStt {
     }
 
     private void postPartial(final String text) {
+        SpiderLog.log("native mpvplayer stt postPartial text=" + text);
         mainHandler.post(new Runnable() {
             @Override public void run() {
                 try { listener.onSttPartial(text); } catch (Throwable ignored) {}
@@ -544,6 +545,7 @@ public class SpiderStt {
     }
 
     private void postFinal(final String text) {
+        SpiderLog.log("native mpvplayer stt postFinal text=" + text);
         mainHandler.post(new Runnable() {
             @Override public void run() {
                 try { listener.onSttFinal(text); } catch (Throwable ignored) {}

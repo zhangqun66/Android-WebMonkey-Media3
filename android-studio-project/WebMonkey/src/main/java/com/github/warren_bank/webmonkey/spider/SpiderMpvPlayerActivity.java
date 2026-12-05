@@ -2949,6 +2949,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** STT：半句（还在变）。有半句行就改它，没有就新加一行。 */
     private void onSttPartial(final String text) {
+        SpiderLog.log("native mpvplayer stt onSttPartial enter text=" + text
+                + " sttMode=" + sttMode
+                + " overlayVisible=" + (lyricsOverlay != null && lyricsOverlay.getVisibility() == View.VISIBLE));
         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
         if (!sttMode || text == null) return;
         runOnUiThread(new Runnable() {
@@ -2971,6 +2974,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** STT：一句定稿。正在识别的那行定稿（变回默认样式），下一句再开新行。 */
     private void onSttFinal(final String text) {
+        SpiderLog.log("native mpvplayer stt onSttFinal enter text=" + text
+                + " sttMode=" + sttMode
+                + " overlayVisible=" + (lyricsOverlay != null && lyricsOverlay.getVisibility() == View.VISIBLE));
         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
         if (!sttMode || text == null || text.length() == 0) return;
         SpiderLog.log("native mpvplayer stt final " + text);

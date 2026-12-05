@@ -1,0 +1,44 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 1fb86ac..5e14bf6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -2949,6 +2949,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** STT：半句（还在变）。有半句行就改它，没有就新加一行。 */
+     private void onSttPartial(final String text) {
++        SpiderLog.log("native mpvplayer stt onSttPartial enter text=" + text
++                + " sttMode=" + sttMode
++                + " overlayVisible=" + (lyricsOverlay != null && lyricsOverlay.getVisibility() == View.VISIBLE));
+         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
+         if (!sttMode || text == null) return;
+         runOnUiThread(new Runnable() {
+@@ -2971,6 +2974,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** STT：一句定稿。正在识别的那行定稿（变回默认样式），下一句再开新行。 */
+     private void onSttFinal(final String text) {
++        SpiderLog.log("native mpvplayer stt onSttFinal enter text=" + text
++                + " sttMode=" + sttMode
++                + " overlayVisible=" + (lyricsOverlay != null && lyricsOverlay.getVisibility() == View.VISIBLE));
+         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
+         if (!sttMode || text == null || text.length() == 0) return;
+         SpiderLog.log("native mpvplayer stt final " + text);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+index 8418209..85d232c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderStt.java
+@@ -536,6 +536,7 @@ public class SpiderStt {
+     }
+ 
+     private void postPartial(final String text) {
++        SpiderLog.log("native mpvplayer stt postPartial text=" + text);
+         mainHandler.post(new Runnable() {
+             @Override public void run() {
+                 try { listener.onSttPartial(text); } catch (Throwable ignored) {}
+@@ -544,6 +545,7 @@ public class SpiderStt {
+     }
+ 
+     private void postFinal(final String text) {
++        SpiderLog.log("native mpvplayer stt postFinal text=" + text);
+         mainHandler.post(new Runnable() {
+             @Override public void run() {
+                 try { listener.onSttFinal(text); } catch (Throwable ignored) {}

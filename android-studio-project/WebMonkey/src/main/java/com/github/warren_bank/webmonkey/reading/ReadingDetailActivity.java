@@ -81,6 +81,8 @@ public class ReadingDetailActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        // 主题统一：跟着影视侧 SpiderTheme 走，再搭界面。
+        ReadTheme.refresh(this);
         book = ReadBookHolder.fromIntent(this, getIntent());
         if (book == null) {
             finish();
@@ -239,6 +241,8 @@ public class ReadingDetailActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 从阅读器回来、或从影视侧换完主题回来：先刷颜色，再刷新高亮。
+        ReadTheme.refresh(this);
         // 从阅读器回来，当前章可能变了，刷新高亮。
         progressChapter = ReadStore.loadProgressChapter(this, book.bookUrl);
         if (adapter != null) adapter.notifyDataSetChanged();

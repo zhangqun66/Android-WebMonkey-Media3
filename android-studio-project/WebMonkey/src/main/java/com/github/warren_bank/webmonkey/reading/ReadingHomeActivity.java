@@ -54,6 +54,8 @@ public class ReadingHomeActivity extends Activity {
         // 藏掉它，顶部标签栏（浏览/影视/阅读）才是第一行，跟影视一样。
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        // 主题统一：跟着影视侧 SpiderTheme 走，再搭界面。
+        ReadTheme.refresh(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(ReadTheme.BG);
@@ -293,6 +295,8 @@ public class ReadingHomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 从影视侧换完主题回来能即时生效：先刷颜色，再重刷书架。
+        ReadTheme.refresh(this);
         refreshShelf();
     }
 

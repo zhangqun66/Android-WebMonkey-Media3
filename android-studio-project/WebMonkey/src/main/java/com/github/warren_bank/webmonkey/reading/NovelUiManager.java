@@ -100,6 +100,9 @@ public class NovelUiManager {
     private FrameLayout sideMenu;
     private FrameLayout bottomMenu;
     private LinearLayout ttsPanel;
+    private ImageView backBtn;             // 顶栏返回键（chrome 重刷时改图标色）
+    private LinearLayout sideMenuContent;  // 目录抽屉内容区（chrome 重刷用）
+    private LinearLayout bottomPanel;      // 底部菜单面板（chrome 重刷用）
 
     // === 关键新增：承载阅读器的全屏 Dialog，避免被其他 Dialog（如 ExperimentUiSpider 专属 UI）覆盖 ===
     private Dialog mReaderDialog = null;
@@ -718,6 +721,22 @@ public class NovelUiManager {
     // ==========================================
     //      划词翻译引擎 (谷歌极速隐藏版)
     // ==========================================
+    /** 是不是语言代码（如 "en"、"zh-CN"、"zh-TW"、"ja"）：接口返回的元数据，不是译文。 */
+    private static boolean isLangTag(String s) {
+        if (s == null) return false;
+        int len = s.length();
+        if (len < 2 || len > 5) return false;
+        // 前 2~3 位小写字母
+        int i = 0;
+        while (i < len && i < 3 && s.charAt(i) >= 'a' && s.charAt(i) <= 'z') i++;
+        if (i < 2) return false;
+        if (i == len) return true;
+        // 后面跟 -XX（两位大写），如 zh-CN
+        return i + 3 == len && s.charAt(i) == '-'
+                && s.charAt(i + 1) >= 'A' && s.charAt(i + 1) <= 'Z'
+                && s.charAt(i + 2) >= 'A' && s.charAt(i + 2) <= 'Z';
+    }
+
     private void translateSingleWord(String text, float x, float y) {
         new Thread(() -> {
             try {
@@ -755,7 +774,12 @@ public class NovelUiManager {
                                 if (sentences.get(i) instanceof JSONArray) {
                                     resBuilder.append(sentences.getJSONArray(i).getString(0));
                                 } else if (sentences.get(i) instanceof String) {
-                                    resBuilder.append(sentences.getString(i));
+                                    // 裸字符串有两种：一种是真正的译文片段，一种是接口
+                                    // 顺带返回的源语言代码（如 "zh-CN"、"en"）。后者是元数据，
+                                    // 不是译文，不能直接拼进译文里——否则译文后面会粘一个
+                                    // "zh-CN"（如 "你好zh-CN"）。语言代码长这样就跳过。
+                                    String s = sentences.getString(i);
+                                    if (!isLangTag(s)) resBuilder.append(s);
                                 }
                             }
                             result = resBuilder.toString();
@@ -1630,7 +1654,7 @@ public class NovelUiManager {
     // ==========================================
     private void createTopBar(Activity act) {
         topBar = new LinearLayout(act);
-        topBar.setBackgroundColor(0xFFF7F5F0);
+        topBar.setBackgroundColor(darkOr(0xFFF7F5F0, 0xFF1E1E1E));
         topBar.setElevation(dpToPx(act, 10));
         topBar.setPadding(0, dpToPx(act, 60), 0, dpToPx(act, 15));
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -1641,14 +1665,14 @@ public class NovelUiManager {
         topBar.setLayoutParams(lp);
         topBar.setVisibility(View.GONE);
 
-        ImageView backBtn = createIconView(act, android.R.drawable.ic_menu_revert, 30);
-        backBtn.setColorFilter(Color.DKGRAY);
+        backBtn = createIconView(act, android.R.drawable.ic_menu_revert, 30);
+        backBtn.setColorFilter(darkOr(Color.DKGRAY, 0xFFDDDDDD));
         backBtn.setPadding(10, 10, 10, 10);
         backBtn.setOnClickListener(v -> closeReader());
 
         titleView = new TextView(act);
         titleView.setText("正在加载...");
-        titleView.setTextColor(Color.BLACK);
+        titleView.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         titleView.setTextSize(18);
         titleView.getPaint().setFakeBoldText(true);
         titleView.setGravity(Gravity.CENTER);
@@ -1661,7 +1685,7 @@ public class NovelUiManager {
 
         ttsStatusView = new TextView(act);
         ttsStatusView.setText("朗读中");
-        ttsStatusView.setTextColor(0xFF007AFF);
+        ttsStatusView.setTextColor(darkOr(0xFF007AFF, 0xFF64B5F6));
         ttsStatusView.setTextSize(12);
         ttsStatusView.setPadding(0, 0, dpToPx(act, 10), 0);
         ttsStatusView.setVisibility(View.GONE);
@@ -1686,7 +1710,8 @@ public class NovelUiManager {
         int width = (int)(act.getResources().getDisplayMetrics().widthPixels * 0.85);
         content.setLayoutParams(new FrameLayout.LayoutParams(width, -1, Gravity.LEFT));
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setBackgroundColor(0xFFF0E6D2);
+        sideMenuContent = content;
+        content.setBackgroundColor(darkOr(0xFFF0E6D2, 0xFF1A1A1A));
         content.setOnClickListener(v -> hideInputMethod(act));
         content.setPadding(0, dpToPx(act, 35), 0, 0);
 
@@ -1697,7 +1722,7 @@ public class NovelUiManager {
 
         TextView head = new TextView(act);
         head.setText("章节目录");
-        head.setTextColor(Color.BLACK);
+        head.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         head.setTextSize(20);
         head.getPaint().setFakeBoldText(true);
         LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(0, -2);
@@ -1706,7 +1731,7 @@ public class NovelUiManager {
 
         TextView refreshBtn = new TextView(act);
         refreshBtn.setText("刷新");
-        refreshBtn.setTextColor(0xFF1E88E5);
+        refreshBtn.setTextColor(darkOr(0xFF1E88E5, 0xFF64B5F6));
         refreshBtn.setTextSize(15);
         refreshBtn.setPadding(dpToPx(act, 12), dpToPx(act, 6), dpToPx(act, 12), dpToPx(act, 6));
         refreshBtn.setOnClickListener(v -> refreshChapterList());
@@ -1718,14 +1743,14 @@ public class NovelUiManager {
         // 再点收起来；没有简介的书（本地 TXT、没简介规则的源）整个不显示，不留空位。
         bookTitleView = new TextView(act);
         bookTitleView.setText(currentBookTitle == null ? "" : currentBookTitle);
-        bookTitleView.setTextColor(Color.BLACK);
+        bookTitleView.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         bookTitleView.setTextSize(17);
         bookTitleView.getPaint().setFakeBoldText(true);
         bookTitleView.setPadding(dpToPx(act, 20), 0, dpToPx(act, 20), dpToPx(act, 4));
         bookTitleView.setVisibility(currentBookTitle != null && currentBookTitle.length() > 0 ? View.VISIBLE : View.GONE);
 
         bookMetaView = new TextView(act);
-        bookMetaView.setTextColor(Color.GRAY);
+        bookMetaView.setTextColor(darkOr(Color.GRAY, 0xFFAAAAAA));
         bookMetaView.setTextSize(13);
         bookMetaView.setPadding(dpToPx(act, 20), 0, dpToPx(act, 20), dpToPx(act, 6));
         bookMetaView.setVisibility(View.GONE);
@@ -1737,7 +1762,7 @@ public class NovelUiManager {
         } catch (Throwable ignored) {
         }
         bookIntroView.setText(intro == null ? "" : intro);
-        bookIntroView.setTextColor(0xFF555555);
+        bookIntroView.setTextColor(darkOr(0xFF555555, 0xFFBBBBBB));
         bookIntroView.setTextSize(14);
         bookIntroView.setMaxLines(4);
         bookIntroView.setEllipsize(TextUtils.TruncateAt.END);
@@ -1751,9 +1776,9 @@ public class NovelUiManager {
 
         searchBox = new EditText(act);
         searchBox.setHint("搜索章节...");
-        searchBox.setHintTextColor(Color.GRAY);
-        searchBox.setTextColor(Color.BLACK);
-        searchBox.setBackground(getRoundedBg(0xFFE0D0B0, 5));
+        searchBox.setHintTextColor(darkOr(Color.GRAY, 0xFFAAAAAA));
+        searchBox.setTextColor(darkOr(Color.BLACK, Color.WHITE));
+        searchBox.setBackground(getRoundedBg(darkOr(0xFFE0D0B0, 0xFF3A3A3A), 5));
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, dpToPx(act, 40));
         searchLp.setMargins(dpToPx(act, 15), 0, dpToPx(act, 15), dpToPx(act, 10));
         searchBox.setLayoutParams(searchLp);
@@ -1818,7 +1843,7 @@ public class NovelUiManager {
                     @Override
                     public View getView(int position, View convertView, ViewGroup parent) {
                         TextView tv = (TextView) super.getView(position, convertView, parent);
-                        tv.setTextColor(Color.BLACK);
+                        tv.setTextColor(darkOr(Color.BLACK, Color.WHITE));
                         tv.setPadding(dpToPx(getContext(), 20), dpToPx(getContext(), 15), 0, dpToPx(getContext(), 15));
                         return tv;
                     }
@@ -1919,7 +1944,8 @@ public class NovelUiManager {
 
         LinearLayout panel = new LinearLayout(act);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(0xFFF7F5F0);
+        bottomPanel = panel;
+        panel.setBackgroundColor(darkOr(0xFFF7F5F0, 0xFF1E1E1E));
         panel.setElevation(dpToPx(act, 10));
         panel.setPadding(0, dpToPx(act, 15), 0, dpToPx(act, 40));
 
@@ -1931,14 +1957,14 @@ public class NovelUiManager {
 
         TextView btnPrev = new TextView(act);
         btnPrev.setText("上一章");
-        btnPrev.setTextColor(Color.DKGRAY);
+        btnPrev.setTextColor(darkOr(Color.DKGRAY, 0xFFDDDDDD));
         btnPrev.setTextSize(14);
         btnPrev.setPadding(10, 20, 20, 20);
         btnPrev.setOnClickListener(v -> prevChapter());
 
         TextView btnNext = new TextView(act);
         btnNext.setText("下一章");
-        btnNext.setTextColor(Color.DKGRAY);
+        btnNext.setTextColor(darkOr(Color.DKGRAY, 0xFFDDDDDD));
         btnNext.setTextSize(14);
         btnNext.setPadding(20, 20, 10, 20);
         btnNext.setOnClickListener(v -> nextChapter());
@@ -1957,7 +1983,7 @@ public class NovelUiManager {
 
         // 第二行：进度
         progressInfoView = new TextView(act);
-        progressInfoView.setTextColor(Color.GRAY);
+        progressInfoView.setTextColor(darkOr(Color.GRAY, 0xFFAAAAAA));
         progressInfoView.setTextSize(12);
         progressInfoView.setGravity(Gravity.CENTER);
         progressInfoView.setPadding(0, dpToPx(act, 5), 0, dpToPx(act, 15));
@@ -1996,7 +2022,7 @@ public class NovelUiManager {
     private void createTTSPanel(Activity act) {
         ttsPanel = new LinearLayout(act);
         ttsPanel.setOrientation(LinearLayout.VERTICAL);
-        ttsPanel.setBackgroundColor(0xFFD7CCC8);
+        ttsPanel.setBackgroundColor(darkOr(0xFFD7CCC8, 0xFF1E1E1E));
         ttsPanel.setVisibility(View.GONE);
         ttsPanel.setLayoutParams(new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         ttsPanel.setPadding(dpToPx(act, 20), dpToPx(act, 20), dpToPx(act, 20), dpToPx(act, 50));
@@ -2005,7 +2031,7 @@ public class NovelUiManager {
         panelPlayPauseIcon.setOnClickListener(v -> toggleTTS());
 
         tvSpeedValue = new TextView(act);
-        tvSpeedValue.setTextColor(Color.BLACK);
+        tvSpeedValue.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         tvSpeedValue.setTextSize(16);
         tvSpeedValue.setGravity(Gravity.CENTER);
         tvSpeedValue.setPadding(0, 20, 0, 20);
@@ -2020,7 +2046,7 @@ public class NovelUiManager {
         });
 
         tvVoiceValue = new TextView(act);
-        tvVoiceValue.setTextColor(Color.BLACK);
+        tvVoiceValue.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         tvVoiceValue.setTextSize(16);
         tvVoiceValue.setGravity(Gravity.CENTER);
         tvVoiceValue.setPadding(0, 20, 0, 20);
@@ -2107,7 +2133,7 @@ public class NovelUiManager {
 
         LinearLayout panel = new LinearLayout(act);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(getTopRoundedBg(0xFFF8F8F8, 15));
+        panel.setBackground(getTopRoundedBg(darkOr(0xFFF8F8F8, 0xFF1E1E1E), 15));
         panel.setPadding(dpToPx(act, 20), dpToPx(act, 25), dpToPx(act, 20), dpToPx(act, 80));
 
         // 1. 字号
@@ -2116,7 +2142,7 @@ public class NovelUiManager {
         rowFont.setPadding(0, 0, 0, dpToPx(act, 20));
 
         TextView labelFont = new TextView(act);
-        labelFont.setText("字号"); labelFont.setTextColor(0xFF888888); labelFont.setTextSize(16);
+        labelFont.setText("字号"); labelFont.setTextColor(darkOr(0xFF888888, 0xFFAAAAAA)); labelFont.setTextSize(16);
         labelFont.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(act, 65), -2));
         LinearLayout fontStepper = new LinearLayout(act);
         fontStepper.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(act, 42), 1.0f));
@@ -2124,12 +2150,12 @@ public class NovelUiManager {
         fontStepper.setGravity(Gravity.CENTER);
 
         TextView btnSub = new TextView(act); btnSub.setText("A-");
-        btnSub.setPadding(40, 0, 40, 0); btnSub.setTextColor(Color.BLACK);
+        btnSub.setPadding(40, 0, 40, 0); btnSub.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         btnSub.setOnClickListener(v -> { if(fontSize > 12) fontSize -= 2; refreshSettingDialog(dialog, act); });
         TextView tvSize = new TextView(act); tvSize.setText(String.valueOf(fontSize)); tvSize.getPaint().setFakeBoldText(true);
-        tvSize.setTextColor(Color.BLACK); tvSize.setTextSize(16);
+        tvSize.setTextColor(darkOr(Color.BLACK, Color.WHITE)); tvSize.setTextSize(16);
 
-        TextView btnAdd = new TextView(act); btnAdd.setText("A+"); btnAdd.setPadding(40, 0, 40, 0); btnAdd.setTextColor(Color.BLACK);
+        TextView btnAdd = new TextView(act); btnAdd.setText("A+"); btnAdd.setPadding(40, 0, 40, 0); btnAdd.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         btnAdd.setOnClickListener(v -> { if(fontSize < 64) fontSize += 2; refreshSettingDialog(dialog, act); });
 
         fontStepper.addView(btnSub); fontStepper.addView(tvSize); fontStepper.addView(btnAdd);
@@ -2141,19 +2167,19 @@ public class NovelUiManager {
         rowLine.setGravity(Gravity.CENTER_VERTICAL);
         rowLine.setPadding(0, 0, 0, dpToPx(act, 20));
         TextView labelLine = new TextView(act);
-        labelLine.setText("行距"); labelLine.setTextColor(0xFF888888); labelLine.setTextSize(16);
+        labelLine.setText("行距"); labelLine.setTextColor(darkOr(0xFF888888, 0xFFAAAAAA)); labelLine.setTextSize(16);
         labelLine.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(act, 65), -2));
         LinearLayout lineStepper = new LinearLayout(act);
         lineStepper.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(act, 42), 1.0f));
         lineStepper.setBackground(getRoundedBg(0xFFE8E8E8, 10));
         lineStepper.setGravity(Gravity.CENTER);
         TextView btnLineSub = new TextView(act); btnLineSub.setText("－");
-        btnLineSub.setPadding(40, 0, 40, 0); btnLineSub.setTextColor(Color.BLACK);
+        btnLineSub.setPadding(40, 0, 40, 0); btnLineSub.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         btnLineSub.setOnClickListener(v -> { if (lineSpacing > 1.0f) { lineSpacing = Math.round((lineSpacing - 0.1f) * 10) / 10.0f; refreshSettingDialog(dialog, act); } });
         TextView tvLine = new TextView(act); tvLine.setText(String.valueOf(lineSpacing)); tvLine.getPaint().setFakeBoldText(true);
-        tvLine.setTextColor(Color.BLACK); tvLine.setTextSize(16);
+        tvLine.setTextColor(darkOr(Color.BLACK, Color.WHITE)); tvLine.setTextSize(16);
         TextView btnLineAdd = new TextView(act); btnLineAdd.setText("＋");
-        btnLineAdd.setPadding(40, 0, 40, 0); btnLineAdd.setTextColor(Color.BLACK);
+        btnLineAdd.setPadding(40, 0, 40, 0); btnLineAdd.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         btnLineAdd.setOnClickListener(v -> { if (lineSpacing < 2.5f) { lineSpacing = Math.round((lineSpacing + 0.1f) * 10) / 10.0f; refreshSettingDialog(dialog, act); } });
         lineStepper.addView(btnLineSub); lineStepper.addView(tvLine); lineStepper.addView(btnLineAdd);
         rowLine.addView(labelLine); rowLine.addView(lineStepper);
@@ -2164,19 +2190,19 @@ public class NovelUiManager {
         rowPara.setGravity(Gravity.CENTER_VERTICAL);
         rowPara.setPadding(0, 0, 0, dpToPx(act, 20));
         TextView labelPara = new TextView(act);
-        labelPara.setText("段距"); labelPara.setTextColor(0xFF888888); labelPara.setTextSize(16);
+        labelPara.setText("段距"); labelPara.setTextColor(darkOr(0xFF888888, 0xFFAAAAAA)); labelPara.setTextSize(16);
         labelPara.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(act, 65), -2));
         LinearLayout paraStepper = new LinearLayout(act);
         paraStepper.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(act, 42), 1.0f));
         paraStepper.setBackground(getRoundedBg(0xFFE8E8E8, 10));
         paraStepper.setGravity(Gravity.CENTER);
         TextView btnParaSub = new TextView(act); btnParaSub.setText("－");
-        btnParaSub.setPadding(40, 0, 40, 0); btnParaSub.setTextColor(Color.BLACK);
+        btnParaSub.setPadding(40, 0, 40, 0); btnParaSub.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         btnParaSub.setOnClickListener(v -> { if (paragraphSpacing > 0) { paragraphSpacing--; refreshSettingDialog(dialog, act); } });
         TextView tvPara = new TextView(act); tvPara.setText(paragraphSpacing + " 行"); tvPara.getPaint().setFakeBoldText(true);
-        tvPara.setTextColor(Color.BLACK); tvPara.setTextSize(16);
+        tvPara.setTextColor(darkOr(Color.BLACK, Color.WHITE)); tvPara.setTextSize(16);
         TextView btnParaAdd = new TextView(act); btnParaAdd.setText("＋");
-        btnParaAdd.setPadding(40, 0, 40, 0); btnParaAdd.setTextColor(Color.BLACK);
+        btnParaAdd.setPadding(40, 0, 40, 0); btnParaAdd.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         btnParaAdd.setOnClickListener(v -> { if (paragraphSpacing < 2) { paragraphSpacing++; refreshSettingDialog(dialog, act); } });
         paraStepper.addView(btnParaSub); paraStepper.addView(tvPara); paraStepper.addView(btnParaAdd);
         rowPara.addView(labelPara); rowPara.addView(paraStepper);
@@ -2187,19 +2213,19 @@ public class NovelUiManager {
         rowIndent.setGravity(Gravity.CENTER_VERTICAL);
         rowIndent.setPadding(0, 0, 0, dpToPx(act, 20));
         TextView labelIndent = new TextView(act);
-        labelIndent.setText("缩进"); labelIndent.setTextColor(0xFF888888); labelIndent.setTextSize(16);
+        labelIndent.setText("缩进"); labelIndent.setTextColor(darkOr(0xFF888888, 0xFFAAAAAA)); labelIndent.setTextSize(16);
         labelIndent.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(act, 65), -2));
         LinearLayout indentStepper = new LinearLayout(act);
         indentStepper.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(act, 42), 1.0f));
         indentStepper.setBackground(getRoundedBg(0xFFE8E8E8, 10));
         indentStepper.setGravity(Gravity.CENTER);
         TextView btnIndentSub = new TextView(act); btnIndentSub.setText("－");
-        btnIndentSub.setPadding(40, 0, 40, 0); btnIndentSub.setTextColor(Color.BLACK);
+        btnIndentSub.setPadding(40, 0, 40, 0); btnIndentSub.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         btnIndentSub.setOnClickListener(v -> { if (indentChars > 0) { indentChars = 0; refreshSettingDialog(dialog, act); } });
         TextView tvIndent = new TextView(act); tvIndent.setText(indentChars == 0 ? "无" : indentChars + " 字"); tvIndent.getPaint().setFakeBoldText(true);
-        tvIndent.setTextColor(Color.BLACK); tvIndent.setTextSize(16);
+        tvIndent.setTextColor(darkOr(Color.BLACK, Color.WHITE)); tvIndent.setTextSize(16);
         TextView btnIndentAdd = new TextView(act); btnIndentAdd.setText("＋");
-        btnIndentAdd.setPadding(40, 0, 40, 0); btnIndentAdd.setTextColor(Color.BLACK);
+        btnIndentAdd.setPadding(40, 0, 40, 0); btnIndentAdd.setTextColor(darkOr(Color.BLACK, Color.WHITE));
         btnIndentAdd.setOnClickListener(v -> { if (indentChars < 2) { indentChars = 2; refreshSettingDialog(dialog, act); } });
         indentStepper.addView(btnIndentSub); indentStepper.addView(tvIndent); indentStepper.addView(btnIndentAdd);
         rowIndent.addView(labelIndent); rowIndent.addView(indentStepper);
@@ -2211,7 +2237,7 @@ public class NovelUiManager {
         rowBg.setPadding(0, 0, 0, dpToPx(act, 20));
 
         TextView labelBg = new TextView(act);
-        labelBg.setText("背景"); labelBg.setTextColor(0xFF888888); labelBg.setTextSize(16);
+        labelBg.setText("背景"); labelBg.setTextColor(darkOr(0xFF888888, 0xFFAAAAAA)); labelBg.setTextSize(16);
         labelBg.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(act, 65), -2));
         HorizontalScrollView hsv = new HorizontalScrollView(act);
         hsv.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -2276,7 +2302,7 @@ public class NovelUiManager {
         LinearLayout rowScroll = new LinearLayout(act);
         rowScroll.setGravity(Gravity.CENTER_VERTICAL);
         TextView labelScroll = new TextView(act);
-        labelScroll.setText("自动滚屏"); labelScroll.setTextColor(0xFF888888); labelScroll.setPadding(0,0,20,0);
+        labelScroll.setText("自动滚屏"); labelScroll.setTextColor(darkOr(0xFF888888, 0xFFAAAAAA)); labelScroll.setPadding(0,0,20,0);
 
         SeekBar sb = new SeekBar(act);
         sb.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -2295,7 +2321,7 @@ public class NovelUiManager {
         LinearLayout rowAuto = new LinearLayout(act);
         rowAuto.setGravity(Gravity.CENTER_VERTICAL);
         TextView labelAuto = new TextView(act);
-        labelAuto.setText("自动续读上次进度"); labelAuto.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1.0f));
+        labelAuto.setText("自动续读上次进度"); labelAuto.setTextColor(darkOr(Color.BLACK, Color.WHITE)); labelAuto.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1.0f));
         Switch sw = new Switch(act); sw.setChecked(autoResume);
         sw.setOnCheckedChangeListener((b, checked) -> { autoResume = checked; saveSettings(); });
         rowAuto.addView(labelAuto); rowAuto.addView(sw);
@@ -2376,8 +2402,97 @@ public class NovelUiManager {
         showSettingsDialog(a);
     }
 
+    /**
+     * 主题统一：chrome（顶栏 / 目录抽屉 / 设置面板 / TTS 面板）跟正文背景深浅走。
+     * 正文背景是用户选的（米色/白/绿/黑/棕 + 自定义图），深色时 chrome 用深灰系、
+     * 字改白；浅色时保持原来的浅色。自定义图时仍按 bgColor（上次选的纯色）判断。
+     */
+    private boolean isBgDark() {
+        int r = (bgColor >> 16) & 0xFF;
+        int g = (bgColor >> 8) & 0xFF;
+        int b = bgColor & 0xFF;
+        double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+        return lum < 0.5;
+    }
+
+    /** chrome 颜色：深色正文时取深色值，否则取原来的浅色值。 */
+    private int darkOr(int lightColor, int darkColor) {
+        return isBgDark() ? darkColor : lightColor;
+    }
+
+    /** 正文背景换了，chrome 跟着重刷（updateBackground() 里调）。 */
+    private void applyChromeTheme() {
+        boolean dark = isBgDark();
+        if (topBar != null) {
+            topBar.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFF7F5F0);
+            if (backBtn != null) backBtn.setColorFilter(dark ? 0xFFDDDDDD : Color.DKGRAY);
+            recolorChromeText(topBar, dark);
+        }
+        if (sideMenuContent != null) {
+            sideMenuContent.setBackgroundColor(dark ? 0xFF1A1A1A : 0xFFF0E6D2);
+            recolorChromeText(sideMenuContent, dark);
+            if (searchBox != null) {
+                searchBox.setBackground(getRoundedBg(dark ? 0xFF3A3A3A : 0xFFE0D0B0, 5));
+                searchBox.setHintTextColor(dark ? 0xFFAAAAAA : Color.GRAY);
+            }
+        }
+        if (bottomPanel != null) {
+            bottomPanel.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFF7F5F0);
+            recolorChromeText(bottomPanel, dark);
+            recolorChromeIcons(bottomPanel, dark);
+        }
+        if (ttsPanel != null) {
+            ttsPanel.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFD7CCC8);
+            recolorChromeText(ttsPanel, dark);
+        }
+        // 目录列表行是适配器绑定的，getView 里已按 darkOr 算色，这里通知重绑。
+        if (chapterAdapter != null) chapterAdapter.notifyDataSetChanged();
+    }
+
+    /** 递归重刷容器里所有 TextView 的字色（Button 除外：它自带浅色底，字本来就是深的）。 */
+    private void recolorChromeText(View v, boolean dark) {
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) recolorChromeText(g.getChildAt(i), dark);
+        } else if (v instanceof TextView && !(v instanceof Button)) {
+            TextView tv = (TextView) v;
+            tv.setTextColor(mapChromeTextColor(tv.getCurrentTextColor(), dark));
+        }
+    }
+
+    /** chrome 里的深色字 ↔ 浅色字互映（深色模式取浅色，浅色模式映回深色）。 */
+    private int mapChromeTextColor(int current, boolean dark) {
+        if (dark) {
+            if (current == Color.BLACK) return Color.WHITE;
+            if (current == Color.DKGRAY) return 0xFFDDDDDD;
+            if (current == Color.GRAY) return 0xFFAAAAAA;
+            if (current == 0xFF555555) return 0xFFBBBBBB;
+            if (current == 0xFF007AFF || current == 0xFF1E88E5) return 0xFF64B5F6;
+            return current;
+        }
+        if (current == Color.WHITE) return Color.BLACK;
+        if (current == 0xFFDDDDDD) return Color.DKGRAY;
+        if (current == 0xFFAAAAAA) return Color.GRAY;
+        if (current == 0xFFBBBBBB) return 0xFF555555;
+        if (current == 0xFF64B5F6) return 0xFF1E88E5;
+        return current;
+    }
+
+    /** 底部菜单里的功能图标（目录/中英/朗读/设置）都是 DKGRAY 滤镜，跟深浅走。 */
+    private void recolorChromeIcons(View v, boolean dark) {
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) recolorChromeIcons(g.getChildAt(i), dark);
+        } else if (v instanceof ImageView) {
+            ((ImageView) v).setColorFilter(dark ? 0xFFDDDDDD : Color.DKGRAY);
+        }
+    }
+
     private void updateBackground() {
         if (wrapper == null) return;
+        // 正文背景换了，chrome（顶栏/目录/设置/TTS）跟着重刷；自定义图也走这里，
+        // 仍按 bgColor 判断深浅。
+        applyChromeTheme();
         if (bgImagePath != null && !bgImagePath.isEmpty()) {
             File imgFile = new File(bgImagePath);
             if (imgFile.exists()) {
@@ -2425,11 +2540,11 @@ public class NovelUiManager {
         ImageView iv = new ImageView(ctx);
         iv.setImageResource(i);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(ctx, 24), dpToPx(ctx, 24)));
-        iv.setColorFilter(Color.DKGRAY);
+        iv.setColorFilter(darkOr(Color.DKGRAY, 0xFFDDDDDD));
         TextView tv = new TextView(ctx);
         tv.setText(t);
         tv.setTextSize(12);
-        tv.setTextColor(Color.DKGRAY);
+        tv.setTextColor(darkOr(Color.DKGRAY, 0xFFDDDDDD));
         tv.setGravity(Gravity.CENTER);
 
         ll.addView(iv);

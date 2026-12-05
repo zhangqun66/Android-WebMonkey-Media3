@@ -1,27 +1,45 @@
 package com.github.warren_bank.webmonkey.reading;
 
+import android.content.Context;
+
+import com.github.warren_bank.webmonkey.spider.SpiderTheme;
+
 /**
  * ReadTheme：阅读外围页的统一主题（书架 / 搜索 / 详情 / 书源 / 发现共用）。
  * 颜色、圆角、间距、字号全集中在这里，改一行全站生效。
  * 小说阅读器（NovelUiManager）有自己的设置，不走这套；旧版阅读器也不走。
  *
- * fix31：原来是浅色暖纸，现在改成深色，跟影视（SpiderTheme 的 oled
- * 曜黑）一个色系：页面底近黑、卡片深灰、字白、主色亮绿。注意这里是写死
- * 的颜色，不会跟着 SpiderTheme 的换肤走——换肤只影响影视那边。
+ * 主题统一：颜色不再写死，跟着影视侧 SpiderTheme 走——各阅读页在 onCreate
+ *（Home / Detail 还在 onResume）里调 refresh(this) 刷进来；默认值仍是
+ * oled 深色，refresh 之前先用这套，页面不会闪一下浅色。
  */
 public final class ReadTheme {
     private ReadTheme() {}
 
-    // ---- 颜色（深色，跟影视 oled 一个色系）----
-    public static final int BG = 0xFF080808;          // 页面底：近黑
-    public static final int CARD = 0xFF141416;        // 卡片底：深灰
-    public static final int TEXT = 0xFFFFFFFF;        // 主字：白
-    public static final int TEXT_SUB = 0xFF9E9E9E;    // 次字：中灰
-    public static final int BORDER = 0xFF2A2A2E;      // 分割线 / 描边：深灰
-    public static final int ACCENT = 0xFF00E676;      // 主色：亮绿
-    public static final int ACCENT_TEXT = 0xFF000000; // 主色上的字：黑
-    public static final int INPUT_BG = 0xFF1E1E1E;    // 输入框底：深灰
-    public static final int COVER_PH = 0xFF1E1E1E;    // 封面占位：深灰
+    // ---- 颜色（跟 SpiderTheme 走，由 refresh() 刷进来；默认值 oled 深色）----
+    public static int BG = 0xFF080808;          // 页面底：近黑
+    public static int CARD = 0xFF141416;        // 卡片底：深灰
+    public static int TEXT = 0xFFFFFFFF;        // 主字：白
+    public static int TEXT_SUB = 0xFF9E9E9E;    // 次字：中灰
+    public static int BORDER = 0xFF2A2A2E;      // 分割线 / 描边：深灰
+    public static int ACCENT = 0xFF00E676;      // 主色：亮绿
+    public static int ACCENT_TEXT = 0xFF000000; // 主色上的字：黑
+    public static int INPUT_BG = 0xFF1E1E1E;    // 输入框底：深灰
+    public static int COVER_PH = 0xFF1E1E1E;    // 封面占位：深灰
+
+    /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */
+    public static void refresh(Context ctx) {
+        SpiderTheme t = SpiderTheme.load(ctx);
+        BG = t.bg;
+        CARD = t.card;
+        TEXT = t.text;
+        TEXT_SUB = t.textSub;
+        BORDER = t.border;
+        ACCENT = t.accent;
+        ACCENT_TEXT = t.accentText;
+        INPUT_BG = t.inputBg;
+        COVER_PH = t.card;
+    }
 
     // ---- 圆角（dp）----
     public static final int RADIUS_CARD = 12;

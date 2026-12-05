@@ -105,6 +105,8 @@ public class ReadingExploreActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        // 主题统一：跟着影视侧 SpiderTheme 走，再搭界面。
+        ReadTheme.refresh(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(ReadTheme.BG);

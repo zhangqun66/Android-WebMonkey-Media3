@@ -6,6 +6,8 @@ import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
+import com.github.warren_bank.webmonkey.spider.SpiderTheme;
+
 public class WebViewSettingsMgr {
 
   // fix42 去指纹：干净的 Chrome UA（取自用户 Aizy_11_w7qo.java 的常量，
@@ -73,6 +75,12 @@ public class WebViewSettingsMgr {
     }
     if (Build.VERSION.SDK_INT >= 21) {
       webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+    }
+    // 主题统一：影视侧是深色主题时，WebView 内容也强制深色（平台 API 29-32
+    // 有效，33+ 无操作；项目无 androidx.webkit 依赖，用平台 setForceDark）。
+    if (Build.VERSION.SDK_INT >= 29) {
+      boolean dark = SpiderTheme.load(context).isDark();
+      webSettings.setForceDark(dark ? WebSettings.FORCE_DARK_ON : WebSettings.FORCE_DARK_OFF);
     }
     updateUserAgent(webSettings);
 

@@ -203,6 +203,15 @@ public class SpiderTheme {
         return get(p.getString(KEY_THEME, DEFAULT_THEME));
     }
 
+    /** 按 bg 亮度判断是不是深色主题（亮度 < 0.5 为深色，供阅读页和浏览器用）。 */
+    public boolean isDark() {
+        int r = (bg >> 16) & 0xFF;
+        int g = (bg >> 8) & 0xFF;
+        int b = bg & 0xFF;
+        double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+        return lum < 0.5;
+    }
+
     public static void saveTheme(Context ctx, String key) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putString(KEY_THEME, key).apply();

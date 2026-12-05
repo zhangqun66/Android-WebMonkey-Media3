@@ -95,7 +95,15 @@ public class PosterLoader {
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36");
             conn.connect();
-            if (conn.getResponseCode() / 100 != 2) return null;
+            int code = conn.getResponseCode();
+            if (code / 100 != 2) {
+                // 失败要写进 spider-debug.txt（之前只写 logcat，手机上看不到，
+                // 列表没图时日志里一点痕迹都没有）。只记 code + 域名，省地方。
+                String host = "";
+                try { host = url.getHost(); } catch (Throwable ignored) {}
+                SpiderLog.log("poster fail http=" + code + " host=" + host);
+                return null;
+            }
             // 一次读完，再从字节数组里解两次（先量尺寸降采样，再真解码），只连一次网
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             is = conn.getInputStream();
@@ -103,7 +111,10 @@ public class PosterLoader {
             int n;
             while ((n = is.read(buf)) != -1) out.write(buf, 0, n);
             byte[] data = out.toByteArray();
-            if (data.length == 0) return null;
+            if (data.length == 0) {
+                SpiderLog.log("poster fail empty url=" + urlStr);
+                return null;
+            }
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
@@ -111,9 +122,18 @@ public class PosterLoader {
             int sample = 1;
             while (bounds.outWidth / sample > TARGET_WIDTH) sample *= 2;
             opts.inSampleSize = sample;
-            return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+            Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+            if (bmp == null) {
+                // 下到了但解不出来（不是图片、格式不支持、数据坏了）。
+                SpiderLog.log("poster fail decode null bytes=" + data.length
+                        + " url=" + urlStr);
+            }
+            return bmp;
         } catch (Throwable e) {
             Log.w(TAG, "poster download failed: " + urlStr + " " + e.getMessage());
+            // 同样写进 spider-debug.txt，手机上才能看到（证书、超时、DNS 都在这里）。
+            SpiderLog.log("poster fail " + e.getClass().getSimpleName()
+                    + " " + e.getMessage() + " url=" + urlStr);
             return null;
         } finally {
             try { if (is != null) is.close(); } catch (Exception ignored) { }

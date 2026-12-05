@@ -42,6 +42,10 @@ public class SpiderDetailActivity extends Activity {
     private List<SpiderHelper.Source> sources = new ArrayList<SpiderHelper.Source>();
     private int srcIdx = 0;
     private boolean descExpanded = false;
+    /** 音乐模式：进详情的视频带 vod_music="1" 时为真，分集用整份搜索列表
+     *（musicList），不调 detailContent；播到哪集播放页再按 vod_id 解析。 */
+    private boolean isMusicMode = false;
+    private ArrayList<SpiderHelper.Vod> musicList;
     private SpiderTheme theme;
 
     private GlowBackgroundView glowBg;
@@ -93,7 +97,17 @@ public class SpiderDetailActivity extends Activity {
         if (siteKey == null) siteKey = "";
         if (vodId == null) vodId = "";
         if (vodName == null) vodName = "";
-        SpiderLog.log("native detail onCreate id=" + vodId);
+        // 音乐模式：Intent 带 vodMusic="1" + 整份搜索列表；列表没拿到就回退普通详情。
+        isMusicMode = "1".equals(in.getStringExtra("vodMusic"));
+        if (isMusicMode) {
+            try {
+                musicList = (ArrayList<SpiderHelper.Vod>) in.getSerializableExtra("musicList");
+            } catch (Throwable ignored) {
+                musicList = null;
+            }
+            if (musicList == null || musicList.isEmpty()) isMusicMode = false;
+        }
+        SpiderLog.log("native detail onCreate id=" + vodId + " music=" + isMusicMode);
 
         setContentView(R.layout.activity_spider_detail);
 
@@ -167,11 +181,11 @@ public class SpiderDetailActivity extends Activity {
         btnRetry.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                loadDetail();
+                if (isMusicMode) renderMusic(); else loadDetail();
             }
         });
 
-        loadDetail();
+        if (isMusicMode) renderMusic(); else loadDetail();
     }
 
     private void applyTheme() {
@@ -191,6 +205,41 @@ public class SpiderDetailActivity extends Activity {
         btnEpsMore.setTextColor(theme.accent);
         btnRetry.setBackground(SpiderTheme.btnNormal(this, theme));
         btnRetry.setTextColor(theme.text);
+    }
+
+    /** 音乐模式：不调 detailContent，分集直接用搜索整份列表（每首歌一集，
+     * url=vod_id）。播到哪集时播放页再按 vod_id 调 playerContent 解析，
+     * 和平常音乐播放一样懒解析，不提前全解析。 */
+    private void renderMusic() {
+        progress.setVisibility(View.GONE);
+        errorBox.setVisibility(View.GONE);
+        // 没有简介/元数据，隐藏
+        tvDescTitle.setVisibility(View.GONE);
+        tvDesc.setVisibility(View.GONE);
+        btnDescToggle.setVisibility(View.GONE);
+        tvMeta.setText("");
+        // 详情页/播放页要用的 vod：只填 Intent 带来的 id/名/图即可
+        vod = new SpiderHelper.Vod();
+        vod.vod_id = vodId;
+        vod.vod_name = vodName;
+        vod.vod_pic = vodPic;
+        vod.vod_music = "1";
+        SpiderHelper.Source src = new SpiderHelper.Source();
+        src.from = "音乐";
+        for (SpiderHelper.Vod mv : musicList) {
+            if (mv == null) continue;
+            SpiderHelper.Episode ep = new SpiderHelper.Episode();
+            ep.name = mv.vod_name == null ? "" : mv.vod_name;
+            ep.url = mv.vod_id == null ? "" : mv.vod_id;
+            if (ep.url.length() == 0) continue;
+            src.eps.add(ep);
+        }
+        sources.clear();
+        sources.add(src);
+        srcIdx = 0;
+        renderSrcTabs();
+        renderEps(0);
+        SpiderLog.log("native detail music mode eps=" + src.eps.size());
     }
 
     private void loadDetail() {
@@ -369,9 +418,12 @@ public class SpiderDetailActivity extends Activity {
         // fix58：详情页刚打开还没播，只预取第 1 集和第 2 集的头部（下标 0、1），
         // 点开就立刻起播；再往后的集等进了播放页、窗口滑过去再说。
         // 换线路切到别的源时也一样（只预取这个源的前两集）。
-        try {
-            SpiderEpisodePrefetch.prefetchDetailHeads(this, siteKey, src.from, src.eps);
-        } catch (Throwable ignored) {
+        // 音乐模式不预取：分集按 vod_id 懒解析，播到哪集解析哪集。
+        if (!isMusicMode) {
+            try {
+                SpiderEpisodePrefetch.prefetchDetailHeads(this, siteKey, src.from, src.eps);
+            } catch (Throwable ignored) {
+            }
         }
     }
 

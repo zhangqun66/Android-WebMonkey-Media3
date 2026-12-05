@@ -1340,7 +1340,15 @@ public class SpiderHomeActivity extends Activity {
     }
 
     private void doSearch() {
-        final String key = etSearch.getText().toString().trim();
+        final String rawKey = etSearch.getText().toString().trim();
+        if (rawKey.length() == 0) {
+            Toast.makeText(this, "先输入要搜的内容", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 音乐模式：首字符是 -，去掉后用余下文字搜；结果全打 vod_music="1"，
+        // 详情页见了它就用整份搜索列表当分集。分类列表不走 doSearch，不受影响。
+        final boolean isMusic = rawKey.startsWith("-");
+        final String key = isMusic ? rawKey.substring(1).trim() : rawKey;
         if (key.length() == 0) {
             Toast.makeText(this, "先输入要搜的内容", Toast.LENGTH_SHORT).show();
             return;
@@ -1380,6 +1388,11 @@ public class SpiderHomeActivity extends Activity {
                     String json = api.searchContent(siteKey, key, false, "1");
                     final String err = api.getLastError();
                     final List<SpiderHelper.Vod> list = SpiderHelper.parseVodList(json);
+                    // 音乐模式：结果全打 vod_music="1"（videos/searchVideos 存的是
+                    // 同一批对象，这里打上就全带上了）。
+                    if (isMusic) {
+                        for (SpiderHelper.Vod v : list) v.vod_music = "1";
+                    }
                     SpiderLog.log("native home search done results=" + list.size() + " err=" + err);
                     runOnUiThread(new Runnable() {
                         @Override
@@ -1489,6 +1502,12 @@ public class SpiderHomeActivity extends Activity {
         in.putExtra("vodId", v.vod_id);
         in.putExtra("vodName", v.vod_name);
         in.putExtra("vodPic", v.vod_pic);
+        // 音乐模式：带 vod_music="1" 的是音乐搜索结果，把整份搜索列表
+        // （searchVideos）传过去，详情页拿它当分集；分类视频没这个标记，不传。
+        if ("1".equals(v.vod_music)) {
+            in.putExtra("vodMusic", "1");
+            in.putExtra("musicList", new ArrayList<SpiderHelper.Vod>(searchVideos));
+        }
         startActivity(in);
     }
 

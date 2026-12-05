@@ -1,0 +1,92 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
+index 0191afc..8a32aa3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
+@@ -109,6 +109,11 @@ public class MusicUiManager {
+      * JS 的进度兜底又依赖 duration/位置回传；这里在位置轮询里直接判尾
+      * （播到最后 0.8 秒），每首歌只触发一次。 */
+     private boolean nativeEndFired = false;
++    /** fix：本首歌开始播的 elapsedRealtime（毫秒）。位置轮询判尾时，
++     * 除了位置接近时长，还要求真实播放时长已超过 80%，防止
++     * getCurrentPosition() 乱报（个别流式 MP3 位置会跳变）导致提前切歌。
++     * seek 时按新位置重算。 */
++    private long nativeSongStartElapsedMs = 0;
+ 
+     private void evalJs(final String js) {
+         mHandler.post(new Runnable() {
+@@ -131,13 +136,13 @@ public class MusicUiManager {
+                 try { playing = nativePlayer.isPlaying(); } catch (Throwable ignored) {}
+                 evalJs("window.onNativeTimeUpdate&&window.onNativeTimeUpdate(" + (posMs / 1000.0) + "," + (durMs / 1000.0) + "," + playing + ")");
+                 // fix：位置轮询里判尾。onCompletion 对部分流式 MP3 不触发，
+-                // 这里播到最后 0.8 秒就直接走播完流程（每首歌只一次），
+-                // 触发 JS 的 autoNextTrack 切下一首。
+-                if (!nativeEndFired && playing && durMs > 0 && posMs >= durMs - 800) {
+-                    nativeEndFired = true;
++                // 这里直接判尾切下一首（每首歌只一次）。位置和真实时长双重
++                // 判断：个别流式 MP3 的 getCurrentPosition() 会跳变乱报，
++                // 只看位置会提前切歌；还要真实播够 80% 才算播完。
++                if (!nativeEndFired && playing && durMs > 0 && posMs >= durMs - 800
++                        && (android.os.SystemClock.elapsedRealtime() - nativeSongStartElapsedMs) >= (durMs * 4L / 5)) {
+                     SpiderLog.log("native music pos end pos=" + posMs + " dur=" + durMs);
+-                    stopNativePosUpdates();
+-                    evalJs("window.onNativeEnded&&window.onNativeEnded()");
++                    fireAutoNext();
+                     return;
+                 }
+                 // 没在播也继续轮询（1s），免得一次 isPlaying()==false
+@@ -157,6 +162,17 @@ public class MusicUiManager {
+         mHandler.removeCallbacks(nativePosUpdater);
+     }
+ 
++    /** fix：自动切下一首（onCompletion 和位置判尾都走这里，每首歌只一次）。
++     * 直接调 JS 的 playNextSong，不走 ended 事件链——那条链（onNativeEnded →
++     * autoNextTrack）在流式 MP3 上不可靠，日志里判尾触发了也不切歌。
++     * 不调 onNativeEnded，避免它再触发 autoNextTrack 导致连跳两首。 */
++    private void fireAutoNext() {
++        if (nativeEndFired) return;
++        nativeEndFired = true;
++        stopNativePosUpdates();
++        evalJs("playNextSong&&playNextSong()");
++    }
++
+     private void releaseNativePlayer() {
+         stopNativePosUpdates();
+         try {
+@@ -188,6 +204,7 @@ public class MusicUiManager {
+                         nativePlayer.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                             @Override public void onPrepared(MediaPlayer mp) {
+                                 nativePrepared = true;
++                                nativeSongStartElapsedMs = android.os.SystemClock.elapsedRealtime();
+                                 try { mp.start(); } catch (Throwable ignored) {}
+                                 int durMs = 0;
+                                 try { durMs = mp.getDuration(); } catch (Throwable ignored) {}
+@@ -198,9 +215,7 @@ public class MusicUiManager {
+                         });
+                         nativePlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                             @Override public void onCompletion(MediaPlayer mp) {
+-                                nativeEndFired = true;
+-                                stopNativePosUpdates();
+-                                evalJs("window.onNativeEnded&&window.onNativeEnded()");
++                                fireAutoNext();
+                             }
+                         });
+                         nativePlayer.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+@@ -262,6 +277,9 @@ public class MusicUiManager {
+                 try {
+                     if (nativePlayer != null && nativePrepared) {
+                         nativePlayer.seekTo((int) (sec * 1000));
++                        // fix：seek 后按新位置重算歌的开始时刻，判尾的真实
++                        // 时长才不会被 seek 带偏。
++                        nativeSongStartElapsedMs = android.os.SystemClock.elapsedRealtime() - (long) (sec * 1000);
+                     }
+                 } catch (Throwable ignored) {}
+             }
+@@ -1326,7 +1344,7 @@ public class MusicUiManager {
+                 "}" +
+                 "document.querySelector('.song-artist').textContent='动态解析中...';" +
+                 "document.querySelector('.song-artist').style.color='rgba(255,255,255,0.85)';" +
+-                "audio.pause();audio.currentTime=0;isPlaying=false;clearInterval(updateInterval);" +
++                "isPlaying=false;audio.pause();audio.currentTime=0;clearInterval(updateInterval);" +
+                 "updatePlayState();" +
+                 "document.getElementById('progress-fill').style.width='0%';" +
+                 "document.getElementById('progress-thumb').style.left='0%';" +

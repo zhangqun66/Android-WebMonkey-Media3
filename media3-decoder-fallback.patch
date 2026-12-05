@@ -1,0 +1,39 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 125de41..1d1dd38 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1035,6 +1035,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     });
+                     return;
+                 }
++                // 解码失败（硬解建不出来，比如 2542x1080 超出手机
++                // c2.qti.avc.decoder 的能力，NO_EXCEEDS_CAPABILITIES）
++                // → 切到 mpv 重播本集：mpv 硬解失败会自动退回软解，能播。
++                // 持久化切到 mpv（这类超宽视频 Media3 在这台手机上都播
++                // 不了），顶栏引擎按钮同步；想回 Media3 点按钮再切。
++                int errCode = error.getErrorCode();
++                if ((errCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
++                        || errCode == PlaybackException.ERROR_CODE_DECODING_FAILED
++                        || errCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
++                        && SpiderPlayerPrefs.isMedia3(SpiderMpvPlayerActivity.this)
++                        && currentPlayUrl != null && currentPlayUrl.length() > 0) {
++                    SpiderPlayerPrefs.setEngine(SpiderMpvPlayerActivity.this,
++                            SpiderPlayerPrefs.ENGINE_MPV);
++                    final String srcUrl = currentPlayUrl;
++                    SpiderLog.log("native mpvplayer media3 decoder fail, fallback to mpv");
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            if (destroyed || isFinishing()) return;
++                            updateEngineButton();
++                            Toast.makeText(SpiderMpvPlayerActivity.this,
++                                    "Media3 解不了这个视频，已切到 mpv",
++                                    Toast.LENGTH_SHORT).show();
++                            playCandidateUrl(srcUrl, 0);
++                        }
++                    });
++                    return;
++                }
+                 final String msg = "Media3 播放出错（" + error.getErrorCodeName() + "）";
+                 runOnUiThread(new Runnable() {
+                     @Override

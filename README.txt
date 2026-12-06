@@ -1,23 +1,34 @@
-media3-sniff-v41.patch (基线 reading-integration e66ef50, 1 个文件 SpiderSniffer.java, +20/-9)
-嗅探 v41：WebView 直接挂窗口根（addContentView），排除渲染器节流
+media3-sniff-v42.patch (基线 reading-integration 055f5b6, 1 个文件 SpiderSniffer.java, +52/-198)
+嗅探 v42：跟 TVBox 一模一样（设置逐项照抄 + 脚本不再拦截）
 
-v40 测试结论（用户 01:26 日志，cgzq7f3tf）：
-- fetch ok 都回来了（artplayer len=159238、danmaku、ads），响应也改成
-  完整 200 了，但 artp 还是 undefined，body 还是 false。
-  字节到了 WebView，脚本就是不执行。
-- 小桩能执行（hls:"object"），大脚本不执行——这像是渲染器限速：
-  WebView 被当成不可见，JS 解析被节流。
-- 之前是挂在 videoBox 里（fix43）。videoBox 要是还没排版出来
-  （0 尺寸），里头的 WebView 会被渲染器当成不可见。
+背景：v35→v41 零敲碎打都没修好。v41 跟 TVBox 的挂法都一样了还是不行。
+这次直接把 TVBox（takagen99/Box，258a5fe）PlayActivity.configWebViewSys
++ SysWebClient 原样搬过来。
 
-v41 改了什么：
-- WebView 改成 activity.addContentView(webView, 1x1)，直接挂窗口根，
-  跟 TVBox PlayActivity.configWebViewSys 一模一样，不再经过 videoBox。
-  addContentView 失败才 fallback 回 parent.addView。
-  验证弹窗和 cleanupWebView 都是用 webView.getParent() 通取的，不用另改。
-- 指纹 v40 -> v41。
+v42 改了什么：
+- 设置逐项照抄 TVBox：setFocusable(false)、setFocusableInTouchMode(false)、
+  clearFocus()、setOverScrollMode(OVER_SCROLL_ALWAYS)、setNeedInitialFocus(false)、
+  setAllowContentAccess(true)、setAllowFileAccess(true)、
+  setAllowUniversalAccessFromFileURLs(true)、setAllowFileAccessFromFileURLs(true)、
+  setDatabaseEnabled(true)、setDomStorageEnabled(true)、setJavaScriptEnabled(true)、
+  setMediaPlaybackRequiresUserGesture(false)、setBlockNetworkImage(true)、
+  setUseWideViewPort(true)、setJavaScriptCanOpenWindowsAutomatically(true)、
+  setSupportMultipleWindows(false)、setLoadWithOverviewMode(true)、
+  setBuiltInZoomControls(true)、setSupportZoom(false)、
+  setMixedContentMode(MIXED_CONTENT_ALWAYS_ALLOW)、setCacheMode(LOAD_DEFAULT)、
+  setDefaultTextEncodingName("utf-8")、setBackgroundColor(BLACK)。
+  之前不一样的三处都改过来了：SupportZoom(false)、JS开窗(true)。
+- UA 用 WebView 默认原样，不再洗 `; wv`（TVBox 就是原样；curl 已验证
+  服务器对三种 UA 下脚本都是一秒多、200，UA 不是根因）。
+- WebChromeClient 照抄 TVBox：onJsAlert/Confirm/Prompt 都返回 true（吞掉）。
+- 脚本拦截全拿掉：hls 桩、OkHttp 取、isHlsLib/isPlayerScript 等 helper
+  都删了。拦截器只剩 TVBox 的做法——广告返回空、其余返回 null 放行，
+  logUrl/checkHit（嗅视频地址）不动。探针（hls/artp/body）不动。
+- WebView 创建仍用 Activity context、addContentView 1x1 挂窗口根（v36/v41，
+  已跟 TVBox 一致）。
+- 指纹 v41 -> v42。
 
-测试：播 4kvm，看 6 秒探针 artp 是不是出来了、body 是不是 true、
+测试：播 4kvm，看 6 秒探针 hls/artp 是不是都出来了、body 是不是 true、
 ready 是不是 complete、有没有抓到 m3u8。
-如果 artp 还是 undefined，说明不是挂法问题，下一步直接拿浏览器的
-WebView（可见的）对比，或者走 WASM 直算地址那条路。
+如果还是卡在 58/59 行，说明差的根本不在 WebView 设置里，下一步走
+WASM 直算地址那条路（不经过 WebView 解析页面）。

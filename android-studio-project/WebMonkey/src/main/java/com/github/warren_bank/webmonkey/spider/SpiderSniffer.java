@@ -189,128 +189,6 @@ public class SpiderSniffer {
         }
     }
 
-    // fix46：hls.js 库是不是这个地址（4kvm 的 hls.min.last.js 之类）。
-    // 只认文件名，避免误伤别的脚本。
-    private static boolean isHlsLib(String url) {
-        if (url == null) return false;
-        String lower = url.toLowerCase();
-        int cut = lower.indexOf('?');
-        if (cut < 0) cut = lower.indexOf('#');
-        String path = (cut < 0) ? lower : lower.substring(0, cut);
-        if (!path.endsWith(".js")) return false;
-        int slash = path.lastIndexOf('/');
-        String name = (slash < 0) ? path : path.substring(slash + 1);
-        return name.startsWith("hls.min") || name.equals("hls.js")
-                || (name.startsWith("hls.") && name.indexOf("min") >= 0);
-    }
-
-    // fix46：hls.js 的桩。4kvm 的 hls.min.last.js（536KB）在嗅探 WebView 里
-    // 30 秒都下不完，解析器卡在 58 行等它，body 出不来（v37 探针 hls undefined
-    // 已证实）。直接回空会让页面 JS 的 Hls.isSupported() 抛 ReferenceError，
-    // 走不到原生 fallback；回这个桩则 Hls.isSupported() 为 false，页面走
-    // video.canPlayType 原生 HLS（安卓 WebView 原生支持 m3u8），m3u8 照样被
-    // 请求、照样嗅得到。桩里只定义 isSupported 和空的 Events/Error 枚举，
-    // new Hls() 的分支进不去，不会用到。
-    private static final String HLS_STUB_JS =
-            "window.Hls={isSupported:function(){return false;},"
-            + "Events:{},ErrorTypes:{},ErrorDetails:{}};";
-    private static WebResourceResponse hlsStubResponse() {
-        try {
-            return new WebResourceResponse("text/javascript", "utf-8",
-                    new ByteArrayInputStream(HLS_STUB_JS.getBytes("UTF-8")));
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    // fix47：要改走 OkHttp 取的播放器脚本（同步脚本，卡住就拖住解析）。
-    // 只认文件名。hls.js 不在这里——它走桩（fix46）。
-    private static boolean isPlayerScript(String url) {
-        if (url == null) return false;
-        String lower = url.toLowerCase();
-        int cut = lower.indexOf('?');
-        if (cut < 0) cut = lower.indexOf('#');
-        String path = (cut < 0) ? lower : lower.substring(0, cut);
-        if (!path.endsWith(".js")) return false;
-        int slash = path.lastIndexOf('/');
-        String name = (slash < 0) ? path : path.substring(slash + 1);
-        return name.startsWith("artplayer") || name.indexOf("danmaku") >= 0;
-    }
-
-    // fix47：取脚本用的 OkHttp 客户端（单例）。WebView 自己的网络下 4kvm 的
-    // 播放器脚本会卡死（v38：artplayer.js 29 秒下不完），OkHttp 是另一套
-    // 网络栈，绕开它。超时设 10 秒，取不到就 fallback，不拖住解析器。
-    private static volatile okhttp3.OkHttpClient fetchClient = null;
-    private static okhttp3.OkHttpClient getFetchClient() {
-        if (fetchClient != null) return fetchClient;
-        synchronized (SpiderSniffer.class) {
-            if (fetchClient != null) return fetchClient;
-            try {
-                fetchClient = new okhttp3.OkHttpClient.Builder()
-                        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                        .followRedirects(true)
-                        .build();
-            } catch (Throwable ignored) {
-                fetchClient = null;
-            }
-            return fetchClient;
-        }
-    }
-
-    // fix47：用 OkHttp 同步取一个脚本的字节（在 shouldInterceptRequest 的
-    // IO 线程上调）。带上请求的 UA/Referer（有的站认这个）。取不到、超时、
-    // 非 200 都返回 null，让 WebView 照常走，不比原来更差。
-    private static byte[] fetchScriptBytes(String url, Map<String, String> reqHeaders) {
-        if (url == null) return null;
-        okhttp3.OkHttpClient client;
-        try {
-            client = getFetchClient();
-        } catch (Throwable ignored) {
-            return null;
-        }
-        if (client == null) return null;
-        okhttp3.Response resp = null;
-        try {
-            okhttp3.Request.Builder rb = new okhttp3.Request.Builder().url(url);
-            if (reqHeaders != null) {
-                String ua = reqHeaders.get("User-Agent");
-                if (ua != null && ua.length() > 0) rb.header("User-Agent", ua);
-                String ref = reqHeaders.get("Referer");
-                if (ref != null && ref.length() > 0) rb.header("Referer", ref);
-            }
-            resp = client.newCall(rb.build()).execute();
-            if (resp == null || !resp.isSuccessful()) return null;
-            okhttp3.ResponseBody body = resp.body();
-            if (body == null) return null;
-            return body.bytes();
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            if (resp != null) {
-                try { resp.close(); } catch (Throwable ignored) {}
-            }
-        }
-    }
-
-    // fix48：回脚本字节用的响应改成完整构造（200 + Content-Type +
-    // Content-Length）。简单构造器回的桩能执行（hls stub 已证实），但
-    // OkHttp 取回的 159KB 真脚本回了却不执行（v39：fetch ok 但 artp
-    // 还是 undefined），很可能是 WebView 没把它当成一次正常的 200 脚本
-    // 响应。显式给状态码和长度，排除这一层。
-    private static WebResourceResponse scriptResponse(byte[] bytes) {
-        if (bytes == null || bytes.length == 0) return null;
-        try {
-            Map<String, String> respHeaders = new HashMap<String, String>();
-            respHeaders.put("Content-Type", "text/javascript; charset=utf-8");
-            respHeaders.put("Content-Length", String.valueOf(bytes.length));
-            return new WebResourceResponse("text/javascript", "utf-8",
-                    200, "OK", respHeaders, new ByteArrayInputStream(bytes));
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
     /** 开始嗅探：必须在主线程调。 */
     public void start(final String url, final Map<String, String> headers) {
         if (destroyed || done) return;
@@ -325,48 +203,45 @@ public class SpiderSniffer {
             // 走不完（v35 挂窗口 + 禁图后资源 3 秒下完、解析照样卡死）。Activity
             // context 跟 TVBox 一致。销毁走 cleanupWebView()，不泄漏。
             webView = new WebView(activity);
+            // fix50：设置逐项照抄 TVBox PlayActivity.configWebViewSys（takagen99/Box，
+            // 258a5fe），不再零敲碎打。之前漏的/不一样的都补齐：focus、文件访问、
+            // SupportMultipleWindows、编码、背景黑、SupportZoom(false)、
+            // JavaScriptCanOpenWindowsAutomatically(true)、CacheMode 默认。
+            // UA 用 WebView 默认原样，不再洗 `; wv`（TVBox 就是原样）。
+            webView.setFocusable(false);
+            webView.setFocusableInTouchMode(false);
+            webView.clearFocus();
+            webView.setOverScrollMode(android.view.View.OVER_SCROLL_ALWAYS);
             WebSettings settings = webView.getSettings();
-            settings.setJavaScriptEnabled(true);
-            settings.setDomStorageEnabled(true);
-            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-            // fix28：原版 TVBox CustomWebView 就有这一行，我们之前漏了——
-            // WebView 默认要求用户手势才能播媒体，1 像素隐形 WebView 没人能点，
-            // 播放页的 ArtPlayer 永远不开始加载，m3u8 请求根本不发，嗅探 45 秒超时。
-            // 设成 false 才能让视频自动加载，原版就是这么播 4kvm 的。
-            // fix43：对标 TVBox PlayActivity.configWebViewSys——默认禁网络图片。
-            // 4kvm 一页 20 多张海报，图片全下会把解析器饿死；TVBox 就是禁图的，
-            // 视频地址来自 JS/API 不走图片，禁图不影响嗅探。
-            settings.setBlockNetworkImage(true);
-            settings.setMediaPlaybackRequiresUserGesture(false);
-            // fix33：补齐原版 TVBox CustomWebView.initSettings 里我们漏掉的设置。
-            settings.setUseWideViewPort(true);
-            settings.setLoadWithOverviewMode(true);
+            settings.setNeedInitialFocus(false);
+            settings.setAllowContentAccess(true);
+            settings.setAllowFileAccess(true);
+            settings.setAllowUniversalAccessFromFileURLs(true);
+            settings.setAllowFileAccessFromFileURLs(true);
             settings.setDatabaseEnabled(true);
-            settings.setSupportZoom(true);
+            settings.setDomStorageEnabled(true);
+            settings.setJavaScriptEnabled(true);
+            settings.setMediaPlaybackRequiresUserGesture(false);
+            settings.setBlockNetworkImage(true);
+            settings.setUseWideViewPort(true);
+            settings.setJavaScriptCanOpenWindowsAutomatically(true);
+            settings.setSupportMultipleWindows(false);
+            settings.setLoadWithOverviewMode(true);
             settings.setBuiltInZoomControls(true);
-            settings.setDisplayZoomControls(false);
-            settings.setJavaScriptCanOpenWindowsAutomatically(false);
-            // fix42：UA 去指纹。解析页有时认 UA，有就用 playerContent 给的
-            //（先洗掉可能带的 `; wv`），没有就用干净的 UA_MOBILE；再也不用
-            // WebView 默认 UA（带 `; wv`，验证一眼认出是内嵌 WebView）。
-            String ua = findHeader(headers, "User-Agent");
-            settings.setUserAgentString(WebViewSettingsMgr.cleanUserAgent(ua));
+            settings.setSupportZoom(false);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+            settings.setDefaultTextEncodingName("utf-8");
+            settings.setUserAgentString(webView.getSettings().getUserAgentString());
+            webView.setBackgroundColor(android.graphics.Color.BLACK);
             webView.setWebViewClient(new WebViewClient() {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view,
                         WebResourceRequest request) {
                     if (request != null && request.getUrl() != null) {
-                        // fix46：hls.js 库直接回桩（见 hlsStubResponse），不等网络
-                        // 下它——4kvm 的 hls.min.last.js 在嗅探 WebView 里 30 秒
-                        // 下不完，解析器卡在 58 行。桩让解析立刻往下走，播时走原生 HLS。
-                        try {
-                            if (isHlsLib(request.getUrl().toString())) {
-                                SpiderLog.log("native sniffer hls stub "
-                                        + request.getUrl().toString());
-                                return hlsStubResponse();
-                            }
-                        } catch (Throwable ignored) {
-                        }
+                        // fix50：跟 TVBox 一样，脚本不再拦截——hls 桩和 OkHttp 取
+                        // 都拿掉，放行让 WebView 自己下。TVBox 的 checkIsVideo 只拦
+                        // 广告/已找到的视频，其余一律返回 null。
                         // fix33：广告/统计域名直接返回空响应（对标原版 isAd），
                         // 不下载、不记 logUrl、不进 checkHit。host 为空也拦
                         //（原版 TextUtils.isEmpty(host) 同样返回空响应）。
@@ -387,26 +262,6 @@ public class SpiderSniffer {
                         } catch (Throwable ignored) {
                         }
                         if (rh == null) rh = new HashMap<String, String>();
-                        // fix47：播放器脚本改走 OkHttp 取（见 fetchScriptBytes），
-                        // 不等 WebView 自己的网络——4kvm 的 artplayer.js 在
-                        // WebView 里 29 秒下不完（v38），解析器卡在 59 行。
-                        // 取到了就直接把字节还给 WebView；取不到就记一行、
-                        // 继续往下走（返回 null，让 WebView 照常下），不比原来更差。
-                        try {
-                            if (isPlayerScript(request.getUrl().toString())) {
-                                byte[] bytes = fetchScriptBytes(
-                                        request.getUrl().toString(), rh);
-                                if (bytes != null && bytes.length > 0) {
-                                    SpiderLog.log("native sniffer fetch ok "
-                                            + request.getUrl().toString()
-                                            + " len=" + bytes.length);
-                                    return scriptResponse(bytes);
-                                }
-                                SpiderLog.log("native sniffer fetch fail "
-                                        + request.getUrl().toString());
-                            }
-                        } catch (Throwable ignored) {
-                        }
                         logUrl(request.getUrl().toString());
                         checkHit(request.getUrl().toString(), rh);
                     }
@@ -416,28 +271,7 @@ public class SpiderSniffer {
 
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-                    // fix46：同上，hls.js 库回桩（老版 WebView 调这个签名）。
-                    try {
-                        if (isHlsLib(url)) {
-                            SpiderLog.log("native sniffer hls stub " + url);
-                            return hlsStubResponse();
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                    // fix47：同上，播放器脚本改走 OkHttp 取（这个签名拿不到请求头，
-                    // 用 start() 传进来的 headers 里 UA/Referer）。
-                    try {
-                        if (isPlayerScript(url)) {
-                            byte[] bytes = fetchScriptBytes(url, headers);
-                            if (bytes != null && bytes.length > 0) {
-                                SpiderLog.log("native sniffer fetch ok " + url
-                                        + " len=" + bytes.length);
-                                return scriptResponse(bytes);
-                            }
-                            SpiderLog.log("native sniffer fetch fail " + url);
-                        }
-                    } catch (Throwable ignored) {
-                    }
+                    // fix50：同上，脚本不再拦截（跟 TVBox 一样放行）。
                     // fix33：同上，广告/统计域名直接返回空响应。
                     if (url != null) {
                         String host = null;
@@ -525,6 +359,26 @@ public class SpiderSniffer {
                     }
                     return true;
                 }
+
+                // fix50：照抄 TVBox——JS 弹窗直接吞掉（返回 true），不弹系统框
+                // 卡住解析。
+                @Override
+                public boolean onJsAlert(WebView view, String url, String message,
+                        android.webkit.JsResult result) {
+                    return true;
+                }
+
+                @Override
+                public boolean onJsConfirm(WebView view, String url, String message,
+                        android.webkit.JsResult result) {
+                    return true;
+                }
+
+                @Override
+                public boolean onJsPrompt(WebView view, String url, String message,
+                        String defaultValue, android.webkit.JsPromptResult result) {
+                    return true;
+                }
             });
             // fix49：1x1 直接挂进窗口根——对标 TVBox PlayActivity.configWebViewSys 的
             // addContentView(webView, 1x1)。之前是挂在 videoBox 里（fix43），但
@@ -557,10 +411,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix49：构建指纹改成 v41（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v41" 这一行，就能证明装的包
+            // fix50：构建指纹改成 v42（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v42" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v41");
+            SpiderLog.log("native sniffer start v42");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override

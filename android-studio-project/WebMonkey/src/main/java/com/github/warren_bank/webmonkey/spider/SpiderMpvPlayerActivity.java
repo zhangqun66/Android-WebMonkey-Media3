@@ -264,6 +264,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 记挑中的意境（-1 = 还没挑中/失败），STT 开关切换回来时不用重调 AI。
     private String moodMatchKey = "";
     private int moodMatchedTheme = -1;
+    // 轮换所有意境（⚙ 设置里切，存 spider_ui）：开 = 不走 AI 锁定，10 秒一个
+    // 轮着看全部 10 种意境；关 = 回到 AI 按歌词锁定。默认关。
+    private boolean moodRotateAll = false;
     private ArrayList<SttSrtEntry> sttSrtEntries = new ArrayList<SttSrtEntry>();
     private long sttSentenceStartMs = 0;
 
@@ -3111,6 +3114,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             if (sttAiKey == null) sttAiKey = "";
             sttAiModel = p.getString("stt_ai_model", "agnes-3.0-flash");
             if (sttAiModel == null || sttAiModel.length() == 0) sttAiModel = "agnes-3.0-flash";
+            moodRotateAll = p.getBoolean("mood_rotate_all", false);
         } catch (Throwable ignored) {}
     }
 
@@ -3122,6 +3126,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             e.putString("stt_ai_base_url", sttAiBaseUrl);
             e.putString("stt_ai_key", sttAiKey);
             e.putString("stt_ai_model", sttAiModel);
+            e.putBoolean("mood_rotate_all", moodRotateAll);
             e.apply();
         } catch (Throwable ignored) {}
     }
@@ -3134,6 +3139,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             Toast.makeText(this, "AI纠错已开，先在“AI Key”里填 key", Toast.LENGTH_LONG).show();
         }
         SpiderLog.log("native mpvplayer stt ai enabled=" + on);
+    }
+
+    /** 轮换所有意境开关（⚙ 设置里切），存进 spider_ui，下次打开还在。
+     * 开：清掉 AI 锁定，10 秒一个轮着看全部 10 种意境（AI 在跑的结果回来也不锁）；
+     * 关：回到 AI 按歌词锁定（这首歌已经匹配过的直接重新锁上，没匹配过的重调一次）。 */
+    private void setMoodRotateAll(boolean on) {
+        moodRotateAll = on;
+        saveSttAiPrefs();
+        if (on) {
+            if (lyricsBg != null) lyricsBg.clearLockedTheme();
+            SpiderLog.log("native mpvplayer mood rotate all on");
+        } else {
+            if (moodMatchedTheme < 0) moodMatchKey = "";
+            requestMoodMatch();
+            SpiderLog.log("native mpvplayer mood rotate all off");
+        }
     }
 
     /** 设置列表里 AI 地址显示短一点（只留 host，完整值点进去改）。 */
@@ -3610,6 +3631,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * 切歌后旧结果回来会丢掉（moodMatchKey 对不上）。 */
     private void requestMoodMatch() {
         if (lyricsBg == null) return;
+        if (moodRotateAll) return; // 轮换所有意境开着：不调 AI、不锁定
         final String key = sttAiKey == null ? "" : sttAiKey;
         if (key.length() == 0) return; // 没设 Key 就不调，保持轮换
         if (lrcTexts == null || lrcTexts.size() == 0) return;
@@ -3714,7 +3736,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         // 还是这首歌才锁（切歌后旧结果丢掉），浮层还显示才锁。
+                        // 轮换所有意境开着也不锁（AI 在跑时用户开了轮换）。
                         if (!epKey.equals(moodMatchKey)) return;
+                        if (moodRotateAll) return;
                         if (lyricsBg == null || lyricsOverlay == null
                                 || lyricsOverlay.getVisibility() != View.VISIBLE) return;
                         lyricsBg.setLockedTheme(themeIdx);
@@ -4887,6 +4911,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (showMusic) itemList.add("AI Key：" + (sttAiKey != null && sttAiKey.length() > 0 ? "已设置" : "未设置"));
         if (showMusic) itemList.add("AI模型：" + sttAiModel);
         if (showMusic) itemList.add("导出SRT字幕");
+        // 轮换所有意境（只在纯音频时出现）：开 = 10 秒一个轮着看全部 10 种意境，
+        // 不走 AI 锁定；关 = 回到 AI 按歌词锁定。放最后，前面下标不动。
+        if (showMusic) itemList.add("轮换所有意境：" + (moodRotateAll ? "开" : "关"));
         final String[] items = itemList.toArray(new String[itemList.size()]);
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle("播放设置");
@@ -4921,6 +4948,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     showSttAiInput(2);
                 } else if (which == 13 && showMusic) {
                     exportSttSrt();
+                } else if (which == 14 && showMusic) {
+                    setMoodRotateAll(!moodRotateAll);
                 }
             }
         });

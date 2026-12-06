@@ -380,30 +380,16 @@ public class SpiderSniffer {
                     return true;
                 }
             });
-            // fix52：WebView 改成放最上层、真正可见——v43 满屏插底层解析通了
-            //（body/nav/vp true，hls/artp 是 function，ready interactive），
-            // 但 defer 脚本（Alpine）一直不初始化，em/ap 还是 false，没发
-            // /video/play，videos:0。插底层还是被播放器界面盖住（occluded），
-            // 渲染器把解析后的 defer 脚本拖住了。浏览器（满屏可见）实测能播，
-            // 所以嗅探时也让它真正可见：addContentView 满屏放最上层。
-            // 代价是嗅探这几秒用户会看到网页；抓到 m3u8 就立刻 cleanupWebView()
-            // 撤掉（checkHit 里先清后回调），超时也清掉。拿不到 activity
-            // 才 fallback 到内容视图底层（v43），再 fallback 到 1x1。
+            // fix53：退回 v43 的挂法（满屏插内容视图最底层）——v44 放最上层
+            // 反而更差（第一轮全 undefined，第二轮只 hls 出来、body 还是 false），
+            // v43 插底层解析是通的（body/nav/vp true，hls/artp function，
+            // ready interactive）。放最上层这个思路错了。退回 v43，defer
+            // 脚本问题另查（探针加了 alpTag/appTag，看脚本标签在不在 DOM 里）。
             // 验证弹窗和 cleanupWebView 都是用 webView.getParent() 通取的，
             // 换挂法不用另改。
             try {
                 boolean attached = false;
                 if (activity != null) {
-                    try {
-                        activity.addContentView(webView,
-                                new ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT));
-                        attached = true;
-                    } catch (Throwable ignored) {
-                    }
-                }
-                if (!attached && activity != null) {
                     try {
                         android.view.View content =
                                 activity.findViewById(android.R.id.content);
@@ -414,6 +400,16 @@ public class SpiderSniffer {
                                             ViewGroup.LayoutParams.MATCH_PARENT));
                             attached = true;
                         }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (!attached && activity != null) {
+                    try {
+                        activity.addContentView(webView,
+                                new ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT));
+                        attached = true;
                     } catch (Throwable ignored) {
                     }
                 }
@@ -431,10 +427,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix52：构建指纹改成 v44（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v44" 这一行，就能证明装的包
+            // fix53：构建指纹改成 v45（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v45" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v44");
+            SpiderLog.log("native sniffer start v45");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override
@@ -678,6 +674,11 @@ public class SpiderSniffer {
             "(function(){var r={};"
             + "try{"
             + "r.alpine=typeof window.Alpine;"
+            // fix53：defer 脚本诊断——alpine/app.ultra 的 <script> 标签在不在
+            // DOM 里。标签在、Alpine 还是 undefined = 下了没执行；标签不在 =
+            // 解析根本没到那一行。
+            + "r.alpTag=!!document.querySelector('script[src*=\"alpine\"]');"
+            + "r.appTag=!!document.querySelector('script[src*=\"app.ultra\"]');"
             + "r.em=!!window.episodeManagerInstance;"
             + "r.link=!!document.querySelector('a[data-line=\"1\"][data-episode=\"1\"]');"
             + "r.videos=document.querySelectorAll('video').length;"

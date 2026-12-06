@@ -380,19 +380,37 @@ public class SpiderSniffer {
                     return true;
                 }
             });
-            // fix49：1x1 直接挂进窗口根——对标 TVBox PlayActivity.configWebViewSys 的
-            // addContentView(webView, 1x1)。之前是挂在 videoBox 里（fix43），但
-            // v40 证明字节到了 WebView、脚本还是不执行：videoBox 要是还没排版
-            // 出来（0 尺寸），里头的 WebView 会被渲染器当成不可见、JS 被限速，
-            // 小桩能跑、大脚本解析不出来。直接挂窗口根（TVBox 就是这么做的），
-            // 不再经过 videoBox。验证弹窗和 cleanupWebView 都是用
-            // webView.getParent() 通取的，换挂法不用另改。
+            // fix51：WebView 改成满屏、插到内容视图最底层——浏览器实测能解析能播，
+            // 嗅探 1x1 不能。差的不是设置也不是 UA，是尺寸/可见性：1x1 的
+            // WebView 渲染器当它不可见、JS 解析被节流，大脚本跑不起来。
+            // 满屏插最底层：渲染器把它当正常可见页面跑，播放器界面（不透明）
+            // 盖在上面，用户看不到网页。拿不到 content 视图才 fallback
+            // 到 addContentView（满屏 + 透明），再 fallback 到 1x1。
+            // 验证弹窗和 cleanupWebView 都是用 webView.getParent() 通取的，
+            // 换挂法不用另改。
             try {
                 boolean attached = false;
                 if (activity != null) {
                     try {
+                        android.view.View content =
+                                activity.findViewById(android.R.id.content);
+                        if (content instanceof ViewGroup) {
+                            ((ViewGroup) content).addView(webView, 0,
+                                    new ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT));
+                            attached = true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (!attached && activity != null) {
+                    try {
+                        webView.setAlpha(0f);
                         activity.addContentView(webView,
-                                new ViewGroup.LayoutParams(1, 1));
+                                new ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT));
                         attached = true;
                     } catch (Throwable ignored) {
                     }
@@ -411,10 +429,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix50：构建指纹改成 v42（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v42" 这一行，就能证明装的包
+            // fix51：构建指纹改成 v43（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v43" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v42");
+            SpiderLog.log("native sniffer start v43");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override

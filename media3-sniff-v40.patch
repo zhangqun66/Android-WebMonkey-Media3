@@ -1,0 +1,39 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 13e4311..5a1132d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -293,11 +293,19 @@ public class SpiderSniffer {
+         }
+     }
+ 
++    // fix48：回脚本字节用的响应改成完整构造（200 + Content-Type +
++    // Content-Length）。简单构造器回的桩能执行（hls stub 已证实），但
++    // OkHttp 取回的 159KB 真脚本回了却不执行（v39：fetch ok 但 artp
++    // 还是 undefined），很可能是 WebView 没把它当成一次正常的 200 脚本
++    // 响应。显式给状态码和长度，排除这一层。
+     private static WebResourceResponse scriptResponse(byte[] bytes) {
+         if (bytes == null || bytes.length == 0) return null;
+         try {
++            Map<String, String> respHeaders = new HashMap<String, String>();
++            respHeaders.put("Content-Type", "text/javascript; charset=utf-8");
++            respHeaders.put("Content-Length", String.valueOf(bytes.length));
+             return new WebResourceResponse("text/javascript", "utf-8",
+-                    new ByteArrayInputStream(bytes));
++                    200, "OK", respHeaders, new ByteArrayInputStream(bytes));
+         } catch (Throwable ignored) {
+             return null;
+         }
+@@ -538,10 +546,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix47：构建指纹改成 v39（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v39" 这一行，就能证明装的包
++            // fix48：构建指纹改成 v40（结构性改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v40" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v39");
++            SpiderLog.log("native sniffer start v40");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override

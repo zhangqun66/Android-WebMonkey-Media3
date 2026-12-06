@@ -24,6 +24,16 @@ public class ReadStore {
     private static final String KEY_SHELF = "shelf";
     private static final String KEY_PROGRESS = "progress";
     private static final String KEY_FONT = "fontSizeSp";
+    private static final String KEY_GLASS = "glassEffect";
+
+    /** 玻璃效果开关（阅读区共用：书架/搜索/详情/书源/发现 + 阅读器浮层）。默认关，关了就是现在样子。 */
+    public static boolean isGlassEffect(Context ctx) {
+        try { return prefs(ctx).getBoolean(KEY_GLASS, false); } catch (Throwable t) { return false; }
+    }
+
+    public static void setGlassEffect(Context ctx, boolean on) {
+        try { prefs(ctx).edit().putBoolean(KEY_GLASS, on).apply(); } catch (Throwable ignored) {}
+    }
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);

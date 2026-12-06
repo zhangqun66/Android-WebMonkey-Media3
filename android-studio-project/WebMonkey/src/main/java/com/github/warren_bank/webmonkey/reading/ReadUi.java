@@ -89,13 +89,26 @@ public class ReadUi {
         return d;
     }
 
-    /** 卡片底：白底 + 浅米描边 + 12dp 圆角。 */
+    /** 玻璃卡片底：半透明底 + 亮色描边 + 20dp 圆角 + 顶部高光渐变。 */
+    public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
+        android.graphics.drawable.GradientDrawable d =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{ReadTheme.glassHiColor(), ReadTheme.glassCardColor()});
+        d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
+        d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
+        return d;
+    }
+
+    /** 卡片底：玻璃开时是玻璃卡片，关时是原来的实色卡片。 */
     public static android.graphics.drawable.Drawable cardBackground(Context ctx) {
+        if (ReadTheme.GLASS) return glassCardBackground(ctx);
         return roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, ReadTheme.RADIUS_CARD);
     }
 
-    /** 输入框底：白底 + 浅米描边 + 10dp 圆角。 */
+    /** 输入框底：玻璃开时跟着变玻璃，关时是原来的实色。 */
     public static android.graphics.drawable.Drawable inputBackground(Context ctx) {
+        if (ReadTheme.GLASS) return glassCardBackground(ctx);
         return roundedStroke(ctx, ReadTheme.INPUT_BG, ReadTheme.BORDER, ReadTheme.RADIUS_INPUT);
     }
 
@@ -182,14 +195,16 @@ public class ReadUi {
         listView.setClipToPadding(false);
     }
 
-    /** 圆角对话框：系统 AlertDialog 默认是方角，弹出来后把窗口底换成白底 16dp 圆角。 */
+    /** 圆角对话框：系统 AlertDialog 默认是方角，弹出来后把窗口底换成白底 16dp 圆角。
+     *  玻璃开时换成玻璃卡片（半透明 + 亮边 + 大圆角）。 */
     public static void roundDialogWindow(android.app.Dialog dialog, Context ctx) {
         try {
             if (dialog != null && dialog.getWindow() != null) {
                 // 描边不能省：CARD（0xFF141416）和页面底 BG（0xFF080808）几乎
                 // 一个色，没描边窗体边缘就融进背景里，整个弹窗“隐形”。
                 dialog.getWindow().setBackgroundDrawable(
-                        roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, 16));
+                        ReadTheme.GLASS ? glassCardBackground(ctx)
+                                : roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, 16));
             }
         } catch (Throwable ignored) {
         }

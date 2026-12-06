@@ -27,6 +27,18 @@ public final class ReadTheme {
     public static int INPUT_BG = 0xFF1E1E1E;    // 输入框底：深灰
     public static int COVER_PH = 0xFF1E1E1E;    // 封面占位：深灰
 
+    // ---- 玻璃效果（开关存在 ReadStore，refresh 时读进来；默认关）----
+    // 玻璃 = 半透明底 + 亮色描边 + 大圆角 + 顶部高光，只做浮层和卡片，
+    // 正文区（纸）不动。关了就是原来的实色卡片。
+    public static boolean GLASS = false;
+    public static final int RADIUS_GLASS = 20;     // 玻璃卡片圆角比普通卡片大
+    /** 玻璃底：字色 16% 透明（字白则白玻璃，字黑则黑玻璃，跟着主题走）。 */
+    public static int glassCardColor() { return (TEXT & 0x00FFFFFF) | 0x29000000; }
+    /** 玻璃顶高光：字色 22% 透明，渐变上端。 */
+    public static int glassHiColor() { return (TEXT & 0x00FFFFFF) | 0x38000000; }
+    /** 玻璃描边：字色 40% 透明，比实心卡片多一道亮边。 */
+    public static int glassBorderColor() { return (TEXT & 0x00FFFFFF) | 0x66000000; }
+
     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */
     public static void refresh(Context ctx) {
         SpiderTheme t = SpiderTheme.load(ctx);
@@ -39,6 +51,7 @@ public final class ReadTheme {
         ACCENT_TEXT = t.accentText;
         INPUT_BG = t.inputBg;
         COVER_PH = t.card;
+        GLASS = ReadStore.isGlassEffect(ctx);
     }
 
     // ---- 圆角（dp）----

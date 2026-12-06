@@ -1,24 +1,23 @@
-media3-sniff-v40.patch (基线 reading-integration f2daf9a, 1 个文件 SpiderSniffer.java, +12/-4)
-嗅探 v40：脚本响应改完整构造（200 + 头），排除响应格式问题
+media3-sniff-v41.patch (基线 reading-integration e66ef50, 1 个文件 SpiderSniffer.java, +20/-9)
+嗅探 v41：WebView 直接挂窗口根（addContentView），排除渲染器节流
 
-v39 测试结论（用户 01:18 日志，cgzq7f3tf）：
-- OkHttp 取回来了：fetch ok artplayer len=159238、danmaku len=72681、
-  ads len=7081，三秒就下完。
-- 但 artp 还是 undefined，body 还是 false，解析还是卡着。
-  也就是说瓶颈已经不在下载了，是还给 WebView 的字节没被执行。
-- 简单构造器回的 hls 桩能执行（hls:"object"），所以问题不在“能不能回”，
-  很可能是 WebView 没把取回的大脚本当成一次正常的 200 脚本响应。
+v40 测试结论（用户 01:26 日志，cgzq7f3tf）：
+- fetch ok 都回来了（artplayer len=159238、danmaku、ads），响应也改成
+  完整 200 了，但 artp 还是 undefined，body 还是 false。
+  字节到了 WebView，脚本就是不执行。
+- 小桩能执行（hls:"object"），大脚本不执行——这像是渲染器限速：
+  WebView 被当成不可见，JS 解析被节流。
+- 之前是挂在 videoBox 里（fix43）。videoBox 要是还没排版出来
+  （0 尺寸），里头的 WebView 会被渲染器当成不可见。
 
-v40 改了什么：
-- scriptResponse() 改用完整构造：
-  WebResourceResponse("text/javascript","utf-8",200,"OK",
-  {Content-Type: text/javascript; charset=utf-8,
-   Content-Length: <字节数>}, stream)。
-  显式给状态码和长度，排除响应格式这一层。
-  hls 桩不动（它已经能执行）。
-- 指纹 v39 -> v40。
+v41 改了什么：
+- WebView 改成 activity.addContentView(webView, 1x1)，直接挂窗口根，
+  跟 TVBox PlayActivity.configWebViewSys 一模一样，不再经过 videoBox。
+  addContentView 失败才 fallback 回 parent.addView。
+  验证弹窗和 cleanupWebView 都是用 webView.getParent() 通取的，不用另改。
+- 指纹 v40 -> v41。
 
-测试：播 4kvm，看 6 秒探针 artp 是不是不再是 undefined、body 是不是 true、
+测试：播 4kvm，看 6 秒探针 artp 是不是出来了、body 是不是 true、
 ready 是不是 complete、有没有抓到 m3u8。
-如果 artp 还是 undefined，说明不是响应格式问题，下一步查渲染器节流
-（1x1 WebView 被当成不可见、JS 被限速）。
+如果 artp 还是 undefined，说明不是挂法问题，下一步直接拿浏览器的
+WebView（可见的）对比，或者走 WASM 直算地址那条路。

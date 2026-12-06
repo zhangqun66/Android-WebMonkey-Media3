@@ -1,0 +1,49 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 5a1132d..a750fea 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -526,13 +526,24 @@ public class SpiderSniffer {
+                     return true;
+                 }
+             });
+-            // fix43：1x1 挂进窗口——对标 TVBox PlayActivity.configWebViewSys 的
+-            // addContentView(webView, 1x1)。脱离窗口的渲染器会被降级，4kvm 解析
+-            // 永远走不完（fix34 的 detached 就是这么卡死的）；parent 是播放页的
+-            // videoBox（已在窗口里的 FrameLayout），1x1 隐形不影响画面。
+-            // cleanupWebView() 里已有从 parent 摘掉的逻辑，销毁不用另改。
++            // fix49：1x1 直接挂进窗口根——对标 TVBox PlayActivity.configWebViewSys 的
++            // addContentView(webView, 1x1)。之前是挂在 videoBox 里（fix43），但
++            // v40 证明字节到了 WebView、脚本还是不执行：videoBox 要是还没排版
++            // 出来（0 尺寸），里头的 WebView 会被渲染器当成不可见、JS 被限速，
++            // 小桩能跑、大脚本解析不出来。直接挂窗口根（TVBox 就是这么做的），
++            // 不再经过 videoBox。验证弹窗和 cleanupWebView 都是用
++            // webView.getParent() 通取的，换挂法不用另改。
+             try {
+-                if (parent != null) {
++                boolean attached = false;
++                if (activity != null) {
++                    try {
++                        activity.addContentView(webView,
++                                new ViewGroup.LayoutParams(1, 1));
++                        attached = true;
++                    } catch (Throwable ignored) {
++                    }
++                }
++                if (!attached && parent != null) {
+                     parent.addView(webView,
+                             new FrameLayout.LayoutParams(1, 1));
+                 }
+@@ -546,10 +557,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix48：构建指纹改成 v40（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v40" 这一行，就能证明装的包
++            // fix49：构建指纹改成 v41（结构性改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v41" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v40");
++            SpiderLog.log("native sniffer start v41");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override

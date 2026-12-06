@@ -105,6 +105,8 @@ public class SpiderSniffer {
     private boolean probesScheduled = false;
     // fix56：defer 脚本手动注入只做一次（6 秒探针触发后 14/30 秒探针不再重复注）。
     private boolean deferInjected = false;
+    // fix58：注入完手动踢一脚自动加载也只做一次（14 秒探针触发后 30 秒探针不再重复踢）。
+    private boolean loadKicked = false;
     // fix32：loadUrl 后约 3 秒再注入一次驱动（onPageFinished 之外的第二通道）。
     private Runnable driverTask;
     // fix42 验证弹窗：只弹一次；sniffUrl 是本次解析页地址（Cookie 桥和日志用）。
@@ -379,6 +381,50 @@ public class SpiderSniffer {
             });
         } catch (Throwable ignored) {
             if (next != null) next.run();
+        }
+    }
+
+    // fix58：注入完手动踢一脚自动加载。v49 证明注入成功了（Alpine 是
+    // object，em/ap 都是 true，页面 JS 也在跑），但 /video/play 一次
+    // 没发。app.ultra 里 init() 是靠 $nextTick 再调 autoLoadCurrentEpisode，
+    // 手动注入的时机可能错过了那个 $nextTick，自动加载没跑起来。
+    // 所以注入完、em 有了、videos 还是 0 时，直接调一次
+    // autoLoadCurrentEpisode()，顺便把 currentLine/currentEpisode 和
+    // 链接找没找到记进日志（好定位是选择器问题还是 loadPlayUrl 内部问题）。
+    private static final String KICK_JS =
+            "(function(){try{"
+            + "var em=window.episodeManagerInstance;"
+            + "if(!em)return 'kick:no-em';"
+            + "var info='line='+em.currentLine+' ep='+em.currentEpisode;"
+            + "var sel='a[data-line=\"'+em.currentLine+'\"][data-episode=\"'+em.currentEpisode+'\"]';"
+            + "var a=document.querySelector(sel);"
+            + "info+=' link='+!!a;"
+            + "if(a)info+=' dataid='+a.getAttribute('dataid');"
+            + "if(typeof em.autoLoadCurrentEpisode==='function'){"
+            + "em.autoLoadCurrentEpisode();info+=' called';"
+            + "}else{info+=' no-autoload';}"
+            + "return 'kick:'+info;"
+            + "}catch(e){return 'kick:err:'+e;}})()";
+
+    private void kickEpisodeLoad() {
+        if (destroyed || done) return;
+        synchronized (this) {
+            if (loadKicked) return;
+            loadKicked = true;
+        }
+        final WebView wv = webView;
+        if (wv == null) return;
+        try {
+            wv.evaluateJavascript(KICK_JS, new ValueCallback<String>() {
+                @Override
+                public void onReceiveValue(String value) {
+                    try {
+                        SpiderLog.log("native sniffer " + value);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
         }
     }
 
@@ -661,10 +707,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix57：构建指纹改成 v49（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v49" 这一行，就能证明装的包
+            // fix58：构建指纹改成 v50（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v50" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v49");
+            SpiderLog.log("native sniffer start v50");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override
@@ -966,6 +1012,17 @@ public class SpiderSniffer {
                                         || value.contains("\\\"ready\\\":\\\"complete\\\"")
                                         || value.contains("\\\"body\\\":true"))) {
                             injectDeferScripts();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    // fix58：注入完了（deferInjected）、em 有了、videos 还是 0 =
+                    // 自动加载没跑起来，手动踢一脚 autoLoadCurrentEpisode。
+                    // 只踢一次（loadKicked）。
+                    try {
+                        if (value != null && deferInjected && !loadKicked
+                                && value.contains("\\\"em\\\":true")
+                                && value.contains("\\\"videos\\\":0")) {
+                            kickEpisodeLoad();
                         }
                     } catch (Throwable ignored) {
                     }

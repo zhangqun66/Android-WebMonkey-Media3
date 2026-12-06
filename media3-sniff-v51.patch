@@ -1,0 +1,106 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 86ddc31..7be143e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -305,6 +305,28 @@ public class SpiderSniffer {
+     // 自己用 evaluateJavascript 按顺序打进去：app.ultra -> alpine ->
+     // resume-play（跟 HTML 里 defer 的顺序一致）。后台线程取，UI
+     // 线程按顺序注（回调链保证顺序），只注一次。
++    // fix59：注入 app.ultra 之前，先把 #wasm-cfg 的 data-js/data-bg
++    // 改成绝对地址。v50 的 30 秒探针钉死了：loadPlayUrl 里的动态
++    // import('/static/wasm/nbmovie_wasm.426511b7.js') 失败，
++    // "The base URL is about:blank because import() is called from a
++    // CORS-cross-origin script"——evaluateJavascript 打进去的脚本
++    // base URL 是 about:blank，相对路径的 import 解析不出来。
++    // 这个路径不是写在 app.ultra 源码里的（源码里只有一处回退值），
++    // 是运行时从 #wasm-cfg 的 dataset 读出来的，所以改源码没用，
++    // 得改 DOM 上的属性。绝对地址不需要 base URL 就能引。
++    // data-bg 也一起改（传给 WASM loader 的 module_or_path）。
++    private static final String WASM_CFG_FIX_JS =
++            "(function(){try{"
++            + "var c=document.getElementById('wasm-cfg');"
++            + "if(!c)return 'wasm-cfg:missing';"
++            + "var js=c.dataset.js,bg=c.dataset.bg;"
++            + "if(js&&js.indexOf('/static/wasm/')===0)"
++            + "c.dataset.js='https://www.4kvm.net'+js;"
++            + "if(bg&&bg.indexOf('/static/wasm/')===0)"
++            + "c.dataset.bg='https://www.4kvm.net'+bg;"
++            + "return 'wasm-cfg:js='+c.dataset.js+' bg='+c.dataset.bg;"
++            + "}catch(e){return 'wasm-cfg:err:'+e;}})()";
++
+     private void injectDeferScripts() {
+         if (destroyed || done) return;
+         synchronized (this) {
+@@ -328,17 +350,47 @@ public class SpiderSniffer {
+                 handler.post(new Runnable() {
+                     @Override
+                     public void run() {
+-                        injectOne(appJs, "app.ultra", new Runnable() {
+-                            @Override
+-                            public void run() {
+-                                injectOne(alpineJs, "alpine", new Runnable() {
+-                                    @Override
+-                                    public void run() {
+-                                        injectOne(resumeJs, "resume-play", null);
+-                                    }
+-                                });
+-                            }
+-                        });
++                        // fix59：先改 wasm-cfg 的路径（见 WASM_CFG_FIX_JS），
++                        // 等改完的回调里再按顺序注 app.ultra -> alpine ->
++                        // resume-play（evaluateJavascript 是异步的，不等回调
++                        // 就注，loadPlayUrl 可能读到没改完的相对路径）。
++                        final WebView wv = webView;
++                        if (wv == null) return;
++                        try {
++                            wv.evaluateJavascript(WASM_CFG_FIX_JS,
++                                    new ValueCallback<String>() {
++                                        @Override
++                                        public void onReceiveValue(String v) {
++                                            try {
++                                                SpiderLog.log("native sniffer " + v);
++                                            } catch (Throwable ignored) {
++                                            }
++                                            injectOne(appJs, "app.ultra", new Runnable() {
++                                                @Override
++                                                public void run() {
++                                                    injectOne(alpineJs, "alpine", new Runnable() {
++                                                        @Override
++                                                        public void run() {
++                                                            injectOne(resumeJs, "resume-play", null);
++                                                        }
++                                                    });
++                                                }
++                                            });
++                                        }
++                                    });
++                        } catch (Throwable ignored) {
++                            injectOne(appJs, "app.ultra", new Runnable() {
++                                @Override
++                                public void run() {
++                                    injectOne(alpineJs, "alpine", new Runnable() {
++                                        @Override
++                                        public void run() {
++                                            injectOne(resumeJs, "resume-play", null);
++                                        }
++                                    });
++                                }
++                            });
++                        }
+                     }
+                 });
+             }
+@@ -707,10 +759,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix58：构建指纹改成 v50（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v50" 这一行，就能证明装的包
++            // fix59：构建指纹改成 v51（结构性改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v51" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v50");
++            SpiderLog.log("native sniffer start v51");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override

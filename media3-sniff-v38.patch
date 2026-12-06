@@ -1,0 +1,92 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 31b8950..6936ff6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -189,6 +189,40 @@ public class SpiderSniffer {
+         }
+     }
+ 
++    // fix46：hls.js 库是不是这个地址（4kvm 的 hls.min.last.js 之类）。
++    // 只认文件名，避免误伤别的脚本。
++    private static boolean isHlsLib(String url) {
++        if (url == null) return false;
++        String lower = url.toLowerCase();
++        int cut = lower.indexOf('?');
++        if (cut < 0) cut = lower.indexOf('#');
++        String path = (cut < 0) ? lower : lower.substring(0, cut);
++        if (!path.endsWith(".js")) return false;
++        int slash = path.lastIndexOf('/');
++        String name = (slash < 0) ? path : path.substring(slash + 1);
++        return name.startsWith("hls.min") || name.equals("hls.js")
++                || (name.startsWith("hls.") && name.indexOf("min") >= 0);
++    }
++
++    // fix46：hls.js 的桩。4kvm 的 hls.min.last.js（536KB）在嗅探 WebView 里
++    // 30 秒都下不完，解析器卡在 58 行等它，body 出不来（v37 探针 hls undefined
++    // 已证实）。直接回空会让页面 JS 的 Hls.isSupported() 抛 ReferenceError，
++    // 走不到原生 fallback；回这个桩则 Hls.isSupported() 为 false，页面走
++    // video.canPlayType 原生 HLS（安卓 WebView 原生支持 m3u8），m3u8 照样被
++    // 请求、照样嗅得到。桩里只定义 isSupported 和空的 Events/Error 枚举，
++    // new Hls() 的分支进不去，不会用到。
++    private static final String HLS_STUB_JS =
++            "window.Hls={isSupported:function(){return false;},"
++            + "Events:{},ErrorTypes:{},ErrorDetails:{}};";
++    private static WebResourceResponse hlsStubResponse() {
++        try {
++            return new WebResourceResponse("text/javascript", "utf-8",
++                    new ByteArrayInputStream(HLS_STUB_JS.getBytes("UTF-8")));
++        } catch (Throwable ignored) {
++            return null;
++        }
++    }
++
+     /** 开始嗅探：必须在主线程调。 */
+     public void start(final String url, final Map<String, String> headers) {
+         if (destroyed || done) return;
+@@ -234,6 +268,17 @@ public class SpiderSniffer {
+                 public WebResourceResponse shouldInterceptRequest(WebView view,
+                         WebResourceRequest request) {
+                     if (request != null && request.getUrl() != null) {
++                        // fix46：hls.js 库直接回桩（见 hlsStubResponse），不等网络
++                        // 下它——4kvm 的 hls.min.last.js 在嗅探 WebView 里 30 秒
++                        // 下不完，解析器卡在 58 行。桩让解析立刻往下走，播时走原生 HLS。
++                        try {
++                            if (isHlsLib(request.getUrl().toString())) {
++                                SpiderLog.log("native sniffer hls stub "
++                                        + request.getUrl().toString());
++                                return hlsStubResponse();
++                            }
++                        } catch (Throwable ignored) {
++                        }
+                         // fix33：广告/统计域名直接返回空响应（对标原版 isAd），
+                         // 不下载、不记 logUrl、不进 checkHit。host 为空也拦
+                         //（原版 TextUtils.isEmpty(host) 同样返回空响应）。
+@@ -263,6 +308,14 @@ public class SpiderSniffer {
+ 
+                 @Override
+                 public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
++                    // fix46：同上，hls.js 库回桩（老版 WebView 调这个签名）。
++                    try {
++                        if (isHlsLib(url)) {
++                            SpiderLog.log("native sniffer hls stub " + url);
++                            return hlsStubResponse();
++                        }
++                    } catch (Throwable ignored) {
++                    }
+                     // fix33：同上，广告/统计域名直接返回空响应。
+                     if (url != null) {
+                         String host = null;
+@@ -371,10 +424,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix45：构建指纹改成 v37（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v37" 这一行，就能证明装的包
++            // fix46：构建指纹改成 v38（结构性改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v38" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v37");
++            SpiderLog.log("native sniffer start v38");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override

@@ -1,20 +1,25 @@
-media3-sniff-v37.patch (基线 reading-integration 6f42388, 1 个文件 SpiderSniffer.java, +9/-3)
-嗅探 v37：探针钉死卡在哪个同步脚本
+media3-sniff-v38.patch (基线 reading-integration 934a2cd, 1 个文件 SpiderSniffer.java, +56/-3)
+嗅探 v38：hls.js 回桩，解析不再等它
 
-v36 测试结论（用户 00:44 日志，cgzq7f3tf）：
-- v36（Activity context）也没修好，解析照样卡死。
-- 但探针定位到了：body:false、nav:false、vp:false，wasmCfg:true。
-  也就是解析卡在 <head> 里、<body>（64 行）之前，卡在 58/59/61/63 行
-  那 4 个同步脚本（hls、artplayer、danmaku、artplayer-ads）之一。
-- 脚本本身查过：都是标准库，加载时只定义类，无同步请求、无限循环、
-  document.write，执行上不会挂；拦截代码也干净（只记地址、不拖下载）。
-  所以只剩一种可能：某个同步脚本一直没下完，解析器在等它。
+v37 测试结论（用户 00:51 日志，cgzq7f3tf）：
+- 钉死了：hls:"undefined"、artp:"undefined"，body:false。
+  536KB 的 hls.min.last.js 请求发出去了，但 30 秒都没下完、没执行，
+  解析器卡在 58 行等它，body 出不来。根因是这个大文件在嗅探 WebView 里
+  下不完（curl 下它不到 1 秒，服务器没问题；拦截代码也干净，不拖下载）。
 
-v37 改了什么：
-- 探针加 r.hls（window.Hls 是否已定义）和 r.artp（window.Artplayer）。
-  Hls 未定义 = 卡在 hls.js（58 行）没下完；Hls 有了、Artplayer 没有 =
-  卡在 artplayer.js（59 行）；两个都有、body 还没有 = 卡在 danmaku
-  （61 行）或 artplayer-ads（63 行）。
-- 指纹 v36 -> v37。
+v38 改了什么：
+- shouldInterceptRequest 拦截 hls.js 库（文件名 hls.min*/hls.js），直接回
+  一个很小的桩，不等网络下它：
+  window.Hls={isSupported:function(){return false;},Events:{},ErrorTypes:{},ErrorDetails:{}};
+- 不能回空：页面 JS 是 if(Hls.isSupported()){...}else if(video.canPlayType
+  ('application/vnd.apple.mpegurl')){video.src=url}，Hls 未定义会抛
+  ReferenceError，走不到 fallback。回桩则 isSupported() 为 false，页面走
+  原生 HLS（安卓 WebView 原生支持 m3u8），m3u8 照样被请求、照样嗅得到。
+- 桩只认 hls.js 库文件名，artplayer/artplayer-ads/app.ultra 这些都不动。
+- 指纹 v37 -> v38，拦截成功记 "native sniffer hls stub <url>"。
 
-测试：播 4kvm，看 6 秒探针那一行，把 hls/artp 两个值发回来。
+已在 Node 里验证：isHlsLib 只拦 hls.js、不误伤别的脚本；桩执行后
+Hls.isSupported() 为 false，页面逻辑走到 video.src = m3u8。
+
+测试：播 4kvm，看日志有没有 "native sniffer hls stub"、6 秒探针 body 是不是
+true、ready 是不是 complete、alpine 是不是出来了、有没有抓到 m3u8。

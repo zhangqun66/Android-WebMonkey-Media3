@@ -25,6 +25,12 @@ import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /**
  * SpiderSniffer：第 7 期 fix7，内置 WebView 嗅探器。
@@ -241,6 +247,59 @@ public class SpiderSniffer {
         }
     }
 
+    // fix55：defer 脚本（app.ultra.min.js、alpine.js、resume-play.js）
+    // 也在 WebView 里下不下来。v46 证明解析通了，但 6/14/30 秒探针
+    // alpine 还是 undefined——defer 脚本跟同步脚本一个毛病。
+    // 这 3 个不能回桩（app.ultra 里就是 episodeManager 和 loadPlayUrl，
+    // 桩了就没人调 /video/play），只能帮它下：OkHttp 同步取 10 秒，
+    // 取到了把字节还给 WebView，取不到返回 null 让 WebView 照常走。
+    // comments/lazy-load/wasm 不动，只认这 3 个文件名。
+    private static final OkHttpClient httpClient =
+            new OkHttpClient.Builder()
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .build();
+
+    private static boolean isDeferScript(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase();
+        int cut = lower.indexOf('?');
+        if (cut < 0) cut = lower.indexOf('#');
+        String path = (cut < 0) ? lower : lower.substring(0, cut);
+        if (!path.endsWith(".js")) return false;
+        int slash = path.lastIndexOf('/');
+        String name = (slash < 0) ? path : path.substring(slash + 1);
+        return name.contains("app.ultra")
+                || name.startsWith("alpine")
+                || name.startsWith("resume-play");
+    }
+
+    private static WebResourceResponse fetchJsResponse(String url) {
+        try {
+            Request req = new Request.Builder().url(url).build();
+            Response resp = httpClient.newCall(req).execute();
+            try {
+                if (resp == null || !resp.isSuccessful()) return null;
+                ResponseBody body = resp.body();
+                if (body == null) return null;
+                byte[] bytes = body.bytes();
+                if (bytes == null || bytes.length == 0) return null;
+                Map<String, String> headers = new HashMap<String, String>();
+                headers.put("Content-Type", "text/javascript");
+                headers.put("Content-Length", String.valueOf(bytes.length));
+                return new WebResourceResponse("text/javascript", "utf-8",
+                        200, "OK", headers,
+                        new ByteArrayInputStream(bytes));
+            } finally {
+                if (resp != null) resp.close();
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     /** 开始嗅探：必须在主线程调。 */
     public void start(final String url, final Map<String, String> headers) {
         if (destroyed || done) return;
@@ -315,6 +374,22 @@ public class SpiderSniffer {
                             }
                         } catch (Throwable ignored) {
                         }
+                        // fix55：defer 脚本 OkHttp 帮下（见 fetchJsResponse），
+                        // 取不到返回 null 让 WebView 照常走。
+                        try {
+                            if (isDeferScript(request.getUrl().toString())) {
+                                WebResourceResponse r =
+                                        fetchJsResponse(request.getUrl().toString());
+                                if (r != null) {
+                                    SpiderLog.log("native sniffer fetch ok "
+                                            + request.getUrl().toString());
+                                    return r;
+                                }
+                                SpiderLog.log("native sniffer fetch fail "
+                                        + request.getUrl().toString());
+                            }
+                        } catch (Throwable ignored) {
+                        }
                         // 第 7 期 fix8：把浏览器发请求时的 header 也抓下来
                         //（里面有 Referer、User-Agent），-13 重试时合并进 MPV 的 header。
                         Map<String, String> rh = null;
@@ -337,6 +412,18 @@ public class SpiderSniffer {
                         if (isPlayerScript(url)) {
                             SpiderLog.log("native sniffer stub " + url);
                             return stubResponse(url);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    // fix55：同上，defer 脚本 OkHttp 帮下，取不到放行。
+                    try {
+                        if (isDeferScript(url)) {
+                            WebResourceResponse r = fetchJsResponse(url);
+                            if (r != null) {
+                                SpiderLog.log("native sniffer fetch ok " + url);
+                                return r;
+                            }
+                            SpiderLog.log("native sniffer fetch fail " + url);
                         }
                     } catch (Throwable ignored) {
                     }
@@ -495,10 +582,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix54：构建指纹改成 v46（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v46" 这一行，就能证明装的包
+            // fix55：构建指纹改成 v47（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v47" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v46");
+            SpiderLog.log("native sniffer start v47");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override

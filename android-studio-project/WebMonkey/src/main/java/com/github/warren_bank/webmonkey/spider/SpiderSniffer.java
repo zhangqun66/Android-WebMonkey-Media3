@@ -189,6 +189,58 @@ public class SpiderSniffer {
         }
     }
 
+    // fix54：4 个同步播放器脚本（hls.js 58 行、artplayer.js 59 行、
+    // danmaku 61 行、artplayer-ads 63 行）在嗅探 WebView 里下不完，
+    // 解析器卡在 head、body 出不来，而且是不确定的（v43 运气好过了，
+    // v45 又卡了）。直接回桩，不让解析器等网络：桩只定义页面要认的
+    // 全局变量，让解析立刻往下走、defer 脚本跑起来发 /video/play。
+    // 嗅探只要 m3u8 地址，页面自己的播放器跑不跑无所谓。
+    private static boolean isPlayerScript(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase();
+        int cut = lower.indexOf('?');
+        if (cut < 0) cut = lower.indexOf('#');
+        String path = (cut < 0) ? lower : lower.substring(0, cut);
+        if (!path.endsWith(".js")) return false;
+        int slash = path.lastIndexOf('/');
+        String name = (slash < 0) ? path : path.substring(slash + 1);
+        return name.startsWith("hls.min") || name.equals("hls.js")
+                || name.startsWith("artplayer")
+                || name.contains("danmaku");
+    }
+
+    private static String stubJsFor(String url) {
+        if (url == null) return "/* stub */";
+        String lower = url.toLowerCase();
+        if (lower.contains("hls")) {
+            // v38 的桩：Hls.isSupported() 返回 false，页面走原生 HLS
+            //（video.src = m3u8），m3u8 照样被请求、照样嗅得到。
+            return "window.Hls={isSupported:function(){return false;},"
+                    + "Events:{},ErrorTypes:{},ErrorDetails:{}};";
+        }
+        if (lower.contains("artplayer") && !lower.contains("danmaku")
+                && !lower.contains("ads")) {
+            // 最小 Artplayer 构造器：new Artplayer() 能跑，方法都是空操作。
+            // 集数管理（episodeManager）调 /video/play 不依赖它。
+            return "window.Artplayer=function(){"
+                    + "this.on=function(){};this.play=function(){};"
+                    + "this.pause=function(){};this.destroy=function(){};"
+                    + "this.notice={show:''};};";
+        }
+        // danmaku / artplayer-ads 插件：空桩，解析器只求它执行完。
+        return "/* stub */";
+    }
+
+    private static WebResourceResponse stubResponse(String url) {
+        try {
+            return new WebResourceResponse("text/javascript", "utf-8",
+                    new ByteArrayInputStream(
+                            stubJsFor(url).getBytes("UTF-8")));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     /** 开始嗅探：必须在主线程调。 */
     public void start(final String url, final Map<String, String> headers) {
         if (destroyed || done) return;
@@ -254,6 +306,15 @@ public class SpiderSniffer {
                             SpiderLog.log("native sniffer blocked " + host);
                             return emptyResponse();
                         }
+                        // fix54：同步播放器脚本回桩（见 stubResponse），不等网络下它。
+                        try {
+                            if (isPlayerScript(request.getUrl().toString())) {
+                                SpiderLog.log("native sniffer stub "
+                                        + request.getUrl().toString());
+                                return stubResponse(request.getUrl().toString());
+                            }
+                        } catch (Throwable ignored) {
+                        }
                         // 第 7 期 fix8：把浏览器发请求时的 header 也抓下来
                         //（里面有 Referer、User-Agent），-13 重试时合并进 MPV 的 header。
                         Map<String, String> rh = null;
@@ -271,7 +332,14 @@ public class SpiderSniffer {
 
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-                    // fix50：同上，脚本不再拦截（跟 TVBox 一样放行）。
+                    // fix54：同上，同步播放器脚本回桩（老版 WebView 调这个签名）。
+                    try {
+                        if (isPlayerScript(url)) {
+                            SpiderLog.log("native sniffer stub " + url);
+                            return stubResponse(url);
+                        }
+                    } catch (Throwable ignored) {
+                    }
                     // fix33：同上，广告/统计域名直接返回空响应。
                     if (url != null) {
                         String host = null;
@@ -427,10 +495,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix53：构建指纹改成 v45（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v45" 这一行，就能证明装的包
+            // fix54：构建指纹改成 v46（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v46" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v45");
+            SpiderLog.log("native sniffer start v46");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override

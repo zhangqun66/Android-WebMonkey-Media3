@@ -182,8 +182,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 第 11 期 fix9：行尾固定“更多”按钮（在滚动条外面，不跟着滚）。
     private Button btnEpsMore;
     // 分集倒序：点一下把 eps 原地反转，当前集下标跟着换算；换线路重载 eps 时
-    // 也按这个状态反转，保持一致。按钮文字跟着状态变（正序时“倒序”，倒序时“正序”）。
-    private Button btnEpsReverse;
+    // 也按这个状态反转，保持一致。符号接在“选集”标题后面，不用文字按钮：
+    // 正序时 →，倒序时 ←，点一下切换。
+    private TextView tvEpsReverseArrow;
     private boolean epsReversed = false;
     private LinearLayout srcRow;
     private TextView tvDesc;
@@ -2125,8 +2126,29 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 选集区：标题 + 横向滚动行 + 行尾固定“更多”按钮
         epsSection = new LinearLayout(this);
         epsSection.setOrientation(LinearLayout.VERTICAL);
+        // 倒序符号接在“选集”标题后面：正序 →，倒序 ←，点一下切换方向。
+        LinearLayout epsTitleRow = new LinearLayout(this);
+        epsTitleRow.setOrientation(LinearLayout.HORIZONTAL);
+        epsTitleRow.setGravity(Gravity.CENTER_VERTICAL);
         epsTitle = makeSectionTitle("选集");
-        epsSection.addView(epsTitle);
+        epsTitleRow.addView(epsTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        tvEpsReverseArrow = new TextView(this);
+        tvEpsReverseArrow.setText(epsReversed ? "←" : "→");
+        tvEpsReverseArrow.setTextSize(18);
+        tvEpsReverseArrow.setTextColor(theme.accent);
+        tvEpsReverseArrow.setPadding(dp(8), dp(2), dp(8), dp(2));
+        tvEpsReverseArrow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleEpsReverse();
+            }
+        });
+        LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        arrowLp.leftMargin = dp(4);
+        epsTitleRow.addView(tvEpsReverseArrow, arrowLp);
+        epsSection.addView(epsTitleRow);
         LinearLayout epsBar = new LinearLayout(this);
         epsBar.setOrientation(LinearLayout.HORIZONTAL);
         epsBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -2139,27 +2161,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         epsBar.addView(epsScroll, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        // 反向排序：点一下分集倒转（最新一集排到最前面），再点恢复正序；
-        // 按钮文字跟着状态变。放在“更多”左边，同样固定在行尾不跟着滚。
-        btnEpsReverse = new Button(this);
-        btnEpsReverse.setText("倒序");
-        btnEpsReverse.setTextSize(13);
-        btnEpsReverse.setAllCaps(false);
-        btnEpsReverse.setMinWidth(dp(56));
-        btnEpsReverse.setPadding(dp(10), dp(6), dp(10), dp(6));
-        btnEpsReverse.setMaxLines(1);
-        btnEpsReverse.setBackground(SpiderTheme.roundedStroke(this, theme.pillBg, theme.accent, 16));
-        btnEpsReverse.setTextColor(theme.accent);
-        btnEpsReverse.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleEpsReverse();
-            }
-        });
-        LinearLayout.LayoutParams revLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        revLp.leftMargin = dp(8);
-        epsBar.addView(btnEpsReverse, revLp);
         // 第 11 期 fix9：“更多”入口看不见的根因——之前“全部”按钮是滚动行里
         // 的最后一个子项，集一多就被滚出屏幕右边；renderEpsGrid 还会自动滚到
         // 当前集（一般在中间），按钮更到不了眼前；滚动条又关了，连个提示都没有。
@@ -2262,15 +2263,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (epIndex >= 0 && epIndex < eps.size()) {
             epIndex = eps.size() - 1 - epIndex;
         }
-        updateEpsReverseBtn();
+        updateEpsReverseArrow();
         renderEpsGrid();
         SpiderLog.log("native mpvplayer eps reverse=" + epsReversed + " epIndex=" + epIndex);
     }
 
-    /** 倒序按钮文字：正序时显示“倒序”，倒序时显示“正序”。 */
-    private void updateEpsReverseBtn() {
-        if (btnEpsReverse != null) {
-            btnEpsReverse.setText(epsReversed ? "正序" : "倒序");
+    /** 倒序符号：正序时 →，倒序时 ←。 */
+    private void updateEpsReverseArrow() {
+        if (tvEpsReverseArrow != null) {
+            tvEpsReverseArrow.setText(epsReversed ? "←" : "→");
         }
     }
 
@@ -2278,7 +2279,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * 点哪集跳哪集；渲染完滚到当前集可见；没有剧集信息就整区隐藏。 */
     private void renderEpsGrid() {
         if (epsScroll == null || epsRow == null || epsSection == null) return;
-        updateEpsReverseBtn();
+        updateEpsReverseArrow();
         epsRow.removeAllViews();
         if (eps == null || eps.isEmpty()) {
             epsSection.setVisibility(View.GONE);
@@ -2382,8 +2383,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         } catch (Throwable ignored) {
         }
         title.setPadding(0, dp(4), 0, dp(8));
-        titleRow.addView(title, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        // 标题自适应宽，倒序符号紧跟在“选集”后面（不占满整行推到最右边）。
+        titleRow.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         body.addView(titleRow);
         // 搜索框：集名或集号，输完即滤。
         final EditText etSearch = new EditText(this);
@@ -2405,22 +2407,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         final int maxW = getResources().getDisplayMetrics().widthPixels - dp(64);
         final View[] currentChip = new View[1];
         buildEpisodeFlow(flow, maxW, currentChip, null, d);
-        // 抽屉里的倒序开关：和主页面同一个状态，点它当场把抽屉重建一遍
-        // （按当前搜索词过滤），并滚到当前集。
-        final Button btnDrawerReverse = new Button(this);
-        btnDrawerReverse.setText(epsReversed ? "正序" : "倒序");
-        btnDrawerReverse.setTextSize(13);
-        btnDrawerReverse.setAllCaps(false);
-        btnDrawerReverse.setMinWidth(dp(56));
-        btnDrawerReverse.setPadding(dp(10), dp(6), dp(10), dp(6));
-        btnDrawerReverse.setMaxLines(1);
-        btnDrawerReverse.setBackground(SpiderTheme.roundedStroke(this, theme.pillBg, theme.accent, 16));
-        btnDrawerReverse.setTextColor(theme.accent);
-        btnDrawerReverse.setOnClickListener(new View.OnClickListener() {
+        // 抽屉里的倒序符号：接在“选集”标题后面，和主页面同一个状态，点它当场把抽屉重建一遍
+        // （按当前搜索词过滤），并滚到当前集。正序 →，倒序 ←。
+        final TextView tvDrawerReverseArrow = new TextView(this);
+        tvDrawerReverseArrow.setText(epsReversed ? "←" : "→");
+        tvDrawerReverseArrow.setTextSize(18);
+        tvDrawerReverseArrow.setTextColor(theme.accent);
+        tvDrawerReverseArrow.setPadding(dp(8), dp(2), dp(8), dp(2));
+        tvDrawerReverseArrow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 toggleEpsReverse();
-                btnDrawerReverse.setText(epsReversed ? "正序" : "倒序");
+                tvDrawerReverseArrow.setText(epsReversed ? "←" : "→");
                 String q = etSearch == null ? "" : etSearch.getText().toString();
                 buildEpisodeFlow(flow, maxW, currentChip, q, d);
                 if (currentChip[0] != null) {
@@ -2434,7 +2432,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 }
             }
         });
-        titleRow.addView(btnDrawerReverse);
+        titleRow.addView(tvDrawerReverseArrow);
         sv.addView(body);
         // 抽屉高最多 70% 屏高（照 SpiderSheet.finishSheet 的规矩）。
         int sw = getResources().getDisplayMetrics().widthPixels;

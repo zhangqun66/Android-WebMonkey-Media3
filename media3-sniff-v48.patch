@@ -1,0 +1,214 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index e0c9d21..47b3d38 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -103,6 +103,8 @@ public class SpiderSniffer {
+     private Runnable probeTask14s;
+     private Runnable probeTask30s;
+     private boolean probesScheduled = false;
++    // fix56：defer 脚本手动注入只做一次（6 秒探针触发后 14/30 秒探针不再重复注）。
++    private boolean deferInjected = false;
+     // fix32：loadUrl 后约 3 秒再注入一次驱动（onPageFinished 之外的第二通道）。
+     private Runnable driverTask;
+     // fix42 验证弹窗：只弹一次；sniffUrl 是本次解析页地址（Cookie 桥和日志用）。
+@@ -276,7 +278,8 @@ public class SpiderSniffer {
+                 || name.startsWith("resume-play");
+     }
+ 
+-    private static WebResourceResponse fetchJsResponse(String url) {
++    // fix56：OkHttp 取脚本正文（给手动注入用），取不到返回 null。
++    private static String fetchJsString(String url) {
+         try {
+             Request req = new Request.Builder().url(url).build();
+             Response resp = httpClient.newCall(req).execute();
+@@ -284,14 +287,7 @@ public class SpiderSniffer {
+                 if (resp == null || !resp.isSuccessful()) return null;
+                 ResponseBody body = resp.body();
+                 if (body == null) return null;
+-                byte[] bytes = body.bytes();
+-                if (bytes == null || bytes.length == 0) return null;
+-                Map<String, String> headers = new HashMap<String, String>();
+-                headers.put("Content-Type", "text/javascript");
+-                headers.put("Content-Length", String.valueOf(bytes.length));
+-                return new WebResourceResponse("text/javascript", "utf-8",
+-                        200, "OK", headers,
+-                        new ByteArrayInputStream(bytes));
++                return body.string();
+             } finally {
+                 if (resp != null) resp.close();
+             }
+@@ -300,6 +296,92 @@ public class SpiderSniffer {
+         }
+     }
+ 
++    // fix56：defer 脚本在被盖住的 WebView 里不执行（v47 证明：OkHttp
++    // 取到了、字节也还了，Alpine 还是 undefined）。解析器跑完靠的是
++    // 同步脚本和桩，defer 脚本在解析完之后才跑，那会儿页面被当成
++    // 不可见，JS 被节流。所以不等浏览器跑 defer 了，解析一完就
++    // 自己用 evaluateJavascript 按顺序打进去：app.ultra -> alpine ->
++    // resume-play（跟 HTML 里 defer 的顺序一致）。后台线程取，UI
++    // 线程按顺序注（回调链保证顺序），只注一次。
++    private void injectDeferScripts() {
++        if (destroyed || done) return;
++        synchronized (this) {
++            if (deferInjected) return;
++            deferInjected = true;
++        }
++        SpiderLog.log("native sniffer inject defer start");
++        new Thread(new Runnable() {
++            @Override
++            public void run() {
++                final String appJs = fetchJsString(
++                        "https://www.4kvm.net/static/js/dist/app.ultra.min.eaab2535.js");
++                final String alpineJs = fetchJsString(
++                        "https://www.4kvm.net/static/js/alpine.7b69e646.js");
++                final String resumeJs = fetchJsString(
++                        "https://www.4kvm.net/static/js/resume-play.4fc780f1.js");
++                SpiderLog.log("native sniffer inject fetched app="
++                        + (appJs == null ? 0 : appJs.length())
++                        + " alpine=" + (alpineJs == null ? 0 : alpineJs.length())
++                        + " resume=" + (resumeJs == null ? 0 : resumeJs.length()));
++                handler.post(new Runnable() {
++                    @Override
++                    public void run() {
++                        injectOne(appJs, "app.ultra", new Runnable() {
++                            @Override
++                            public void run() {
++                                injectOne(alpineJs, "alpine", new Runnable() {
++                                    @Override
++                                    public void run() {
++                                        injectOne(resumeJs, "resume-play", null);
++                                    }
++                                });
++                            }
++                        });
++                    }
++                });
++            }
++        }).start();
++    }
++
++    private void injectOne(final String js, final String name,
++            final Runnable next) {
++        if (destroyed || done) {
++            if (next != null) next.run();
++            return;
++        }
++        final WebView wv = webView;
++        if (wv == null || js == null || js.length() == 0) {
++            SpiderLog.log("native sniffer inject skip " + name);
++            if (next != null) next.run();
++            return;
++        }
++        try {
++            wv.evaluateJavascript(js, new ValueCallback<String>() {
++                @Override
++                public void onReceiveValue(String value) {
++                    SpiderLog.log("native sniffer inject done " + name);
++                    // 注完立刻查一次 Alpine 起没起来（注完 app.ultra 还没有，
++                    // 注完 alpine 才有；evaluateJavascript 是异步的，结果在
++                    // 回调里记，不能同步取）。
++                    try {
++                        wv.evaluateJavascript("typeof window.Alpine",
++                                new ValueCallback<String>() {
++                                    @Override
++                                    public void onReceiveValue(String v) {
++                                        SpiderLog.log("native sniffer inject "
++                                                + "alpine=" + v + " after " + name);
++                                    }
++                                });
++                    } catch (Throwable ignored) {
++                    }
++                    if (next != null) next.run();
++                }
++            });
++        } catch (Throwable ignored) {
++            if (next != null) next.run();
++        }
++    }
++
+     /** 开始嗅探：必须在主线程调。 */
+     public void start(final String url, final Map<String, String> headers) {
+         if (destroyed || done) return;
+@@ -374,19 +456,17 @@ public class SpiderSniffer {
+                             }
+                         } catch (Throwable ignored) {
+                         }
+-                        // fix55：defer 脚本 OkHttp 帮下（见 fetchJsResponse），
+-                        // 取不到返回 null 让 WebView 照常走。
++                        // fix56：defer 脚本改回空响应——v47 证明 OkHttp 取了、
++                        // 字节还了，defer 还是不执行（被盖住的页面 JS 被节流）。
++                        // 空响应让 WebView 不等它下载，真正的 JS 由
++                        // injectDeferScripts() 在解析完后手动打进去。
+                         try {
+                             if (isDeferScript(request.getUrl().toString())) {
+-                                WebResourceResponse r =
+-                                        fetchJsResponse(request.getUrl().toString());
+-                                if (r != null) {
+-                                    SpiderLog.log("native sniffer fetch ok "
+-                                            + request.getUrl().toString());
+-                                    return r;
+-                                }
+-                                SpiderLog.log("native sniffer fetch fail "
++                                SpiderLog.log("native sniffer defer empty "
+                                         + request.getUrl().toString());
++                                return new WebResourceResponse("text/javascript",
++                                        "utf-8", new ByteArrayInputStream(
++                                                "".getBytes("UTF-8")));
+                             }
+                         } catch (Throwable ignored) {
+                         }
+@@ -415,15 +495,14 @@ public class SpiderSniffer {
+                         }
+                     } catch (Throwable ignored) {
+                     }
+-                    // fix55：同上，defer 脚本 OkHttp 帮下，取不到放行。
++                    // fix56：同上，defer 脚本回空响应（老版 WebView 调这个签名），
++                    // 真正的 JS 由 injectDeferScripts() 手动打进去。
+                     try {
+                         if (isDeferScript(url)) {
+-                            WebResourceResponse r = fetchJsResponse(url);
+-                            if (r != null) {
+-                                SpiderLog.log("native sniffer fetch ok " + url);
+-                                return r;
+-                            }
+-                            SpiderLog.log("native sniffer fetch fail " + url);
++                            SpiderLog.log("native sniffer defer empty " + url);
++                            return new WebResourceResponse("text/javascript",
++                                    "utf-8", new ByteArrayInputStream(
++                                            "".getBytes("UTF-8")));
+                         }
+                     } catch (Throwable ignored) {
+                     }
+@@ -582,10 +661,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix55：构建指纹改成 v47（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v47" 这一行，就能证明装的包
++            // fix56：构建指纹改成 v48（结构性改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v48" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v47");
++            SpiderLog.log("native sniffer start v48");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override
+@@ -873,6 +952,17 @@ public class SpiderSniffer {
+                         SpiderLog.log("native sniffer probe " + value);
+                     } catch (Throwable ignored) {
+                     }
++                    // fix56：解析完了（ready interactive/complete）但 Alpine
++                    // 还是 undefined = defer 脚本没执行，手动打进去。只做一次。
++                    try {
++                        if (value != null
++                                && value.contains("\"alpine\":\"undefined\"")
++                                && (value.contains("\"ready\":\"interactive\"")
++                                        || value.contains("\"ready\":\"complete\""))) {
++                            injectDeferScripts();
++                        }
++                    } catch (Throwable ignored) {
++                    }
+                 }
+             });
+         } catch (Throwable ignored) {

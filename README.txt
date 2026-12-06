@@ -1,25 +1,25 @@
-media3-sniff-v38.patch (基线 reading-integration 934a2cd, 1 个文件 SpiderSniffer.java, +56/-3)
-嗅探 v38：hls.js 回桩，解析不再等它
+media3-sniff-v39.patch (基线 reading-integration 776ef8f, 1 个文件 SpiderSniffer.java, +117/-3)
+嗅探 v39：播放器脚本改走 OkHttp 取，绕开 WebView 里卡住的下载
 
-v37 测试结论（用户 00:51 日志，cgzq7f3tf）：
-- 钉死了：hls:"undefined"、artp:"undefined"，body:false。
-  536KB 的 hls.min.last.js 请求发出去了，但 30 秒都没下完、没执行，
-  解析器卡在 58 行等它，body 出不来。根因是这个大文件在嗅探 WebView 里
-  下不完（curl 下它不到 1 秒，服务器没问题；拦截代码也干净，不拖下载）。
+v38 测试结论（用户 01:02 日志，cgzq7f3tf）：
+- 桩起作用了：hls:"object"，解析过了 58 行。
+- 但 artplayer.js（159KB）接着卡在 59 行：artp 还是 undefined，body 还是 false，
+  30 秒下不完。说明不只 hls.js 一个在卡，WebView 的网络在拖这些脚本。
+- 已确认探针没查错：artplayer.js 确实定义 window.Artplayer，页面也确实
+  new Artplayer(...)，artp undefined 就是没执行。
+- CSS 不是瓶颈：hls 桩能执行，说明同步脚本要等的样式表已经下完了。
 
-v38 改了什么：
-- shouldInterceptRequest 拦截 hls.js 库（文件名 hls.min*/hls.js），直接回
-  一个很小的桩，不等网络下它：
-  window.Hls={isSupported:function(){return false;},Events:{},ErrorTypes:{},ErrorDetails:{}};
-- 不能回空：页面 JS 是 if(Hls.isSupported()){...}else if(video.canPlayType
-  ('application/vnd.apple.mpegurl')){video.src=url}，Hls 未定义会抛
-  ReferenceError，走不到 fallback。回桩则 isSupported() 为 false，页面走
-  原生 HLS（安卓 WebView 原生支持 m3u8），m3u8 照样被请求、照样嗅得到。
-- 桩只认 hls.js 库文件名，artplayer/artplayer-ads/app.ultra 这些都不动。
-- 指纹 v37 -> v38，拦截成功记 "native sniffer hls stub <url>"。
+v39 改了什么：
+- 拦截器里，播放器脚本（artplayer.js / artplayer-plugin-danmaku /
+  artplayer-ads，只认文件名）改走 OkHttp 同步取，10 秒超时，把字节直接
+  还给 WebView（text/javascript），绕开 WebView 里卡住的下载。
+  取不到/超时/非 200 就返回 null，让 WebView 照常走，不比原来更差。
+  带上请求的 UA/Referer。hls.js 保持回桩（fix46）。
+- 拦截成功记 "native sniffer fetch ok <url> len=N"，失败记 "native sniffer fetch fail <url>"。
+- 指纹 v38 -> v39。
+- OkHttp 在工程里是现成的（WmServerManager、WmProxy 等 5 个文件都在用），
+  不用加依赖。
 
-已在 Node 里验证：isHlsLib 只拦 hls.js、不误伤别的脚本；桩执行后
-Hls.isSupported() 为 false，页面逻辑走到 video.src = m3u8。
-
-测试：播 4kvm，看日志有没有 "native sniffer hls stub"、6 秒探针 body 是不是
-true、ready 是不是 complete、alpine 是不是出来了、有没有抓到 m3u8。
+测试：播 4kvm，看日志有没有 "native sniffer fetch ok"（artplayer 那几行）、
+6 秒探针 body 是不是 true、artp 是不是不再是 undefined、ready 是不是 complete、
+有没有抓到 m3u8。

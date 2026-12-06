@@ -1,0 +1,153 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 6936ff6..13e4311 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -223,6 +223,86 @@ public class SpiderSniffer {
+         }
+     }
+ 
++    // fix47：要改走 OkHttp 取的播放器脚本（同步脚本，卡住就拖住解析）。
++    // 只认文件名。hls.js 不在这里——它走桩（fix46）。
++    private static boolean isPlayerScript(String url) {
++        if (url == null) return false;
++        String lower = url.toLowerCase();
++        int cut = lower.indexOf('?');
++        if (cut < 0) cut = lower.indexOf('#');
++        String path = (cut < 0) ? lower : lower.substring(0, cut);
++        if (!path.endsWith(".js")) return false;
++        int slash = path.lastIndexOf('/');
++        String name = (slash < 0) ? path : path.substring(slash + 1);
++        return name.startsWith("artplayer") || name.indexOf("danmaku") >= 0;
++    }
++
++    // fix47：取脚本用的 OkHttp 客户端（单例）。WebView 自己的网络下 4kvm 的
++    // 播放器脚本会卡死（v38：artplayer.js 29 秒下不完），OkHttp 是另一套
++    // 网络栈，绕开它。超时设 10 秒，取不到就 fallback，不拖住解析器。
++    private static volatile okhttp3.OkHttpClient fetchClient = null;
++    private static okhttp3.OkHttpClient getFetchClient() {
++        if (fetchClient != null) return fetchClient;
++        synchronized (SpiderSniffer.class) {
++            if (fetchClient != null) return fetchClient;
++            try {
++                fetchClient = new okhttp3.OkHttpClient.Builder()
++                        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
++                        .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
++                        .followRedirects(true)
++                        .build();
++            } catch (Throwable ignored) {
++                fetchClient = null;
++            }
++            return fetchClient;
++        }
++    }
++
++    // fix47：用 OkHttp 同步取一个脚本的字节（在 shouldInterceptRequest 的
++    // IO 线程上调）。带上请求的 UA/Referer（有的站认这个）。取不到、超时、
++    // 非 200 都返回 null，让 WebView 照常走，不比原来更差。
++    private static byte[] fetchScriptBytes(String url, Map<String, String> reqHeaders) {
++        if (url == null) return null;
++        okhttp3.OkHttpClient client;
++        try {
++            client = getFetchClient();
++        } catch (Throwable ignored) {
++            return null;
++        }
++        if (client == null) return null;
++        okhttp3.Response resp = null;
++        try {
++            okhttp3.Request.Builder rb = new okhttp3.Request.Builder().url(url);
++            if (reqHeaders != null) {
++                String ua = reqHeaders.get("User-Agent");
++                if (ua != null && ua.length() > 0) rb.header("User-Agent", ua);
++                String ref = reqHeaders.get("Referer");
++                if (ref != null && ref.length() > 0) rb.header("Referer", ref);
++            }
++            resp = client.newCall(rb.build()).execute();
++            if (resp == null || !resp.isSuccessful()) return null;
++            okhttp3.ResponseBody body = resp.body();
++            if (body == null) return null;
++            return body.bytes();
++        } catch (Throwable ignored) {
++            return null;
++        } finally {
++            if (resp != null) {
++                try { resp.close(); } catch (Throwable ignored) {}
++            }
++        }
++    }
++
++    private static WebResourceResponse scriptResponse(byte[] bytes) {
++        if (bytes == null || bytes.length == 0) return null;
++        try {
++            return new WebResourceResponse("text/javascript", "utf-8",
++                    new ByteArrayInputStream(bytes));
++        } catch (Throwable ignored) {
++            return null;
++        }
++    }
++
+     /** 开始嗅探：必须在主线程调。 */
+     public void start(final String url, final Map<String, String> headers) {
+         if (destroyed || done) return;
+@@ -299,6 +379,26 @@ public class SpiderSniffer {
+                         } catch (Throwable ignored) {
+                         }
+                         if (rh == null) rh = new HashMap<String, String>();
++                        // fix47：播放器脚本改走 OkHttp 取（见 fetchScriptBytes），
++                        // 不等 WebView 自己的网络——4kvm 的 artplayer.js 在
++                        // WebView 里 29 秒下不完（v38），解析器卡在 59 行。
++                        // 取到了就直接把字节还给 WebView；取不到就记一行、
++                        // 继续往下走（返回 null，让 WebView 照常下），不比原来更差。
++                        try {
++                            if (isPlayerScript(request.getUrl().toString())) {
++                                byte[] bytes = fetchScriptBytes(
++                                        request.getUrl().toString(), rh);
++                                if (bytes != null && bytes.length > 0) {
++                                    SpiderLog.log("native sniffer fetch ok "
++                                            + request.getUrl().toString()
++                                            + " len=" + bytes.length);
++                                    return scriptResponse(bytes);
++                                }
++                                SpiderLog.log("native sniffer fetch fail "
++                                        + request.getUrl().toString());
++                            }
++                        } catch (Throwable ignored) {
++                        }
+                         logUrl(request.getUrl().toString());
+                         checkHit(request.getUrl().toString(), rh);
+                     }
+@@ -316,6 +416,20 @@ public class SpiderSniffer {
+                         }
+                     } catch (Throwable ignored) {
+                     }
++                    // fix47：同上，播放器脚本改走 OkHttp 取（这个签名拿不到请求头，
++                    // 用 start() 传进来的 headers 里 UA/Referer）。
++                    try {
++                        if (isPlayerScript(url)) {
++                            byte[] bytes = fetchScriptBytes(url, headers);
++                            if (bytes != null && bytes.length > 0) {
++                                SpiderLog.log("native sniffer fetch ok " + url
++                                        + " len=" + bytes.length);
++                                return scriptResponse(bytes);
++                            }
++                            SpiderLog.log("native sniffer fetch fail " + url);
++                        }
++                    } catch (Throwable ignored) {
++                    }
+                     // fix33：同上，广告/统计域名直接返回空响应。
+                     if (url != null) {
+                         String host = null;
+@@ -424,10 +538,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix46：构建指纹改成 v38（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v38" 这一行，就能证明装的包
++            // fix47：构建指纹改成 v39（结构性改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v39" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v38");
++            SpiderLog.log("native sniffer start v39");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override

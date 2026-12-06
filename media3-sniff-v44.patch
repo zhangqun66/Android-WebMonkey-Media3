@@ -1,0 +1,73 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index b541424..6db86fc 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -380,17 +380,30 @@ public class SpiderSniffer {
+                     return true;
+                 }
+             });
+-            // fix51：WebView 改成满屏、插到内容视图最底层——浏览器实测能解析能播，
+-            // 嗅探 1x1 不能。差的不是设置也不是 UA，是尺寸/可见性：1x1 的
+-            // WebView 渲染器当它不可见、JS 解析被节流，大脚本跑不起来。
+-            // 满屏插最底层：渲染器把它当正常可见页面跑，播放器界面（不透明）
+-            // 盖在上面，用户看不到网页。拿不到 content 视图才 fallback
+-            // 到 addContentView（满屏 + 透明），再 fallback 到 1x1。
++            // fix52：WebView 改成放最上层、真正可见——v43 满屏插底层解析通了
++            //（body/nav/vp true，hls/artp 是 function，ready interactive），
++            // 但 defer 脚本（Alpine）一直不初始化，em/ap 还是 false，没发
++            // /video/play，videos:0。插底层还是被播放器界面盖住（occluded），
++            // 渲染器把解析后的 defer 脚本拖住了。浏览器（满屏可见）实测能播，
++            // 所以嗅探时也让它真正可见：addContentView 满屏放最上层。
++            // 代价是嗅探这几秒用户会看到网页；抓到 m3u8 就立刻 cleanupWebView()
++            // 撤掉（checkHit 里先清后回调），超时也清掉。拿不到 activity
++            // 才 fallback 到内容视图底层（v43），再 fallback 到 1x1。
+             // 验证弹窗和 cleanupWebView 都是用 webView.getParent() 通取的，
+             // 换挂法不用另改。
+             try {
+                 boolean attached = false;
+                 if (activity != null) {
++                    try {
++                        activity.addContentView(webView,
++                                new ViewGroup.LayoutParams(
++                                        ViewGroup.LayoutParams.MATCH_PARENT,
++                                        ViewGroup.LayoutParams.MATCH_PARENT));
++                        attached = true;
++                    } catch (Throwable ignored) {
++                    }
++                }
++                if (!attached && activity != null) {
+                     try {
+                         android.view.View content =
+                                 activity.findViewById(android.R.id.content);
+@@ -404,17 +417,6 @@ public class SpiderSniffer {
+                     } catch (Throwable ignored) {
+                     }
+                 }
+-                if (!attached && activity != null) {
+-                    try {
+-                        webView.setAlpha(0f);
+-                        activity.addContentView(webView,
+-                                new ViewGroup.LayoutParams(
+-                                        ViewGroup.LayoutParams.MATCH_PARENT,
+-                                        ViewGroup.LayoutParams.MATCH_PARENT));
+-                        attached = true;
+-                    } catch (Throwable ignored) {
+-                    }
+-                }
+                 if (!attached && parent != null) {
+                     parent.addView(webView,
+                             new FrameLayout.LayoutParams(1, 1));
+@@ -429,10 +431,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix51：构建指纹改成 v43（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v43" 这一行，就能证明装的包
++            // fix52：构建指纹改成 v44（结构性改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v44" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v43");
++            SpiderLog.log("native sniffer start v44");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override

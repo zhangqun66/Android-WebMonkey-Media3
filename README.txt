@@ -1,23 +1,22 @@
-media3-sniff-v43.patch (基线 reading-integration 271bd35 = v42, 1 个文件 SpiderSniffer.java, +29/-11)
-嗅探 v43：WebView 改满屏、插内容视图最底层
+media3-sniff-v44.patch (基线 reading-integration 7bade3e = v43, 1 个文件 SpiderSniffer.java, +22/-20)
+嗅探 v44：WebView 放最上层、真正可见
 
-决定性证据：用户实测，App 自带浏览器（可见、满屏 WebView）开
-https://www.4kvm.net/play/cgzq7f3tf，能嗅到 m3u8、点一下就能播。
-而隐形嗅探 WebView（1x1）同样设置、同样 UA，就是解析不完。
-差的是尺寸/可见性，不是设置也不是 UA：1x1 的 WebView 渲染器当它
-不可见、JS 解析被节流，大脚本跑不起来。
+v43 进展（用户 02:04 日志）：解析通了——body/nav/vp 全 true，
+hls/artp 都是 function，ready 是 interactive，58/59 行全过了。
+还差一步：defer 脚本（Alpine）一直不初始化，em/ap 还是 false，
+没发 /video/play，videos:0，errMsg 是页面自己的“视频加载失败”。
+满屏插底层还是被播放器界面盖住（occluded），渲染器把解析后的
+defer 脚本拖住了。浏览器（满屏可见）实测能播，所以嗅探时也让它
+真正可见。
 
-v43 改了什么：
-- WebView 不再 addContentView 1x1，改成 MATCH_PARENT 满屏，插到
-  Activity 内容视图（android.R.id.content）最底层（index 0）。
-  渲染器把它当正常可见页面跑；播放器界面（不透明）盖在上面，
-  用户看不到网页。
-- 拿不到 content 视图才 fallback 到 addContentView（满屏 + 透明 alpha=0），
-  再 fallback 到原来的 1x1。
-- 验证弹窗和 cleanupWebView 都是用 webView.getParent() 通取的，换挂法不用另改。
-- 指纹 v42 -> v43。
+v44 改了什么：
+- WebView 改成 addContentView 满屏、放最上层、真正可见（跟浏览器一样）。
+- 代价：嗅探这几秒用户会看到 4kvm 网页；抓到 m3u8 就立刻
+  cleanupWebView() 撤掉（checkHit 里先清后回调），超时也清掉，
+  然后视频正常播。
+- 拿不到 activity 才 fallback 到内容视图底层（v43），再 fallback 到 1x1。
+- 指纹 v43 -> v44。
 
-测试：播 4kvm，看 6 秒探针 hls/artp 是不是都出来了、body 是不是 true、
-ready 是不是 complete、有没有抓到 m3u8。
-注意：播的时候屏幕上不应该看到网页闪出来（被播放器界面盖住了）。
-如果还是卡，说明满屏+底层还不够，下一步就让它播的时候短暂可见。
+测试：播 4kvm。嗅探时会看到网页闪几秒（正常），然后应该直接播。
+看 6 秒探针 alpine 是不是出来了、em/ap 是不是 true、videos 是不是 >0、
+有没有抓到 m3u8。

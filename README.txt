@@ -1,25 +1,21 @@
-media3-sniff-v48.patch (基线 reading-integration 8a1ac0b = v47, 1 个文件 SpiderSniffer.java, +119/-29)
-嗅探 v48：defer 脚本手动注入
+media3-sniff-v49.patch (基线 reading-integration e1eef45 = v48, 1 个文件 SpiderSniffer.java, +14/-8)
+嗅探 v49：修注入触发条件（v48 的注入一次都没跑）
 
-v47 钉死了：3 个 defer 脚本 OkHttp 都取到了（fetch ok 全有），
-字节也还给 WebView 了，但 6/14/30 秒探针 Alpine 还是 undefined。
-下载不是问题，问题是 defer 脚本在被盖住的 WebView 里根本不执行
-——解析能跑、同步脚本能跑（桩），defer 在解析完之后才跑，那会儿
-页面被当成不可见，JS 被节流。v43 那次也一样，defer 就没起来过。
+v48 两轮日志都没有 "native sniffer inject defer start"。
+原因：evaluateJavascript 回调收到的 value 是 JSON 转义过的字符串
+（"{\"alpine\":\"undefined\",...}"，引号前有反斜杠），v48 按
+不带反斜杠的 "alpine":"undefined" 匹配，永远对不上。
+另外第一轮 ready 一直是 loading（解析没走完），触发条件也得放宽。
 
-v48 改了什么：
-- 拦截器里 defer 脚本改回空响应（不让 WebView 等它下载）。
-- 探针回调里：解析完了（ready interactive/complete）但 Alpine
-  还是 undefined，就触发 injectDeferScripts()，只做一次。
-- injectDeferScripts()：后台线程 OkHttp 取 3 个脚本正文
-  （app.ultra.min.js、alpine.js、resume-play.js），UI 线程按
-  HTML 里 defer 的顺序用 evaluateJavascript 打进去
-  （回调链保证顺序：app.ultra -> alpine -> resume-play），
-  每注完一步都查一次 typeof window.Alpine 记进日志。
-- v46 的 4 个同步脚本桩不动；v47 的 fetchJsResponse 删了（没人调）。
-- 指纹 v47 -> v48。
+v49 改了什么：
+- 触发匹配改成转义后的样子：\"alpine\":\"undefined\"、
+  \"ready\":\"interactive\" / \"ready\":\"complete\"，
+  再加 \"body\":true 也可以触发（集数链接已在 DOM 里）。
+  Java 小程序验证过：alpine undefined + body true + ready
+  interactive 时 TRIGGER=true；Alpine 已是 function 时不触发。
+- 指纹 v48 -> v49。注入本身（injectDeferScripts、桩、空响应）不动。
 
-测试：播 4kvm。日志里应该有 "native sniffer inject defer start"、
+测试：播 4kvm。日志里这次应该有 "native sniffer inject defer start"、
 "native sniffer inject fetched app=... alpine=... resume=..."、
 "native sniffer inject done app.ultra/alpine/resume-play"、
 "native sniffer inject alpine=... after ..."。

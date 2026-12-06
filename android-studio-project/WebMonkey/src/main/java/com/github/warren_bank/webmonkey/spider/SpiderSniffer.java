@@ -661,10 +661,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix56：构建指纹改成 v48（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v48" 这一行，就能证明装的包
+            // fix57：构建指纹改成 v49（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v49" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v48");
+            SpiderLog.log("native sniffer start v49");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override
@@ -952,13 +952,19 @@ public class SpiderSniffer {
                         SpiderLog.log("native sniffer probe " + value);
                     } catch (Throwable ignored) {
                     }
-                    // fix56：解析完了（ready interactive/complete）但 Alpine
-                    // 还是 undefined = defer 脚本没执行，手动打进去。只做一次。
+                    // fix57：触发条件修了两处。v48 的注入一次都没跑，因为
+                    // evaluateJavascript 回调收到的 value 是 JSON 转义过的
+                    // 字符串（"{\"alpine\":\"undefined\",...}"，引号前有反斜杠），
+                    // 之前按不带反斜杠的 "alpine":"undefined" 匹配，永远对不上。
+                    // 现在按转义后的样子匹配。另外放宽：ready 不用等 interactive，
+                    // body 出来（集数链接已在 DOM 里）就可以注，免得解析一直
+                    // loading 就永远不注。只做一次（deferInjected）。
                     try {
                         if (value != null
-                                && value.contains("\"alpine\":\"undefined\"")
-                                && (value.contains("\"ready\":\"interactive\"")
-                                        || value.contains("\"ready\":\"complete\""))) {
+                                && value.contains("\\\"alpine\\\":\\\"undefined\\\"")
+                                && (value.contains("\\\"ready\\\":\\\"interactive\\\"")
+                                        || value.contains("\\\"ready\\\":\\\"complete\\\"")
+                                        || value.contains("\\\"body\\\":true"))) {
                             injectDeferScripts();
                         }
                     } catch (Throwable ignored) {

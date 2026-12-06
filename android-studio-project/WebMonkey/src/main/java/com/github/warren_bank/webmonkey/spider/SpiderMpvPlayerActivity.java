@@ -258,6 +258,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private String sttAiBaseUrl = "https://apihub.agnes-ai.com/v1";
     private String sttAiKey = "";
     private String sttAiModel = "agnes-3.0-flash";
+    // AI 意境匹配：一首歌的歌词加载后调一次 Agnes，从 10 种意境里挑一个
+    // 最贴合歌词情感的，锁住背景不再轮换。moodMatchKey 记这次匹配是给
+    // 哪首歌的（epUrl/currentPlayUrl），回来对不上就丢掉；moodMatchedTheme
+    // 记挑中的意境（-1 = 还没挑中/失败），STT 开关切换回来时不用重调 AI。
+    private String moodMatchKey = "";
+    private int moodMatchedTheme = -1;
     private ArrayList<SttSrtEntry> sttSrtEntries = new ArrayList<SttSrtEntry>();
     private long sttSentenceStartMs = 0;
 
@@ -2923,7 +2929,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             sttSrtEntries.clear();
             sttSentenceStartMs = 0;
             lyricsOverlay.setVisibility(View.VISIBLE);
-            if (lyricsBg != null) lyricsBg.setVisibility(View.VISIBLE);
+            if (lyricsBg != null) {
+                // STT 模式下意境要 10 秒轮换，不锁定；匹配结果留着，
+                // 关掉 STT 回到歌词时不用重调 AI，直接重新锁上。
+                lyricsBg.clearLockedTheme();
+                lyricsBg.setVisibility(View.VISIBLE);
+            }
             hideCover();
             fetchRandomBg();
             startThemeRotate();
@@ -2956,6 +2967,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         startThemeRotate();
         maybeSetBgCover();
         setSmallSubtitlesVisible(false);
+        // 有真歌词：调一次 AI 按歌词情感挑意境并锁定；没歌词（古诗词）不调，
+        // 锁定也清掉，保持 10 秒轮换。
+        if (hasLrc && lrcTimes != null && lrcTimes.size() > 0) {
+            requestMoodMatch();
+        } else if (lyricsBg != null) {
+            lyricsBg.clearLockedTheme();
+        }
         SpiderLog.log("native mpvplayer lyrics overlay on lines=" + lrcTimes.size());
     }
 
@@ -3463,6 +3481,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     /** 藏歌词浮层，并把原来的小字幕恢复显示（视频画面本来就没关过字幕）。 */
     private void hideLyricsOverlay() {
         stopThemeRotate();
+        // 切歌/切集：AI 意境锁定清掉（恢复轮换），这首歌的匹配也作废，
+        // 等新歌词来了再重新匹配。
+        moodMatchKey = "";
+        moodMatchedTheme = -1;
+        if (lyricsBg != null) lyricsBg.clearLockedTheme();
         sttStop();
         sttMode = false;
         lrcIsPoetry = false;
@@ -3578,6 +3601,129 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     private void stopThemeRotate() {
         handler.removeCallbacks(themeRotateRunnable);
+    }
+
+    /** AI 按歌词挑意境：一首歌只调一次。歌词截前 800 字发给 Agnes，
+     * 让它从 10 种意境里选一个最贴合歌词情感的，只返回意境名；回来
+     * 解析出索引就锁定背景，整首歌不再轮换。失败、没 Key、没歌词时
+     * 什么都不做，保持 10 秒轮换。AI 纠错开关不管这个，只看 Key 有没有。
+     * 切歌后旧结果回来会丢掉（moodMatchKey 对不上）。 */
+    private void requestMoodMatch() {
+        if (lyricsBg == null) return;
+        final String key = sttAiKey == null ? "" : sttAiKey;
+        if (key.length() == 0) return; // 没设 Key 就不调，保持轮换
+        if (lrcTexts == null || lrcTexts.size() == 0) return;
+        final String epKey = (epUrl != null && epUrl.length() > 0) ? epUrl
+                : (currentPlayUrl != null ? currentPlayUrl : "");
+        if (epKey.length() == 0) return;
+        if (epKey.equals(moodMatchKey)) {
+            // 这首歌已经匹配过了：挑中了就重新锁上（比如 STT 关掉回来），
+            // 没挑中（AI 在跑或失败了）就不再调。
+            if (moodMatchedTheme >= 0) lyricsBg.setLockedTheme(moodMatchedTheme);
+            return;
+        }
+        moodMatchKey = epKey;
+        moodMatchedTheme = -1;
+        // 拼歌词文本：前 800 字，别把整首发过去。
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lrcTexts.size() && sb.length() < 800; i++) {
+            String line = lrcTexts.get(i);
+            if (line == null) continue;
+            line = line.trim();
+            if (line.length() == 0) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(line);
+        }
+        final String lyrics = sb.toString();
+        if (lyrics.length() == 0) return;
+        final String baseUrl = sttAiBaseUrl;
+        final String model = sttAiModel;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String picked = null;
+                HttpURLConnection conn = null;
+                try {
+                    String url = baseUrl;
+                    if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+                    url = url + "/chat/completions";
+                    JSONObject req = new JSONObject();
+                    req.put("model", model);
+                    req.put("temperature", 0.2);
+                    JSONArray msgs = new JSONArray();
+                    JSONObject sys = new JSONObject();
+                    sys.put("role", "system");
+                    sys.put("content", "你是一个音乐意境匹配助手。下面是一首歌的歌词，请从以下 10 种意境中选一个最贴合歌词情感的，只输出意境名，不要加任何解释或多余文字：秋叶细雨、海洋、飞鸟暮空、荷塘、水波潋滟、雪夜、落日、星空、竹林、草原。");
+                    msgs.put(sys);
+                    JSONObject usr = new JSONObject();
+                    usr.put("role", "user");
+                    usr.put("content", "歌词：\n" + lyrics);
+                    msgs.put(usr);
+                    req.put("messages", msgs);
+                    byte[] body = req.toString().getBytes("UTF-8");
+                    conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(15000);
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("Authorization", "Bearer " + key);
+                    conn.setRequestProperty("Accept", "application/json");
+                    OutputStream os = conn.getOutputStream();
+                    try { os.write(body); } finally { try { os.close(); } catch (Throwable ignored) {} }
+                    int code = conn.getResponseCode();
+                    if (code == 200) {
+                        InputStream in = conn.getInputStream();
+                        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                        byte[] tmp = new byte[8192];
+                        int n;
+                        while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
+                        try { in.close(); } catch (Throwable ignored) {}
+                        String resp = new String(buf.toByteArray(), "UTF-8");
+                        JSONObject obj = new JSONObject(resp);
+                        JSONArray choices = obj.optJSONArray("choices");
+                        if (choices != null && choices.length() > 0) {
+                            JSONObject ch0 = choices.optJSONObject(0);
+                            if (ch0 != null) {
+                                JSONObject msg = ch0.optJSONObject("message");
+                                if (msg != null) {
+                                    String c = msg.optString("content", "");
+                                    if (c != null) picked = c.trim();
+                                }
+                            }
+                        }
+                    } else {
+                        SpiderLog.log("native mpvplayer mood ai code=" + code);
+                    }
+                } catch (Throwable e) {
+                    SpiderLog.log("native mpvplayer mood ai fail: " + e);
+                } finally {
+                    if (conn != null) { try { conn.disconnect(); } catch (Throwable ignored) {} }
+                }
+                if (picked == null || picked.length() == 0) return;
+                // 容错：AI 可能带标点或多余字，用 contains 匹配意境名。
+                int idx = -1;
+                for (int i = 0; i < LyricsBgView.THEME_NAMES.length; i++) {
+                    if (picked.contains(LyricsBgView.THEME_NAMES[i])) { idx = i; break; }
+                }
+                if (idx < 0) {
+                    SpiderLog.log("native mpvplayer mood ai nomatch: " + picked);
+                    return;
+                }
+                moodMatchedTheme = idx;
+                final int themeIdx = idx;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        // 还是这首歌才锁（切歌后旧结果丢掉），浮层还显示才锁。
+                        if (!epKey.equals(moodMatchKey)) return;
+                        if (lyricsBg == null || lyricsOverlay == null
+                                || lyricsOverlay.getVisibility() != View.VISIBLE) return;
+                        lyricsBg.setLockedTheme(themeIdx);
+                        SpiderLog.log("native mpvplayer mood locked theme=" + themeIdx
+                                + " (" + LyricsBgView.THEME_NAMES[themeIdx] + ")");
+                    }
+                });
+            }
+        }).start();
     }
 
     /**
@@ -3831,17 +3977,32 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         private static final int RAIN_COUNT = 40;
         private static final long FRAME_MS = 33; // 约 30fps，树叶雨滴才顺滑
 
-        // 意境模板：0 秋叶细雨、1 海洋、2 飞鸟暮空、3 荷塘、4 水波潋滟。
+        // 意境模板：0 秋叶细雨、1 海洋、2 飞鸟暮空、3 荷塘、4 水波潋滟、
+        // 5 雪夜、6 落日、7 星空、8 竹林、9 草原。
         // 每种有自己的渐变色（上/中/下）+ 粒子，光斑通用。
-        public static final int THEME_COUNT = 5;
+        public static final int THEME_COUNT = 10;
+        // AI 意境匹配用的名字（和 THEME_GRADIENTS 一一对应，顺序不能乱）：
+        // 歌词发给 AI，让它从这 10 个里只返回一个意境名，回来按名字找索引。
+        public static final String[] THEME_NAMES = {
+                "秋叶细雨", "海洋", "飞鸟暮空", "荷塘", "水波潋滟",
+                "雪夜", "落日", "星空", "竹林", "草原"
+        };
         private static final int[][] THEME_GRADIENTS = {
                 {0xFF141526, 0xFF1E1B33, 0xFF0B0B14}, // 秋叶细雨
                 {0xFF0A2A5C, 0xFF14508C, 0xFF061224}, // 海洋
                 {0xFF2E3A67, 0xFFC96F4A, 0xFF191423}, // 飞鸟暮空
                 {0xFF14382E, 0xFF2D6A4F, 0xFF08170F}, // 荷塘
                 {0xFF0B1D33, 0xFF14486B, 0xFF050A14}, // 水波潋滟
+                {0xFF0A1226, 0xFF1B2A4A, 0xFF05070F}, // 雪夜
+                {0xFF2E1A2E, 0xFFC96F4A, 0xFF120A08}, // 落日
+                {0xFF0B0B26, 0xFF1E1B4B, 0xFF03030A}, // 星空
+                {0xFF0E2B1A, 0xFF1F5138, 0xFF050D07}, // 竹林
+                {0xFF274E5C, 0xFF5B8C6B, 0xFF0C1A12}, // 草原
         };
         private int theme = 0;
+        // 锁定意境：-1 = 不锁定，10 秒轮换；>=0 = 锁定在该意境，轮换跳过。
+        // AI 按歌词挑中一个意境后调 setLockedTheme 锁定；切歌/切集时清掉。
+        private int lockedTheme = -1;
 
         public int getTheme() {
             return theme;
@@ -3856,7 +4017,24 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
 
         public void nextTheme() {
+            if (lockedTheme >= 0) return; // 锁定了就不轮换
             setTheme(theme + 1);
+        }
+
+        /** 锁定到指定意境（AI 按歌词挑中的），背景固定在它身上，不再轮换。 */
+        public void setLockedTheme(int t) {
+            int nt = ((t % THEME_COUNT) + THEME_COUNT) % THEME_COUNT;
+            lockedTheme = nt;
+            setTheme(nt);
+        }
+
+        /** 解锁，恢复 10 秒轮换。 */
+        public void clearLockedTheme() {
+            lockedTheme = -1;
+        }
+
+        public boolean isThemeLocked() {
+            return lockedTheme >= 0;
         }
 
         private void updateGradient() {
@@ -3935,6 +4113,31 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         private final float[] lotR = new float[LOTUS_COUNT]; // 半径，dp
         private final float[] lotSway = new float[LOTUS_COUNT];
         private final float[] lotPhase = new float[LOTUS_COUNT];
+        // 雪夜：雪花（慢飘 + 横向摇摆，白点）。
+        private static final int SNOW_COUNT = 36;
+        private final float[] snowX = new float[SNOW_COUNT];
+        private final float[] snowY = new float[SNOW_COUNT];
+        private final float[] snowR = new float[SNOW_COUNT]; // 半径，dp
+        private final float[] snowVy = new float[SNOW_COUNT]; // 下落速度，/秒
+        private final float[] snowSway = new float[SNOW_COUNT];
+        private final float[] snowPhase = new float[SNOW_COUNT];
+        // 星空：星星（闪烁，透明度按正弦呼吸）。
+        private static final int STAR_COUNT = 40;
+        private final float[] starX = new float[STAR_COUNT];
+        private final float[] starY = new float[STAR_COUNT];
+        private final float[] starR = new float[STAR_COUNT]; // 半径，dp
+        private final float[] starPhase = new float[STAR_COUNT];
+        // 竹林：竹竿（竖线，顶端随风摇摆）+ 竹叶（顶端小椭圆）。
+        private static final int BAMBOO_COUNT = 7;
+        private final float[] bamX = new float[BAMBOO_COUNT];
+        private final float[] bamH = new float[BAMBOO_COUNT]; // 高度占屏高比
+        private final float[] bamSway = new float[BAMBOO_COUNT]; // 顶端摇摆幅度，dp
+        private final float[] bamPhase = new float[BAMBOO_COUNT];
+        private final float[] bamW = new float[BAMBOO_COUNT]; // 竿粗，dp
+        private final Paint snowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint starPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bambooPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sunPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         // 背景封面（已模糊+压暗过的图；没有时为 null，只画渐变+粒子）。
         private Bitmap coverBitmap;
         // 换图时的淡入：新图先画在旧图上面，800ms 内从透明淡到不透明，
@@ -4096,6 +4299,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 lotSway[i] = (8 + rnd.nextFloat() * 12) * density;
                 lotPhase[i] = rnd.nextFloat() * (float) (Math.PI * 2);
             }
+            snowPaint.setColor(0xFFFFFFFF);
+            for (int i = 0; i < SNOW_COUNT; i++) {
+                snowX[i] = rnd.nextFloat();
+                snowY[i] = rnd.nextFloat();
+                snowR[i] = (2 + rnd.nextFloat() * 3) * density; // 2~5dp
+                snowVy[i] = 0.03f + rnd.nextFloat() * 0.05f; // 0.03~0.08/秒
+                snowSway[i] = (6 + rnd.nextFloat() * 12) * density;
+                snowPhase[i] = rnd.nextFloat() * (float) (Math.PI * 2);
+            }
+            starPaint.setColor(0xFFFFFFFF);
+            for (int i = 0; i < STAR_COUNT; i++) {
+                starX[i] = rnd.nextFloat();
+                starY[i] = rnd.nextFloat() * 0.7f; // 星星在上 70%
+                starR[i] = (1 + rnd.nextFloat() * 1.5f) * density; // 1~2.5dp
+                starPhase[i] = rnd.nextFloat() * (float) (Math.PI * 2);
+            }
+            bambooPaint.setStyle(Paint.Style.STROKE);
+            bambooPaint.setStrokeCap(Paint.Cap.ROUND);
+            bambooPaint.setColor(0xFF4C9A6A);
+            for (int i = 0; i < BAMBOO_COUNT; i++) {
+                bamX[i] = 0.06f + i * (0.88f / (BAMBOO_COUNT - 1))
+                        + (rnd.nextFloat() - 0.5f) * 0.05f;
+                bamH[i] = 0.5f + rnd.nextFloat() * 0.35f; // 0.5~0.85 屏高
+                bamSway[i] = (6 + rnd.nextFloat() * 10) * density;
+                bamPhase[i] = rnd.nextFloat() * (float) (Math.PI * 2);
+                bamW[i] = (3 + rnd.nextFloat() * 2) * density; // 3~5dp
+            }
+            sunPaint.setColor(0xFFFF9E4F);
         }
 
         /** 白色径向辉光图（128px，中心亮、四周透明），光斑共用、着色后画。 */
@@ -4204,6 +4435,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 drawBirds(canvas, w, h, t);
             } else if (theme == 3) {
                 drawPond(canvas, w, h, t);
+            } else if (theme == 4) {
+                drawRipple(canvas, w, h, t);
+            } else if (theme == 5) {
+                drawSnow(canvas, w, h, t);
+            } else if (theme == 6) {
+                drawSunset(canvas, w, h, t);
+            } else if (theme == 7) {
+                drawStars(canvas, w, h, t);
+            } else if (theme == 8) {
+                drawBamboo(canvas, w, h, t);
+            } else if (theme == 9) {
+                drawGrass(canvas, w, h, t);
             } else {
                 drawRipple(canvas, w, h, t);
             }
@@ -4294,6 +4537,114 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 drawSineWave(canvas, w, baseY, amp, 1.5f + k * 0.6f, t * 0.5f + k);
             }
             drawRipples(canvas, w, h, t, 0xFF8FD0E8);
+        }
+
+        /** 雪夜：雪花慢飘（下落 + 横向摇摆），白点半透明。 */
+        private void drawSnow(Canvas canvas, int w, int h, float t) {
+            for (int i = 0; i < SNOW_COUNT; i++) {
+                float y = (snowY[i] + snowVy[i] * t) % 1.0f;
+                float x = snowX[i] + (snowSway[i] / w)
+                        * (float) Math.sin(t * 0.6f + snowPhase[i]);
+                snowPaint.setAlpha(140 + (int) (60 * Math.sin(t + snowPhase[i])));
+                canvas.drawCircle(x * w, y * h, snowR[i], snowPaint);
+            }
+        }
+
+        /** 落日：低处一个落日圆盘（三层同心圆晕开）+ 底部两条暖色霞光正弦线。 */
+        private void drawSunset(Canvas canvas, int w, int h, float t) {
+            float cx = w * 0.5f;
+            float cy = h * 0.62f;
+            float r = Math.min(w, h) * 0.16f;
+            // 金色辉光先铺一层（复用光斑的辉光图），再画三层圆盘。
+            Paint gp = glowPaints[0];
+            gp.setAlpha(70);
+            tmpRect.set(cx - r * 2.2f, cy - r * 2.2f, cx + r * 2.2f, cy + r * 2.2f);
+            canvas.drawBitmap(glowBitmap, null, tmpRect, gp);
+            sunPaint.setColor(0xFFFF9E4F);
+            sunPaint.setAlpha(60);
+            canvas.drawCircle(cx, cy, r * 1.6f, sunPaint);
+            sunPaint.setAlpha(140);
+            canvas.drawCircle(cx, cy, r * 1.25f, sunPaint);
+            sunPaint.setColor(0xFFFFD166);
+            sunPaint.setAlpha(230);
+            canvas.drawCircle(cx, cy, r, sunPaint);
+            wavePaint.setColor(0xFFFFB37A);
+            for (int k = 0; k < 2; k++) {
+                float baseY = h * (0.78f + k * 0.08f);
+                wavePaint.setAlpha(70 - k * 20);
+                drawSineWave(canvas, w, baseY, 4 * density, 2f + k, t * 0.4f + k * 2f);
+            }
+        }
+
+        /** 星空：星星闪烁（透明度正弦呼吸）+ 每 7 秒一颗流星斜划 1 秒。 */
+        private void drawStars(Canvas canvas, int w, int h, float t) {
+            for (int i = 0; i < STAR_COUNT; i++) {
+                float a = 0.55f + 0.45f * (float) Math.sin(t * 1.5f + starPhase[i]);
+                starPaint.setAlpha((int) (a * 255));
+                canvas.drawCircle(starX[i] * w, starY[i] * h, starR[i], starPaint);
+            }
+            float cycle = t % 7f;
+            if (cycle < 1f) {
+                // 流星从右上往左下划，头亮尾淡，1 秒划完。
+                float p = cycle; // 0~1
+                float sx = w * (0.85f - p * 0.5f);
+                float sy = h * (0.08f + p * 0.25f);
+                float len = w * 0.09f;
+                birdPaint.setColor(0xFFFFFFFF);
+                birdPaint.setAlpha((int) ((1 - p) * 220));
+                canvas.drawLine(sx, sy, sx + len, sy - len * 0.4f, birdPaint);
+            }
+        }
+
+        /** 竹林：竹竿竖立（顶端随风摇摆）+ 顶端几片竹叶。 */
+        private void drawBamboo(Canvas canvas, int w, int h, float t) {
+            for (int i = 0; i < BAMBOO_COUNT; i++) {
+                float bx = bamX[i] * w;
+                float topY = h * (1f - bamH[i]);
+                float sway = bamSway[i] * (float) Math.sin(t * 0.7f + bamPhase[i]);
+                bambooPaint.setStrokeWidth(bamW[i]);
+                bambooPaint.setAlpha(200);
+                canvas.drawLine(bx, h, bx + sway, topY, bambooPaint);
+                // 顶端两片叶：小椭圆，跟着顶端一起摆。
+                leafPaint.setColor(0xFF7FB069);
+                leafPaint.setAlpha(210);
+                float lx = bx + sway;
+                float ly = topY;
+                float lr = 9 * density;
+                canvas.save();
+                canvas.translate(lx, ly);
+                canvas.rotate(-35);
+                canvas.drawOval(-lr, -lr * 0.4f, lr, lr * 0.4f, leafPaint);
+                canvas.restore();
+                canvas.save();
+                canvas.translate(lx, ly + 8 * density);
+                canvas.rotate(25);
+                canvas.drawOval(-lr * 0.8f, -lr * 0.32f, lr * 0.8f, lr * 0.32f, leafPaint);
+                canvas.restore();
+            }
+        }
+
+        /** 草原：底部几条绿色正弦线起伏（草浪）+ 云慢漂（复用飞鸟的云）。 */
+        private void drawGrass(Canvas canvas, int w, int h, float t) {
+            cloudPaint.setColor(0xFFFFFFFF);
+            for (int i = 0; i < CLOUD_COUNT; i++) {
+                float x = (cloudX[i] + cloudSpeed[i] * t) % 1.15f;
+                if (x > 1.1f) x -= 1.15f;
+                float cx = x * w;
+                float cy = cloudY[i] * h;
+                float r = cloudR[i];
+                cloudPaint.setAlpha(30);
+                canvas.drawCircle(cx, cy, r, cloudPaint);
+                canvas.drawCircle(cx + r * 0.8f, cy + r * 0.25f, r * 0.7f, cloudPaint);
+                canvas.drawCircle(cx - r * 0.8f, cy + r * 0.25f, r * 0.7f, cloudPaint);
+            }
+            wavePaint.setColor(0xFF7FB069);
+            for (int k = 0; k < 4; k++) {
+                float baseY = h * (0.68f + k * 0.09f);
+                float amp = (5 + k * 2) * density;
+                wavePaint.setAlpha(90 - k * 12);
+                drawSineWave(canvas, w, baseY, amp, 2f + k * 0.5f, t * 0.8f + k * 1.5f);
+            }
         }
 
         /** 涟漪：从固定点扩散的圆环，扩到最大后回到原点、透明度渐隐。 */

@@ -428,9 +428,6 @@ public class NovelUiManager {
                 createBottomMenu(act);
                 createTTSPanel(act);
                 createLoadingBar(act);
-                // chrome 刚建完还是实色，玻璃开着的话这里补刷一次
-                //（updateBackground 在上面已经跑过一次，那时 chrome 还是 null）。
-                applyChromeTheme();
                 updateCollectBtnState();
 
                 wrapper.addView(readerScroll);
@@ -2136,8 +2133,7 @@ public class NovelUiManager {
 
         LinearLayout panel = new LinearLayout(act);
         panel.setOrientation(LinearLayout.VERTICAL);
-        if (ReadStore.isGlassEffect(act)) panel.setBackground(glassTopBg(15));
-        else panel.setBackground(getTopRoundedBg(darkOr(0xFFF8F8F8, 0xFF1E1E1E), 15));
+        panel.setBackground(getTopRoundedBg(darkOr(0xFFF8F8F8, 0xFF1E1E1E), 15));
         panel.setPadding(dpToPx(act, 20), dpToPx(act, 25), dpToPx(act, 20), dpToPx(act, 80));
 
         // 1. 字号
@@ -2331,23 +2327,6 @@ public class NovelUiManager {
         rowAuto.addView(labelAuto); rowAuto.addView(sw);
         panel.addView(rowAuto);
 
-        // 玻璃效果：开关存在 ReadStore（阅读区共用），关了就回到现在样子。
-        // 切完 refreshSettingDialog 会调 updateBackground() -> applyChromeTheme()，
-        // 阅读器浮层立即重刷；外围页（书架/搜索/详情/书源/发现）下次 onResume
-        // 读 ReadTheme.GLASS 跟着变。
-        LinearLayout rowGlass = new LinearLayout(act);
-        rowGlass.setGravity(Gravity.CENTER_VERTICAL);
-        TextView labelGlass = new TextView(act);
-        labelGlass.setText("玻璃效果"); labelGlass.setTextColor(darkOr(Color.BLACK, Color.WHITE)); labelGlass.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1.0f));
-        Switch swGlass = new Switch(act); swGlass.setChecked(ReadStore.isGlassEffect(act));
-        swGlass.setOnCheckedChangeListener((b, checked) -> {
-            ReadStore.setGlassEffect(act, checked);
-            ReadTheme.GLASS = checked;
-            refreshSettingDialog(dialog, act);
-        });
-        rowGlass.addView(labelGlass); rowGlass.addView(swGlass);
-        panel.addView(rowGlass);
-
         dialog.show();
         dialog.setContentView(panel);
         setDialogWindow(dialog);
@@ -2441,36 +2420,29 @@ public class NovelUiManager {
         return isBgDark() ? darkColor : lightColor;
     }
 
-    /** 正文背景换了，chrome 跟着重刷（updateBackground() 里调）。
-     *  玻璃开时 chrome 换成玻璃底（半透明 + 亮边），关时是原来的实色；正文区不动。 */
+    /** 正文背景换了，chrome 跟着重刷（updateBackground() 里调）。 */
     private void applyChromeTheme() {
         boolean dark = isBgDark();
-        boolean glass = mContext != null && ReadStore.isGlassEffect(mContext);
         if (topBar != null) {
-            if (glass) topBar.setBackground(glassBg(0));
-            else topBar.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFF7F5F0);
+            topBar.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFF7F5F0);
             if (backBtn != null) backBtn.setColorFilter(dark ? 0xFFDDDDDD : Color.DKGRAY);
             recolorChromeText(topBar, dark);
         }
         if (sideMenuContent != null) {
-            if (glass) sideMenuContent.setBackground(glassBg(0));
-            else sideMenuContent.setBackgroundColor(dark ? 0xFF1A1A1A : 0xFFF0E6D2);
+            sideMenuContent.setBackgroundColor(dark ? 0xFF1A1A1A : 0xFFF0E6D2);
             recolorChromeText(sideMenuContent, dark);
             if (searchBox != null) {
-                if (glass) searchBox.setBackground(glassBg(5));
-                else searchBox.setBackground(getRoundedBg(dark ? 0xFF3A3A3A : 0xFFE0D0B0, 5));
+                searchBox.setBackground(getRoundedBg(dark ? 0xFF3A3A3A : 0xFFE0D0B0, 5));
                 searchBox.setHintTextColor(dark ? 0xFFAAAAAA : Color.GRAY);
             }
         }
         if (bottomPanel != null) {
-            if (glass) bottomPanel.setBackground(glassTopBg(18));
-            else bottomPanel.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFF7F5F0);
+            bottomPanel.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFF7F5F0);
             recolorChromeText(bottomPanel, dark);
             recolorChromeIcons(bottomPanel, dark);
         }
         if (ttsPanel != null) {
-            if (glass) ttsPanel.setBackground(glassTopBg(18));
-            else ttsPanel.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFD7CCC8);
+            ttsPanel.setBackgroundColor(dark ? 0xFF1E1E1E : 0xFFD7CCC8);
             recolorChromeText(ttsPanel, dark);
         }
         // 目录列表行是适配器绑定的，getView 里已按 darkOr 算色，这里通知重绑。
@@ -2598,28 +2570,6 @@ public class NovelUiManager {
         gd.setColor(color); float r = dpToPx(mContext, radiusDp); gd.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0}); return gd; }
     private GradientDrawable getRoundedBg(int color, int radiusDp) { GradientDrawable gd = new GradientDrawable(); gd.setColor(color); gd.setCornerRadius(dpToPx(mContext, radiusDp));
         return gd; }
-
-    // 玻璃底：半透明填充 + 亮色描边 + 大圆角 + 顶部高光渐变。
-    // 只做浮层（顶栏 / 底栏 / 目录抽屉 / 设置面板 / TTS 面板），正文区（纸）不动。
-    // 不用 RenderEffect：它会连面板里的字一起模糊，毛玻璃感靠半透明底就够了。
-    private GradientDrawable glassBg(int radiusDp) {
-        int hi = darkOr(0x38000000, 0x38FFFFFF);
-        int fill = darkOr(0x24000000, 0x29FFFFFF);
-        int stroke = darkOr(0x55000000, 0x66FFFFFF);
-        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{hi, fill});
-        gd.setCornerRadius(dpToPx(mContext, radiusDp));
-        gd.setStroke(dpToPx(mContext, 1), stroke);
-        return gd;
-    }
-
-    // 玻璃底（只圆上面两个角）：底栏 / TTS 面板 / 设置面板这种贴底的浮层用。
-    private GradientDrawable glassTopBg(int radiusDp) {
-        GradientDrawable gd = glassBg(radiusDp);
-        float r = dpToPx(mContext, radiusDp);
-        gd.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        return gd;
-    }
     private GradientDrawable getRoundedBorderBg(int color, int radiusDp, int borderColor) { GradientDrawable gd = new GradientDrawable();
         gd.setColor(color); gd.setCornerRadius(dpToPx(mContext, radiusDp)); gd.setStroke(dpToPx(mContext, 2.5f), borderColor); return gd; }
     private void hideInputMethod(Activity act) { try { View view = act.getCurrentFocus();

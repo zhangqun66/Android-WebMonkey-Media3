@@ -1,28 +1,21 @@
-media3-read-glass.patch (基线 reading-integration 501d1fd = v51, 4 个文件, +99/-11)
-阅读区玻璃效果 + 开关（默认关，不满意随时切回）
+media3-read-glass2.patch (基线 reading-integration 0e49ad5 = 玻璃补丁已推, 2 个文件, +26/-57)
+玻璃改到外面：阅读器还原，开关挪到书架
 
-开关在哪：进一本小说 -> 点设置（⚙ 或底栏“设置”）-> 最下面
-“玻璃效果”开/关。默认关，样子和现在一模一样；打开立即变玻璃，
-再关回来就是原来样子，不用重装。
+上一版做错了地方：玻璃做到看小说界面里去了。
+用户要的是外面——阅读外围页（书架 / 搜索 / 详情 / 书源 / 发现）
+做玻璃，看小说界面完全不动。
 
-玻璃做在哪：
-- 外围页（书架 / 搜索 / 详情 / 书源 / 发现）：卡片、输入框、弹窗
-  换成玻璃卡片（半透明底 + 亮色描边 + 20dp 大圆角 + 顶部高光）。
-  书架在 onResume 时重刷，开关切完回书架就生效。
-- 阅读器浮层：顶栏、底栏、目录抽屉、TTS 面板、设置面板换成玻璃底。
-  正文区（纸）不动，字还是清楚的。
-- 没做真模糊（RenderEffect 会连面板里的字一起模糊），毛玻璃感靠
-  半透明底；划词翻译小弹窗这次没动。
+这版改了什么：
+- NovelUiManager.java 整个还原到 v51（玻璃 helper、applyChromeTheme
+  里的玻璃、设置弹窗的玻璃和“玻璃效果”开关行全部撤掉）。
+- ReadingHomeActivity.java：书架顶上那排按钮加一个“玻璃：开/关”
+  （搜索 / 书源 / 发现 / 导入 TXT 旁边，第 5 个）。
+  开着是绿主按钮“玻璃：开”，关着是次按钮“玻璃：关”。
+  点一下切状态，recreate() 重建书架立即生效；再进书源、发现、
+  搜索、详情也都是玻璃；点回“玻璃：关”就全回到现在样子。
+- ReadStore / ReadTheme / ReadUi 的玻璃不用动（已经在 0e49ad5 里了）：
+  开关还是存在 ReadStore，卡片/输入框/弹窗还是走 ReadUi 的玻璃卡片。
 
-实现：
-- ReadStore 加 glassEffect 开关（SharedPreferences "reading"，阅读区共用）。
-- ReadTheme 加 GLASS 标志 + 玻璃色（跟着主题字色走：字白则白玻璃，
-  字黑则黑玻璃），refresh() 时从 ReadStore 读。
-- ReadUi.cardBackground / inputBackground / roundDialogWindow 玻璃时
-  返回玻璃卡片，关时原样。
-- NovelUiManager：glassBg / glassTopBg 两个 helper；applyChromeTheme()
-  玻璃时换玻璃底；打开阅读器建完 chrome 后补调一次 applyChromeTheme()；
-  设置弹窗加“玻璃效果”开关行。
-
-测试：打开关 → 和原来一样；打开 → 书架卡片、阅读器顶栏底栏目录都变
-玻璃半透明；再关 → 全回来。
+测试：书架点“玻璃：开”→ 搜索框、书架卡片变玻璃半透明；
+进书源、发现也一样；点“玻璃：关”→ 全回来。
+进一本小说：里面一点没变（顶栏、底栏、目录、设置都和原来一样）。

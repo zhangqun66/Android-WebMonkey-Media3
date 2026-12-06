@@ -196,19 +196,13 @@ public class SpiderSniffer {
         sniffUrl = url == null ? "" : url;
         verifyDialogShown = false;
         try {
-            // fix43：WebView 仍用 Application context 创建（避免 Activity 泄漏），
-            // 但必须 1x1 挂进窗口（见下面 parent.addView）——对标 TVBox
-            // PlayActivity.configWebViewSys 的 addContentView 1x1。fix34 的
-            // “原版脱离窗口”是对不上 takagen99/Box 源码的误读（那份源码里根本
-            // 没有 ParseJob/CustomWebView，PlayActivity 的 WebView 就是 1x1 挂
-            // 在窗口上的）；之前 1x1 挂布局还走不完，是因为图片没禁（fix43 已补）。
-            // getApplicationContext() 不会返回 null，仍做判空保护。
-            android.content.Context appContext = null;
-            try {
-                appContext = activity.getApplicationContext();
-            } catch (Throwable ignored) {
-            }
-            webView = new WebView(appContext != null ? appContext : activity);
+            // fix44：WebView 改用 Activity context 创建——对标 TVBox
+            // PlayActivity 的 new MyWebView(mContext)。fix34 的 Application
+            // context 也是那份错误“原版”注释带来的；Application context 建的
+            // WebView 挂进 Activity 布局后，渲染器可能把它当后台页节流，解析
+            // 走不完（v35 挂窗口 + 禁图后资源 3 秒下完、解析照样卡死）。Activity
+            // context 跟 TVBox 一致。销毁走 cleanupWebView()，不泄漏。
+            webView = new WebView(activity);
             WebSettings settings = webView.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
@@ -377,10 +371,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix43：构建指纹改成 v35（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v35" 这一行，就能证明装的包
+            // fix44：构建指纹改成 v36（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v36" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v35");
+            SpiderLog.log("native sniffer start v36");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override
@@ -629,6 +623,12 @@ public class SpiderSniffer {
             + "r.videos=document.querySelectorAll('video').length;"
             + "r.ap=!!window.artPlayerInstance;"
             + "r.wasmCfg=!!document.getElementById('wasm-cfg');"
+            // fix44：定位解析卡点——body（64 行）、navbar（约 70 行）、
+            // .video-player（约 404 行）依次出现在哪，卡点就在最后一个
+            // 出现和第一个没出现的元素之间；body 都没有就是卡在同步脚本。
+            + "r.body=!!document.body;"
+            + "r.nav=!!document.getElementById('navbar');"
+            + "r.vp=!!document.querySelector('.video-player');"
             + "var o=document.getElementById('player-error-overlay');"
             + "r.errShown=!!(o&&o.style.display&&o.style.display!=='none');"
             + "var m=document.getElementById('player-error-message');"

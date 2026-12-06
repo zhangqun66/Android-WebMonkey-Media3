@@ -1,24 +1,23 @@
-media3-browser-sniff-list.patch (基线 reading-integration 9a20159 = v35 已在远程, 5 个文件, +108)
-浏览器嗅探列表：浏览播放页，自动嗅出地址，点哪个播哪个
+media3-sniff-v36.patch (基线 reading-integration d24a88f, 1 个文件 SpiderSniffer.java, +16/-16)
+嗅探 v36：WebView 改用 Activity context + 探针定位卡点
 
-改了什么：
-1. Media3Sniffer.java：原来只留最新一个地址。现加列表 list()（去重、最新在前、
-   上限 20 条）+ clear()（进新页清空）。recent()/hasRecentManifest() 不动，
-   菜单“Play with Media3”和全屏交接还走它们。
-2. WmScriptBrowserWebViewClient_Base.java：onPageStarted 里 Media3Sniffer.clear()，
-   列表只留当前页抓到的地址。
-3. BrowserActivity_Base.java：菜单加“嗅探到的视频” -> showSniffList()，弹列表
-   （一行：[类型] 域名/末尾一段），点哪个就用 Media3 播哪个；playCurrentVideoWithMedia3
-   抽成 playMediaUrl(url) 共用。
-4. res/menu/impl_menu.xml：菜单在“Play with Media3”下面加“嗅探到的视频”。
-5. res/values/strings.xml：加 menu_media3_sniff_list。
+v35 测试结论（用户 00:33 日志，cgzq7f3tf 两轮）：
+- 图片一张不下了（20 多张海报全没了），13 个脚本 3 秒内全下完。
+- 但解析照样卡死：6/14/30 秒探针全是 ready:"loading"、alpine undefined。
+- 所以挂窗口 + 禁图只解决了加载，没解决解析。
 
-注意：列表只收浏览器 WebView 拦截到的地址（m3u8/mpd/mp4/webm/mkv/flv/m4v/mov，
-含 /m3u8/ 路径段）。4kvm 这种页面 JS 还没跑起来、地址根本没被请求的，浏览器里也
-嗅不到——那是 v35 要修的解析问题，列表只能列出页面实际发过的地址。
+v36 改了什么：
+1. WebView 改用 Activity context 创建（new WebView(activity)），对标 TVBox
+   PlayActivity 的 new MyWebView(mContext)。fix34 的 Application context 也是
+   那份错误“原版”注释带来的；Application context 建的 WebView 挂进 Activity
+   布局后，渲染器可能把它当后台页节流。销毁走 cleanupWebView()，不泄漏。
+2. 探针加定位：body（64 行）、nav（约 70 行）、vp（.video-player，约 404 行）。
+   卡点就在最后一个出现和第一个没出现的元素之间；body 都没有就是卡在同步脚本。
+3. 指纹 v35 -> v36，日志里认 "native sniffer start v36"。
+
+已排除：UA——两种 UA（带/不带 ; wv）服务器回的页面一模一样（380357 字节，
+只差时间戳和 userlink），UA 不是原因。
 
 测试：
-- 浏览器打开一个能播的视频页（比如 123TV 线路190 那种），点菜单“嗅探到的视频”，
-  列表里应有 m3u8，点它就进 Media3 播。
-- 切到另一个页再点菜单，列表应只剩新页的地址（旧的已清空）。
-- 没视频的页点菜单，提示“No video address found on this page”。
+- 播 4kvm，看日志是不是 v36、6 秒探针 ready 是不是 complete、alpine 是不是出来了。
+- 若还卡死，把 6 秒探针整行发回来：body/nav/vp 三个值能定位卡在哪一段。

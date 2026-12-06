@@ -71,6 +71,11 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   @Override
   public void onPageStarted(WebView view, String url, Bitmap favicon) {
     super.onPageStarted(view, url, favicon);
+    // 浏览器嗅探列表：进新页就清空，列表里只留当前页抓到的地址。
+    try {
+      Media3Sniffer.clear();
+    } catch (Throwable ignored) {
+    }
     injectAntiWebdriver(view);
     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
     Media3Injector.inject(view);

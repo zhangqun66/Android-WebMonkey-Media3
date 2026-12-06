@@ -1,20 +1,24 @@
-media3-sniff-tvbox.patch (基线 reading-integration 6f35ec0, 1 个文件 SpiderSniffer.java)
-嗅探对齐 TVBox：fix43，v34 -> v35
+media3-browser-sniff-list.patch (基线 reading-integration 9a20159 = v35 已在远程, 5 个文件, +108)
+浏览器嗅探列表：浏览播放页，自动嗅出地址，点哪个播哪个
 
-改了什么（对标 takagen99/Box PlayActivity.configWebViewSys）：
-1. WebView 1x1 挂进窗口：parent.addView(webView, 1x1)，parent 就是播放页的
-   videoBox（已在窗口里）。fix34 的 detached 是误读——takagen99/Box 源码里
-   根本没有 ParseJob/CustomWebView，它的 WebView 就是 1x1 挂窗口的。
-   脱离窗口的渲染器会被降级，4kvm 解析永远走不完。
-2. 默认禁网络图片：settings.setBlockNetworkImage(true)。4kvm 一页 20 多张
-   海报全下会把解析器饿死；TVBox 默认禁图。视频地址来自 JS/API，禁图不影响嗅探。
-3. 指纹 v34 -> v35，日志里认 "native sniffer start v35"。
+改了什么：
+1. Media3Sniffer.java：原来只留最新一个地址。现加列表 list()（去重、最新在前、
+   上限 20 条）+ clear()（进新页清空）。recent()/hasRecentManifest() 不动，
+   菜单“Play with Media3”和全屏交接还走它们。
+2. WmScriptBrowserWebViewClient_Base.java：onPageStarted 里 Media3Sniffer.clear()，
+   列表只留当前页抓到的地址。
+3. BrowserActivity_Base.java：菜单加“嗅探到的视频” -> showSniffList()，弹列表
+   （一行：[类型] 域名/末尾一段），点哪个就用 Media3 播哪个；playCurrentVideoWithMedia3
+   抽成 playMediaUrl(url) 共用。
+4. res/menu/impl_menu.xml：菜单在“Play with Media3”下面加“嗅探到的视频”。
+5. res/values/strings.xml：加 menu_media3_sniff_list。
 
-没改的：UA 仍是 fix42 去指纹版（TVBox 用默认 UA，这处先不动；若 v35 还不行再试）；
-驱动/探针/超时 45 秒/广告拦截都不动。
+注意：列表只收浏览器 WebView 拦截到的地址（m3u8/mpd/mp4/webm/mkv/flv/m4v/mov，
+含 /m3u8/ 路径段）。4kvm 这种页面 JS 还没跑起来、地址根本没被请求的，浏览器里也
+嗅不到——那是 v35 要修的解析问题，列表只能列出页面实际发过的地址。
 
-测试（4KVM）：
-- 播一部 4kvm 的片，看日志第一行是不是 "native sniffer start v35"。
-- 看 6 秒探针：ready 是不是变成 "complete"、alpine 是不是不再是 undefined、
-  link/em 是不是 true；再看有没有抓到 m3u8 直接播起来。
-- 若 6 秒还是 loading，把 14 秒/30 秒探针和超时那行发回来。
+测试：
+- 浏览器打开一个能播的视频页（比如 123TV 线路190 那种），点菜单“嗅探到的视频”，
+  列表里应有 m3u8，点它就进 Media3 播。
+- 切到另一个页再点菜单，列表应只剩新页的地址（旧的已清空）。
+- 没视频的页点菜单，提示“No video address found on this page”。

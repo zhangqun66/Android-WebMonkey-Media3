@@ -11,6 +11,13 @@ public final class Media3Sniffer {
 
   private static final long MAX_AGE_MS = 30000L;
 
+  // 浏览器嗅探列表：本页抓到的媒体地址（去重、最新在前、上限 20 条）。
+  // note() 从 shouldInterceptRequest（IO 线程）调，list()/clear() 从 UI 线程调，
+  // 用 synchronized 护着，避免遍历时被改。recent()/hasRecentManifest() 不动，
+  // 菜单“Play with Media3”和全屏交接还走它们。
+  private static final int MAX_LIST = 20;
+  private static final java.util.ArrayList<String> recentList = new java.util.ArrayList<String>();
+
   private static volatile String lastManifestUrl;
   private static volatile long lastManifestTs;
 
@@ -18,6 +25,31 @@ public final class Media3Sniffer {
   private static volatile long lastFileTs;
 
   private Media3Sniffer() {}
+
+  /** 本页嗅到的媒体地址（最新在前，返回副本，外面随便改）。 */
+  public static java.util.ArrayList<String> list() {
+    synchronized (recentList) {
+      return new java.util.ArrayList<String>(recentList);
+    }
+  }
+
+  /** 进新页时清空（浏览器 onPageStarted 调），免得旧页的地址混进来。 */
+  public static void clear() {
+    synchronized (recentList) {
+      recentList.clear();
+    }
+    lastManifestUrl = null;
+    lastFileUrl = null;
+  }
+
+  /** 记一条媒体地址进列表（去重、最新在前、超 20 条丢最旧的）。 */
+  private static void noteList(String url) {
+    synchronized (recentList) {
+      recentList.remove(url);
+      recentList.add(0, url);
+      while (recentList.size() > MAX_LIST) recentList.remove(recentList.size() - 1);
+    }
+  }
 
   public static void note(String url) {
     if (url == null || url.isEmpty()) return;
@@ -32,6 +64,7 @@ public final class Media3Sniffer {
     if (path.endsWith(".m3u8") || path.endsWith(".mpd")) {
       lastManifestUrl = url;
       lastManifestTs = now;
+      noteList(url);
       return;
     }
 
@@ -39,6 +72,7 @@ public final class Media3Sniffer {
       || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov")) {
       lastFileUrl = url;
       lastFileTs = now;
+      noteList(url);
     }
   }
 

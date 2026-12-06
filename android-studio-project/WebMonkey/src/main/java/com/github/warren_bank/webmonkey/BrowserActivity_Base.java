@@ -235,6 +235,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_media3_play) {
       playCurrentVideoWithMedia3();
       return true;
+    } else if (item.getItemId() == R.id.menu_media3_sniff_list) {
+      showSniffList();
+      return true;
     } else if (item.getItemId() == R.id.menu_settings) {
       Intent in = new Intent(BrowserActivity_Base.this, SettingsActivity.class);
       startActivity(in);
@@ -473,6 +476,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       android.widget.Toast.makeText(this, R.string.menu_media3_play_nothing, android.widget.Toast.LENGTH_SHORT).show();
       return;
     }
+    playMediaUrl(mediaUrl);
+  }
+
+  /** 用 Media3 播一个指定地址（嗅探列表点选和“Play with Media3”共用）。 */
+  private void playMediaUrl(String mediaUrl) {
+    if (mediaUrl == null || mediaUrl.length() == 0) return;
 
     WebViewGm webViewGm = scriptBrowser.getWebView();
     String pageUrl = null;
@@ -491,6 +500,61 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     if (!started) {
       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
     }
+  }
+
+  /** 浏览器嗅探列表：本页抓到的媒体地址，点哪个播哪个。 */
+  private void showSniffList() {
+    final java.util.ArrayList<String> urls;
+    try {
+      urls = Media3Sniffer.list();
+    } catch (Throwable ignored) {
+      return;
+    }
+    if (urls == null || urls.isEmpty()) {
+      android.widget.Toast.makeText(this, R.string.menu_media3_play_nothing, android.widget.Toast.LENGTH_SHORT).show();
+      return;
+    }
+    final String[] items = new String[urls.size()];
+    for (int i = 0; i < urls.size(); i++) items[i] = sniffLabel(urls.get(i));
+    new android.app.AlertDialog.Builder(this)
+        .setTitle(getString(R.string.menu_media3_sniff_list) + " (" + urls.size() + ")")
+        .setItems(items, new android.content.DialogInterface.OnClickListener() {
+          @Override
+          public void onClick(android.content.DialogInterface dialog, int which) {
+            if (which >= 0 && which < urls.size()) playMediaUrl(urls.get(which));
+          }
+        })
+        .setNegativeButton(android.R.string.cancel, null)
+        .show();
+  }
+
+  /** 嗅探列表里一行显示什么：类型 + 域名 + 末尾一段，太长就截掉中间。 */
+  private static String sniffLabel(String url) {
+    if (url == null) return "";
+    String lower = url.toLowerCase();
+    int cut = lower.indexOf('?');
+    if (cut < 0) cut = lower.indexOf('#');
+    String path = (cut < 0) ? lower : lower.substring(0, cut);
+    String type = "?";
+    if (path.endsWith(".m3u8")) type = "m3u8";
+    else if (path.endsWith(".mpd")) type = "mpd";
+    else if (path.endsWith(".mp4")) type = "mp4";
+    else if (path.endsWith(".webm")) type = "webm";
+    else if (path.endsWith(".mkv")) type = "mkv";
+    else if (path.endsWith(".flv")) type = "flv";
+    else if (path.contains("/m3u8/")) type = "m3u8";
+    String host = "";
+    try {
+      host = android.net.Uri.parse(url).getHost();
+      if (host == null) host = "";
+    } catch (Throwable ignored) {
+    }
+    String tail = path;
+    int slash = path.lastIndexOf('/');
+    if (slash >= 0 && slash + 1 < path.length()) tail = path.substring(slash + 1);
+    String label = "[" + type + "] " + host + "/" + tail;
+    if (label.length() > 90) label = label.substring(0, 42) + "..." + label.substring(label.length() - 45);
+    return label;
   }
 
   private String getDbFilename() {

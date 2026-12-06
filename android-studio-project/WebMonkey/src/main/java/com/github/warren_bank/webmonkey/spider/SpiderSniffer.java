@@ -35,11 +35,12 @@ import java.util.Map;
  * 遇到 parse==1，先启动内部 WebView 加载这个解析页，嗅探出里面真正的
  * 媒体地址，再交给 MPV 播。
  *
- * 做法：建一个脱离窗口的 WebView（fix34 起，用 Application context 创建，
- * 不加进任何布局——对标原版 ParseJob.startWeb：原版 CustomWebView 用
- * App.get() 创建、只放进 List、从不加进布局，原版就是这么播 4kvm 的；
- * 之前 1x1 VISIBLE 挂布局的版本在这台机上页面 30 秒都解析不完，
- * fix33 把设置和广告拦截都对齐原版了还是走不完，就剩挂法这一处差别）。
+ * 做法：建一个 1x1 挂在窗口里的 WebView（fix43 起，对标 TVBox
+ * PlayActivity.configWebViewSys：addContentView 1x1 + setBlockNetworkImage(true)——
+ * TVBox 就是这么播 4kvm 的；fix34 的“原版脱离窗口”是对不上 takagen99/Box 源码的
+ * 误读，那份源码里根本没有 ParseJob/CustomWebView，PlayActivity 的 WebView 是
+ * 1x1 挂在窗口上的。之前 1x1 挂布局还走不完，是因为图片没禁——4kvm 一页 20 多张
+ * 海报全在抢，解析器被饿死；TVBox 默认禁图，解析器才能走完）。
  * 用解析页的 header 当初始请求头加载解析页；WebViewClient 的
  * shouldInterceptRequest（两个签名都重写）和 shouldOverrideUrlLoading
  * 拦截其中的媒体地址，只取第一个；45 秒没嗅到就超时。所有回调都在主线程回。
@@ -195,11 +196,12 @@ public class SpiderSniffer {
         sniffUrl = url == null ? "" : url;
         verifyDialogShown = false;
         try {
-            // fix34：脱离窗口的 WebView——对标原版 ParseJob.startWeb：
-            // 原版 CustomWebView 用 App.get()（Application context）创建、
-            // 只放进 List、从不加进布局；之前 1x1 VISIBLE 挂布局的版本在这台机
-            // 上页面 30 秒都解析不完（readyState 一直是 "loading"），fix33 把
-            // 设置和广告拦截都对齐原版了还是走不完，就剩挂法这一处差别。
+            // fix43：WebView 仍用 Application context 创建（避免 Activity 泄漏），
+            // 但必须 1x1 挂进窗口（见下面 parent.addView）——对标 TVBox
+            // PlayActivity.configWebViewSys 的 addContentView 1x1。fix34 的
+            // “原版脱离窗口”是对不上 takagen99/Box 源码的误读（那份源码里根本
+            // 没有 ParseJob/CustomWebView，PlayActivity 的 WebView 就是 1x1 挂
+            // 在窗口上的）；之前 1x1 挂布局还走不完，是因为图片没禁（fix43 已补）。
             // getApplicationContext() 不会返回 null，仍做判空保护。
             android.content.Context appContext = null;
             try {
@@ -215,6 +217,10 @@ public class SpiderSniffer {
             // WebView 默认要求用户手势才能播媒体，1 像素隐形 WebView 没人能点，
             // 播放页的 ArtPlayer 永远不开始加载，m3u8 请求根本不发，嗅探 45 秒超时。
             // 设成 false 才能让视频自动加载，原版就是这么播 4kvm 的。
+            // fix43：对标 TVBox PlayActivity.configWebViewSys——默认禁网络图片。
+            // 4kvm 一页 20 多张海报，图片全下会把解析器饿死；TVBox 就是禁图的，
+            // 视频地址来自 JS/API 不走图片，禁图不影响嗅探。
+            settings.setBlockNetworkImage(true);
             settings.setMediaPlaybackRequiresUserGesture(false);
             // fix33：补齐原版 TVBox CustomWebView.initSettings 里我们漏掉的设置。
             settings.setUseWideViewPort(true);
@@ -351,8 +357,18 @@ public class SpiderSniffer {
                     return true;
                 }
             });
-            // fix34：不再加进布局（见上面创建处的注释）——原版就是脱离窗口的。
-            // parent 构造参数保留不动，避免改调用方。
+            // fix43：1x1 挂进窗口——对标 TVBox PlayActivity.configWebViewSys 的
+            // addContentView(webView, 1x1)。脱离窗口的渲染器会被降级，4kvm 解析
+            // 永远走不完（fix34 的 detached 就是这么卡死的）；parent 是播放页的
+            // videoBox（已在窗口里的 FrameLayout），1x1 隐形不影响画面。
+            // cleanupWebView() 里已有从 parent 摘掉的逻辑，销毁不用另改。
+            try {
+                if (parent != null) {
+                    parent.addView(webView,
+                            new FrameLayout.LayoutParams(1, 1));
+                }
+            } catch (Throwable ignored) {
+            }
             // 初始请求带上 playerContent 的 header（Referer 之类解析页可能要认）。
             Map<String, String> extra = headers == null
                     ? new HashMap<String, String>() : headers;
@@ -361,10 +377,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // fix34：构建指纹改成 v34（结构性改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v34" 这一行，就能证明装的包
+            // fix43：构建指纹改成 v35（结构性改动，必须能从日志一眼区分是不是新包）
+            //——日志里有没有 "native sniffer start v35" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v34");
+            SpiderLog.log("native sniffer start v35");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override
@@ -482,7 +498,7 @@ public class SpiderSniffer {
 
     /**
      * fix42：把嗅探 WebView 弹出来给用户做验证。
-     * 平时嗅探 WebView 是脱离窗口的（fix34），用户看不见；验证页必须人
+     * 平时嗅探 WebView 是 1x1 挂在窗口里的（fix43），用户看不见；验证页必须人
      * 手点，弹一个 Dialog 把 WebView 装进去给用户看。弹窗期间暂停 45 秒
      * 超时（用户要点验证，需要时间）；点“完成”后收回去、Cookie 落盘、
      * 重新计时 45 秒继续嗅探；点“取消”或直接关掉就按失败处理。

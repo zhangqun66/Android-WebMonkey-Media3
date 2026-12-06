@@ -1,24 +1,20 @@
-STT识别跟不上修复（WebMonkey Media3，基于 1580b7c AI纠错版）
+media3-sniff-tvbox.patch (基线 reading-integration 6f35ec0, 1 个文件 SpiderSniffer.java)
+嗅探对齐 TVBox：fix43，v34 -> v35
 
-问题：
-听书时识别一会停一会不识别。不是停顿，是识别跟不上，音频堆起来了。
-原因有两个：
-1. feedPcmRaw 里队列超过 50 就 clear()——一把丢掉 50 块音频（约半秒），
-   然后又攒满又清，认一句丢一句。
-2. 识别循环按小块喂（每块约 10ms），每块调一次 acceptWaveForm、查一次
-   partial（还要解析 JSON），一秒上百次 JNI+JSON，CPU 扛不住，越攒越多。
+改了什么（对标 takagen99/Box PlayActivity.configWebViewSys）：
+1. WebView 1x1 挂进窗口：parent.addView(webView, 1x1)，parent 就是播放页的
+   videoBox（已在窗口里）。fix34 的 detached 是误读——takagen99/Box 源码里
+   根本没有 ParseJob/CustomWebView，它的 WebView 就是 1x1 挂窗口的。
+   脱离窗口的渲染器会被降级，4kvm 解析永远走不完。
+2. 默认禁网络图片：settings.setBlockNetworkImage(true)。4kvm 一页 20 多张
+   海报全下会把解析器饿死；TVBox 默认禁图。视频地址来自 JS/API，禁图不影响嗅探。
+3. 指纹 v34 -> v35，日志里认 "native sniffer start v35"。
 
-修法（只改 SpiderStt.java）：
-- 音频攒够 200ms（16k * 0.2 = 3200 采样）再喂一次 Vosk，JNI 和查 partial
-  从一秒上百次降到 5 次；没新音频（停顿）时也把攒的喂进去，不攥着。
-- 队列满了只丢最旧的几块（poll），不一把全清。
+没改的：UA 仍是 fix42 去指纹版（TVBox 用默认 UA，这处先不动；若 v35 还不行再试）；
+驱动/探针/超时 45 秒/广告拦截都不动。
 
-打补丁（按老张模板）：
-cd ~/webmonkey-media3
-unzip -o ~/storage/downloads/media3-stt-speed.zip
-git apply media3-stt-speed.patch
-git add -A
-git commit -m "fix: STT识别跟不上，攒200ms一批再喂Vosk"
-git push origin reading-integration
-
-测试：开听书，语音转文字，连续念的时候字应该一直出，不再一堆堆停。
+测试（4KVM）：
+- 播一部 4kvm 的片，看日志第一行是不是 "native sniffer start v35"。
+- 看 6 秒探针：ready 是不是变成 "complete"、alpine 是不是不再是 undefined、
+  link/em 是不是 true；再看有没有抓到 m3u8 直接播起来。
+- 若 6 秒还是 loading，把 14 秒/30 秒探针和超时那行发回来。

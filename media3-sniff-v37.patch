@@ -1,0 +1,31 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 8c29ef1..31b8950 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -371,10 +371,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix44：构建指纹改成 v36（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v36" 这一行，就能证明装的包
++            // fix45：构建指纹改成 v37（结构性改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v37" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v36");
++            SpiderLog.log("native sniffer start v37");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override
+@@ -629,6 +629,12 @@ public class SpiderSniffer {
+             + "r.body=!!document.body;"
+             + "r.nav=!!document.getElementById('navbar');"
+             + "r.vp=!!document.querySelector('.video-player');"
++            // fix45：钉死卡在哪个同步脚本——Hls（58 行）、Artplayer（59 行）
++            // 是否已定义。Hls 未定义就是卡在 hls.js 没下完；Hls 有了、Artplayer
++            // 没有就是卡在 artplayer.js；两个都有、body 还没有就是卡在 danmaku
++            //（61 行）或 artplayer-ads（63 行）。
++            + "r.hls=typeof window.Hls;"
++            + "r.artp=typeof window.Artplayer;"
+             + "var o=document.getElementById('player-error-overlay');"
+             + "r.errShown=!!(o&&o.style.display&&o.style.display!=='none');"
+             + "var m=document.getElementById('player-error-message');"

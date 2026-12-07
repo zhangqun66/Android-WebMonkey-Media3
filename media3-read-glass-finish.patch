@@ -1,0 +1,157 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadBookAdapter.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadBookAdapter.java
+index 47ad589..86e79df 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadBookAdapter.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadBookAdapter.java
+@@ -59,6 +59,7 @@ public class ReadBookAdapter extends BaseAdapter {
+             row.setOrientation(LinearLayout.HORIZONTAL);
+             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+             row.setBackgroundDrawable(ReadUi.cardBackground(ctx));
++            ReadUi.cardShadow(row, ctx);
+             int pad = ReadUi.dp(ctx, ReadTheme.PAD_CARD);
+             row.setPadding(pad, pad, pad, pad);
+             ImageView cover = new ImageView(ctx);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+index 2c563eb..81a674d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+@@ -35,27 +35,21 @@ public final class ReadTheme {
+     public static final int RADIUS_GLASS = 20;     // 玻璃卡片圆角比普通卡片大
+     /** 玻璃底：白 55% 透明（浅色玻璃，透出底下的浅薄荷渐变）。 */
+     public static int glassCardColor() { return 0x8CFFFFFF; }
+-    /** 玻璃顶高光：白 85% 透明，渐变上端。 */
+-    public static int glassHiColor() { return 0xD9FFFFFF; }
++    /** 玻璃顶高光：白 95% 透明，渐变最上端——顶上那道亮带就是它。 */
++    public static int glassHiColor() { return 0xF2FFFFFF; }
++    /** 玻璃中段：白 70% 透明，高光往下掉得快，亮带才看得出。 */
++    public static int glassMidColor() { return 0xB3FFFFFF; }
+     /** 玻璃描边：纯白亮边。 */
+     public static int glassBorderColor() { return 0xFFFFFFFF; }
+ 
+-    /** 页面底：玻璃开时是柔和竖渐变（顶部往 BG 里掺 22% 主色，到底部回到 BG），
+-     *  关时就是原来的纯色 BG。玻璃卡片是半透明的，只有底下有渐变可透，
+-     *  卡片上下颜色不一样，才看得出是毛玻璃；纯色底透不出东西。 */
++    /** 页面底：玻璃开时是多色粉彩斜渐变（桃粉 -> 淡紫 -> 薄荷 -> 淡蓝），
++     *  关时就是原来的纯色 BG。玻璃卡片是半透明的，透过去颜色有变化
++     *  才像玻璃；单色渐变透过去全是一个色，看着像白卡片。 */
+     public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
+         if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
+         return new android.graphics.drawable.GradientDrawable(
+-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+-                new int[]{mixColor(BG, ACCENT, 0.22f), BG});
+-    }
+-
+-    /** 两色按比例混（f 是 tint 占的份，0~1）。 */
+-    private static int mixColor(int base, int tint, float f) {
+-        int r = Math.round(((base >> 16) & 0xFF) * (1 - f) + ((tint >> 16) & 0xFF) * f);
+-        int g = Math.round(((base >> 8) & 0xFF) * (1 - f) + ((tint >> 8) & 0xFF) * f);
+-        int b = Math.round((base & 0xFF) * (1 - f) + (tint & 0xFF) * f);
+-        return 0xFF000000 | (r << 16) | (g << 8) | b;
++                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
++                new int[]{0xFFFBE7DF, 0xFFF6E3F2, 0xFFE3F2E8, 0xFFDDEAF6});
+     }
+ 
+     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
+index 9f5a108..91efa68 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
+@@ -89,17 +89,29 @@ public class ReadUi {
+         return d;
+     }
+ 
+-    /** 玻璃卡片底：半透明底 + 亮色描边 + 20dp 圆角 + 顶部高光渐变。 */
++    /** 玻璃卡片底：三段渐变 + 亮色描边 + 20dp 圆角。
++     *  顶部 95% 白是一道亮带（光照在玻璃上的反光），往下掉到 70% 再到
++     *  55%，亮带才看得出；以前两段（85% -> 55%）太平，基本看不出来。 */
+     public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
+         android.graphics.drawable.GradientDrawable d =
+                 new android.graphics.drawable.GradientDrawable(
+                         android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+-                        new int[]{ReadTheme.glassHiColor(), ReadTheme.glassCardColor()});
++                        new int[]{ReadTheme.glassHiColor(), ReadTheme.glassMidColor(), ReadTheme.glassCardColor()});
+         d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
+         d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
+         return d;
+     }
+ 
++    /** 玻璃卡片的柔和投影：玻璃开时把卡片浮起来（6dp），关时贴底。
++     *  没投影卡片是平贴在底上的，有投影才有厚度。ListView 的行复用，
++     *  关的时候要显式清 0，不然复用的行还带着投影。 */
++    public static void cardShadow(android.view.View v, Context ctx) {
++        try {
++            if (v == null) return;
++            v.setElevation(ReadTheme.GLASS ? dp(ctx, 6) : 0);
++        } catch (Throwable ignored) {}
++    }
++
+     /** 卡片底：玻璃开时是玻璃卡片，关时是原来的实色卡片。 */
+     public static android.graphics.drawable.Drawable cardBackground(Context ctx) {
+         if (ReadTheme.GLASS) return glassCardBackground(ctx);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingDetailActivity.java
+index ae4e5a6..b021ce3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingDetailActivity.java
+@@ -98,6 +98,7 @@ public class ReadingDetailActivity extends Activity {
+         LinearLayout card = new LinearLayout(this);
+         card.setOrientation(LinearLayout.VERTICAL);
+         card.setBackgroundDrawable(ReadUi.cardBackground(this));
++        ReadUi.cardShadow(card, this);
+         card.setPadding(dp(this, ReadTheme.PAD_CARD), dp(this, ReadTheme.PAD_CARD), dp(this, ReadTheme.PAD_CARD), dp(this, ReadTheme.PAD_CARD));
+         TextView tvTitle = new TextView(this);
+         tvTitle.setText(book.name);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
+index 2ef3550..b5ede67 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
+@@ -81,6 +81,7 @@ public class ReadingExploreActivity extends Activity {
+                 row.setOrientation(LinearLayout.HORIZONTAL);
+                 row.setGravity(Gravity.CENTER_VERTICAL);
+                 row.setBackgroundDrawable(ReadUi.cardBackground(act));
++                ReadUi.cardShadow(row, act);
+                 int pad = ReadUi.dp(act, ReadTheme.PAD_CARD);
+                 row.setPadding(pad, pad, pad, pad);
+                 tv = new TextView(act);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
+index 2af7bdf..779f794 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
+@@ -86,6 +86,7 @@ public class ReadingHomeActivity extends Activity {
+         searchBox.setOrientation(LinearLayout.HORIZONTAL);
+         searchBox.setGravity(Gravity.CENTER_VERTICAL);
+         searchBox.setBackgroundDrawable(ReadUi.inputBackground(this));
++        ReadUi.cardShadow(searchBox, this);
+         searchBox.setPadding(dp(this, 12), 0, dp(this, 4), 0);
+         searchBox.setMinimumHeight(dp(this, 48));
+         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java
+index 878dfff..1b18998 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java
+@@ -288,6 +288,7 @@ public class ReadingSearchActivity extends Activity {
+         searchBox.setOrientation(LinearLayout.HORIZONTAL);
+         searchBox.setGravity(Gravity.CENTER_VERTICAL);
+         searchBox.setBackgroundDrawable(ReadUi.inputBackground(this));
++        ReadUi.cardShadow(searchBox, this);
+         searchBox.setPadding(ReadUi.dp(this, 12), 0, ReadUi.dp(this, 4), 0);
+         searchBox.setMinimumHeight(ReadUi.dp(this, 48));
+         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSourceActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSourceActivity.java
+index a873991..53bb496 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSourceActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSourceActivity.java
+@@ -72,6 +72,7 @@ public class ReadingSourceActivity extends Activity {
+                 row.setOrientation(LinearLayout.HORIZONTAL);
+                 row.setGravity(Gravity.CENTER_VERTICAL);
+                 row.setBackgroundDrawable(ReadUi.cardBackground(act));
++                ReadUi.cardShadow(row, act);
+                 int pad = ReadUi.dp(act, ReadTheme.PAD_CARD);
+                 row.setPadding(pad, pad, pad, pad);
+                 LinearLayout col = new LinearLayout(act);
+@@ -148,6 +149,7 @@ public class ReadingSourceActivity extends Activity {
+         LinearLayout importCard = new LinearLayout(this);
+         importCard.setOrientation(LinearLayout.VERTICAL);
+         importCard.setBackgroundDrawable(ReadUi.cardBackground(this));
++        ReadUi.cardShadow(importCard, this);
+         addImportRow(importCard, "粘贴 JSON", "粘贴 Legado 格式的书源 JSON，单个或数组都行", false, new View.OnClickListener() {
+             @Override
+             public void onClick(View v) {

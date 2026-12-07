@@ -98,6 +98,7 @@ public class ReadingDetailActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundDrawable(ReadUi.cardBackground(this));
+        ReadUi.cardShadow(card, this);
         card.setPadding(dp(this, ReadTheme.PAD_CARD), dp(this, ReadTheme.PAD_CARD), dp(this, ReadTheme.PAD_CARD), dp(this, ReadTheme.PAD_CARD));
         TextView tvTitle = new TextView(this);
         tvTitle.setText(book.name);

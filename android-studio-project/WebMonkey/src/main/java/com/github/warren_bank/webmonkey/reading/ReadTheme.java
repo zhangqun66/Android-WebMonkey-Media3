@@ -35,27 +35,21 @@ public final class ReadTheme {
     public static final int RADIUS_GLASS = 20;     // 玻璃卡片圆角比普通卡片大
     /** 玻璃底：白 55% 透明（浅色玻璃，透出底下的浅薄荷渐变）。 */
     public static int glassCardColor() { return 0x8CFFFFFF; }
-    /** 玻璃顶高光：白 85% 透明，渐变上端。 */
-    public static int glassHiColor() { return 0xD9FFFFFF; }
+    /** 玻璃顶高光：白 95% 透明，渐变最上端——顶上那道亮带就是它。 */
+    public static int glassHiColor() { return 0xF2FFFFFF; }
+    /** 玻璃中段：白 70% 透明，高光往下掉得快，亮带才看得出。 */
+    public static int glassMidColor() { return 0xB3FFFFFF; }
     /** 玻璃描边：纯白亮边。 */
     public static int glassBorderColor() { return 0xFFFFFFFF; }
 
-    /** 页面底：玻璃开时是柔和竖渐变（顶部往 BG 里掺 22% 主色，到底部回到 BG），
-     *  关时就是原来的纯色 BG。玻璃卡片是半透明的，只有底下有渐变可透，
-     *  卡片上下颜色不一样，才看得出是毛玻璃；纯色底透不出东西。 */
+    /** 页面底：玻璃开时是多色粉彩斜渐变（桃粉 -> 淡紫 -> 薄荷 -> 淡蓝），
+     *  关时就是原来的纯色 BG。玻璃卡片是半透明的，透过去颜色有变化
+     *  才像玻璃；单色渐变透过去全是一个色，看着像白卡片。 */
     public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
         if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
         return new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{mixColor(BG, ACCENT, 0.22f), BG});
-    }
-
-    /** 两色按比例混（f 是 tint 占的份，0~1）。 */
-    private static int mixColor(int base, int tint, float f) {
-        int r = Math.round(((base >> 16) & 0xFF) * (1 - f) + ((tint >> 16) & 0xFF) * f);
-        int g = Math.round(((base >> 8) & 0xFF) * (1 - f) + ((tint >> 8) & 0xFF) * f);
-        int b = Math.round((base & 0xFF) * (1 - f) + (tint & 0xFF) * f);
-        return 0xFF000000 | (r << 16) | (g << 8) | b;
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFFBE7DF, 0xFFF6E3F2, 0xFFE3F2E8, 0xFFDDEAF6});
     }
 
     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */

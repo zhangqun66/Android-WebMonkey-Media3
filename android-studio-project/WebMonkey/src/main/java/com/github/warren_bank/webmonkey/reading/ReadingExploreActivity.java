@@ -81,6 +81,7 @@ public class ReadingExploreActivity extends Activity {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackgroundDrawable(ReadUi.cardBackground(act));
+                ReadUi.cardShadow(row, act);
                 int pad = ReadUi.dp(act, ReadTheme.PAD_CARD);
                 row.setPadding(pad, pad, pad, pad);
                 tv = new TextView(act);

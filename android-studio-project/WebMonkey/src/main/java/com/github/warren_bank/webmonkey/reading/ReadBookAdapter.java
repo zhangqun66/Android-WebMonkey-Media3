@@ -59,6 +59,7 @@ public class ReadBookAdapter extends BaseAdapter {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             row.setBackgroundDrawable(ReadUi.cardBackground(ctx));
+            ReadUi.cardShadow(row, ctx);
             int pad = ReadUi.dp(ctx, ReadTheme.PAD_CARD);
             row.setPadding(pad, pad, pad, pad);
             ImageView cover = new ImageView(ctx);

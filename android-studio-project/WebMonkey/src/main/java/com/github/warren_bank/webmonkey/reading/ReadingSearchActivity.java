@@ -288,6 +288,7 @@ public class ReadingSearchActivity extends Activity {
         searchBox.setOrientation(LinearLayout.HORIZONTAL);
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
         searchBox.setBackgroundDrawable(ReadUi.inputBackground(this));
+        ReadUi.cardShadow(searchBox, this);
         searchBox.setPadding(ReadUi.dp(this, 12), 0, ReadUi.dp(this, 4), 0);
         searchBox.setMinimumHeight(ReadUi.dp(this, 48));
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);

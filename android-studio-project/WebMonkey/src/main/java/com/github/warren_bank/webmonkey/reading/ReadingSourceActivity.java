@@ -72,6 +72,7 @@ public class ReadingSourceActivity extends Activity {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackgroundDrawable(ReadUi.cardBackground(act));
+                ReadUi.cardShadow(row, act);
                 int pad = ReadUi.dp(act, ReadTheme.PAD_CARD);
                 row.setPadding(pad, pad, pad, pad);
                 LinearLayout col = new LinearLayout(act);
@@ -148,6 +149,7 @@ public class ReadingSourceActivity extends Activity {
         LinearLayout importCard = new LinearLayout(this);
         importCard.setOrientation(LinearLayout.VERTICAL);
         importCard.setBackgroundDrawable(ReadUi.cardBackground(this));
+        ReadUi.cardShadow(importCard, this);
         addImportRow(importCard, "粘贴 JSON", "粘贴 Legado 格式的书源 JSON，单个或数组都行", false, new View.OnClickListener() {
             @Override
             public void onClick(View v) {

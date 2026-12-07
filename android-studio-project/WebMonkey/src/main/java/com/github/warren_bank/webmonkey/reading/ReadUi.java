@@ -89,15 +89,27 @@ public class ReadUi {
         return d;
     }
 
-    /** 玻璃卡片底：半透明底 + 亮色描边 + 20dp 圆角 + 顶部高光渐变。 */
+    /** 玻璃卡片底：三段渐变 + 亮色描边 + 20dp 圆角。
+     *  顶部 95% 白是一道亮带（光照在玻璃上的反光），往下掉到 70% 再到
+     *  55%，亮带才看得出；以前两段（85% -> 55%）太平，基本看不出来。 */
     public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
         android.graphics.drawable.GradientDrawable d =
                 new android.graphics.drawable.GradientDrawable(
                         android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{ReadTheme.glassHiColor(), ReadTheme.glassCardColor()});
+                        new int[]{ReadTheme.glassHiColor(), ReadTheme.glassMidColor(), ReadTheme.glassCardColor()});
         d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
         d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
         return d;
+    }
+
+    /** 玻璃卡片的柔和投影：玻璃开时把卡片浮起来（6dp），关时贴底。
+     *  没投影卡片是平贴在底上的，有投影才有厚度。ListView 的行复用，
+     *  关的时候要显式清 0，不然复用的行还带着投影。 */
+    public static void cardShadow(android.view.View v, Context ctx) {
+        try {
+            if (v == null) return;
+            v.setElevation(ReadTheme.GLASS ? dp(ctx, 6) : 0);
+        } catch (Throwable ignored) {}
     }
 
     /** 卡片底：玻璃开时是玻璃卡片，关时是原来的实色卡片。 */

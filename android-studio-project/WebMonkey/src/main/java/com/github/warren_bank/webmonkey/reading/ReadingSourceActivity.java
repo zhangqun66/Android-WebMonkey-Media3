@@ -202,7 +202,9 @@ public class ReadingSourceActivity extends Activity {
         opHint.setLayoutParams(opHintLp);
         root.addView(opHint);
 
-        // fix70：全选 / 取消全选切换，不用一个一个点。
+        // fix70 + 布局：全选 / 删除已停用并排一行（各占一半），不再两个大按钮上下叠着占地方。
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
         btnSelectAll = ReadUi.primaryButton(this, "全选");
         btnSelectAll.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -210,10 +212,10 @@ public class ReadingSourceActivity extends Activity {
                 toggleSelectAll();
             }
         });
-        LinearLayout.LayoutParams selLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        selLp.setMargins(0, 0, 0, dp(this, ReadTheme.GAP_LARGE));
+        LinearLayout.LayoutParams selLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        selLp.setMargins(0, 0, dp(this, ReadTheme.GAP), 0);
         btnSelectAll.setLayoutParams(selLp);
-        root.addView(btnSelectAll);
+        actionRow.addView(btnSelectAll);
 
         // fix46：批量删除已停用的书源（不能用的源先点一下停用，再一键删掉）。
         Button btnDeleteDisabled = ReadUi.primaryButton(this, "删除已停用的书源");
@@ -223,10 +225,15 @@ public class ReadingSourceActivity extends Activity {
                 deleteDisabledSources();
             }
         });
-        LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        delLp.setMargins(0, 0, 0, dp(this, ReadTheme.GAP_LARGE));
+        LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        delLp.setMargins(dp(this, ReadTheme.GAP), 0, 0, 0);
         btnDeleteDisabled.setLayoutParams(delLp);
-        root.addView(btnDeleteDisabled);
+        actionRow.addView(btnDeleteDisabled);
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.setMargins(0, 0, 0, dp(this, ReadTheme.GAP_LARGE));
+        actionRow.setLayoutParams(rowLp);
+        root.addView(actionRow);
 
         emptyView = ReadUi.emptyView(this, "还没有书源", "点上面导入一个，支持粘贴、本地文件、网络地址");
         emptyView.setVisibility(View.GONE);

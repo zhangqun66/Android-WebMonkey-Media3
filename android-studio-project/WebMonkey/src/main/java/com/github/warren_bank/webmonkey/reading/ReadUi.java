@@ -89,10 +89,9 @@ public class ReadUi {
         return d;
     }
 
-    /** 玻璃卡片底：四段渐变 + 亮色描边 + 20dp 圆角。
-     *  上三分之一是亮带（95% -> 88% 白），往下掉到 60% 再到 45%，
-     *  下半截底色透出来才有玻璃感；以前整张卡都偏白（95% -> 70% -> 55%），
-     *  透不出颜色，看着像实心白卡片。 */
+    /** 玻璃卡片底：通体均匀奶白（88% -> 85% -> 85% -> 83%）+ 亮色描边 + 24dp 圆角。
+     *  原图的玻璃就是一整块奶白，没有竖渐变，靠亮边 + 软阴影出效果；
+     *  之前竖着从亮褪到透，下半截底色透太多，看着像褪色塑料。 */
     public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
         android.graphics.drawable.GradientDrawable d =
                 new android.graphics.drawable.GradientDrawable(
@@ -125,15 +124,22 @@ public class ReadUi {
         return roundedStroke(ctx, ReadTheme.INPUT_BG, ReadTheme.BORDER, ReadTheme.RADIUS_INPUT);
     }
 
-    /** 主按钮：主色底 + 白字 + 20dp 胶囊圆角，高 48dp。 */
+    /** 主按钮：主色底 + 白字 + 20dp 胶囊圆角，高 48dp。
+     *  玻璃开时改成玻璃钮：半透明白底 + 深字。实心主色太抢眼，
+     *  在玻璃页里跟奶白卡片格格不入，按钮一多整个页面就花了。 */
     public static android.widget.Button primaryButton(Context ctx, String text) {
         android.widget.Button b = new android.widget.Button(ctx);
         b.setText(text);
         b.setTextSize(ReadTheme.SIZE_BUTTON);
-        b.setTextColor(ReadTheme.ACCENT_TEXT);
         b.setAllCaps(false);
         b.setMinHeight(dp(ctx, 48));
-        b.setBackgroundDrawable(rounded(ctx, ReadTheme.ACCENT, ReadTheme.RADIUS_BUTTON));
+        if (ReadTheme.GLASS) {
+            b.setTextColor(ReadTheme.TEXT);
+            b.setBackgroundDrawable(glassCardBackground(ctx));
+        } else {
+            b.setTextColor(ReadTheme.ACCENT_TEXT);
+            b.setBackgroundDrawable(rounded(ctx, ReadTheme.ACCENT, ReadTheme.RADIUS_BUTTON));
+        }
         return b;
     }
 

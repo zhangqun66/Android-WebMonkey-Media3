@@ -89,14 +89,15 @@ public class ReadUi {
         return d;
     }
 
-    /** 玻璃卡片底：通体均匀奶白（88% -> 85% -> 85% -> 83%）+ 亮色描边 + 24dp 圆角。
-     *  原图的玻璃就是一整块奶白，没有竖渐变，靠亮边 + 软阴影出效果；
-     *  之前竖着从亮褪到透，下半截底色透太多，看着像褪色塑料。 */
+    /** 玻璃卡片底：暖奶白体 + 顶部 12% 一道亮光带 + 亮色描边 + 24dp 圆角。
+     *  光带只占顶部一小截（setColors 带位置），不是整段渐变；
+     *  卡片体是 78% 暖白，透一点冷灰紫底，整张是暖奶白玻璃，不是白纸。 */
     public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
-        android.graphics.drawable.GradientDrawable d =
-                new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{ReadTheme.glassHiColor(), ReadTheme.glassMidColor(), ReadTheme.glassCardColor(), ReadTheme.glassLowColor()});
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM);
+        d.setColors(
+                new int[]{ReadTheme.glassGlossColor(), ReadTheme.glassCardColor(), ReadTheme.glassCardColor()},
+                new float[]{0f, 0.12f, 1f});
         d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
         d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
         return d;

@@ -1,0 +1,21 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadRule.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadRule.java
+index 1317e1d..d99349d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadRule.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadRule.java
+@@ -352,6 +352,16 @@ public class ReadRule {
+         if (s.length() == 0) return new Elements();
+         IndexSpec spec = findIndexSet(s);
+         if (spec.split == ' ') {
++            // Legado text.XXX（按自有文本找元素，如 text.目录）：不是 CSS 选择器，
++            // translateCss 不会转它，Jsoup select("text.目录") 会被当成 <text class=目录>
++            // 永远查不到。无索引时也直接按文本找，与有索引分支的 text 处理一致。
++            // 例：text.目录@href 应取到 <a href=".../newbooklist/...">目录</a> 的 href。
++            if (s.startsWith("text.") && s.length() > 5) {
++                String needle = s.substring(5);
++                if (scopeEl != null) return scopeEl.getElementsContainingOwnText(needle);
++                if (doc != null) return doc.getElementsContainingOwnText(needle);
++                return new Elements();
++            }
+             String sel = chainSelector(s);
+             if (sel.length() == 0) return new Elements();
+             return scopeEl != null ? scopeEl.select(sel) : doc.select(sel);

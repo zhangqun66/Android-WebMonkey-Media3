@@ -1,30 +1,66 @@
-media3-sniff-v55.patch (基线 reading-integration 575c24a = 嗅探 v54, 1 个文件 SpiderSniffer.java, +10/-5)
-嗅探 v55：Artplayer 桩加 fetch 兜底 + 探针加 vsrc/aurl
+WebMonkey 阅读器 text. 规则补丁
+================================
 
-v54 测试结果（2026-12-07 18:21 日志）：
-- v54 已装，'add' 报错没了；30 秒探针 videos 从 0 变 1——桩真的建了
-  <video> 元素。
-- 但 m3u8 还是没被请求出来，45 秒超时。/video/play 发出去了，没 401。
-- 问题：video 元素建出来了，但不知道地址到没到 video.src、播放器的
-  url 又是什么——日志里看不出来。
+基线：78fbd43（remove reading glass effect）
+分支：reading-integration
+只改 1 个文件，+10 行：
+  android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadRule.java
 
-改动（只改 SpiderSniffer.java）：
-(1) Artplayer 桩：构造器和 switchUrl() 在设 video.src + load() 之外，
-    再补一个 fetch(url, {mode:'no-cors'}) 兜底——请求一定过嗅探拦截，
-    就算 video 元素不加载也能抓到。fetch 失败/不存在都不抛错
-    （try/catch + .catch 空处理）。mode:'no-cors' 免得跨域在控制台
-    刷 CORS 报错。桩 JS 已在 Node 里用最小 DOM 跑过：fetch 真调了，
-    没 fetch 的环境也不崩。
-(2) PROBE_JS 加两个字段：
-    vsrc = 第一个 video 元素的实际 src（currentSrc || src）；
-    aurl = 桩 Artplayer 的 url 属性。
-    下次日志直接告诉我地址到没到。
-(3) 指纹 v54→v55。
+问题
+----
+书源“👍 天地中文网” ruleBookInfo.tocUrl = "text.目录@href"。
+详情页 http://www.tiandizw.com/newbookinfo/1221173.html 里确实有
+<li><a href="http://www.tiandizw.com/newbooklist/1221173.html">目录</a>，
+目录页里有 class="mulu_list clear"，237 章。
+但手机日志里 tocUrl 回退成详情页本身，ruleToc class.mulu_list@li
+得 listItems=0，目录为空。
 
-测试：播 4kvm（凡人修仙传 第1集），等到 30 秒探针或超时。
-看四点：
-(1) 有没有抓到 m3u8（"sniffer url ...m3u8" 或播放成功）——fetch 兜底
-    应该能让它出现；
-(2) 探针里的 vsrc 和 aurl 是什么——地址到底到没到；
-(3) 有没有新的 console ERROR；
-(4) 有没有 url 13（fetch 的那次请求）——能看到地址本身。
+根因
+----
+ReadRule.selectScope() 里，"text.目录" 这种无索引段，
+findIndexSet 返回 split=' '，于是走 chainSelector("text.目录")，
+translateCss 不会转它，Jsoup select("text.目录") 被当成
+<text class=目录> 去查，永远为空，evalChainString 返回 ""，
+ReadEngine 里 tocUrl 为空回退 bookUrl。
+text. 的处理只在有索引分支（text.目录.0 这种）里才走
+getElementsContainingOwnText，无索引时走不到。
+
+改法
+----
+selectScope() 无索引分支里先判断：段以 "text." 开头时，
+直接用 scopeEl/doc 的 getElementsContainingOwnText(后面的文本)
+取元素，不走 chainSelector。
+evalChainString / evalCssPrefixedString / evalChainList
+都走 selectScope，所以一次修好三处入口。
+class./tag./id./索引（.0/.1/.-1/[...]）行为不变。
+
+沙箱验证（未在手机实测）
+--------------------------
+1. git apply --check 在第二份全新克隆上通过（基线 78fbd43）。
+2. Jsoup 1.15.3 实测（详情页原 HTML，51955 字节）：
+   - 旧路 doc.select("text.目录") size=0
+   - 新路 doc.getElementsContainingOwnText("目录") size=1，
+     唯一命中 <a ownText=目录 href=http://www.tiandizw.com/newbooklist/1221173.html>
+   - 对照 class.navBiaoti@tag.a.1@href 同样取到该链接
+   结论：text.目录@href 修后能取到目录页。
+3. javac（JDK 17，-encoding UTF-8，仅 jsoup 在 classpath 上）：
+   改动行 353-365 无错误；全部 70 个错误都是既有缺包噪声
+   （json-path / org.json / JsoupXpath / ReadJs / ReadBook /
+   SpiderLog 等依赖不在沙箱），与原版文件同类错误一致，无新增。
+
+应用方法（按用户模板，只换 zip/patch 名和提交信息）
+------------------------------------------------------
+cd ~/webmonkey-media3
+unzip -o ~/storage/downloads/media3-toc-text-rule.zip
+git apply media3-toc-text-rule.patch
+git add -A
+git commit -m "fix reading text rule tocUrl"
+git push origin reading-integration
+
+手机测试
+--------
+1. 导入原版天地中文网书源（不要用之前改 tocUrl 的绕过版，
+   那个绕过版也可以继续用，两者不冲突）。
+2. 打开《开局荣嬷嬷扎针？妹控的我杀疯了》。
+3. 点目录，应出 237 章，第 1 章到第 237 章大结局。
+4. 其他书源的 class./tag. 规则应不受影响。

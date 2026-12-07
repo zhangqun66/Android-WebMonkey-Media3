@@ -33,11 +33,14 @@ public final class ReadTheme {
     // 关了就是原来的深色主题；看小说界面不走这套，不动。
     public static boolean GLASS = false;
     public static final int RADIUS_GLASS = 24;     // 玻璃卡片圆角比普通卡片大
-    /** 玻璃体：暖白 78% 透明（#FFF5EC）——直接从原图卡片取的色，暖奶白，不是纯白；
-     *  纯白卡片在淡底上就是白纸，暖一点才像毛玻璃。 */
-    public static int glassCardColor() { return 0xC7FFF5EC; }
-    /** 玻璃顶光带：白 95% 透明，只占顶部 12%，一道亮边，玻璃反光就靠它。 */
-    public static int glassGlossColor() { return 0xF2FFFFFF; }
+    /** 玻璃顶：纯白不透明——顶部一道亮边，原图的玻璃就是顶上最亮，像光打在玻璃上。 */
+    public static int glassGlossColor() { return 0xFFFFFFFF; }
+    /** 玻璃上段：暖白 91% 透明（#FFF6EC），亮边往下过渡。 */
+    public static int glassHiColor() { return 0xE8FFF6EC; }
+    /** 玻璃中段：暖白 82% 透明（#FFF2E6），整张卡的主色，暖奶白。 */
+    public static int glassCardColor() { return 0xD2FFF2E6; }
+    /** 玻璃下端：暖白 78% 透明（#FFEBDC），底部略深一点，光从上往下打的感觉。 */
+    public static int glassLowColor() { return 0xC8FFEBDC; }
     /** 玻璃描边：纯白亮边。 */
     public static int glassBorderColor() { return 0xFFFFFFFF; }
 

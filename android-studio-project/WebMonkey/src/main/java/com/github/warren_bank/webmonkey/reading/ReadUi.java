@@ -89,15 +89,16 @@ public class ReadUi {
         return d;
     }
 
-    /** 玻璃卡片底：暖奶白体 + 顶部 12% 一道亮光带 + 亮色描边 + 24dp 圆角。
-     *  光带只占顶部一小截（setColors 带位置），不是整段渐变；
-     *  卡片体是 78% 暖白，透一点冷灰紫底，整张是暖奶白玻璃，不是白纸。 */
+    /** 玻璃卡片底：顶部纯白亮边 + 往下暖奶白渐深 + 亮色描边 + 24dp 圆角。
+     *  之前整张一个色太平，看着像实心暖卡；原图的玻璃是顶上最亮、越往下越暖，
+     *  光感就靠这道竖渐变（setColors 带位置：亮边只占顶部 12%）。 */
     public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
         android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
         d.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM);
         d.setColors(
-                new int[]{ReadTheme.glassGlossColor(), ReadTheme.glassCardColor(), ReadTheme.glassCardColor()},
-                new float[]{0f, 0.12f, 1f});
+                new int[]{ReadTheme.glassGlossColor(), ReadTheme.glassHiColor(),
+                        ReadTheme.glassCardColor(), ReadTheme.glassLowColor()},
+                new float[]{0f, 0.12f, 0.55f, 1f});
         d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
         d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
         return d;

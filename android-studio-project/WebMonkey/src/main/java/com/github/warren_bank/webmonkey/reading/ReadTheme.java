@@ -33,24 +33,25 @@ public final class ReadTheme {
     // 关了就是原来的深色主题；看小说界面不走这套，不动。
     public static boolean GLASS = false;
     public static final int RADIUS_GLASS = 24;     // 玻璃卡片圆角比普通卡片大
-    /** 玻璃渐变色（6 段，均分）：顶上纯白亮边，往下暖奶白渐深。
+    /** 玻璃渐变色（6 段，均分）：全是白，只变透明度——顶上纯白亮边，往下 45% 透明白。
+     *  之前整张卡是暖色实心的，看着像暖色板；真正的毛玻璃是透明的白，暖色是
+     *  透过卡片看到的底色，不是卡片自己的颜色。底暖了，卡一透就暖。
      *  注意：不要用 setColors(colors, offsets)——那是 API 29 的方法，minSdk 26，
-     *  构建 lint（abortOnError true）会报 NewApi 直接失败，低版本机器跑起来也会崩；
-     *  均分 6 段一样能出亮顶渐暖的效果。 */
+     *  构建 lint（abortOnError true）会报 NewApi 直接失败，低版本机器跑起来也会崩。 */
     public static int[] glassGradientColors() {
-        return new int[]{0xFFFFFFFF, 0xE4FFF7EE, 0xDBFFF4E9, 0xD2FFF2E6, 0xCDFFEEE1, 0xC8FFEBDC};
+        return new int[]{0xFFFFFFFF, 0x96FFFFFF, 0x73FFFFFF, 0x73FFFFFF, 0x73FFFFFF, 0x73FFFFFF};
     }
     /** 玻璃描边：纯白亮边。 */
     public static int glassBorderColor() { return 0xFFFFFFFF; }
 
-    /** 页面底：玻璃开时是斜渐变，直接从原图背景取的色（淡粉紫 -> 灰紫 -> 暖灰 -> 淡紫灰），
-     *  关时就是原来的纯色 BG。原图的底是偏冷的灰紫调，卡片是偏暖的奶白，
-     *  冷底衬暖卡，玻璃感才出来；之前底色太白，卡片透不出颜色。 */
+    /** 页面底：玻璃开时是暖色日落渐变（桃 → 粉 → 淡紫 → 浅蓝），关时就是原来的纯色 BG。
+     *  之前底是冷灰紫，卡再透也透不出暖色，所以看着像白纸；原图的底本身就是暖的，
+     *  卡片是透明的白，暖色是透过卡片看到的底色。现在底暖了，卡一透就暖，才是毛玻璃。 */
     public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
         if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
         return new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFFEEE3E9, 0xFFE2DCDF, 0xFFDCD1CF, 0xFFD6CDD2});
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFFF6C9A8, 0xFFF2B8C4, 0xFFE8C8DC, 0xFFC8C8E4, 0xFFB8C8E8});
     }
 
     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */

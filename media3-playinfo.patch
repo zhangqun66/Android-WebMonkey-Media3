@@ -1,0 +1,120 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 2254032..98568ec 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -368,6 +368,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private String playUrl = "";
+     // 本集实际要播的地址（解析后；parse==1 时这里先是解析链接，嗅探出真地址后再换成它）。
+     private String currentPlayUrl = "";
++    // 本集是否经过嗅探：新候选地址进来时清零，嗅探回调里置 true（查看信息里显示“嗅探/直链”用）。
++    private boolean sniffed = false;
+     // fix51：本集的外挂字幕地址（py 音乐源 playerContent 的 subs[0].url，
+     // SRT，指向 py 自己起的本地小服务）。解析成功时记下，文件加载完再 sub-add。
+     private String currentSubsUrl = "";
+@@ -1583,6 +1585,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             showFailDialog("没有拿到播放地址");
+             return;
+         }
++        sniffed = false;
+         // 第 7 期 fix8：parse==0 是 spider 已经解析出的直链（比如油管3601 的
+         // googlevideo videoplayback 直链，没有 .mp4/.m3u8 后缀也一样），永远
+         // 直接播、不嗅探；只有 parse==1 且地址本身不是媒体地址时才启动嗅探。
+@@ -1654,6 +1657,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 }
+                 setButtonsEnabled(true);
+                 playCandidateUrl(foundUrl, 0);
++                sniffed = true;
+             }
+ 
+             @Override
+@@ -4821,9 +4825,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         double dur = propDouble("duration");
+         if (dur < 0 && lastDuration > 0) dur = lastDuration;
+         String durStr = dur < 0 ? "?" : (dur == 0 ? "直播" : fmtTime(dur));
+-        String url = currentPlayUrl == null ? "" : currentPlayUrl;
++        final String fullUrl = currentPlayUrl == null ? "" : currentPlayUrl;
++        String url = fullUrl;
+         if (url.length() > 300) url = url.substring(0, 300) + "…";
+         StringBuilder sb = new StringBuilder();
++        sb.append("标题：").append(title.length() > 0 ? title : "?").append("\n");
++        sb.append("剧集：").append(epName.length() > 0 ? epName : "?").append("\n");
++        sb.append("站点：").append(siteKey.length() > 0 ? siteKey : "?").append("\n");
++        sb.append("线路：").append(flag.length() > 0 ? flag : "?").append("\n");
++        sb.append("播放方式：").append(sniffed ? "嗅探" : "直链").append("\n");
++        sb.append("播放器：").append(SpiderPlayerPrefs.isMedia3(this) ? "Media3" : "mpv").append("\n");
+         sb.append("分辨率：").append(res).append("\n");
+         sb.append("视频编码：").append(prop("video-codec")).append("\n");
+         sb.append("视频格式：").append(prop("video-format")).append("\n");
+@@ -4835,17 +4846,48 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         sb.append("视频码率：").append(fmtBitrate(propDouble("video-bitrate"))).append("\n");
+         sb.append("音频码率：").append(fmtBitrate(propDouble("audio-bitrate"))).append("\n");
+         sb.append("时长：").append(durStr).append("\n");
++        // 播放头：直链和嗅探都走 playHeaders；嗅探时浏览器实际发的头（Referer、
++        // User-Agent）已在回调里合并进来，抓到的优先。
++        sb.append("播放头：");
++        if (playHeaders == null || playHeaders.isEmpty()) {
++            sb.append("无\n");
++        } else {
++            sb.append("\n");
++            for (Map.Entry<String, String> e : playHeaders.entrySet()) {
++                sb.append("  ").append(e.getKey()).append(": ").append(e.getValue()).append("\n");
++            }
++        }
++        // 中继时实际交给播放器的地址跟源地址不一样，单独列出来。
++        if (relayActive && currentLoadUrl != null && currentLoadUrl.length() > 0
++                && !currentLoadUrl.equals(fullUrl)) {
++            sb.append("加载地址：").append(currentLoadUrl).append("\n");
++        }
+         sb.append("链接：").append(url.length() == 0 ? "?" : url);
++        final String infoText = sb.toString();
+         SpiderLog.log("native mpvplayer info dialog");
+         AlertDialog.Builder b = new AlertDialog.Builder(this);
+         b.setTitle("视频信息");
+-        b.setMessage(sb.toString());
++        b.setMessage(infoText);
+         b.setPositiveButton("知道了", new DialogInterface.OnClickListener() {
+             @Override
+             public void onClick(DialogInterface dialog, int which) {
+                 // 只关框，不动播放。
+             }
+         });
++        // 复制完整链接（显示截断到 300 字，复制的是完整地址）。
++        b.setNeutralButton("复制链接", new DialogInterface.OnClickListener() {
++            @Override
++            public void onClick(DialogInterface dialog, int which) {
++                copyTextToClipboard("播放链接", fullUrl);
++            }
++        });
++        // 复制整份信息（标题/剧集/头/链接全带上）。
++        b.setNegativeButton("复制全部", new DialogInterface.OnClickListener() {
++            @Override
++            public void onClick(DialogInterface dialog, int which) {
++                copyTextToClipboard("视频信息", infoText);
++            }
++        });
+         b.setOnDismissListener(new DialogInterface.OnDismissListener() {
+             @Override
+             public void onDismiss(DialogInterface dialog) {
+@@ -4860,6 +4902,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+     }
+ 
++    /** 复制文本到剪贴板（链接/整份信息共用），复制完 Toast 提示。 */
++    private void copyTextToClipboard(String label, String text) {
++        try {
++            if (text == null || text.length() == 0) {
++                Toast.makeText(this, "没有可复制的内容", Toast.LENGTH_SHORT).show();
++                return;
++            }
++            android.content.ClipboardManager cm =
++                    (android.content.ClipboardManager) getSystemService(android.content.Context.CLIPBOARD_SERVICE);
++            cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
++            Toast.makeText(this, "已复制" + label, Toast.LENGTH_SHORT).show();
++        } catch (Throwable e) {
++            Toast.makeText(this, "复制失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
++        }
++    }
++
+     /** 码率（bps）→ "1234 kbps"，读不到显示 "?"。 */
+     private static String fmtBitrate(double bps) {
+         if (bps < 0 || Double.isNaN(bps)) return "?";

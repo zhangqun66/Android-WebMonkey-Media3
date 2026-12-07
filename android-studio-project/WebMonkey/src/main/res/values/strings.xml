@@ -8,6 +8,7 @@
   <string name="menu_bookmark_add">收藏当前页</string>
   <string name="menu_bookmarks">收藏管理</string>
   <string name="menu_history">历史记录</string>
+  <string name="menu_downloads">下载管理</string>
   <string name="menu_extract_cookie">提取Cookie</string>
   <string name="menu_copy_url">复制网址</string>
   <string name="menu_share">分享</string>

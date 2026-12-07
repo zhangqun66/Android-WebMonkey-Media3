@@ -22,6 +22,10 @@
         android:title="@string/menu_history">
     </item>
     <item
+        android:id="@+id/menu_downloads"
+        android:title="@string/menu_downloads">
+    </item>
+    <item
         android:id="@+id/menu_extract_cookie"
         android:title="@string/menu_extract_cookie">
     </item>

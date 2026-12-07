@@ -81,6 +81,13 @@
       android:windowSoftInputMode="stateHidden|adjustResize"
       android:exported="false" />
 
+    <!-- 浏览器下载管理 -->
+    <activity
+      android:name=".BrowserDownloadsActivity"
+      android:label="下载管理"
+      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+      android:exported="false" />
+
     <activity
       android:name=".Media3PlayerActivity"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"

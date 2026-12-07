@@ -1,0 +1,60 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 783451b..43572e6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -237,8 +237,18 @@ public class SpiderSniffer {
+                     + "this.pause=function(){};this.destroy=function(){};"
+                     + "this.notice={show:''};};";
+         }
+-        // danmaku / artplayer-ads 插件：空桩，解析器只求它执行完。
+-        return "/* stub */";
++        // danmaku / artplayer-ads 插件：不能是空桩——app.ultra 创建播放器时
++        // 直接调 artplayerPluginDanmaku({...})（没 typeof 保护），空桩会抛
++        // ReferenceError，播放器建不起来，/video/play 回来了也没人把 m3u8
++        // 挂上去（v52 日志：url 13 发出去了，接着就是这条报错，然后没下文）。
++        // ads 那边有 typeof 保护，缺了也没事，但顺手也给一个，免得以后哪条
++        // 路径直接调。返回一个最小插件对象，嗅探的桩 Artplayer 根本不用它。
++        if (lower.contains("danmaku")) {
++            return "window.artplayerPluginDanmaku=function(){"
++                    + "return{name:'danmaku'};};";
++        }
++        return "window.artplayerPluginAds=function(){"
++                + "return{name:'ads'};};";
+     }
+ 
+     private static WebResourceResponse stubResponse(String url) {
+@@ -674,6 +684,22 @@ public class SpiderSniffer {
+                     // fix42：页面加载完，查一次是不是人机验证页，是就弹验证弹窗。
+                     checkVerifyPage();
+                 }
++
++                // v53：记 HTTP 错误状态码——/video/play 回 401 还是 200，
++                // 光看请求日志看不出来（v52：url 13 发出去了，没下文）。
++                // onReceivedHttpError 对 fetch/XHR 的 4xx/5xx 也会触发。
++                @Override
++                public void onReceivedHttpError(WebView view,
++                        WebResourceRequest request, WebResourceResponse errorResponse) {
++                    try {
++                        if (request != null && errorResponse != null) {
++                            SpiderLog.log("native sniffer http error "
++                                    + errorResponse.getStatusCode() + " "
++                                    + request.getUrl());
++                        }
++                    } catch (Throwable ignored) {
++                    }
++                }
+             });
+             // fix31：抓页面 console——Alpine 初始化报错、未处理的 Promise 拒绝
+             //（WASM 动态 import 失败会以 Uncaught (in promise) 出现）都走这里，
+@@ -748,9 +774,9 @@ public class SpiderSniffer {
+             } catch (Throwable ignored) {
+             }
+             // v52：构建指纹改成 v52（挂法改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v52" 这一行，就能证明装的包
++            //——日志里有没有 "native sniffer start v53" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v52");
++            SpiderLog.log("native sniffer start v53");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override

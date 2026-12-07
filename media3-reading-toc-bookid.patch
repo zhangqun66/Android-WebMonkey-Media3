@@ -1,0 +1,73 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
+index e7caf12..21d7f5c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
+@@ -1937,6 +1937,13 @@ public class ReadEngine {
+         } else {
+             v = safeEval(parseBody, baseUrl, ReadSource.ruleString(src.ruleBookInfo, "tocUrl"), jsonRoot, null, "detail.tocUrl");
+             if (v.length() > 0) book.tocUrl = resolveUrl(baseUrl, v);
++            // 兜底（趣悦《大明国师》）：tocUrl 模板里的 bookId 取空时（详情 JSON 里没有
++            // 该字段，如 id 在 $.data 下而规则写的是顶层 $.bookId），用刚才抓详情的
++            // 那次请求（book.bookUrl）里的 bookId 补上——详情能抓到，说明 bookUrl
++            // 里一定有它。只在 tocUrl 的 bookId 为空且 bookUrl 里能找到时才改。
++            if (book.tocUrl != null && book.tocUrl.length() > 0) {
++                book.tocUrl = fillEmptyBookId(book.tocUrl, book.bookUrl);
++            }
+             if (book.tocUrl == null || book.tocUrl.length() == 0) book.tocUrl = book.bookUrl;
+             if (book.tocUrl.equals(book.bookUrl) || book.tocUrl.equals(baseUrl)) {
+                 book.tocHtml = body; // 详情页即目录页：存下原始 body，toc() 直接解析缓存（A20）
+@@ -1945,6 +1952,54 @@ public class ReadEngine {
+         return book;
+     }
+ 
++    /** 详情 tocUrl 兜底：POST 体 / 查询串里的 bookId 为空时，从抓详情用的
++     *  bookUrl 里找同一个 bookId 补上。只在 tocUrl 里确实有个空 bookId、且
++     *  bookUrl 里能找到非空 bookId 时才改；其余情况原样返回，不影响别的源。 */
++    static String fillEmptyBookId(String tocUrl, String bookUrl) {
++        if (tocUrl == null || tocUrl.length() == 0) return tocUrl;
++        boolean hasEmpty = tocUrl.contains("\"bookId\":\"\"") || tocUrl.contains("'bookId':''")
++                || tocUrl.contains("\"bookId\": \"\"") || tocUrl.contains("'bookId': ''")
++                || tocUrl.contains("\"bookId\":''") || tocUrl.contains("\"bookId\": ''")
++                || Pattern.compile("[?&]bookId=(&|$)").matcher(tocUrl).find();
++        if (!hasEmpty) return tocUrl;
++        String id = extractBookId(bookUrl);
++        if (id == null || id.length() == 0) return tocUrl;
++        String safeId = Matcher.quoteReplacement(id);
++        String out = tocUrl;
++        out = out.replace("\"bookId\":\"\"", "\"bookId\":\"" + safeId + "\"");
++        out = out.replace("'bookId':''", "'bookId':'" + safeId + "'");
++        out = out.replace("\"bookId\": \"\"", "\"bookId\": \"" + safeId + "\"");
++        out = out.replace("'bookId': ''", "'bookId': '" + safeId + "'");
++        out = out.replace("\"bookId\":''", "\"bookId\":'" + safeId + "'");
++        out = out.replace("\"bookId\": ''", "\"bookId\": '" + safeId + "'");
++        out = Pattern.compile("([?&]bookId=)(&|$)").matcher(out).replaceAll("$1" + safeId + "$2");
++        return out;
++    }
++
++    /** 从一次请求地址（URL + ,{...} 选项）里取 bookId：先解析选项里的 POST 体
++     *  JSON，再退到整串上用正则找 "bookId":"..." / 'bookId':'...' / ?bookId=...。 */
++    static String extractBookId(String url) {
++        if (url == null || url.length() == 0) return "";
++        try {
++            if (url.contains(",{")) {
++                UrlOptions opt = new UrlOptions();
++                splitUrlOptions(url, opt, "detail.bookId");
++                if (opt.body != null && opt.body.trim().startsWith("{")) {
++                    String v = new JSONObject(opt.body).optString("bookId", "");
++                    if (v != null && v.length() > 0) return v;
++                }
++            }
++        } catch (Throwable ignored) {
++        }
++        Matcher m = Pattern.compile("\"bookId\"\\s*:\\s*\"([^\"]+)\"").matcher(url);
++        if (m.find()) return m.group(1);
++        m = Pattern.compile("'bookId'\\s*:\\s*'([^']+)'").matcher(url);
++        if (m.find()) return m.group(1);
++        m = Pattern.compile("[?&]bookId=([^&\"'\\s,}]+)").matcher(url);
++        if (m.find()) return m.group(1);
++        return "";
++    }
++
+     /**
+      * 在线 TXT 章节判断（A12 接线用）：首章响应体是纯文本（不是 HTML/JSON）即在线 TXT。
+      * Legado 自己的 isOnLineTxt 是书级定义（非本地 + bookSourceType==0），这里按任务要求

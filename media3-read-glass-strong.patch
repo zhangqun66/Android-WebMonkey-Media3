@@ -1,0 +1,75 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+index 81a674d..4dd641a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+@@ -33,23 +33,25 @@ public final class ReadTheme {
+     // 关了就是原来的深色主题；看小说界面不走这套，不动。
+     public static boolean GLASS = false;
+     public static final int RADIUS_GLASS = 20;     // 玻璃卡片圆角比普通卡片大
+-    /** 玻璃底：白 55% 透明（浅色玻璃，透出底下的浅薄荷渐变）。 */
+-    public static int glassCardColor() { return 0x8CFFFFFF; }
++    /** 玻璃底（下端）：白 60% 透明。 */
++    public static int glassCardColor() { return 0x99FFFFFF; }
+     /** 玻璃顶高光：白 95% 透明，渐变最上端——顶上那道亮带就是它。 */
+     public static int glassHiColor() { return 0xF2FFFFFF; }
+-    /** 玻璃中段：白 70% 透明，高光往下掉得快，亮带才看得出。 */
+-    public static int glassMidColor() { return 0xB3FFFFFF; }
++    /** 玻璃中段：白 88% 透明；亮带占上三分之一，往下才掉下来。 */
++    public static int glassMidColor() { return 0xE0FFFFFF; }
++    /** 玻璃最下端：白 45% 透明，底色透得最多，粉彩才看得出来。 */
++    public static int glassLowColor() { return 0x73FFFFFF; }
+     /** 玻璃描边：纯白亮边。 */
+     public static int glassBorderColor() { return 0xFFFFFFFF; }
+ 
+     /** 页面底：玻璃开时是多色粉彩斜渐变（桃粉 -> 淡紫 -> 薄荷 -> 淡蓝），
+-     *  关时就是原来的纯色 BG。玻璃卡片是半透明的，透过去颜色有变化
+-     *  才像玻璃；单色渐变透过去全是一个色，看着像白卡片。 */
++     *  关时就是原来的纯色 BG。粉彩要够浓，卡片半透明透过去才有颜色；
++     *  太淡的话透过去还是白，看着像白卡片。 */
+     public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
+         if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
+         return new android.graphics.drawable.GradientDrawable(
+                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+-                new int[]{0xFFFBE7DF, 0xFFF6E3F2, 0xFFE3F2E8, 0xFFDDEAF6});
++                new int[]{0xFFFAD9C8, 0xFFF2CDE8, 0xFFC8EED8, 0xFFC2D9F2});
+     }
+ 
+     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
+index 91efa68..d570bb0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
+@@ -89,26 +89,27 @@ public class ReadUi {
+         return d;
+     }
+ 
+-    /** 玻璃卡片底：三段渐变 + 亮色描边 + 20dp 圆角。
+-     *  顶部 95% 白是一道亮带（光照在玻璃上的反光），往下掉到 70% 再到
+-     *  55%，亮带才看得出；以前两段（85% -> 55%）太平，基本看不出来。 */
++    /** 玻璃卡片底：四段渐变 + 亮色描边 + 20dp 圆角。
++     *  上三分之一是亮带（95% -> 88% 白），往下掉到 60% 再到 45%，
++     *  下半截底色透出来才有玻璃感；以前整张卡都偏白（95% -> 70% -> 55%），
++     *  透不出颜色，看着像实心白卡片。 */
+     public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
+         android.graphics.drawable.GradientDrawable d =
+                 new android.graphics.drawable.GradientDrawable(
+                         android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+-                        new int[]{ReadTheme.glassHiColor(), ReadTheme.glassMidColor(), ReadTheme.glassCardColor()});
++                        new int[]{ReadTheme.glassHiColor(), ReadTheme.glassMidColor(), ReadTheme.glassCardColor(), ReadTheme.glassLowColor()});
+         d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
+         d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
+         return d;
+     }
+ 
+-    /** 玻璃卡片的柔和投影：玻璃开时把卡片浮起来（6dp），关时贴底。
++    /** 玻璃卡片的柔和投影：玻璃开时把卡片浮起来（8dp），关时贴底。
+      *  没投影卡片是平贴在底上的，有投影才有厚度。ListView 的行复用，
+      *  关的时候要显式清 0，不然复用的行还带着投影。 */
+     public static void cardShadow(android.view.View v, Context ctx) {
+         try {
+             if (v == null) return;
+-            v.setElevation(ReadTheme.GLASS ? dp(ctx, 6) : 0);
++            v.setElevation(ReadTheme.GLASS ? dp(ctx, 8) : 0);
+         } catch (Throwable ignored) {}
+     }
+ 

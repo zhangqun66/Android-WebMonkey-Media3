@@ -33,23 +33,25 @@ public final class ReadTheme {
     // 关了就是原来的深色主题；看小说界面不走这套，不动。
     public static boolean GLASS = false;
     public static final int RADIUS_GLASS = 20;     // 玻璃卡片圆角比普通卡片大
-    /** 玻璃底：白 55% 透明（浅色玻璃，透出底下的浅薄荷渐变）。 */
-    public static int glassCardColor() { return 0x8CFFFFFF; }
+    /** 玻璃底（下端）：白 60% 透明。 */
+    public static int glassCardColor() { return 0x99FFFFFF; }
     /** 玻璃顶高光：白 95% 透明，渐变最上端——顶上那道亮带就是它。 */
     public static int glassHiColor() { return 0xF2FFFFFF; }
-    /** 玻璃中段：白 70% 透明，高光往下掉得快，亮带才看得出。 */
-    public static int glassMidColor() { return 0xB3FFFFFF; }
+    /** 玻璃中段：白 88% 透明；亮带占上三分之一，往下才掉下来。 */
+    public static int glassMidColor() { return 0xE0FFFFFF; }
+    /** 玻璃最下端：白 45% 透明，底色透得最多，粉彩才看得出来。 */
+    public static int glassLowColor() { return 0x73FFFFFF; }
     /** 玻璃描边：纯白亮边。 */
     public static int glassBorderColor() { return 0xFFFFFFFF; }
 
     /** 页面底：玻璃开时是多色粉彩斜渐变（桃粉 -> 淡紫 -> 薄荷 -> 淡蓝），
-     *  关时就是原来的纯色 BG。玻璃卡片是半透明的，透过去颜色有变化
-     *  才像玻璃；单色渐变透过去全是一个色，看着像白卡片。 */
+     *  关时就是原来的纯色 BG。粉彩要够浓，卡片半透明透过去才有颜色；
+     *  太淡的话透过去还是白，看着像白卡片。 */
     public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
         if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
         return new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFFFBE7DF, 0xFFF6E3F2, 0xFFE3F2E8, 0xFFDDEAF6});
+                new int[]{0xFFFAD9C8, 0xFFF2CDE8, 0xFFC8EED8, 0xFFC2D9F2});
     }
 
     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */

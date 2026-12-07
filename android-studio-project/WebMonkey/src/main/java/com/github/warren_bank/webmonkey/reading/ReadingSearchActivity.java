@@ -364,6 +364,10 @@ public class ReadingSearchActivity extends Activity {
         tvDiag = new TextView(this);
         tvDiag.setTextColor(ReadTheme.TEXT_SUB);
         tvDiag.setTextSize(ReadTheme.SIZE_HINT);
+        // 诊断区限高：62 个源失败/无结果时每源一行，tvDiag 会撑到几十行，
+        // 把下面的结果列表顶出屏幕；最多显示 6 行（见 finishOne 的截断），
+        // 全量诊断仍在 spider-debug.txt 里。
+        tvDiag.setMaxLines(6);
         tvDiag.setVisibility(View.GONE);
         root.addView(tvDiag);
 
@@ -386,7 +390,9 @@ public class ReadingSearchActivity extends Activity {
                 startActivity(in);
             }
         });
-        root.addView(listView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        // 列表占满剩余空间（weight=1）：上面诊断区再长也不会把它顶出屏幕。
+        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        root.addView(listView, lvLp);
         ReadUi.avoidStatusBar(this, root);
         setContentView(root);
         if (keyword.length() > 0) {
@@ -551,6 +557,7 @@ public class ReadingSearchActivity extends Activity {
             public void run() {
                 if (gen != searchGen) return;
                 if (list == null || list.isEmpty()) {
+                    SpiderLog.log("native reading search src=" + src.name + " results=0");
                     diags.add(src.name + "：0 条（可能是书源失效或规则不匹配）");
                 } else {
                     allFound.addAll(list);
@@ -583,6 +590,7 @@ public class ReadingSearchActivity extends Activity {
             @Override
             public void run() {
                 if (gen != searchGen) return;
+                SpiderLog.log("native reading search timeout src=" + src.name);
                 diags.add(src.name + "：失败（30 秒超时）");
                 finishOne();
             }
@@ -598,9 +606,16 @@ public class ReadingSearchActivity extends Activity {
     private void finishOne() {
         searchDone[0]++;
         if (!diags.isEmpty()) {
+            // 诊断区只显示最后 5 条 + 总数：62 个源全失败/无结果时每源一行，
+            // 全贴出来会把 tvDiag 撑到几十行、把结果列表顶出屏幕（maxLines 6
+            // 是第二道防线）；全量诊断仍在 spider-debug.txt 里。
+            int show = Math.min(diags.size(), 5);
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < diags.size(); i++) {
-                if (i > 0) sb.append("\n");
+            if (diags.size() > show) {
+                sb.append("…等 ").append(diags.size()).append(" 个源失败/无结果（仅显示最后 ").append(show).append(" 条）");
+            }
+            for (int i = diags.size() - show; i < diags.size(); i++) {
+                if (sb.length() > 0) sb.append("\n");
                 sb.append(diags.get(i));
             }
             tvDiag.setText(sb.toString());

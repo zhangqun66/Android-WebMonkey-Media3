@@ -1,6 +1,8 @@
 package com.github.warren_bank.webmonkey.reading;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
+import org.jsoup.nodes.Element;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.ContextFactory;
 import org.mozilla.javascript.NativeArray;
@@ -1558,7 +1560,18 @@ public class ReadJs {
 
     public static class JsJava {
         private JsContext ctx;
-        public JsJava(JsContext c) { ctx = c; }
+        /** 当前 eval 绑的 result（expandInner 里是当前条目：JSON 条目是
+         *  JSONObject/Map，HTML 条目是外层 HTML 字符串；URL/登录 JS 里是 ""）。
+         *  getString/getStringList 不传 obj 时就对它求值。 */
+        private Object jsResult;
+        /** 当前页地址（eval 绑的 baseUrl），CSS 规则取绝对地址时用。 */
+        private String jsBaseUrl;
+        public JsJava(JsContext c) { this(c, null, ""); }
+        public JsJava(JsContext c, Object result, String baseUrl) {
+            ctx = c;
+            jsResult = result;
+            jsBaseUrl = baseUrl == null ? "" : baseUrl;
+        }
 
         private ReadSource src() {
             return ctx == null ? null : ctx.src;
@@ -1851,6 +1864,195 @@ public class ReadJs {
 
         public String get(String key) {
             return getVarChain(ctx, key);
+        }
+
+        // ---------------- 规则取值（Legado JsExtensions.getString/getStringList） ----------------
+        // 日志里三类报错都发生在这里：
+        //   java.getString('$.status')=='50'?'完结':'连载'（完结/评分字段）
+        //   java.getStringList("a@href", bookList)（批量取 href）
+        //   java.randomUUID()（签名随机 token）
+        // Legado 语义：getString(rule[, obj]) 按规则从 obj 取一个字符串，
+        // obj 缺省是当前 result；getStringList 同理批量取。规则本身走
+        // ReadRule.evalString/evalList（JSON 的 $.、CSS 的 class./tag.、
+        // @js:、&&/||、## 替换都已接好），这里只负责把 obj/result 拆成
+        // evalString 要的 (body, jsonRoot, htmlEl) 三件套。
+
+        /** Legado java.randomUUID()：返回 UUID 字符串（JS 侧再 .toString().replace("-","") 也能用）。 */
+        public String randomUUID() {
+            return java.util.UUID.randomUUID().toString();
+        }
+
+        public String getString(String rule) {
+            return getString(rule, null);
+        }
+
+        public String getString(String rule, Object obj) {
+            if (rule == null || rule.trim().length() == 0) return "";
+            try {
+                Object target = obj != null ? obj : jsResult;
+                return evalRuleString(rule, target);
+            } catch (Throwable t) {
+                com.github.warren_bank.webmonkey.spider.SpiderLog.log("reading js getString fail rule=" + rule + " err=" + t);
+                return "";
+            }
+        }
+
+        /** 返回 String[]：Rhino 里就是 JS 数组（h[1] / Array.from(h) / length 都能用；
+         *  返回 java.util.List 时 Rhino 的索引访问不可靠）。 */
+        public String[] getStringList(String rule) {
+            return getStringList(rule, null);
+        }
+
+        public String[] getStringList(String rule, Object obj) {
+            List<String> out = new ArrayList<String>();
+            if (rule == null || rule.trim().length() == 0) return new String[0];
+            try {
+                Object target = obj != null ? obj : jsResult;
+                List<Object> items = toItemList(target);
+                if (items != null) {
+                    // 列表型 target：对每个元素单独求值（言情小说阁的
+                    // java.getStringList("a@href", bookList) 就是这条路）。
+                    for (int i = 0; i < items.size(); i++) {
+                        String v = evalRuleString(rule, items.get(i));
+                        if (v != null && v.length() > 0) out.add(v);
+                    }
+                } else {
+                    // 单个 target：按列表规则直接求值
+                    // （如 java.getStringList("$.list[*].name")）。
+                    RuleTarget t = splitTarget(target);
+                    List<Object> got = ReadRule.evalList(t.body, jsBaseUrl, rule, t.jsonRoot);
+                    if (got != null) {
+                        for (int i = 0; i < got.size(); i++) {
+                            Object v = got.get(i);
+                            String s = v == null ? "" : String.valueOf(v);
+                            if (s.length() > 0 && !"null".equals(s)) out.add(s);
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                com.github.warren_bank.webmonkey.spider.SpiderLog.log("reading js getStringList fail rule=" + rule + " err=" + t);
+            }
+            return out.toArray(new String[out.size()]);
+        }
+
+        private String evalRuleString(String rule, Object target) throws Exception {
+            if (target == null) return "";
+            RuleTarget t = splitTarget(target);
+            String v = ReadRule.evalString(t.body, jsBaseUrl, rule, t.jsonRoot, t.htmlEl);
+            return v == null ? "" : v;
+        }
+
+        /** getString/getStringList 共用的 target 拆分：把 JS 传进来的任意对象
+         *  拆成 ReadRule.evalString(body, baseUrl, rule, jsonRoot, htmlEl)
+         *  要的三件套。 */
+        private static class RuleTarget {
+            String body = "";
+            Object jsonRoot = null;
+            Element htmlEl = null;
+        }
+
+        private RuleTarget splitTarget(Object target) {
+            RuleTarget t = new RuleTarget();
+            if (target == null) return t;
+            if (target instanceof Element) {
+                Element el = (Element) target;
+                t.htmlEl = el;
+                t.body = el.outerHtml();
+                return t;
+            }
+            if (target instanceof JSONObject) {
+                t.jsonRoot = target;
+                t.body = target.toString();
+                return t;
+            }
+            if (target instanceof JSONArray) {
+                t.jsonRoot = target;
+                t.body = target.toString();
+                return t;
+            }
+            if (target instanceof Map) {
+                try {
+                    JSONObject jo = new JSONObject((Map<?, ?>) target);
+                    t.jsonRoot = jo;
+                    t.body = jo.toString();
+                } catch (Throwable ignored) {
+                    t.body = String.valueOf(target);
+                }
+                return t;
+            }
+            if (target instanceof NativeObject) {
+                try {
+                    String json = nativeObjectToJson(target);
+                    if (json != null && json.trim().startsWith("{")) {
+                        JSONObject jo = new JSONObject(json);
+                        t.jsonRoot = jo;
+                        t.body = json;
+                    } else {
+                        t.body = json == null ? "" : json;
+                    }
+                } catch (Throwable ignored) {
+                    t.body = String.valueOf(target);
+                }
+                return t;
+            }
+            if (target instanceof NativeArray) {
+                try {
+                    String json = manualJson(target);
+                    JSONArray ja = new JSONArray(json);
+                    t.jsonRoot = ja;
+                    t.body = json;
+                } catch (Throwable ignored) {
+                    t.body = String.valueOf(target);
+                }
+                return t;
+            }
+            if (target instanceof java.util.Collection) {
+                // 列表型 target 走 toItemList；单条 getString 时取第一个元素
+                // （与 Legado 单对象求值对齐）。
+                java.util.Collection<?> c = (java.util.Collection<?>) target;
+                if (c.isEmpty()) return t;
+                return splitTarget(c.iterator().next());
+            }
+            if (target instanceof Object[]) {
+                Object[] a = (Object[]) target;
+                if (a.length == 0) return t;
+                return splitTarget(a[0]);
+            }
+            // String（HTML 文本 / JSON 文本 / 纯文本）、Number、Boolean 等：
+            // 当 body 交给 evalString，由它按内容判 JSON 还是 CSS。
+            t.body = String.valueOf(target);
+            return t;
+        }
+
+        /** 列表型 target → 元素列表；非列表返回 null（调用方走单条求值）。
+         *  JS 数组（NativeArray）、Java 数组（Object[]）、List、JSONArray 都认；
+         *  元素是 Element/JSON 条目时原样保留。 */
+        private List<Object> toItemList(Object target) {
+            if (target == null) return null;
+            List<Object> out = new ArrayList<Object>();
+            if (target instanceof NativeArray) {
+                NativeArray a = (NativeArray) target;
+                for (int i = 0; i < (int) a.getLength(); i++) out.add(a.get(i, a));
+                return out;
+            }
+            if (target instanceof Object[]) {
+                Object[] a = (Object[]) target;
+                for (int i = 0; i < a.length; i++) out.add(a[i]);
+                return out;
+            }
+            if (target instanceof java.util.Collection) {
+                out.addAll((java.util.Collection<?>) target);
+                return out;
+            }
+            if (target instanceof JSONArray) {
+                JSONArray ja = (JSONArray) target;
+                for (int i = 0; i < ja.length(); i++) {
+                    Object v = ja.opt(i);
+                    out.add(v == null || JSONObject.NULL.equals(v) ? "" : v);
+                }
+                return out;
+            }
+            return null;
         }
 
         // ---------------- Cookie ----------------
@@ -2953,7 +3155,7 @@ public class ReadJs {
         Scriptable shared = getSharedScope(cx, src);
         Scriptable scope = cx.initStandardObjects();
         if (shared != null) scope.setPrototype(shared);
-        Object javaObj = (ctx != null && ctx.regexJs) ? new RegexJsBridge(ctx) : new JsJava(ctx);
+        Object javaObj = (ctx != null && ctx.regexJs) ? new RegexJsBridge(ctx) : new JsJava(ctx, result, baseUrl);
         ScriptableObject.putProperty(scope, "java", Context.javaToJS(javaObj, scope));
         ScriptableObject.putProperty(scope, "source", Context.javaToJS(new JsSource(src, ctx), scope));
         ScriptableObject.putProperty(scope, "cookie", Context.javaToJS(new JsCookie(), scope));
@@ -3091,6 +3293,32 @@ public class ReadJs {
             for (int i = 0; i < (int) a.getLength(); i++) {
                 if (i > 0) sb.append("\n");
                 sb.append(toJavaString(a.get(i, a)));
+            }
+            return sb.toString();
+        }
+        // java.getStringList 返回 String[]：@js: 整段返回它时也要拼成文本，
+        // 与 NativeArray 同款 "\n" 连接（否则拿到 [Ljava.lang.String;@...）。
+        // 注意：Rhino 脚本返回值是 NativeJavaArray 包装，不是裸 Object[]。
+        if (out instanceof org.mozilla.javascript.NativeJavaArray) {
+            Object raw = ((org.mozilla.javascript.NativeJavaArray) out).unwrap();
+            if (raw instanceof Object[]) return toJavaString(raw);
+            return raw == null ? "" : String.valueOf(raw);
+        }
+        if (out instanceof Object[]) {
+            Object[] a = (Object[]) out;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < a.length; i++) {
+                if (i > 0) sb.append("\n");
+                sb.append(toJavaString(a[i]));
+            }
+            return sb.toString();
+        }
+        if (out instanceof List) {
+            List<?> l = (List<?>) out;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < l.size(); i++) {
+                if (i > 0) sb.append("\n");
+                sb.append(toJavaString(l.get(i)));
             }
             return sb.toString();
         }

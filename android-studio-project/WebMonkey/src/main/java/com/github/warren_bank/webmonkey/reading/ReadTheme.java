@@ -32,26 +32,60 @@ public final class ReadTheme {
     // 开着整个外围页翻浅（书架 / 搜索 / 详情 / 书源 / 发现），
     // 关了就是原来的深色主题；看小说界面不走这套，不动。
     public static boolean GLASS = false;
-    public static final int RADIUS_GLASS = 24;     // 玻璃卡片圆角比普通卡片大
-    /** 玻璃渐变色（6 段，均分）：全是白，只变透明度——顶上纯白亮边，往下 45% 透明白。
-     *  之前整张卡是暖色实心的，看着像暖色板；真正的毛玻璃是透明的白，暖色是
-     *  透过卡片看到的底色，不是卡片自己的颜色。底暖了，卡一透就暖。
+    public static final int RADIUS_GLASS = 28;     // 玻璃卡片圆角比普通卡片大，原图的角更圆
+    /** 玻璃渐变色（6 段，均分）：全是白，只变透明度——顶上纯白亮边，往下越来越透，
+     *  底部只剩 30% 白，底色透出来就暗了，顶亮底暗才有明暗、才立体。
+     *  之前整张卡一个透明度，平得像纸；真正的玻璃是上面亮、下面暗，有光影才有厚度。
      *  注意：不要用 setColors(colors, offsets)——那是 API 29 的方法，minSdk 26，
      *  构建 lint（abortOnError true）会报 NewApi 直接失败，低版本机器跑起来也会崩。 */
     public static int[] glassGradientColors() {
-        return new int[]{0xFFFFFFFF, 0x96FFFFFF, 0x73FFFFFF, 0x73FFFFFF, 0x73FFFFFF, 0x73FFFFFF};
+        return new int[]{0xFFFFFFFF, 0xCCFFFFFF, 0x99FFFFFF, 0x73FFFFFF, 0x59FFFFFF, 0x4DFFFFFF};
     }
     /** 玻璃描边：纯白亮边。 */
     public static int glassBorderColor() { return 0xFFFFFFFF; }
 
-    /** 页面底：玻璃开时是暖色日落渐变（桃 → 粉 → 淡紫 → 浅蓝），关时就是原来的纯色 BG。
-     *  之前底是冷灰紫，卡再透也透不出暖色，所以看着像白纸；原图的底本身就是暖的，
-     *  卡片是透明的白，暖色是透过卡片看到的底色。现在底暖了，卡一透就暖，才是毛玻璃。 */
+    /** 页面底：玻璃开时是位图底（白底 + 淡粉淡紫柔光斑，像一张模糊的照片），关时就是原来的纯色 BG。
+     *  磨砂玻璃要的是背景模糊：底本身是一张柔和的淡彩图（白 / 淡粉 / 淡紫交融），
+     *  卡片半透明盖在上面，底色透出来又被卡片柔化，才是磨砂感。
+     *  位图按屏尺寸只画一次，缓存起来。 */
+    private static android.graphics.Bitmap glassBgBitmap = null;
+    private static int glassBgW = 0, glassBgH = 0;
     public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
         if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
-        return new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFF6C9A8, 0xFFF2B8C4, 0xFFE8C8DC, 0xFFC8C8E4, 0xFFB8C8E8});
+        android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        int w = dm.widthPixels, h = dm.heightPixels;
+        if (glassBgBitmap == null || glassBgW != w || glassBgH != h) {
+            glassBgBitmap = renderGlassBackground(w, h);
+            glassBgW = w; glassBgH = h;
+        }
+        return new android.graphics.drawable.BitmapDrawable(ctx.getResources(), glassBgBitmap);
+    }
+    /** 画玻璃底：白底打底，再叠八团淡彩柔光斑（淡粉 / 淡紫 / 蜜桃 / 淡蓝），
+     *  每团都是径向渐变、边缘淡出到透明，互相交叠，像一张模糊的照片。
+     *  LinearGradient / RadialGradient 带位置的构造器都是 API 1 就有的方法，
+     *  跟 GradientDrawable.setColors 带位置（API 29）不是一回事，放心用。 */
+    private static android.graphics.Bitmap renderGlassBackground(int w, int h) {
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(
+                w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(bm);
+        c.drawColor(0xFFFFFFFF);
+        drawGlassBlob(c, w * 0.20f, h * 0.08f, w * 0.43f, 0x6EF8D8E8);
+        drawGlassBlob(c, w * 0.80f, h * 0.12f, w * 0.40f, 0x64E0D8F8);
+        drawGlassBlob(c, w * 0.50f, h * 0.25f, w * 0.45f, 0x5AF8E0C8);
+        drawGlassBlob(c, w * 0.15f, h * 0.45f, w * 0.43f, 0x5AD8E8F0);
+        drawGlassBlob(c, w * 0.85f, h * 0.50f, w * 0.40f, 0x5FF0D0E0);
+        drawGlassBlob(c, w * 0.35f, h * 0.70f, w * 0.45f, 0x5AE8DCF8);
+        drawGlassBlob(c, w * 0.80f, h * 0.85f, w * 0.43f, 0x55D0E0F0);
+        drawGlassBlob(c, w * 0.25f, h * 0.92f, w * 0.38f, 0x50F8DCD8);
+        return bm;
+    }
+    /** 一团柔光斑：中心是暖色（带透明度），边缘淡出到透明。 */
+    private static void drawGlassBlob(android.graphics.Canvas c, float cx, float cy, float r, int color) {
+        android.graphics.Paint p = new android.graphics.Paint();
+        p.setShader(new android.graphics.RadialGradient(cx, cy, r,
+                new int[]{color, 0x00000000}, new float[]{0f, 1f},
+                android.graphics.Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cy, r, p);
     }
 
     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */

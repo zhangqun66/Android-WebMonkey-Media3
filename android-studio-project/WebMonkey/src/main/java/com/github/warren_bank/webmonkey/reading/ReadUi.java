@@ -109,7 +109,7 @@ public class ReadUi {
     public static void cardShadow(android.view.View v, Context ctx) {
         try {
             if (v == null) return;
-            v.setElevation(ReadTheme.GLASS ? dp(ctx, 8) : 0);
+            v.setElevation(ReadTheme.GLASS ? dp(ctx, 10) : 0);
         } catch (Throwable ignored) {}
     }
 

@@ -1641,6 +1641,36 @@ public class ReadJs {
             return ajax(String.valueOf(url), timeout);
         }
 
+        /**
+         * java.ajaxAll(urls[, timeout])：Legado JsExtensions.ajaxAll，批量抓 URL
+         * （言情小说阁：d = java.ajaxAll(ht).map(x => x.body())）。
+         * 返回 JsResponse 数组：Rhino 里 Java 数组就是真数组（[i]/length/.map
+         * 都能用，实测；返回 List 时 .map 不可用）。逐个复用 connectImpl 顺序抓，
+         * 不并行：每项都是真实 code/body/url，单个 URL 失败只影响该项（IO 失败
+         * code 0、body ""；HTTP 错误返回真实 code），不抛错、不中断整批——与
+         * connect 的失败语义一致。
+         * 入参是 JS 数组/Java 数组/List/JSONArray 都认（走 toItemList），
+         * 单个字符串当一个 URL；空入参返回空数组。
+         */
+        public JsResponse[] ajaxAll(Object urls) throws Exception {
+            return ajaxAll(urls, -1);
+        }
+
+        public JsResponse[] ajaxAll(Object urls, long timeout) throws Exception {
+            List<Object> items = toItemList(urls);
+            if (items == null) {
+                items = new ArrayList<Object>();
+                if (urls != null) items.add(urls);
+            }
+            JsResponse[] out = new JsResponse[items.size()];
+            for (int i = 0; i < items.size(); i++) {
+                Object u = items.get(i);
+                String url = u == null ? "" : String.valueOf(u);
+                out[i] = connectImpl(url, null, timeout);
+            }
+            return out;
+        }
+
         public JsResponse connect(String url) throws Exception {
             return connectImpl(url, null, -1);
         }

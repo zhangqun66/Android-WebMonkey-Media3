@@ -1,80 +1,82 @@
-WebMonkey 阅读搜索补丁：补 java.getString / randomUUID / getStringList + 搜索诊断区限高
-================================================================================
+WebMonkey 阅读补丁：java.ajaxAll + 阅友 @js: 段条目上下文修复
+================================================================
 
-基线：872374b（fix reading text rule tocUrl，reading-integration）
-文件：2 个，+248 / -5
-  - android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java（+232）
-  - android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java（+21/-5）
+基线：d719027（fix reading java getString randomUUID getStringList and search diag height）
+分支：reading-integration
+改动：2 个文件，+39 / -2
 
-一、修了什么（任务 1：java.* 助手函数）
-----------------------------------------
-2026-12-08 04:25 搜“大明”（62 个源）的日志里，大量书源报：
-  Cannot find function getString / randomUUID / getStringList in ReadJs$JsJava
+  reading/ReadJs.java    （+30）：加 java.ajaxAll
+  reading/ReadRule.java  （+9 / -2）：@js: 分段的普通段不再用整页 body 覆盖条目上下文
 
-1. java.getString(rule[, obj])：按规则从 obj 取一个字符串，obj 缺省是当前
-   result（expandInner 里是当前条目：JSON 条目是 JSONObject/Map，HTML 条目
-   是外层 HTML 字符串）。规则本身走现成的 ReadRule.evalString（JSON 的 $.、
-   CSS 的 class./tag.、@js:、&&/||、## 替换都已接好），新代码只把 obj 拆成
-   evalString 要的 (body, jsonRoot, htmlEl)。
-   修后日志原片段可用：java.getString('$.status')=='50'?'完结':'连载'、
-   String(Math.round(java.getString('$.score'))/10)、
-   java.timeFormat(java.getString('$.u_time')*1000)。
-2. java.getStringList(rule[, obj])：批量版。列表型 obj（JS 数组/Java 数组/
-   List/JSONArray，如言情小说阁的 bookList）逐个元素求值；单个 obj 按列表
-   规则直接求值。返回 String[]，Rhino 里就是 JS 数组（h[1] / Array.from(h) /
-   length 都能用）。修后 java.getStringList("a@href", bookList) 可用。
-3. java.randomUUID()：返回 UUID 字符串。修后阅友/陶越文华的
-   java.randomUUID().toString().replace("-","").toLowerCase() 可用。
-4. 顺手补了 ReadJs.toJavaString 对 Java 数组/List 的处理：@js: 整段返回
-   getStringList 的结果时，以前会拼成 [Ljava.lang.String;@...，现在按
-   NativeArray 同款 "\n" 连接。JsJava 构造时多传当前 result 和 baseUrl，
-   旧构造保留，不影响其他调用。
+应用方法（按用户模板）：
+  cd ~/webmonkey-media3
+  unzip -o ~/storage/downloads/media3-reading-ajaxall.zip
+  git apply media3-reading-ajaxall.patch
+  git add -A
+  git commit -m "fix reading java ajaxAll and js segment item context"
+  git push origin reading-integration
 
-二、修了什么（任务 2：搜索日志挤占界面）
-----------------------------------------
-根因：ReadingSearchActivity 顶部的 tvDiag（诊断区）是无高度上限的 TextView，
-放在结果 ListView 上面；finishOne() 把全部诊断（每源一行）全贴上去。62 个
-源里大量失败/无结果时，tvDiag 撑到几十行，把 ListView 一路往下顶、顶出屏幕。
-修法（小改动，不改结果逻辑）：
-  - finishOne() 只显示最后 5 条诊断 + 一行总数（“…等 N 个源失败/无结果
-    （仅显示最后 5 条）”）；
-  - tvDiag 加 setMaxLines(6) 作第二道防线；
-  - ListView 改成 height=0 + weight=1，永远占满剩余空间；
-  - 0 条和 30 秒超时的诊断同时写进 spider-debug.txt（SpiderLog.log），
-    全量记录还在文件里，只是不再全贴页面上。
+一、java.ajaxAll（言情小说阁）
+--------------------------------
+日志：java.ajaxAll(ht) 报 Cannot find function ajaxAll。规则：
+  h = java.getStringList("a@href", bookList);
+  ht = h[1].includes("http") ? Array.from(h) : Array.from(h, x => `${source.key}${x}`);
+  d = java.ajaxAll(ht).map(x => x.body());
+修法：JsJava 加 ajaxAll(urls[, timeout])，按 Legado 语义批量抓 URL，
+逐个复用现有 connectImpl 顺序抓（不并行、不另写请求逻辑），返回
+JsResponse 数组。Rhino 里 Java 数组就是真数组（[i]/length/.map 都能用，
+实测；返回 List 时 .map 不可用）。每项都是真实 code/body/url，单个 URL
+失败只影响该项（IO 失败 code 0、body ""；HTTP 错误返回真实 code），
+不抛错、不中断整批，与 connect 的失败语义一致。入参是 JS 数组/Java
+数组/List/JSONArray 都认，单个字符串当一个 URL，空入参返回空数组。
 
-三、沙箱验证（均未手机实测）
-----------------------------------------
-1. javac（JDK 17，Rhino 1.7.14 + Jsoup 1.15.3 + json-path 2.10.0 + org.json，
-   最小 Android 桩）：ReadJs/ReadRule/ReadEngine 等核心文件干净编译通过
-   （exit 0）；新旧版错误集对比无新增错误；ReadingSearchActivity 单独编译
-   的 100 个错误新旧版完全一致（全是桩里缺的 Android UI 类，与本次改动无关）。
-2. 功能测试（JVM 上真跑 Rhino + Jsoup + JsonPath，13 项全过）：
-   getString 完结判断/评分/评分换算/timeFormat/缺失字段返回空/Map 条目/
-   HTML 字符串取 a@href；randomUUID 格式 + 32 位 hex token；
-   getStringList（JSON 单 target、Element 列表 h[1]、Array.from 长度、
-   缺省 result）；@js: 返回数组拼成文本。
-3. 第二份全新克隆（同样 872374b）上 git apply --check 通过，实际 apply 后
-   diff 与 patch 一致（md5 a31b6ec59ff0bf1c3200bdea3c37f71f）。
+二、阅友 @js: 段条目上下文（阅友小说（优++）搜出 0 条）
+---------------------------------------------------------
+日志：listItems=20 但 results=0，search empty，第一条明明是
+《大明：寒门辅臣》。书名/简介/标签规则都是
+bookName@js:String(result).match(/[^\x00-\xff]+/g).join("") 这类，
+报错 Cannot call method "join" of null。
+根因（JVM 复现验证过，不是猜的）：规则切成普通段 "bookName" + JS 段。
+普通段求值时上一段的结果仍是整页 body 字符串，evalSegmentPlainString
+把它重解析成整页 JSON，覆盖了当前条目（jsonRoot）。整页 JSON 没有顶层
+bookName，字段取空，JS 段 String("").match(...) 返回 null，join 抛错，
+safeEval 返回空串，书名空、整本书被丢。
+修法：evalSegmentPlainString / evalSegmentPlainList 里，只有上一段 JS
+产出了新内容（result != body）时才把 result 重解析当新的 JSON 上下文；
+结果仍是整页 body 时保留条目上下文。只影响 @js:/<js> 分段规则里普通段
+对 JSON 条目求值这一条路，$. 规则、CSS 规则、纯 JS 规则行为不变。
+没改书源文件。
+
+三、验证（均为沙箱验证，未手机实测）
+--------------------------------------
+1. javac（JDK 17，Rhino 1.7.14 + Jsoup 1.15.3 + json-path 2.10.0 +
+   org.json，最小 Android 桩）：ReadJs/ReadRule/ReadEngine 等核心文件
+   干净编译通过（exit 0，0 错误）。
+2. 功能测试（JVM 上真跑 Rhino + Jsoup + JsonPath）：
+   - TestAjaxAll：8 项全过。阅友复现：整页 JSON + 条目 bookName 带
+     <font>，bookName/intro/tag 三条 @js: 规则现在分别出
+     “大明：寒门辅臣”/“大明洪武六年，朱元璋停罢科举！”/“大明”，
+     $.bookName 对照不变；ajaxAll 对 2 个 URL：.map(x => x.body())、
+     length、[0].code()、失败 URL 不抛错都通。
+   - 上一轮回归 TestGetString：13 项全过（getString/randomUUID/
+     getStringList 不变）。
+   - 注意：沙箱里 Java 的 HttpURLConnection 被拦截（连本地 HttpServer
+     和 example.com 都返回 code=-1，连已有的 java.ajax/connect 也一样），
+     所以 ajaxAll 的正文/code 两项在沙箱只验了“与 connect 委托等价”
+     （同 URL 下 body/code 与 java.connect 完全一致），真实正文要到
+     手机上验（手机上 connect 一直是真实 200）。
+3. git apply 验证：第二份全新克隆（同样 d719027）上
+   git apply --check 通过，实际 apply 后 diff 与 patch 一致（md5 相同）。
 
 四、手机测试
-----------------------------------------
-1. 搜“大明”：全免小说/爱淘小说/疯读小说不再报 getString 错，完结/评分字段
-   正常显示；阅友小说不再报 randomUUID 错；言情小说阁不再报 getStringList 错。
-2. 搜“大明”：诊断区最多 6 行，搜到的书一直在屏幕内，不再被往下顶出界面；
-   失败的源在 spider-debug.txt 里仍能查到。
-3. 天地中文网目录（上一轮 text. 补丁）不受影响。
+------------
+搜“大明”：
+- 言情小说阁不再报 ajaxAll 错，应出结果（详情字段从 d[i] 取）。
+- 阅友小说（优++）不再 results=0，《大明：寒门辅臣》应出现，书名/
+  简介/标签正常。
 
-五、应用指令（按老张模板）
-----------------------------------------
-cd ~/webmonkey-media3
-unzip -o ~/storage/downloads/media3-reading-java-helpers.zip
-git apply media3-reading-java-helpers.patch
-git add -A
-git commit -m "fix reading java getString randomUUID getStringList and search diag height"
-git push origin reading-integration
-
-注意：这次日志里还有别的缺口没在这批里修（以后按日志再补）：
-  猫眼看书的 run() 未定义、陶越文华的 ruid 未定义、书耽的 java.ajax 认成
-  Java 包、顶点的 java.connect().raw()、番薯的搜索地址 POST 选项、UC 小说的
-  <js> 当 CSS 解析、七猫/阅读助手的 401、追书 403、笔趣阁 503 等站点问题。
+五、这批没修的（下一批候选）
+------------------------------
+猫眼看书的 run() 未定义、陶越文华的 ruid 未定义、书耽的 java.ajax
+被认成 Java 包、顶点的 java.connect().raw()、番薯的搜索地址 POST
+选项、UC 小说的 <js> 当 CSS 解析、七猫/阅读助手的 401、超时等站点问题。

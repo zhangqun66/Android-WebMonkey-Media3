@@ -1646,7 +1646,12 @@ public class ReadRule {
         if (result instanceof String) {
             String s = (String) result;
             Object jr = jsonRoot;
-            if (ReadEngine.isJson(s)) {
+            // 上一段的结果仍是整页 body 时不要用它重解析覆盖条目上下文（jsonRoot）：
+            // 阅友 bookName@js:… 的普通段 "bookName" 就是这种情况——整页 JSON 里
+            // 没有顶层 bookName，覆盖后字段取空，JS 段 String("").match(...) 返回
+            // null，join 抛错，书名空、整本书被丢。只有上一段 JS 产出了新内容
+            // （result != body）时才把 result 当新的 JSON 上下文。
+            if (ReadEngine.isJson(s) && !s.equals(body)) {
                 try { jr = ReadEngine.parseJson(s); } catch (Throwable ignored) { }
             }
             return evalStringInner(s, baseUrl, plain, jr, null, false);
@@ -1678,7 +1683,9 @@ public class ReadRule {
         if (result instanceof String) {
             String s = (String) result;
             Object jr = jsonRoot;
-            if (ReadEngine.isJson(s)) {
+            // 与 evalSegmentPlainString 同理：结果仍是整页 body 时不覆盖条目上下文，
+            // 只有上一段 JS 产出了新内容（result != body）时才重解析当新上下文。
+            if (ReadEngine.isJson(s) && !s.equals(body)) {
                 try { jr = ReadEngine.parseJson(s); } catch (Throwable ignored) { }
             }
             return evalListInner(s, baseUrl, plain, jr, false);

@@ -1,0 +1,269 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 1e4c869..d10abce 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -21,6 +21,7 @@ import at.pardus.android.webview.gm.run.WebViewClientGm;
+ import at.pardus.android.webview.gm.run.WebViewGm;
+ 
+ import android.app.AlertDialog;
++import android.app.DownloadManager;
+ import android.app.PictureInPictureParams;
+ import android.content.ActivityNotFoundException;
+ import android.content.ClipData;
+@@ -32,6 +33,10 @@ import android.content.res.Configuration;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
++import android.os.Environment;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.Message;
+ import android.util.Rational;
+ import android.view.Menu;
+ import android.view.MenuItem;
+@@ -39,6 +44,8 @@ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.Window;
+ import android.webkit.CookieManager;
++import android.webkit.URLUtil;
++import android.webkit.WebView;
+ import android.widget.EditText;
+ import android.widget.LinearLayout;
+ import android.widget.ProgressBar;
+@@ -73,6 +80,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     // 导航栏按钮（后退/前进/主页/停止-刷新合一，见 setupNavBar）。
+     setupNavBar();
+ 
++    // 长按菜单（链接打开/复制/分享、图片保存，见 setupLongPressMenu）。
++    setupLongPressMenu();
++
+     WebViewGm webViewGm = scriptBrowser.getWebView();
+     customizeWebView(webViewGm);
+ 
+@@ -614,6 +624,226 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } catch (Throwable ignored) {}
+   }
+ 
++  /**
++   * 长按菜单：长按链接/图片弹菜单（打开/复制/分享、保存图片），
++   * 纯文本/输入框/空白放行（返回 false），系统选字等默认行为不受
++   * 影响。现有代码没给这个 WebView 设过长按监听（GM 脚本走 JS
++   * 事件，不占这个），直接设，不用合并。在 onCreate 里
++   * setupNavBar() 之后调。
++   */
++  private void setupLongPressMenu() {
++    try {
++      if (scriptBrowser == null) return;
++      final WebViewGm webView = scriptBrowser.getWebView();
++      if (webView == null) return;
++      webView.setOnLongClickListener(new View.OnLongClickListener() {
++        @Override
++        public boolean onLongClick(View v) {
++          try {
++            WebView.HitTestResult result = webView.getHitTestResult();
++            if (result == null) return false;
++            String extra = result.getExtra();
++            if (extra == null || extra.length() == 0) return false;
++            switch (result.getType()) {
++              case WebView.HitTestResult.SRC_ANCHOR_TYPE:
++                showLinkMenu(extra);
++                return true;
++              case WebView.HitTestResult.IMAGE_TYPE:
++                showImageMenu(extra, null);
++                return true;
++              case WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE: {
++                // extra 只有图片地址，链接地址要 requestFocusNodeHref
++                // 异步拿（回调的 Bundle 里 url=链接、src=图片）。
++                final String imageUrl = extra;
++                Handler handler = new Handler(Looper.getMainLooper()) {
++                  @Override
++                  public void handleMessage(Message msg) {
++                    if (isFinishing()) return;
++                    String linkUrl = null;
++                    String src = imageUrl;
++                    try {
++                      if (msg.getData() != null) {
++                        linkUrl = msg.getData().getString("url");
++                        String s = msg.getData().getString("src");
++                        if (s != null && s.length() > 0) src = s;
++                      }
++                    } catch (Throwable ignored) {}
++                    showImageMenu(src, linkUrl);
++                  }
++                };
++                webView.requestFocusNodeHref(handler.obtainMessage());
++                return true;
++              }
++              default:
++                return false;
++            }
++          } catch (Throwable ignored) {
++            return false;
++          }
++        }
++      });
++    } catch (Throwable ignored) {}
++  }
++
++  /** 长按链接的菜单：打开/复制/分享。标题放链接本身（太长截断）。 */
++  private void showLinkMenu(final String linkUrl) {
++    final String[] items = new String[] {"打开链接", "复制链接", "分享链接"};
++    new AlertDialog.Builder(this)
++            .setTitle(shortenForTitle(linkUrl))
++            .setItems(items, new DialogInterface.OnClickListener() {
++              @Override
++              public void onClick(DialogInterface dialog, int which) {
++                if (which == 0) {
++                  openInCurrentPage(linkUrl);
++                } else if (which == 1) {
++                  copyText(linkUrl);
++                  Toast.makeText(BrowserActivity_Base.this,
++                          "已复制链接", Toast.LENGTH_SHORT).show();
++                } else if (which == 2) {
++                  shareLink(linkUrl);
++                }
++              }
++            })
++            .setNegativeButton(android.R.string.cancel, null)
++            .show();
++  }
++
++  /**
++   * 长按图片的菜单：保存/复制图片链接/查看；图片还带链接时
++   * （linkUrl 非空）再加打开链接/复制链接。
++   */
++  private void showImageMenu(final String imageUrl, final String linkUrl) {
++    final boolean hasLink = linkUrl != null && linkUrl.length() > 0;
++    final String[] items = hasLink
++            ? new String[] {"保存图片", "复制图片链接", "查看图片", "打开链接", "复制链接"}
++            : new String[] {"保存图片", "复制图片链接", "查看图片"};
++    new AlertDialog.Builder(this)
++            .setTitle(shortenForTitle(imageUrl))
++            .setItems(items, new DialogInterface.OnClickListener() {
++              @Override
++              public void onClick(DialogInterface dialog, int which) {
++                if (which == 0) {
++                  saveImage(imageUrl);
++                } else if (which == 1) {
++                  copyText(imageUrl);
++                  Toast.makeText(BrowserActivity_Base.this,
++                          "已复制图片链接", Toast.LENGTH_SHORT).show();
++                } else if (which == 2) {
++                  openInCurrentPage(imageUrl);
++                } else if (which == 3) {
++                  openInCurrentPage(linkUrl);
++                } else if (which == 4) {
++                  copyText(linkUrl);
++                  Toast.makeText(BrowserActivity_Base.this,
++                          "已复制链接", Toast.LENGTH_SHORT).show();
++                }
++              }
++            })
++            .setNegativeButton(android.R.string.cancel, null)
++            .show();
++  }
++
++  /** 长按菜单里打开一个地址：当前页直接跳（跟点链接一样）。 */
++  private void openInCurrentPage(String url) {
++    try {
++      if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
++        scriptBrowser.getWebView().loadUrl(url);
++      }
++    } catch (Throwable ignored) {}
++  }
++
++  /** 分享一个链接（纯文本；当前页标题能拿到就带上作主题）。 */
++  private void shareLink(String linkUrl) {
++    try {
++      Intent in = new Intent(Intent.ACTION_SEND);
++      in.setType("text/plain");
++      String title = currentTitle();
++      if (title != null && title.length() > 0) {
++        in.putExtra(Intent.EXTRA_SUBJECT, title);
++      }
++      in.putExtra(Intent.EXTRA_TEXT, linkUrl);
++      startActivity(Intent.createChooser(in, "分享链接"));
++    } catch (Throwable e) {
++      Toast.makeText(this, "没有可用的分享应用", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  /**
++   * 保存图片：走系统 DownloadManager（免存储权限、自带进度/完成
++   * 通知，存到系统“下载”目录）。不复用 WmDownloadListener 那条
++   * 通道——它是给脚本下载设计的：先弹窗确认、再弹 SAF 让用户选
++   * 保存位置，存图每次都选位置太麻烦。带上 Referer/UA/Cookie，
++   * 很多图床防盗链，不带会 403。
++   */
++  private void saveImage(String imageUrl) {
++    try {
++      String lower = imageUrl.toLowerCase();
++      if (lower.startsWith("data:") || lower.startsWith("blob:")) {
++        // 内嵌/内存里的图片没有可下载的地址，DownloadManager 存不了。
++        Toast.makeText(this, "这种内嵌图片存不了", Toast.LENGTH_SHORT).show();
++        return;
++      }
++      if (!lower.startsWith("http:") && !lower.startsWith("https:")) {
++        Toast.makeText(this, "这个图片地址存不了", Toast.LENGTH_SHORT).show();
++        return;
++      }
++      DownloadManager.Request request =
++              new DownloadManager.Request(Uri.parse(imageUrl));
++      String pageUrl = currentUrl();
++      if (pageUrl != null && pageUrl.length() > 0) {
++        request.addRequestHeader("Referer", pageUrl);
++      }
++      try {
++        if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
++          String ua = scriptBrowser.getWebView().getSettings().getUserAgentString();
++          if (ua != null && ua.length() > 0) {
++            request.addRequestHeader("User-Agent", ua);
++          }
++        }
++      } catch (Throwable ignored) {}
++      try {
++        String cookie = CookieManager.getInstance().getCookie(imageUrl);
++        if (cookie != null && cookie.length() > 0) {
++          request.addRequestHeader("Cookie", cookie);
++        }
++      } catch (Throwable ignored) {}
++      String fileName = URLUtil.guessFileName(imageUrl, null, null);
++      if (fileName == null || fileName.length() == 0) fileName = "image.jpg";
++      if (fileName.indexOf('.') < 0) fileName = fileName + ".jpg";
++      request.setTitle(fileName);
++      request.setDescription("正在保存图片");
++      request.setNotificationVisibility(
++              DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
++      if (Build.VERSION.SDK_INT >= 29) {
++        // Android 10+：系统“下载”目录免权限（DownloadManager 是系统服务）。
++        request.setDestinationInExternalPublicDir(
++                Environment.DIRECTORY_DOWNLOADS, fileName);
++      } else {
++        // 老系统写公共目录要存储权限（不加新权限），退到应用自己的
++        // 外部下载目录，免权限，就是位置深一点。
++        request.setDestinationInExternalFilesDir(
++                this, Environment.DIRECTORY_DOWNLOADS, fileName);
++      }
++      DownloadManager dm =
++              (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
++      if (dm == null) {
++        Toast.makeText(this, "保存图片失败", Toast.LENGTH_SHORT).show();
++        return;
++      }
++      dm.enqueue(request);
++      Toast.makeText(this, "正在保存图片", Toast.LENGTH_SHORT).show();
++    } catch (Throwable e) {
++      Toast.makeText(this, "保存图片失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  /** 菜单标题里的网址：太长就截断，免得对话框被撑爆。 */
++  private static String shortenForTitle(String url) {
++    if (url == null) return "";
++    if (url.length() <= 80) return url;
++    return url.substring(0, 77) + "...";
++  }
++
+   @Override
+   public void onActivityResult(int requestCode, int resultCode, Intent data) {
+     boolean handled;

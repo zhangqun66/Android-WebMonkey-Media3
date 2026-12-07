@@ -3,6 +3,7 @@ package com.github.warren_bank.webmonkey;
 import com.github.warren_bank.webmonkey.file_input.CaptureImageFileHelper;
 import com.github.warren_bank.webmonkey.file_input.InputFileHelper;
 import com.github.warren_bank.webmonkey.settings.SettingsActivity;
+import com.github.warren_bank.webmonkey.settings.SettingsUtils;
 import com.github.warren_bank.webmonkey.spider.SpiderLine;
 import com.github.warren_bank.webmonkey.spider.SpiderLog;
 import com.github.warren_bank.webmonkey.spider.SpiderSheet;
@@ -35,10 +36,12 @@ import android.util.Rational;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.CookieManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -52,6 +55,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // 第一次点菜单时才建（那时 scriptBrowser 已有）。
   private AiSourceWriter aiSourceWriter;
 
+  // 当前页是否正在加载（WmWebChromeClient.onProgressChanged 转发进来，
+  // 见 onBrowserProgress）：决定刷新按钮显示 ✕ 还是 ↻、进度条显隐。
+  private boolean browserLoading;
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
     // 不要标题栏：上面那行 "WebMonkey" 是 Activity 的 label，
@@ -62,6 +69,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
 
     // ⋮ 菜单按钮改成 PopupMenu（见 setupMenuButton 的注释）。
     setupMenuButton();
+
+    // 导航栏按钮（后退/前进/主页/停止-刷新合一，见 setupNavBar）。
+    setupNavBar();
 
     WebViewGm webViewGm = scriptBrowser.getWebView();
     customizeWebView(webViewGm);
@@ -102,11 +112,17 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
               LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
       view.setLayoutParams(lp);
+      // 崩溃修复：从脚本列表/编辑器返回时，浏览器视图还挂在上一个
+      // wrapper 里，直接 addView 会抛 "child already has a parent"
+      // 崩掉。挂新 wrapper 前先从旧 parent 上摘下来。
+      if (view.getParent() != null) ((ViewGroup) view.getParent()).removeView(view);
       wrapper.addView(view);
       // 工具栏按当前主题着色，跟标签栏一个色系，不突兀。
       applyBrowserToolbarTheme(theme);
       super.setContentView(wrapper);
     } else {
+      // 同上：子页面视图若还挂在旧 parent 上，先摘再 setContentView。
+      if (view.getParent() != null) ((ViewGroup) view.getParent()).removeView(view);
       super.setContentView(view);
     }
   }
@@ -134,6 +150,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       if (btnReload != null) btnReload.setTextColor(theme.textSub);
       TextView btnMenu = (TextView) scriptBrowser.getMenuButton();
       if (btnMenu != null) btnMenu.setTextColor(theme.textSub);
+      // 导航栏补齐的新按钮/锁图标同款着色（次字色）。
+      TextView btnBack = (TextView) scriptBrowser.getBackButton();
+      if (btnBack != null) btnBack.setTextColor(theme.textSub);
+      TextView btnForward = (TextView) scriptBrowser.getForwardButton();
+      if (btnForward != null) btnForward.setTextColor(theme.textSub);
+      TextView btnHome = (TextView) scriptBrowser.getHomeButton();
+      if (btnHome != null) btnHome.setTextColor(theme.textSub);
+      TextView lockIcon = (TextView) scriptBrowser.getLockIcon();
+      if (lockIcon != null) lockIcon.setTextColor(theme.textSub);
     } catch (Throwable ignored) {}
   }
 
@@ -149,6 +174,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       if (toolbar != null) toolbar.setVisibility(vis);
       View divider = scriptBrowser.getToolbarDivider();
       if (divider != null) divider.setVisibility(vis);
+      // 进度条随工具栏一起藏；出小窗时只在还在加载时才恢复显示。
+      View progress = scriptBrowser.getProgressBar();
+      if (progress != null) {
+        progress.setVisibility(isInPictureInPictureMode
+                ? View.GONE
+                : (browserLoading ? View.VISIBLE : View.GONE));
+      }
     }
   }
 
@@ -450,6 +482,131 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           popup.show();
         }
       });
+    } catch (Throwable ignored) {}
+  }
+
+  /**
+   * 导航栏按钮接线（后退/前进/主页/停止-刷新合一）。按钮视图从
+   * ScriptBrowser 拿（库布局 id，App 侧 R 里没有）。刷新按钮库里
+   * 原本接的是 reload()，这里重设监听覆盖成停止/刷新合一：
+   * 加载中显示 ✕、点了 stopLoading()；加载完显示 ↻、点了 reload()。
+   * 在 onCreate 里 setupMenuButton() 之后调。
+   */
+  private void setupNavBar() {
+    try {
+      if (scriptBrowser == null) return;
+      View btnBack = scriptBrowser.getBackButton();
+      if (btnBack != null) {
+        btnBack.setOnClickListener(new View.OnClickListener() {
+          @Override
+          public void onClick(View v) {
+            try {
+              WebViewGm webView = scriptBrowser.getWebView();
+              if (webView != null && webView.canGoBack()) webView.goBack();
+            } catch (Throwable ignored) {}
+            refreshNavBar();
+          }
+        });
+      }
+      View btnForward = scriptBrowser.getForwardButton();
+      if (btnForward != null) {
+        btnForward.setOnClickListener(new View.OnClickListener() {
+          @Override
+          public void onClick(View v) {
+            try {
+              WebViewGm webView = scriptBrowser.getWebView();
+              if (webView != null && webView.canGoForward()) webView.goForward();
+            } catch (Throwable ignored) {}
+            refreshNavBar();
+          }
+        });
+      }
+      View btnHome = scriptBrowser.getHomeButton();
+      if (btnHome != null) {
+        btnHome.setOnClickListener(new View.OnClickListener() {
+          @Override
+          public void onClick(View v) {
+            try {
+              scriptBrowser.loadUrl(SettingsUtils.getHomePage(BrowserActivity_Base.this));
+            } catch (Throwable ignored) {}
+          }
+        });
+      }
+      View btnReload = scriptBrowser.getReloadButton();
+      if (btnReload != null) {
+        btnReload.setOnClickListener(new View.OnClickListener() {
+          @Override
+          public void onClick(View v) {
+            try {
+              WebViewGm webView = scriptBrowser.getWebView();
+              if (webView == null) return;
+              if (browserLoading) {
+                webView.stopLoading();
+                // 停了之后进度回调不一定再来，手动收尾：
+                // 进度条隐藏、按钮变回 ↻。
+                onBrowserProgress(100);
+              } else {
+                webView.reload();
+              }
+            } catch (Throwable ignored) {}
+          }
+        });
+      }
+      refreshNavBar();
+    } catch (Throwable ignored) {}
+  }
+
+  /**
+   * 刷导航栏状态：后退/前进按 canGoBack/canGoForward 置灰（alpha）、
+   * 锁图标按当前 URL scheme 切（https 🔒，http/其他 ⚠）、刷新按钮
+   * 按加载状态切字形（加载中 ✕，否则 ↻）。页面开始/完成/历史变化
+   * 时由 WmScriptBrowserWebViewClient_Base 通知调用。
+   */
+  public void refreshNavBar() {
+    try {
+      if (scriptBrowser == null) return;
+      WebViewGm webView = scriptBrowser.getWebView();
+      View btnBack = scriptBrowser.getBackButton();
+      if (btnBack != null) {
+        btnBack.setAlpha(webView != null && webView.canGoBack() ? 1f : 0.3f);
+      }
+      View btnForward = scriptBrowser.getForwardButton();
+      if (btnForward != null) {
+        btnForward.setAlpha(webView != null && webView.canGoForward() ? 1f : 0.3f);
+      }
+      TextView lockIcon = (TextView) scriptBrowser.getLockIcon();
+      if (lockIcon != null) {
+        String url = currentUrl();
+        boolean https = url != null && url.toLowerCase().startsWith("https:");
+        lockIcon.setText(https ? "🔒" : "⚠");
+      }
+      TextView btnReload = (TextView) scriptBrowser.getReloadButton();
+      if (btnReload != null) {
+        btnReload.setText(browserLoading ? "✕" : "↻");
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  /**
+   * 加载进度（WmWebChromeClient.onProgressChanged 转发进来；库的
+   * onProgressChanged 已被 App 的 WmWebChromeClient 替换失效，所以
+   * 进度必须从这里走）。驱动进度条显隐/数值并维护加载标志；
+   * 加载状态翻转时刷一次导航栏（✕/↻ 字形）。
+   */
+  public void onBrowserProgress(int progress) {
+    try {
+      boolean loading = progress < 100;
+      if (scriptBrowser != null) {
+        ProgressBar bar = (ProgressBar) scriptBrowser.getProgressBar();
+        if (bar != null) {
+          bar.setProgress(progress);
+          bar.setVisibility(loading ? View.VISIBLE : View.GONE);
+        }
+      }
+      if (browserLoading != loading) {
+        browserLoading = loading;
+        refreshNavBar();
+      }
     } catch (Throwable ignored) {}
   }
 

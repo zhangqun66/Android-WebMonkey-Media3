@@ -38,6 +38,17 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
     InputFileHelper.setFileUriListener(this);
   }
 
+  // 加载进度转发给浏览器导航栏（进度条 + 停止/刷新字形）。
+  // 库 ScriptBrowser 的 onProgressChanged 已被本类替换失效，
+  // 进度只能从这里走。
+  @Override
+  public void onProgressChanged(WebView view, int newProgress) {
+    super.onProgressChanged(view, newProgress);
+    if (activity instanceof BrowserActivity_Base) {
+      ((BrowserActivity_Base) activity).onBrowserProgress(newProgress);
+    }
+  }
+
   // API 21+
   @Override
   public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, WebChromeClient.FileChooserParams fileChooserParams) {

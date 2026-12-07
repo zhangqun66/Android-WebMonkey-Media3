@@ -79,6 +79,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     injectAntiWebdriver(view);
     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
     Media3Injector.inject(view);
+    // 导航栏：新页开始加载，刷后退/前进置灰和锁图标。
+    notifyNavBar();
   }
 
   @Override
@@ -87,6 +89,25 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     injectAntiWebdriver(view);
     // Media3：DOM 就绪后再注一次（幂等），单页应用跳转也覆盖。
     Media3Injector.inject(view, 150);
+    // 导航栏：页面加载完，刷后退/前进置灰和锁图标。
+    notifyNavBar();
+  }
+
+  @Override
+  public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+    super.doUpdateVisitedHistory(view, url, isReload);
+    // 导航栏：历史栈变化（前进/后退可用性、当前 URL）就刷状态。
+    notifyNavBar();
+  }
+
+  /** 通知浏览器 Activity 刷导航栏状态（后退/前进置灰、锁图标、✕/↻）。 */
+  private void notifyNavBar() {
+    try {
+      if (context instanceof BrowserActivity_Base) {
+        ((BrowserActivity_Base) context).refreshNavBar();
+      }
+    } catch (Throwable ignored) {
+    }
   }
 
   private void injectAntiWebdriver(WebView view) {

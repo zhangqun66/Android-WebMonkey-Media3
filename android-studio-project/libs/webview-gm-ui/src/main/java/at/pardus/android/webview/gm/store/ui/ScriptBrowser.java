@@ -355,6 +355,29 @@ public class ScriptBrowser {
     return browser == null ? null : browser.findViewById(R.id.btnMenu);
   }
 
+  // 导航栏补齐（后退/前进/主页/锁图标/进度条）：跟上面同款，
+  // App 侧 BrowserActivity_Base.setupNavBar() 接点击、refreshNavBar()
+  // 刷状态、onBrowserProgress() 驱动进度条。
+  public View getBackButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnBack);
+  }
+
+  public View getForwardButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnForward);
+  }
+
+  public View getHomeButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnHome);
+  }
+
+  public View getLockIcon() {
+    return browser == null ? null : browser.findViewById(R.id.lockIcon);
+  }
+
+  public View getProgressBar() {
+    return browser == null ? null : browser.findViewById(R.id.browserProgress);
+  }
+
   private void runOnUiThread(Runnable action) {
     if ((activity == null) || activity.isDestroyed() || activity.isFinishing()) return;
 

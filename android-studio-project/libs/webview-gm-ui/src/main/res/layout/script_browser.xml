@@ -18,6 +18,39 @@
         android:paddingTop="8dp"
         android:paddingBottom="8dp" >
 
+        <!-- 后退 -->
+        <TextView
+            android:id="@+id/btnBack"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text="‹"
+            android:textSize="22sp"
+            android:textColor="#B0B0B0" />
+
+        <!-- 前进 -->
+        <TextView
+            android:id="@+id/btnForward"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text="›"
+            android:textSize="22sp"
+            android:textColor="#B0B0B0" />
+
+        <!-- 主页 -->
+        <TextView
+            android:id="@+id/btnHome"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text="⌂"
+            android:textSize="22sp"
+            android:textColor="#B0B0B0" />
+
         <!-- 圆角地址栏 -->
         <LinearLayout
             android:id="@+id/addressPill"
@@ -30,10 +63,22 @@
             android:paddingLeft="16dp"
             android:paddingRight="12dp" >
 
+            <!-- 安全指示：https 显示 🔒，http/其他显示 ⚠，
+                 由 App 侧 BrowserActivity_Base.refreshNavBar() 切换 -->
+            <TextView
+                android:id="@+id/lockIcon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingRight="6dp"
+                android:text="🔒"
+                android:textSize="13sp"
+                android:textColor="#B0B0B0" />
+
             <EditText
                 android:id="@+id/addressField"
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
                 android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:background="@android:color/transparent"
                 android:hint="搜索或输入网址"
                 android:textColor="#E0E0E0"
@@ -67,6 +112,17 @@
             android:textSize="22sp"
             android:textColor="#B0B0B0" />
     </LinearLayout>
+
+    <!-- 加载进度条：细横条，默认隐藏，加载中由 App 侧
+         BrowserActivity_Base.onBrowserProgress() 驱动显隐/数值 -->
+    <ProgressBar
+        android:id="@+id/browserProgress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:max="100"
+        android:progress="0"
+        android:visibility="gone" />
 
     <View
         android:id="@+id/toolbarDivider"

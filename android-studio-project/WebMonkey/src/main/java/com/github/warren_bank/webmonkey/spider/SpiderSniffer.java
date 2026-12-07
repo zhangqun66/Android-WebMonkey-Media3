@@ -107,6 +107,15 @@ public class SpiderSniffer {
     private boolean deferInjected = false;
     // fix58：注入完手动踢一脚自动加载也只做一次（14 秒探针触发后 30 秒探针不再重复踢）。
     private boolean loadKicked = false;
+    // v56 提速：注入和踢一脚不再等 6/14 秒探针，改成快轮询。
+    // fastInjectTask：start 后 1 秒起、每 1 秒查一次注入条件（Alpine 未定义
+    // 且 body 已出），一满足就注；注完即停。6/14/30 秒探针仍在，只做兜底。
+    private Runnable fastInjectTask;
+    private boolean fastInjectStopped = false;
+    // fastKickTask：注入链走完后、每 0.5 秒查一次 em，找到就踢；最多 20 次
+    //（10 秒），探针还会兜底。
+    private Runnable fastKickTask;
+    private int fastKickTries = 0;
     // fix32：loadUrl 后约 3 秒再注入一次驱动（onPageFinished 之外的第二通道）。
     private Runnable driverTask;
     // fix42 验证弹窗：只弹一次；sniffUrl 是本次解析页地址（Cookie 桥和日志用）。
@@ -368,6 +377,48 @@ public class SpiderSniffer {
             + "return 'wasm-cfg:js='+c.dataset.js+' bg='+c.dataset.bg;"
             + "}catch(e){return 'wasm-cfg:err:'+e;}})()";
 
+    // v56 提速：注入条件快查——Alpine 未定义且 body 已出（或 readyState 已到
+    // interactive/complete），就返回 "yes"。和探针里触发注入的条件一致，
+    // 只是不记整条探针日志，1 秒查一次，注到就停。
+    private static final String INJECT_CHECK_JS =
+            "(function(){try{"
+            + "if(typeof window.Alpine!=='undefined')return 'no';"
+            + "var r=document.readyState;"
+            + "if(r==='interactive'||r==='complete'||!!document.body)return 'yes';"
+            + "return 'no';}catch(e){return 'no';}})()";
+
+    /** v56 提速：start 后 1 秒起、每 1 秒查一次注入条件，满足立刻注，不等 6 秒探针。 */
+    private void startFastInjectPoll() {
+        fastInjectStopped = false;
+        fastInjectTask = new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed || done || fastInjectStopped) return;
+                if (deferInjected) { fastInjectStopped = true; return; }
+                final WebView wv = webView;
+                if (wv == null) return;
+                try {
+                    wv.evaluateJavascript(INJECT_CHECK_JS, new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            if (destroyed || done || fastInjectStopped) return;
+                            if (deferInjected) { fastInjectStopped = true; return; }
+                            if (value != null && value.contains("yes")) {
+                                fastInjectStopped = true;
+                                injectDeferScripts();
+                            } else {
+                                handler.postDelayed(fastInjectTask, 1000);
+                            }
+                        }
+                    });
+                } catch (Throwable ignored) {
+                    handler.postDelayed(fastInjectTask, 1000);
+                }
+            }
+        };
+        handler.postDelayed(fastInjectTask, 1000);
+    }
+
     private void injectDeferScripts() {
         if (destroyed || done) return;
         synchronized (this) {
@@ -412,7 +463,7 @@ public class SpiderSniffer {
                                                     injectOne(alpineJs, "alpine", new Runnable() {
                                                         @Override
                                                         public void run() {
-                                                            injectOne(resumeJs, "resume-play", null);
+                                                            injectOne(resumeJs, "resume-play", new Runnable() { @Override public void run() { startFastKickPoll(); } });
                                                         }
                                                     });
                                                 }
@@ -426,7 +477,7 @@ public class SpiderSniffer {
                                     injectOne(alpineJs, "alpine", new Runnable() {
                                         @Override
                                         public void run() {
-                                            injectOne(resumeJs, "resume-play", null);
+                                            injectOne(resumeJs, "resume-play", new Runnable() { @Override public void run() { startFastKickPoll(); } });
                                         }
                                     });
                                 }
@@ -498,6 +549,47 @@ public class SpiderSniffer {
             + "}else{info+=' no-autoload';}"
             + "return 'kick:'+info;"
             + "}catch(e){return 'kick:err:'+e;}})()";
+
+    // v56 提速：踢一脚条件快查——em 有了且 videos 还是 0，就返回 "yes"。
+    // 和探针里触发 kick 的条件一致，只是不记整条探针日志。
+    private static final String KICK_CHECK_JS =
+            "(function(){try{"
+            + "var em=window.episodeManagerInstance;"
+            + "if(!em)return 'no';"
+            + "if(document.querySelectorAll('video').length!==0)return 'no';"
+            + "return 'yes';}catch(e){return 'no';}})()";
+
+    /** v56 提速：注入链走完后、每 0.5 秒查一次 em，找到立刻踢，不等 14 秒探针。最多查 20 次。 */
+    private void startFastKickPoll() {
+        fastKickTries = 0;
+        fastKickTask = new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed || done) return;
+                if (loadKicked) return;
+                if (fastKickTries >= 20) return;
+                fastKickTries++;
+                final WebView wv = webView;
+                if (wv == null) return;
+                try {
+                    wv.evaluateJavascript(KICK_CHECK_JS, new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            if (destroyed || done || loadKicked) return;
+                            if (value != null && value.contains("yes")) {
+                                kickEpisodeLoad();
+                            } else if (fastKickTries < 20) {
+                                handler.postDelayed(fastKickTask, 500);
+                            }
+                        }
+                    });
+                } catch (Throwable ignored) {
+                    if (fastKickTries < 20) handler.postDelayed(fastKickTask, 500);
+                }
+            }
+        };
+        handler.postDelayed(fastKickTask, 500);
+    }
 
     private void kickEpisodeLoad() {
         if (destroyed || done) return;
@@ -804,10 +896,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // v55：构建指纹改成 v55（Artplayer 桩加 fetch 兜底 + 探针加 vsrc/aurl）
-            //——日志里有没有 "native sniffer start v55" 这一行，就能证明装的包
+            // v56：构建指纹改成 v56（注入/kick 改成快轮询，不等 6/14 秒探针）
+            //——日志里有没有 "native sniffer start v56" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v55");
+            SpiderLog.log("native sniffer start v56");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override
@@ -828,6 +920,8 @@ public class SpiderSniffer {
             // fix32：探针改由 start() 调度（start 后约 6 秒、约 14 秒各一次；
             // fix33 再加一次约 30 秒），不再挂在 onPageFinished 上。
             scheduleProbes();
+            // v56 提速：再加一路 1 秒快轮询查注入条件，满足立刻注，不等 6 秒探针。
+            startFastInjectPoll();
         } catch (Throwable e) {
             SpiderLog.log("native sniffer fail start " + e);
             destroy();

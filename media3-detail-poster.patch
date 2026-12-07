@@ -1,0 +1,18 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index 2cbf198..5188276 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -310,6 +310,13 @@ public class SpiderDetailActivity extends Activity {
+         tvNavTitle.setText(v.vod_name);
+         tvInitial.setText(v.vod_name != null && v.vod_name.length() > 0
+                 ? String.valueOf(v.vod_name.charAt(0)) : "?");
++        // 有些源的 detailContent 取图取空了（4KVM 播放页海报是懒加载，
++        // 源读 src 先拿到 data: 占位，vod_pic 就是空的），这时别拿空去盖掉
++        // 列表带来的海报，留着列表那张；播放页的封面也跟着用这张。
++        if ((v.vod_pic == null || v.vod_pic.length() == 0)
++                && vodPic != null && vodPic.length() > 0) {
++            v.vod_pic = vodPic;
++        }
+         PosterLoader.loadInto(ivPoster, v.vod_pic);
+ 
+         StringBuilder meta = new StringBuilder();

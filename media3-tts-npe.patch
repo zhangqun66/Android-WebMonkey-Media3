@@ -1,0 +1,17 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
+index 9569abc..bfabea9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
+@@ -1321,6 +1321,12 @@ public class NovelUiManager {
+         }
+         android.speech.tts.TextToSpeech.OnInitListener ttsListener = status -> {
+             ttsInitializing = false;
++            // 退出后 onInit 才到：closeReader() 里的 shutdownTTS() 已经把 tts
++            // 置空了，再往下调 tts.setLanguage 会空指针（getVoices 那下被
++            // try-catch 吞掉，到 setLanguage 才崩，NovelUiManager.java:1350）。
++            // 直接返回，什么都不做。onInit 和 shutdownTTS 都在主线程跑，
++            // 回调开头判一次空就够了，中间不会再被置空。
++            if (tts == null) return;
+             if (status == TextToSpeech.SUCCESS) {
+                 // 语音选择顺序：① 用户在朗读面板里手动选过的语音；② 系统默认语音（中文时）；
+                 // ③ 按中文去要一个中文语音。系统默认语音不一定是中文（手机系统语言是英文时

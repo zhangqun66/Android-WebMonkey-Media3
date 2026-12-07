@@ -33,14 +33,13 @@ public final class ReadTheme {
     // 关了就是原来的深色主题；看小说界面不走这套，不动。
     public static boolean GLASS = false;
     public static final int RADIUS_GLASS = 24;     // 玻璃卡片圆角比普通卡片大
-    /** 玻璃顶：纯白不透明——顶部一道亮边，原图的玻璃就是顶上最亮，像光打在玻璃上。 */
-    public static int glassGlossColor() { return 0xFFFFFFFF; }
-    /** 玻璃上段：暖白 91% 透明（#FFF6EC），亮边往下过渡。 */
-    public static int glassHiColor() { return 0xE8FFF6EC; }
-    /** 玻璃中段：暖白 82% 透明（#FFF2E6），整张卡的主色，暖奶白。 */
-    public static int glassCardColor() { return 0xD2FFF2E6; }
-    /** 玻璃下端：暖白 78% 透明（#FFEBDC），底部略深一点，光从上往下打的感觉。 */
-    public static int glassLowColor() { return 0xC8FFEBDC; }
+    /** 玻璃渐变色（6 段，均分）：顶上纯白亮边，往下暖奶白渐深。
+     *  注意：不要用 setColors(colors, offsets)——那是 API 29 的方法，minSdk 26，
+     *  构建 lint（abortOnError true）会报 NewApi 直接失败，低版本机器跑起来也会崩；
+     *  均分 6 段一样能出亮顶渐暖的效果。 */
+    public static int[] glassGradientColors() {
+        return new int[]{0xFFFFFFFF, 0xE4FFF7EE, 0xDBFFF4E9, 0xD2FFF2E6, 0xCDFFEEE1, 0xC8FFEBDC};
+    }
     /** 玻璃描边：纯白亮边。 */
     public static int glassBorderColor() { return 0xFFFFFFFF; }
 

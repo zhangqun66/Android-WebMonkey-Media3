@@ -1,0 +1,50 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+index 004a4e2..e31f6f4 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+@@ -33,14 +33,13 @@ public final class ReadTheme {
+     // 关了就是原来的深色主题；看小说界面不走这套，不动。
+     public static boolean GLASS = false;
+     public static final int RADIUS_GLASS = 24;     // 玻璃卡片圆角比普通卡片大
+-    /** 玻璃顶：纯白不透明——顶部一道亮边，原图的玻璃就是顶上最亮，像光打在玻璃上。 */
+-    public static int glassGlossColor() { return 0xFFFFFFFF; }
+-    /** 玻璃上段：暖白 91% 透明（#FFF6EC），亮边往下过渡。 */
+-    public static int glassHiColor() { return 0xE8FFF6EC; }
+-    /** 玻璃中段：暖白 82% 透明（#FFF2E6），整张卡的主色，暖奶白。 */
+-    public static int glassCardColor() { return 0xD2FFF2E6; }
+-    /** 玻璃下端：暖白 78% 透明（#FFEBDC），底部略深一点，光从上往下打的感觉。 */
+-    public static int glassLowColor() { return 0xC8FFEBDC; }
++    /** 玻璃渐变色（6 段，均分）：顶上纯白亮边，往下暖奶白渐深。
++     *  注意：不要用 setColors(colors, offsets)——那是 API 29 的方法，minSdk 26，
++     *  构建 lint（abortOnError true）会报 NewApi 直接失败，低版本机器跑起来也会崩；
++     *  均分 6 段一样能出亮顶渐暖的效果。 */
++    public static int[] glassGradientColors() {
++        return new int[]{0xFFFFFFFF, 0xE4FFF7EE, 0xDBFFF4E9, 0xD2FFF2E6, 0xCDFFEEE1, 0xC8FFEBDC};
++    }
+     /** 玻璃描边：纯白亮边。 */
+     public static int glassBorderColor() { return 0xFFFFFFFF; }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
+index a31a511..b8135c3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
+@@ -91,14 +91,12 @@ public class ReadUi {
+ 
+     /** 玻璃卡片底：顶部纯白亮边 + 往下暖奶白渐深 + 亮色描边 + 24dp 圆角。
+      *  之前整张一个色太平，看着像实心暖卡；原图的玻璃是顶上最亮、越往下越暖，
+-     *  光感就靠这道竖渐变（setColors 带位置：亮边只占顶部 12%）。 */
++     *  光感就靠这道竖渐变。构造器均分 6 段（不用 setColors 带位置，那是 API 29 的方法）。 */
+     public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
+-        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+-        d.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM);
+-        d.setColors(
+-                new int[]{ReadTheme.glassGlossColor(), ReadTheme.glassHiColor(),
+-                        ReadTheme.glassCardColor(), ReadTheme.glassLowColor()},
+-                new float[]{0f, 0.12f, 0.55f, 1f});
++        android.graphics.drawable.GradientDrawable d =
++                new android.graphics.drawable.GradientDrawable(
++                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
++                        ReadTheme.glassGradientColors());
+         d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
+         d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
+         return d;

@@ -1,0 +1,66 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 7be143e..783451b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -712,35 +712,23 @@ public class SpiderSniffer {
+                     return true;
+                 }
+             });
+-            // fix53：退回 v43 的挂法（满屏插内容视图最底层）——v44 放最上层
+-            // 反而更差（第一轮全 undefined，第二轮只 hls 出来、body 还是 false），
+-            // v43 插底层解析是通的（body/nav/vp true，hls/artp function，
+-            // ready interactive）。放最上层这个思路错了。退回 v43，defer
+-            // 脚本问题另查（探针加了 alpTag/appTag，看脚本标签在不在 DOM 里）。
+-            // 验证弹窗和 cleanupWebView 都是用 webView.getParent() 通取的，
+-            // 换挂法不用另改。
++            // v52：挂法改回 TVBox 原样——1x1 addContentView 挂窗口最上层。
++            // TVBox 和咱们的源一模一样（都是 parse=1 + 同一个播放页 +
++            // 同一套 header），设置也是 v42 原样照抄的，剩下的差别就是
++            // 怎么挂：TVBox 1x1 在最上层（有非零可见区域，不被节流），
++            // 咱们 v43 是满屏挂最底层、被播放器界面全盖住——defer 脚本
++            // 下了也不执行（v47），疑似被当成不可见而节流。v44 满屏放
++            // 最上层更差（盖住整个播放器），但 1x1 在最上层不盖东西，
++            // TVBox 就是这么跑的。v41 试过 1x1，但那时还没 v46 的 stub，
++            // 同步脚本卡住把什么都盖住了；现在 stub + 注入 + WASM 修补
++            // 都有了，再试一次挂法。验证弹窗和 cleanupWebView 都是用
++            // webView.getParent() 通取的，换挂法不用另改。
+             try {
+                 boolean attached = false;
+                 if (activity != null) {
+-                    try {
+-                        android.view.View content =
+-                                activity.findViewById(android.R.id.content);
+-                        if (content instanceof ViewGroup) {
+-                            ((ViewGroup) content).addView(webView, 0,
+-                                    new ViewGroup.LayoutParams(
+-                                            ViewGroup.LayoutParams.MATCH_PARENT,
+-                                            ViewGroup.LayoutParams.MATCH_PARENT));
+-                            attached = true;
+-                        }
+-                    } catch (Throwable ignored) {
+-                    }
+-                }
+-                if (!attached && activity != null) {
+                     try {
+                         activity.addContentView(webView,
+-                                new ViewGroup.LayoutParams(
+-                                        ViewGroup.LayoutParams.MATCH_PARENT,
+-                                        ViewGroup.LayoutParams.MATCH_PARENT));
++                                new ViewGroup.LayoutParams(1, 1));
+                         attached = true;
+                     } catch (Throwable ignored) {
+                     }
+@@ -759,10 +747,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // fix59：构建指纹改成 v51（结构性改动，必须能从日志一眼区分是不是新包）
+-            //——日志里有没有 "native sniffer start v51" 这一行，就能证明装的包
++            // v52：构建指纹改成 v52（挂法改动，必须能从日志一眼区分是不是新包）
++            //——日志里有没有 "native sniffer start v52" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v51");
++            SpiderLog.log("native sniffer start v52");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override

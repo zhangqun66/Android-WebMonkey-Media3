@@ -1,22 +1,32 @@
-media3-read-glass-strong.patch (基线 reading-integration a55c34e = 粉彩底+亮带+投影, 2 个文件, +16/-13)
-玻璃加重：卡片更透、底色更浓、阴影更重
+media3-sniff-v52.patch (基线 reading-integration ac2ffb9 = 玻璃加重版, 1 个文件 SpiderSniffer.java, +15/-27)
+嗅探 v52：挂法改回 TVBox 原样（1x1 挂最上层）
 
-上一版的问题（用户 16:03 截图）：卡片还是像实心白卡片。
-原因：卡片顶部 95% 白、整张偏白，透不出底色；背景粉彩太淡，
-透过去也没颜色；阴影 6dp 太轻。
+背景：用户发来 TVBox 的 4KVM 源（4KVM_6_gmm4.py），确认两边的源
+一模一样，都跑同一个文件：playerContent 返回 {"parse": 1,
+"url": "https://www.4kvm.net/play/{id}", "header": 桌面 UA + Referer
++ Accept + Accept-Language}。所以源、parse、header 都排除了；
+v42 也早已原样照抄 TVBox 的 WebView 设置。剩下的唯一结构差别
+就是 WebView 怎么挂：
+- TVBox：1x1 addContentView 挂窗口最上层（有非零可见区域，不被节流）
+- 咱们 v43：满屏挂内容视图最底层、被播放器界面全盖住
+  → defer 脚本下了也不执行（v47），疑似被当成不可见而节流
+v44 满屏放最上层更差（盖住整个播放器），但 1x1 在最上层不盖东西，
+TVBox 就是这么跑的。v41 试过 1x1，但那时还没 v46 的 stub，
+同步脚本卡住把什么都盖住了；现在 stub + 注入 + WASM 修补都有了，
+再试一次挂法。验证弹窗和 cleanupWebView 都是用 getParent() 通取的，
+换挂法不用另改。指纹 v51→v52。
 
-这版只改数值，不动结构：
-- 卡片四段渐变（ReadUi.glassCardBackground）：
-  95% -> 88%（上三分之一亮带）-> 60% -> 45%（下半截最透）。
-  以前是 95% -> 70% -> 55%，整张偏白。
-  ReadTheme：glassMidColor 70% -> 88%，glassCardColor 55% -> 60%，
-  新加 glassLowColor 45%（最下端）。
-- 背景粉彩加浓（ReadTheme.pageBackground）：
-  桃粉 #FAD9C8 -> 粉 #F2CDE8 -> 薄荷 #C8EED8 -> 蓝 #C2D9F2。
-  以前那组太淡（#FBE7DF / #F6E3F2 / #E3F2E8 / #DDEAF6），
-  透过去看不出颜色。
-- 阴影 6dp -> 8dp（ReadUi.cardShadow）。
+改动（只改挂法那一段）：
+- 删掉满屏插底层（addView(webView, 0, MATCH_PARENT)）和满屏
+  addContentView 两路，改成 activity.addContentView(webView, 1x1)；
+- 兜底不变：activity 为空时挂 parent（videoBox）1x1；
+- 指纹改成 "native sniffer start v52"。
 
-测试：书架点“玻璃：开”→ 卡片上亮、下半截透出粉彩（上面偏粉、
-下面偏蓝绿），卡片浮起来投影更明显；点“玻璃：关”→ 全回深色。
-要是觉得透得过了、字有点飘，跟我说一声，往回拧一点就行。
+测试：播 4kvm（凡人修仙传 第1集 cgzq7f3tf），等 30 秒探针或超时。
+看两点：
+(1) 6 秒 / 14 秒探针里 alpine、em、ap 是不是自己就变成 object/true
+    （不用等注入）——要是自己变了，说明挂法就是原因，defer 脚本
+    终于自己跑起来了；
+(2) 有没有发 /video/play、有没有抓到 m3u8。
+如果探针还是 alpine undefined、要靠注入才起来，那挂法也不是原因，
+再往下查。

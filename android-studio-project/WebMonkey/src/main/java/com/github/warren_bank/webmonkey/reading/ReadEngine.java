@@ -1960,6 +1960,7 @@ public class ReadEngine {
         boolean hasEmpty = tocUrl.contains("\"bookId\":\"\"") || tocUrl.contains("'bookId':''")
                 || tocUrl.contains("\"bookId\": \"\"") || tocUrl.contains("'bookId': ''")
                 || tocUrl.contains("\"bookId\":''") || tocUrl.contains("\"bookId\": ''")
+                || tocUrl.contains("\\\"bookId\\\":\\\"\\\"") || tocUrl.contains("\\\"bookId\\\": \\\"\\\"")
                 || Pattern.compile("[?&]bookId=(&|$)").matcher(tocUrl).find();
         if (!hasEmpty) return tocUrl;
         String id = extractBookId(bookUrl);
@@ -1972,6 +1973,9 @@ public class ReadEngine {
         out = out.replace("'bookId': ''", "'bookId': '" + safeId + "'");
         out = out.replace("\"bookId\":''", "\"bookId\":'" + safeId + "'");
         out = out.replace("\"bookId\": ''", "\"bookId\": '" + safeId + "'");
+        // 转义写法（选项 JSON 里 body 是字符串、内层引号带反斜杠时）。
+        out = out.replace("\\\"bookId\\\":\\\"\\\"", "\\\"bookId\\\":\\\"" + safeId + "\\\"\"");
+        out = out.replace("\\\"bookId\\\": \\\"\\\"", "\\\"bookId\\\": \\\"" + safeId + "\\\"\"");
         out = Pattern.compile("([?&]bookId=)(&|$)").matcher(out).replaceAll("$1" + safeId + "$2");
         return out;
     }
@@ -1998,6 +2002,48 @@ public class ReadEngine {
         m = Pattern.compile("[?&]bookId=([^&\"'\\s,}]+)").matcher(url);
         if (m.find()) return m.group(1);
         return "";
+    }
+
+    /** 目录章节地址兜底（趣悦《大明国师》正文空）：章节地址在目录解析时由
+     *  chapterUrl 规则对目录条目求值拼出，但条目里根本没有 bookId /
+     *  chapterId（vivo 目录接口的条目只有 title/order/cpChapterId/
+     *  isFree/isPaid/wordCount/cpOrderId），规则里的 {{$.bookId}} /
+     *  {{$.chapterId}} 展开为空，chapter/content.do 只回 67 字节校验错，
+     *  $..content 取空、正文报“内容为空”。只在章节地址里 bookId /
+     *  chapterId 确实为空、且能从别处找到时才补：bookId 从抓详情用的
+     *  bookUrl 里取（与 tocUrl 兜底同法），chapterId 从本条目的
+     *  cpChapterId 取（vivo 目录接口的章节 ID 字段名）。其余情况原样
+     *  返回，不影响别的源。已存的旧章节地址不受影响，重进书拉目录后生效。 */
+    static String fillEmptyChapterIds(String chapterUrl, ReadBook book, JSONObject item) {
+        if (chapterUrl == null || chapterUrl.length() == 0) return chapterUrl;
+        String before = chapterUrl;
+        String out = chapterUrl;
+        if (book != null) out = fillEmptyBookId(out, book.bookUrl);
+        String cpId = item == null ? "" : item.optString("cpChapterId", "");
+        if (cpId != null && cpId.length() > 0) {
+            boolean hasEmpty = out.contains("\"chapterId\":\"\"") || out.contains("'chapterId':''")
+                    || out.contains("\"chapterId\": \"\"") || out.contains("'chapterId': ''")
+                    || out.contains("\"chapterId\":''") || out.contains("\"chapterId\": ''")
+                    || out.contains("\\\"chapterId\\\":\\\"\\\"") || out.contains("\\\"chapterId\\\": \\\"\\\"")
+                    || Pattern.compile("[?&]chapterId=(&|$)").matcher(out).find();
+            if (hasEmpty) {
+                String safeId = Matcher.quoteReplacement(cpId);
+                out = out.replace("\"chapterId\":\"\"", "\"chapterId\":\"" + safeId + "\"");
+                out = out.replace("'chapterId':''", "'chapterId':'" + safeId + "'");
+                out = out.replace("\"chapterId\": \"\"", "\"chapterId\": \"" + safeId + "\"");
+                out = out.replace("'chapterId': ''", "'chapterId': '" + safeId + "'");
+                out = out.replace("\"chapterId\":''", "\"chapterId\":'" + safeId + "'");
+                out = out.replace("\"chapterId\": ''", "\"chapterId\": '" + safeId + "'");
+                // 转义写法（选项 JSON 里 body 是字符串、内层引号带反斜杠时）。
+                out = out.replace("\\\"chapterId\\\":\\\"\\\"", "\\\"chapterId\\\":\\\"" + safeId + "\\\"\"");
+                out = out.replace("\\\"chapterId\\\": \\\"\\\"", "\\\"chapterId\\\": \\\"" + safeId + "\\\"\"");
+                out = Pattern.compile("([?&]chapterId=)(&|$)").matcher(out).replaceAll("$1" + safeId + "$2");
+            }
+        }
+        if (!out.equals(before)) {
+            SpiderLog.log("native reading toc chapter url fill chapter=" + (book == null ? "" : book.name) + " url=" + trunc(out, 300));
+        }
+        return out;
     }
 
     /**
@@ -2165,6 +2211,9 @@ public class ReadEngine {
                 JSONObject item = (JSONObject) itemObj;
                 c.name = safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "chapterName"), item, null, "toc.chapterName");
                 c.url = resolveUrl(pageUrl, safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "chapterUrl"), item, null, "toc.chapterUrl"));
+                // 兜底（趣悦《大明国师》正文空）：章节地址里的 bookId/chapterId
+                // 在目录条目里取空时补上，见 fillEmptyChapterIds。
+                c.url = fillEmptyChapterIds(c.url, book, item);
                 c.isVolume = isTrueStr(safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "isVolume"), item, null, "toc.isVolume"));
                 String info = safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "updateTime"), item, null, "toc.updateTime");
                 c.updateTime = info;
@@ -2173,6 +2222,8 @@ public class ReadEngine {
                 Element el = (Element) itemObj;
                 c.name = safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "chapterName"), null, el, "toc.chapterName");
                 c.url = resolveUrl(pageUrl, safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "chapterUrl"), null, el, "toc.chapterUrl"));
+                // HTML 目录没有 JSON 条目可取章节 ID，只补 bookId（与 tocUrl 兜底同法）。
+                c.url = fillEmptyBookId(c.url, book.bookUrl);
                 c.isVolume = isTrueStr(safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "isVolume"), null, el, "toc.isVolume"));
                 String info = safeEval(body, pageUrl, ReadSource.ruleString(src.ruleToc, "updateTime"), null, el, "toc.updateTime");
                 c.updateTime = info;

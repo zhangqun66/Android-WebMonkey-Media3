@@ -1,0 +1,42 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+index 0af4689..5c02e7c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSniffer.java
+@@ -263,9 +263,9 @@ public class SpiderSniffer {
+                     + "this.play=function(){};this.pause=function(){};"
+                     + "this.destroy=function(){try{v.pause();v.removeAttribute('src');v.load();}catch(e){}};"
+                     + "this.currentTime=0;this.paused=true;"
+-                    + "this.switchUrl=function(u){try{if(u){v.src=u;v.load();}}catch(e){}return Promise.resolve();};"
++                    + "this.switchUrl=function(u){try{if(u){v.src=u;v.load();try{fetch(u,{mode:'no-cors'}).catch(function(){});}catch(e){}}}catch(e){}return Promise.resolve();};"
+                     + "this.url=o.url||'';"
+-                    + "try{if(o.url){v.src=o.url;v.load();}}catch(e){}"
++                    + "try{if(o.url){v.src=o.url;v.load();try{fetch(o.url,{mode:'no-cors'}).catch(function(){});}catch(e){}}}catch(e){}"
+                     + "};";
+         }
+         // danmaku / artplayer-ads 插件：不能是空桩——app.ultra 创建播放器时
+@@ -804,10 +804,10 @@ public class SpiderSniffer {
+                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+             } catch (Throwable ignored) {
+             }
+-            // v54：构建指纹改成 v54（Artplayer 桩改成真加载）
+-            //——日志里有没有 "native sniffer start v54" 这一行，就能证明装的包
++            // v55：构建指纹改成 v55（Artplayer 桩加 fetch 兜底 + 探针加 vsrc/aurl）
++            //——日志里有没有 "native sniffer start v55" 这一行，就能证明装的包
+             // 是不是最新构建，不再靠猜。
+-            SpiderLog.log("native sniffer start v54");
++            SpiderLog.log("native sniffer start v55");
+             webView.loadUrl(url, extra);
+             timeoutTask = new Runnable() {
+                 @Override
+@@ -1059,6 +1059,11 @@ public class SpiderSniffer {
+             + "r.em=!!window.episodeManagerInstance;"
+             + "r.link=!!document.querySelector('a[data-line=\"1\"][data-episode=\"1\"]');"
+             + "r.videos=document.querySelectorAll('video').length;"
++            // v55：v54 探针 videos 从 0 变 1（桩建了真 video），但 m3u8 没被
++            // 请求——不知道地址到没到 video.src、播放器的 url 又是什么。
++            // vsrc = 第一个 video 元素的实际 src；aurl = 桩 Artplayer 的 url。
++            + "var _v=document.querySelector('video');r.vsrc=_v?(_v.currentSrc||_v.src||''):'';"
++            + "r.aurl=(window.artPlayerInstance&&window.artPlayerInstance.player)?(window.artPlayerInstance.player.url||''):'';"
+             + "r.ap=!!window.artPlayerInstance;"
+             + "r.wasmCfg=!!document.getElementById('wasm-cfg');"
+             // fix44：定位解析卡点——body（64 行）、navbar（约 70 行）、

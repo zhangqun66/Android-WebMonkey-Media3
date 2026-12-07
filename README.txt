@@ -1,43 +1,30 @@
-media3-sniff-v54.patch (基线 reading-integration 6573333 = 嗅探 v53, 1 个文件 SpiderSniffer.java, +40/-9)
-嗅探 v54：Artplayer 桩改成真能加载的最小播放器
+media3-sniff-v55.patch (基线 reading-integration 575c24a = 嗅探 v54, 1 个文件 SpiderSniffer.java, +10/-5)
+嗅探 v55：Artplayer 桩加 fetch 兜底 + 探针加 vsrc/aurl
 
-v53 测试结果（2026-12-07 18:09 日志）：
-- v53 已装，弹幕 ReferenceError 没了；新加的 http error 日志生效，
-  抓到一个 401——但那是 /api/ratings/my-rating（要登录的评分接口），
-  跟播放无关。/video/play 没有 401，说明它回了 200。
-- 14 秒探针 alpine object、em true、ap true；kick 成功；
-  WASM JS 和 /video/play 都发出去了。
-- 但新报错：Uncaught TypeError: Cannot read properties of undefined
-  (reading 'add')，随后 45 秒超时，m3u8 还是没出来。
+v54 测试结果（2026-12-07 18:21 日志）：
+- v54 已装，'add' 报错没了；30 秒探针 videos 从 0 变 1——桩真的建了
+  <video> 元素。
+- 但 m3u8 还是没被请求出来，45 秒超时。/video/play 发出去了，没 401。
+- 问题：video 元素建出来了，但不知道地址到没到 video.src、播放器的
+  url 又是什么——日志里看不出来。
 
-根因（查了 app.ultra.min.js）：
-(1) buildQualitySettings / buildNextEpisodeControl 调
-    this.player.controls.add(...)，保护条件是
-    controls && controls['next-episode']——桩 Artplayer 没有 controls，
-    保护直接穿过去，一调 .add 就崩。layers 同理。
-(2) 更深一层：就算 controls 补上，桩也不加载 url。initPlayer 是
-    new Artplayer({container:'.video-player', url:<m3u8>, customType:
-    {m3u8(t,e,i){ Hls.isSupported() ? Hls加载 : t.src=e }}, ...})，
-    我们的 Hls 桩 isSupported()=false，走原生 t.src=e——但前提是
-    t 得是个真的 <video> 元素。桩没有 video 元素，地址永远不会被请求。
-
-改动（只改 SpiderSniffer.java 的 Artplayer 桩）：
-- 构造器建一个真的 <video> 插进 .video-player（找不到就挂 body），
-  拿到 options.url 就设 video.src 并 load()——m3u8 马上被请求；
-  switchUrl(url) 同理，返回已 resolve 的 Promise。
-- 补上 app.ultra 摸到的属性：controls/layers（add/remove 空操作）、
-  loading{show}、notice{show}、on/once 空操作、currentTime/paused、
-  video（真元素）、destroy（停掉 video）。
-- 不走 customType.m3u8（它要 canPlayType('application/vnd.apple.mpegurl')
-  为真才设 src，这台 WebView 未必认）——直接设 src 最稳。
-  play 不调真播放，只要 src 被请求出来就行。
-- danmaku/ads 插件工厂（v53）和 http error 日志（v53）原样保留。
-- 指纹 v53→v54。
-- 桩 JS 已在 Node 里用最小 DOM 跑过：video 真建出来、构造器和
-  switchUrl 都会设 src 并 load()、controls/layers 都在。
+改动（只改 SpiderSniffer.java）：
+(1) Artplayer 桩：构造器和 switchUrl() 在设 video.src + load() 之外，
+    再补一个 fetch(url, {mode:'no-cors'}) 兜底——请求一定过嗅探拦截，
+    就算 video 元素不加载也能抓到。fetch 失败/不存在都不抛错
+    （try/catch + .catch 空处理）。mode:'no-cors' 免得跨域在控制台
+    刷 CORS 报错。桩 JS 已在 Node 里用最小 DOM 跑过：fetch 真调了，
+    没 fetch 的环境也不崩。
+(2) PROBE_JS 加两个字段：
+    vsrc = 第一个 video 元素的实际 src（currentSrc || src）；
+    aurl = 桩 Artplayer 的 url 属性。
+    下次日志直接告诉我地址到没到。
+(3) 指纹 v54→v55。
 
 测试：播 4kvm（凡人修仙传 第1集），等到 30 秒探针或超时。
-看三点：
-(1) 探针里 videos 是不是变成 1（桩建了真 video 元素）；
-(2) 还有没有 'add' 报错、还有没有别的 console ERROR；
-(3) 有没有抓到 m3u8（"sniffer url ...m3u8" 或播放成功）。
+看四点：
+(1) 有没有抓到 m3u8（"sniffer url ...m3u8" 或播放成功）——fetch 兜底
+    应该能让它出现；
+(2) 探针里的 vsrc 和 aurl 是什么——地址到底到没到；
+(3) 有没有新的 console ERROR；
+(4) 有没有 url 13（fetch 的那次请求）——能看到地址本身。

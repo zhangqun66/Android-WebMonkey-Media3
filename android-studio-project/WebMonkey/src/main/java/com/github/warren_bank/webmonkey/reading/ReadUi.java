@@ -89,57 +89,33 @@ public class ReadUi {
         return d;
     }
 
-    /** 玻璃卡片底：顶部纯白亮边 + 往下暖奶白渐深 + 亮色描边 + 24dp 圆角。
-     *  之前整张一个色太平，看着像实心暖卡；原图的玻璃是顶上最亮、越往下越暖，
-     *  光感就靠这道竖渐变。构造器均分 6 段（不用 setColors 带位置，那是 API 29 的方法）。 */
-    public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
-        android.graphics.drawable.GradientDrawable d =
-                new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                        ReadTheme.glassGradientColors());
-        d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
-        d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
-        return d;
-    }
-
-    /** 玻璃卡片的柔和投影：玻璃开时把卡片浮起来（8dp），关时贴底。
-     *  没投影卡片是平贴在底上的，有投影才有厚度。ListView 的行复用，
-     *  关的时候要显式清 0，不然复用的行还带着投影。 */
+    /** 卡片投影：玻璃已删，这里只清掉可能残留的投影。 */
     public static void cardShadow(android.view.View v, Context ctx) {
         try {
             if (v == null) return;
-            v.setElevation(ReadTheme.GLASS ? dp(ctx, 10) : 0);
+            v.setElevation(0);
         } catch (Throwable ignored) {}
     }
 
-    /** 卡片底：玻璃开时是玻璃卡片，关时是原来的实色卡片。 */
+    /** 卡片底：原来的实色卡片（玻璃已删）。 */
     public static android.graphics.drawable.Drawable cardBackground(Context ctx) {
-        if (ReadTheme.GLASS) return glassCardBackground(ctx);
         return roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, ReadTheme.RADIUS_CARD);
     }
 
-    /** 输入框底：玻璃开时跟着变玻璃，关时是原来的实色。 */
+    /** 输入框底：原来的实色（玻璃已删）。 */
     public static android.graphics.drawable.Drawable inputBackground(Context ctx) {
-        if (ReadTheme.GLASS) return glassCardBackground(ctx);
         return roundedStroke(ctx, ReadTheme.INPUT_BG, ReadTheme.BORDER, ReadTheme.RADIUS_INPUT);
     }
 
-    /** 主按钮：主色底 + 白字 + 20dp 胶囊圆角，高 48dp。
-     *  玻璃开时改成玻璃钮：半透明白底 + 深字。实心主色太抢眼，
-     *  在玻璃页里跟奶白卡片格格不入，按钮一多整个页面就花了。 */
+    /** 主按钮：主色底 + 白字 + 20dp 胶囊圆角，高 48dp（玻璃已删）。 */
     public static android.widget.Button primaryButton(Context ctx, String text) {
         android.widget.Button b = new android.widget.Button(ctx);
         b.setText(text);
         b.setTextSize(ReadTheme.SIZE_BUTTON);
         b.setAllCaps(false);
         b.setMinHeight(dp(ctx, 48));
-        if (ReadTheme.GLASS) {
-            b.setTextColor(ReadTheme.TEXT);
-            b.setBackgroundDrawable(glassCardBackground(ctx));
-        } else {
-            b.setTextColor(ReadTheme.ACCENT_TEXT);
-            b.setBackgroundDrawable(rounded(ctx, ReadTheme.ACCENT, ReadTheme.RADIUS_BUTTON));
-        }
+        b.setTextColor(ReadTheme.ACCENT_TEXT);
+        b.setBackgroundDrawable(rounded(ctx, ReadTheme.ACCENT, ReadTheme.RADIUS_BUTTON));
         return b;
     }
 
@@ -214,16 +190,15 @@ public class ReadUi {
         listView.setClipToPadding(false);
     }
 
-    /** 圆角对话框：系统 AlertDialog 默认是方角，弹出来后把窗口底换成白底 16dp 圆角。
-     *  玻璃开时换成玻璃卡片（半透明 + 亮边 + 大圆角）。 */
+    /** 圆角对话框：系统 AlertDialog 默认是方角，弹出来后把窗口底换成白底 16dp 圆角
+     *  （玻璃已删）。 */
     public static void roundDialogWindow(android.app.Dialog dialog, Context ctx) {
         try {
             if (dialog != null && dialog.getWindow() != null) {
                 // 描边不能省：CARD（0xFF141416）和页面底 BG（0xFF080808）几乎
                 // 一个色，没描边窗体边缘就融进背景里，整个弹窗“隐形”。
                 dialog.getWindow().setBackgroundDrawable(
-                        ReadTheme.GLASS ? glassCardBackground(ctx)
-                                : roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, 16));
+                        roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, 16));
             }
         } catch (Throwable ignored) {
         }

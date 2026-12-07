@@ -176,21 +176,6 @@ public class ReadingHomeActivity extends Activity {
                 }
             }
         });
-        // 玻璃效果开关（阅读外围页共用：书架 / 搜索 / 详情 / 书源 / 发现）。
-        // 看小说界面不动。开时卡片、输入框、弹窗变玻璃；关了就是现在样子。
-        // 点一下切状态，recreate() 重建本页立即生效。
-        Button btnGlass = ReadStore.isGlassEffect(this)
-                ? ReadUi.primaryButton(this, "玻璃：开")
-                : ReadUi.secondaryButton(this, "玻璃：关");
-        btnGlass.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean on = !ReadStore.isGlassEffect(ReadingHomeActivity.this);
-                ReadStore.setGlassEffect(ReadingHomeActivity.this, on);
-                ReadTheme.GLASS = on;
-                recreate();
-            }
-        });
         LinearLayout.LayoutParams bpSearch = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         bpSearch.setMargins(dp(this, 4), 0, dp(this, 4), 0);
         btnSearch.setLayoutParams(bpSearch);
@@ -203,14 +188,10 @@ public class ReadingHomeActivity extends Activity {
         LinearLayout.LayoutParams bpTxt = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         bpTxt.setMargins(dp(this, 4), 0, dp(this, 4), 0);
         btnTxt.setLayoutParams(bpTxt);
-        LinearLayout.LayoutParams bpGlass = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bpGlass.setMargins(dp(this, 4), 0, dp(this, 4), 0);
-        btnGlass.setLayoutParams(bpGlass);
         row.addView(btnSearch);
         row.addView(btnSource);
         row.addView(btnExplore);
         row.addView(btnTxt);
-        row.addView(btnGlass);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rowLp.setMargins(0, 0, 0, dp(this, ReadTheme.GAP_LARGE));
         row.setLayoutParams(rowLp);

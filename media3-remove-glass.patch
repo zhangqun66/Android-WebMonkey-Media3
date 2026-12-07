@@ -1,0 +1,243 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadStore.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadStore.java
+index c0ea101..a1aa3da 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadStore.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadStore.java
+@@ -24,17 +24,6 @@ public class ReadStore {
+     private static final String KEY_SHELF = "shelf";
+     private static final String KEY_PROGRESS = "progress";
+     private static final String KEY_FONT = "fontSizeSp";
+-    private static final String KEY_GLASS = "glassEffect";
+-
+-    /** 玻璃效果开关（阅读区共用：书架/搜索/详情/书源/发现 + 阅读器浮层）。默认关，关了就是现在样子。 */
+-    public static boolean isGlassEffect(Context ctx) {
+-        try { return prefs(ctx).getBoolean(KEY_GLASS, false); } catch (Throwable t) { return false; }
+-    }
+-
+-    public static void setGlassEffect(Context ctx, boolean on) {
+-        try { prefs(ctx).edit().putBoolean(KEY_GLASS, on).apply(); } catch (Throwable ignored) {}
+-    }
+-
+     private static SharedPreferences prefs(Context ctx) {
+         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+index 294ae16..229b84c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+@@ -27,65 +27,9 @@ public final class ReadTheme {
+     public static int INPUT_BG = 0xFF1E1E1E;    // 输入框底：深灰
+     public static int COVER_PH = 0xFF1E1E1E;    // 封面占位：深灰
+ 
+-    // ---- 玻璃效果（开关存在 ReadStore，refresh 时读进来；默认关）----
+-    // 玻璃 = 浅色毛玻璃（跟用户发的图一样）：浅薄荷底 + 深字 + 白玻璃卡。
+-    // 开着整个外围页翻浅（书架 / 搜索 / 详情 / 书源 / 发现），
+-    // 关了就是原来的深色主题；看小说界面不走这套，不动。
+-    public static boolean GLASS = false;
+-    public static final int RADIUS_GLASS = 28;     // 玻璃卡片圆角比普通卡片大，原图的角更圆
+-    /** 玻璃渐变色（6 段，均分）：全是白，只变透明度——顶上纯白亮边，往下越来越透，
+-     *  底部只剩 30% 白，底色透出来就暗了，顶亮底暗才有明暗、才立体。
+-     *  之前整张卡一个透明度，平得像纸；真正的玻璃是上面亮、下面暗，有光影才有厚度。
+-     *  注意：不要用 setColors(colors, offsets)——那是 API 29 的方法，minSdk 26，
+-     *  构建 lint（abortOnError true）会报 NewApi 直接失败，低版本机器跑起来也会崩。 */
+-    public static int[] glassGradientColors() {
+-        return new int[]{0xFFFFFFFF, 0xCCFFFFFF, 0x99FFFFFF, 0x73FFFFFF, 0x59FFFFFF, 0x4DFFFFFF};
+-    }
+-    /** 玻璃描边：纯白亮边。 */
+-    public static int glassBorderColor() { return 0xFFFFFFFF; }
+-
+-    /** 页面底：玻璃开时是位图底（白底 + 淡粉淡紫柔光斑，像一张模糊的照片），关时就是原来的纯色 BG。
+-     *  磨砂玻璃要的是背景模糊：底本身是一张柔和的淡彩图（白 / 淡粉 / 淡紫交融），
+-     *  卡片半透明盖在上面，底色透出来又被卡片柔化，才是磨砂感。
+-     *  位图按屏尺寸只画一次，缓存起来。 */
+-    private static android.graphics.Bitmap glassBgBitmap = null;
+-    private static int glassBgW = 0, glassBgH = 0;
++    /** 页面底：原来的纯色 BG（玻璃已删）。 */
+     public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
+-        if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
+-        android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+-        int w = dm.widthPixels, h = dm.heightPixels;
+-        if (glassBgBitmap == null || glassBgW != w || glassBgH != h) {
+-            glassBgBitmap = renderGlassBackground(w, h);
+-            glassBgW = w; glassBgH = h;
+-        }
+-        return new android.graphics.drawable.BitmapDrawable(ctx.getResources(), glassBgBitmap);
+-    }
+-    /** 画玻璃底：白底打底，再叠八团淡彩柔光斑（淡粉 / 淡紫 / 蜜桃 / 淡蓝），
+-     *  每团都是径向渐变、边缘淡出到透明，互相交叠，像一张模糊的照片。
+-     *  LinearGradient / RadialGradient 带位置的构造器都是 API 1 就有的方法，
+-     *  跟 GradientDrawable.setColors 带位置（API 29）不是一回事，放心用。 */
+-    private static android.graphics.Bitmap renderGlassBackground(int w, int h) {
+-        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(
+-                w, h, android.graphics.Bitmap.Config.ARGB_8888);
+-        android.graphics.Canvas c = new android.graphics.Canvas(bm);
+-        c.drawColor(0xFFFFFFFF);
+-        drawGlassBlob(c, w * 0.20f, h * 0.08f, w * 0.43f, 0x6EF8D8E8);
+-        drawGlassBlob(c, w * 0.80f, h * 0.12f, w * 0.40f, 0x64E0D8F8);
+-        drawGlassBlob(c, w * 0.50f, h * 0.25f, w * 0.45f, 0x5AF8E0C8);
+-        drawGlassBlob(c, w * 0.15f, h * 0.45f, w * 0.43f, 0x5AD8E8F0);
+-        drawGlassBlob(c, w * 0.85f, h * 0.50f, w * 0.40f, 0x5FF0D0E0);
+-        drawGlassBlob(c, w * 0.35f, h * 0.70f, w * 0.45f, 0x5AE8DCF8);
+-        drawGlassBlob(c, w * 0.80f, h * 0.85f, w * 0.43f, 0x55D0E0F0);
+-        drawGlassBlob(c, w * 0.25f, h * 0.92f, w * 0.38f, 0x50F8DCD8);
+-        return bm;
+-    }
+-    /** 一团柔光斑：中心是暖色（带透明度），边缘淡出到透明。 */
+-    private static void drawGlassBlob(android.graphics.Canvas c, float cx, float cy, float r, int color) {
+-        android.graphics.Paint p = new android.graphics.Paint();
+-        p.setShader(new android.graphics.RadialGradient(cx, cy, r,
+-                new int[]{color, 0x00000000}, new float[]{0f, 1f},
+-                android.graphics.Shader.TileMode.CLAMP));
+-        c.drawCircle(cx, cy, r, p);
++        return new android.graphics.drawable.ColorDrawable(BG);
+     }
+ 
+     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */
+@@ -100,18 +44,6 @@ public final class ReadTheme {
+         ACCENT_TEXT = t.accentText;
+         INPUT_BG = t.inputBg;
+         COVER_PH = t.card;
+-        GLASS = ReadStore.isGlassEffect(ctx);
+-        if (GLASS) {
+-            // 浅色玻璃整套：浅薄荷底 + 深字 + 白卡（主色跟影视走不动，
+-            // 薄荷绿按钮 + 黑字在浅底上正好）。
+-            BG = 0xFFEAF6F1;        // 浅薄荷底（渐变到底是它，顶部再掺主色）
+-            CARD = 0xFFFFFFFF;      // 次按钮底：白
+-            TEXT = 0xFF1A1A1A;      // 主字：近黑
+-            TEXT_SUB = 0xFF5A6B64;  // 次字：深灰绿
+-            BORDER = 0xFFC4DAD0;    // 描边：浅绿灰
+-            INPUT_BG = 0xFFFFFFFF;  // 输入框底：白（玻璃时走玻璃卡片）
+-            COVER_PH = 0xFFE2E2E2;  // 封面占位：浅灰
+-        }
+     }
+ 
+     // ---- 圆角（dp）----
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
+index b8135c3..f95d3f0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadUi.java
+@@ -89,57 +89,33 @@ public class ReadUi {
+         return d;
+     }
+ 
+-    /** 玻璃卡片底：顶部纯白亮边 + 往下暖奶白渐深 + 亮色描边 + 24dp 圆角。
+-     *  之前整张一个色太平，看着像实心暖卡；原图的玻璃是顶上最亮、越往下越暖，
+-     *  光感就靠这道竖渐变。构造器均分 6 段（不用 setColors 带位置，那是 API 29 的方法）。 */
+-    public static android.graphics.drawable.Drawable glassCardBackground(Context ctx) {
+-        android.graphics.drawable.GradientDrawable d =
+-                new android.graphics.drawable.GradientDrawable(
+-                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+-                        ReadTheme.glassGradientColors());
+-        d.setCornerRadius(dp(ctx, ReadTheme.RADIUS_GLASS));
+-        d.setStroke(dp(ctx, 1), ReadTheme.glassBorderColor());
+-        return d;
+-    }
+-
+-    /** 玻璃卡片的柔和投影：玻璃开时把卡片浮起来（8dp），关时贴底。
+-     *  没投影卡片是平贴在底上的，有投影才有厚度。ListView 的行复用，
+-     *  关的时候要显式清 0，不然复用的行还带着投影。 */
++    /** 卡片投影：玻璃已删，这里只清掉可能残留的投影。 */
+     public static void cardShadow(android.view.View v, Context ctx) {
+         try {
+             if (v == null) return;
+-            v.setElevation(ReadTheme.GLASS ? dp(ctx, 10) : 0);
++            v.setElevation(0);
+         } catch (Throwable ignored) {}
+     }
+ 
+-    /** 卡片底：玻璃开时是玻璃卡片，关时是原来的实色卡片。 */
++    /** 卡片底：原来的实色卡片（玻璃已删）。 */
+     public static android.graphics.drawable.Drawable cardBackground(Context ctx) {
+-        if (ReadTheme.GLASS) return glassCardBackground(ctx);
+         return roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, ReadTheme.RADIUS_CARD);
+     }
+ 
+-    /** 输入框底：玻璃开时跟着变玻璃，关时是原来的实色。 */
++    /** 输入框底：原来的实色（玻璃已删）。 */
+     public static android.graphics.drawable.Drawable inputBackground(Context ctx) {
+-        if (ReadTheme.GLASS) return glassCardBackground(ctx);
+         return roundedStroke(ctx, ReadTheme.INPUT_BG, ReadTheme.BORDER, ReadTheme.RADIUS_INPUT);
+     }
+ 
+-    /** 主按钮：主色底 + 白字 + 20dp 胶囊圆角，高 48dp。
+-     *  玻璃开时改成玻璃钮：半透明白底 + 深字。实心主色太抢眼，
+-     *  在玻璃页里跟奶白卡片格格不入，按钮一多整个页面就花了。 */
++    /** 主按钮：主色底 + 白字 + 20dp 胶囊圆角，高 48dp（玻璃已删）。 */
+     public static android.widget.Button primaryButton(Context ctx, String text) {
+         android.widget.Button b = new android.widget.Button(ctx);
+         b.setText(text);
+         b.setTextSize(ReadTheme.SIZE_BUTTON);
+         b.setAllCaps(false);
+         b.setMinHeight(dp(ctx, 48));
+-        if (ReadTheme.GLASS) {
+-            b.setTextColor(ReadTheme.TEXT);
+-            b.setBackgroundDrawable(glassCardBackground(ctx));
+-        } else {
+-            b.setTextColor(ReadTheme.ACCENT_TEXT);
+-            b.setBackgroundDrawable(rounded(ctx, ReadTheme.ACCENT, ReadTheme.RADIUS_BUTTON));
+-        }
++        b.setTextColor(ReadTheme.ACCENT_TEXT);
++        b.setBackgroundDrawable(rounded(ctx, ReadTheme.ACCENT, ReadTheme.RADIUS_BUTTON));
+         return b;
+     }
+ 
+@@ -214,16 +190,15 @@ public class ReadUi {
+         listView.setClipToPadding(false);
+     }
+ 
+-    /** 圆角对话框：系统 AlertDialog 默认是方角，弹出来后把窗口底换成白底 16dp 圆角。
+-     *  玻璃开时换成玻璃卡片（半透明 + 亮边 + 大圆角）。 */
++    /** 圆角对话框：系统 AlertDialog 默认是方角，弹出来后把窗口底换成白底 16dp 圆角
++     *  （玻璃已删）。 */
+     public static void roundDialogWindow(android.app.Dialog dialog, Context ctx) {
+         try {
+             if (dialog != null && dialog.getWindow() != null) {
+                 // 描边不能省：CARD（0xFF141416）和页面底 BG（0xFF080808）几乎
+                 // 一个色，没描边窗体边缘就融进背景里，整个弹窗“隐形”。
+                 dialog.getWindow().setBackgroundDrawable(
+-                        ReadTheme.GLASS ? glassCardBackground(ctx)
+-                                : roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, 16));
++                        roundedStroke(ctx, ReadTheme.CARD, ReadTheme.BORDER, 16));
+             }
+         } catch (Throwable ignored) {
+         }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
+index 779f794..b406444 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
+@@ -176,21 +176,6 @@ public class ReadingHomeActivity extends Activity {
+                 }
+             }
+         });
+-        // 玻璃效果开关（阅读外围页共用：书架 / 搜索 / 详情 / 书源 / 发现）。
+-        // 看小说界面不动。开时卡片、输入框、弹窗变玻璃；关了就是现在样子。
+-        // 点一下切状态，recreate() 重建本页立即生效。
+-        Button btnGlass = ReadStore.isGlassEffect(this)
+-                ? ReadUi.primaryButton(this, "玻璃：开")
+-                : ReadUi.secondaryButton(this, "玻璃：关");
+-        btnGlass.setOnClickListener(new View.OnClickListener() {
+-            @Override
+-            public void onClick(View v) {
+-                boolean on = !ReadStore.isGlassEffect(ReadingHomeActivity.this);
+-                ReadStore.setGlassEffect(ReadingHomeActivity.this, on);
+-                ReadTheme.GLASS = on;
+-                recreate();
+-            }
+-        });
+         LinearLayout.LayoutParams bpSearch = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+         bpSearch.setMargins(dp(this, 4), 0, dp(this, 4), 0);
+         btnSearch.setLayoutParams(bpSearch);
+@@ -203,14 +188,10 @@ public class ReadingHomeActivity extends Activity {
+         LinearLayout.LayoutParams bpTxt = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+         bpTxt.setMargins(dp(this, 4), 0, dp(this, 4), 0);
+         btnTxt.setLayoutParams(bpTxt);
+-        LinearLayout.LayoutParams bpGlass = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+-        bpGlass.setMargins(dp(this, 4), 0, dp(this, 4), 0);
+-        btnGlass.setLayoutParams(bpGlass);
+         row.addView(btnSearch);
+         row.addView(btnSource);
+         row.addView(btnExplore);
+         row.addView(btnTxt);
+-        row.addView(btnGlass);
+         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+         rowLp.setMargins(0, 0, 0, dp(this, ReadTheme.GAP_LARGE));
+         row.setLayoutParams(rowLp);

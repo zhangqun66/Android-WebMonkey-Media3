@@ -230,12 +230,43 @@ public class SpiderSniffer {
         }
         if (lower.contains("artplayer") && !lower.contains("danmaku")
                 && !lower.contains("ads")) {
-            // 最小 Artplayer 构造器：new Artplayer() 能跑，方法都是空操作。
-            // 集数管理（episodeManager）调 /video/play 不依赖它。
-            return "window.Artplayer=function(){"
-                    + "this.on=function(){};this.play=function(){};"
-                    + "this.pause=function(){};this.destroy=function(){};"
-                    + "this.notice={show:''};};";
+            // v54：桩 Artplayer 必须真的把地址加载出来，否则 m3u8 永远
+            // 不会被请求。v53 证明 /video/play 回了 200（没 401），但
+            // buildQualitySettings/buildNextEpisodeControl 调
+            // this.player.controls.add 时崩了（桩没有 controls），而且
+            // 就算不崩，桩也不加载 url。新桩：
+            // (1) 建一个真的 <video> 插进 .video-player（找不到就挂 body），
+            //     构造器拿到 options.url 就设 video.src 并 load()——m3u8
+            //     马上被请求，嗅探直接抓到；switchUrl(url) 同理，返回已
+            //     resolve 的 Promise（switchQuality 调它 .then(...)）。
+            // (2) 补上 app.ultra 摸到的属性，不然一路抛错：controls/layers
+            //     （add/remove 空操作）、loading{show}、notice{show}、
+            //     on/once 空操作、currentTime/paused、video（真元素）、
+            //     destroy（停掉 video）。不走 customType.m3u8（它要
+            //     canPlayType('application/vnd.apple.mpegurl') 为真才设 src，
+            //     这台 WebView 未必认）——直接设 src 最稳。play 不调真播放，
+            //     只要 src 被请求出来就行。
+            return "window.Artplayer=function(o){"
+                    + "o=o||{};"
+                    + "var v=document.createElement('video');"
+                    + "v.setAttribute('playsinline','');v.muted=true;"
+                    + "v.preload='auto';"
+                    + "v.style.width='1px';v.style.height='1px';"
+                    + "var c=null;try{c=document.querySelector(o.container||'.video-player');}catch(e){}"
+                    + "if(c){c.appendChild(v);}else if(document.body){document.body.appendChild(v);}"
+                    + "this.video=v;"
+                    + "this.controls={add:function(){},remove:function(){}};"
+                    + "this.layers={add:function(){},remove:function(){}};"
+                    + "this.loading={show:false};"
+                    + "this.notice={show:''};"
+                    + "this.on=function(){};this.once=function(){};"
+                    + "this.play=function(){};this.pause=function(){};"
+                    + "this.destroy=function(){try{v.pause();v.removeAttribute('src');v.load();}catch(e){}};"
+                    + "this.currentTime=0;this.paused=true;"
+                    + "this.switchUrl=function(u){try{if(u){v.src=u;v.load();}}catch(e){}return Promise.resolve();};"
+                    + "this.url=o.url||'';"
+                    + "try{if(o.url){v.src=o.url;v.load();}}catch(e){}"
+                    + "};";
         }
         // danmaku / artplayer-ads 插件：不能是空桩——app.ultra 创建播放器时
         // 直接调 artplayerPluginDanmaku({...})（没 typeof 保护），空桩会抛
@@ -773,10 +804,10 @@ public class SpiderSniffer {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             } catch (Throwable ignored) {
             }
-            // v52：构建指纹改成 v52（挂法改动，必须能从日志一眼区分是不是新包）
-            //——日志里有没有 "native sniffer start v53" 这一行，就能证明装的包
+            // v54：构建指纹改成 v54（Artplayer 桩改成真加载）
+            //——日志里有没有 "native sniffer start v54" 这一行，就能证明装的包
             // 是不是最新构建，不再靠猜。
-            SpiderLog.log("native sniffer start v53");
+            SpiderLog.log("native sniffer start v54");
             webView.loadUrl(url, extra);
             timeoutTask = new Runnable() {
                 @Override

@@ -58,7 +58,7 @@ public class ReadingHomeActivity extends Activity {
         ReadTheme.refresh(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(ReadTheme.BG);
+        root.setBackground(ReadTheme.pageBackground(this));
         // 注意：root 不留边距，标签栏要沾满屏幕宽度（跟浏览器/影视一样）。
         // 以前 root 留了 16dp 边距，标签栏被包在里面，左右各缩 16dp，
         // 看起来像个背景框，不沾满屏幕。内容另外包一层 content 再留边距。

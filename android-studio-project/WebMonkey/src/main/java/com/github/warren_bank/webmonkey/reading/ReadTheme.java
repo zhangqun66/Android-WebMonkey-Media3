@@ -39,6 +39,24 @@ public final class ReadTheme {
     /** 玻璃描边：字色 40% 透明，比实心卡片多一道亮边。 */
     public static int glassBorderColor() { return (TEXT & 0x00FFFFFF) | 0x66000000; }
 
+    /** 页面底：玻璃开时是柔和竖渐变（顶部往 BG 里掺 22% 主色，到底部回到 BG），
+     *  关时就是原来的纯色 BG。玻璃卡片是半透明的，只有底下有渐变可透，
+     *  卡片上下颜色不一样，才看得出是毛玻璃；纯色底透不出东西。 */
+    public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
+        if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
+        return new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{mixColor(BG, ACCENT, 0.22f), BG});
+    }
+
+    /** 两色按比例混（f 是 tint 占的份，0~1）。 */
+    private static int mixColor(int base, int tint, float f) {
+        int r = Math.round(((base >> 16) & 0xFF) * (1 - f) + ((tint >> 16) & 0xFF) * f);
+        int g = Math.round(((base >> 8) & 0xFF) * (1 - f) + ((tint >> 8) & 0xFF) * f);
+        int b = Math.round((base & 0xFF) * (1 - f) + (tint & 0xFF) * f);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */
     public static void refresh(Context ctx) {
         SpiderTheme t = SpiderTheme.load(ctx);

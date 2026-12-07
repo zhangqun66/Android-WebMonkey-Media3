@@ -131,7 +131,7 @@ public class ReadingSourceActivity extends Activity {
         ReadTheme.refresh(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(ReadTheme.BG);
+        root.setBackground(ReadTheme.pageBackground(this));
         int pad = dp(this, ReadTheme.PAD_PAGE);
         root.setPadding(pad, pad, pad, pad);
 

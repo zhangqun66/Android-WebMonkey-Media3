@@ -1,0 +1,94 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+index 3094d3d..579d606 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadTheme.java
+@@ -39,6 +39,24 @@ public final class ReadTheme {
+     /** 玻璃描边：字色 40% 透明，比实心卡片多一道亮边。 */
+     public static int glassBorderColor() { return (TEXT & 0x00FFFFFF) | 0x66000000; }
+ 
++    /** 页面底：玻璃开时是柔和竖渐变（顶部往 BG 里掺 22% 主色，到底部回到 BG），
++     *  关时就是原来的纯色 BG。玻璃卡片是半透明的，只有底下有渐变可透，
++     *  卡片上下颜色不一样，才看得出是毛玻璃；纯色底透不出东西。 */
++    public static android.graphics.drawable.Drawable pageBackground(Context ctx) {
++        if (!GLASS) return new android.graphics.drawable.ColorDrawable(BG);
++        return new android.graphics.drawable.GradientDrawable(
++                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
++                new int[]{mixColor(BG, ACCENT, 0.22f), BG});
++    }
++
++    /** 两色按比例混（f 是 tint 占的份，0~1）。 */
++    private static int mixColor(int base, int tint, float f) {
++        int r = Math.round(((base >> 16) & 0xFF) * (1 - f) + ((tint >> 16) & 0xFF) * f);
++        int g = Math.round(((base >> 8) & 0xFF) * (1 - f) + ((tint >> 8) & 0xFF) * f);
++        int b = Math.round((base & 0xFF) * (1 - f) + (tint & 0xFF) * f);
++        return 0xFF000000 | (r << 16) | (g << 8) | b;
++    }
++
+     /** 从当前 SpiderTheme 复制颜色进来（各阅读页 onCreate / onResume 时调）。 */
+     public static void refresh(Context ctx) {
+         SpiderTheme t = SpiderTheme.load(ctx);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingDetailActivity.java
+index cb90c2d..ae4e5a6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingDetailActivity.java
+@@ -90,7 +90,7 @@ public class ReadingDetailActivity extends Activity {
+         }
+         LinearLayout root = new LinearLayout(this);
+         root.setOrientation(LinearLayout.VERTICAL);
+-        root.setBackgroundColor(ReadTheme.BG);
++        root.setBackground(ReadTheme.pageBackground(this));
+         int pad = dp(this, ReadTheme.PAD_PAGE);
+         root.setPadding(pad, pad, pad, pad);
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
+index 9cc97be..2ef3550 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
+@@ -109,7 +109,7 @@ public class ReadingExploreActivity extends Activity {
+         ReadTheme.refresh(this);
+         LinearLayout root = new LinearLayout(this);
+         root.setOrientation(LinearLayout.VERTICAL);
+-        root.setBackgroundColor(ReadTheme.BG);
++        root.setBackground(ReadTheme.pageBackground(this));
+         int pad = dp(this, ReadTheme.PAD_PAGE);
+         root.setPadding(pad, pad, pad, pad);
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
+index 7be1fba..2af7bdf 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
+@@ -58,7 +58,7 @@ public class ReadingHomeActivity extends Activity {
+         ReadTheme.refresh(this);
+         LinearLayout root = new LinearLayout(this);
+         root.setOrientation(LinearLayout.VERTICAL);
+-        root.setBackgroundColor(ReadTheme.BG);
++        root.setBackground(ReadTheme.pageBackground(this));
+         // 注意：root 不留边距，标签栏要沾满屏幕宽度（跟浏览器/影视一样）。
+         // 以前 root 留了 16dp 边距，标签栏被包在里面，左右各缩 16dp，
+         // 看起来像个背景框，不沾满屏幕。内容另外包一层 content 再留边距。
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java
+index f678f95..878dfff 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSearchActivity.java
+@@ -279,7 +279,7 @@ public class ReadingSearchActivity extends Activity {
+         keyword = k == null ? "" : k;
+         LinearLayout root = new LinearLayout(this);
+         root.setOrientation(LinearLayout.VERTICAL);
+-        root.setBackgroundColor(ReadTheme.BG);
++        root.setBackground(ReadTheme.pageBackground(this));
+         int pad = Math.round(ReadTheme.PAD_PAGE * getResources().getDisplayMetrics().density);
+         root.setPadding(pad, pad, pad, pad);
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSourceActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSourceActivity.java
+index 946fbdc..a873991 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSourceActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingSourceActivity.java
+@@ -131,7 +131,7 @@ public class ReadingSourceActivity extends Activity {
+         ReadTheme.refresh(this);
+         LinearLayout root = new LinearLayout(this);
+         root.setOrientation(LinearLayout.VERTICAL);
+-        root.setBackgroundColor(ReadTheme.BG);
++        root.setBackground(ReadTheme.pageBackground(this));
+         int pad = dp(this, ReadTheme.PAD_PAGE);
+         root.setPadding(pad, pad, pad, pad);
+ 

@@ -279,7 +279,7 @@ public class ReadingSearchActivity extends Activity {
         keyword = k == null ? "" : k;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(ReadTheme.BG);
+        root.setBackground(ReadTheme.pageBackground(this));
         int pad = Math.round(ReadTheme.PAD_PAGE * getResources().getDisplayMetrics().density);
         root.setPadding(pad, pad, pad, pad);
 

@@ -1,21 +1,20 @@
-media3-read-glass-bg.patch (基线 reading-integration f6f3a0d = 玻璃 v2, 6 个文件, +23/-5)
-玻璃加渐变底：卡片透出渐变才像毛玻璃
+media3-read-glass-light.patch (基线 reading-integration 2418e8c = 渐变底, 1 个文件 ReadTheme.java, +20/-8)
+玻璃改浅色：外围页整个翻浅，跟用户发的图一样
 
-上一版的问题：页面底是纯色，半透明卡片后面没东西可透，
-看着像浅色圆角卡片，不像玻璃。
+问题：深色底 + 深卡 + 白字，玻璃再透也不像那张浅色图。
+那张图是浅色底 + 白玻璃卡 + 深字。
 
-这版：
-- ReadTheme 加 pageBackground()：玻璃开时返回柔和竖渐变
-  （顶部往 BG 里掺 22% 主色，到底部回到 BG），关时还是原来的纯色 BG。
-  渐变跟着主题走：默认深色是 #063920 -> #080808；
-  你的深青主题是 #095033 -> #0b2620。
-  mixColor() 是两色按比例混，0.22 这个数改一行就能调深浅。
-- 5 个外围页的 root 底全换成它：书架、搜索、详情、书源、发现
-  （ReadingHomeActivity / ReadingSearchActivity /
-  ReadingDetailActivity / ReadingSourceActivity /
-  ReadingExploreActivity 各 1 行）。
-- 玻璃关的时候和原来一模一样；开关还是书架上那个“玻璃：开/关”。
+这版（只改 ReadTheme.java 一个文件，外围页颜色全走它）：
+- refresh() 里玻璃开时整套翻浅：
+  BG 浅薄荷 0xFFEAF6F1、TEXT 近黑、TEXT_SUB 深灰绿、
+  BORDER 浅绿灰、CARD / INPUT_BG 白、COVER_PH 浅灰；
+  主色 ACCENT 跟影视走不动（薄荷绿按钮 + 黑字在浅底上正好）。
+  关了就是原来的深色主题。
+- 玻璃卡改成白玻璃：底白 55% 透明、高光白 85%、描边纯白亮边。
+- 页面渐变跟着变浅：顶部 #B7F2D6（浅薄荷绿）到底部 #EAF6F1，
+  白玻璃卡透出这个渐变就是图里那种感觉。
+- 看小说界面不走 ReadTheme，不动；开关还是书架上那个“玻璃：开/关”。
 
-测试：书架点“玻璃：开”→ 页面底从上往下微微变深带一点绿，
-卡片上下颜色不一样，透出渐变就是毛玻璃的感觉了；
-点“玻璃：关”→ 全回纯色。
+测试：书架点“玻璃：开”→ 整页变浅：浅薄荷渐变底、白玻璃卡、
+深字、薄荷绿按钮；进书源、发现、搜索、详情也一样浅；
+点“玻璃：关”→ 全回深色。

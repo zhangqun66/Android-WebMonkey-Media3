@@ -217,6 +217,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       Intent in = new Intent(BrowserActivity_Base.this, BrowserBookmarkActivity.class);
       startActivity(in);
       return true;
+    } else if (item.getItemId() == R.id.menu_history) {
+      Intent in = new Intent(BrowserActivity_Base.this, BrowserHistoryActivity.class);
+      startActivity(in);
+      return true;
     } else if (item.getItemId() == R.id.menu_extract_cookie) {
       showCookieDialog();
       return true;

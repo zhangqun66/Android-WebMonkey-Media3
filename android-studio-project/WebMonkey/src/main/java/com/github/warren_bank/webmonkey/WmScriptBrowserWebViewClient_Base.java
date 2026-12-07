@@ -91,6 +91,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     Media3Injector.inject(view, 150);
     // 导航栏：页面加载完，刷后退/前进置灰和锁图标。
     notifyNavBar();
+    // 历史记录：页面加载完记一条，标题这时一般已经到了。
+    recordHistory(view, url, true);
   }
 
   @Override
@@ -98,6 +100,20 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     super.doUpdateVisitedHistory(view, url, isReload);
     // 导航栏：历史栈变化（前进/后退可用性、当前 URL）就刷状态。
     notifyNavBar();
+    // 历史记录：网址一变先记网址（单页应用跳转不走 onPageFinished，
+    // 只靠它会漏记）；标题还没到，不带标题记，加载完 onPageFinished
+    // 会把标题补上，已有标题不会被覆盖。
+    recordHistory(view, url, false);
+  }
+
+  /** 记历史：只记 http/https（BrowserHistory.record 里过滤），失败不影响页面。 */
+  private void recordHistory(WebView view, String url, boolean withTitle) {
+    try {
+      String title = null;
+      if (withTitle && view != null) title = view.getTitle();
+      BrowserHistory.record(context, title, url);
+    } catch (Throwable ignored) {
+    }
   }
 
   /** 通知浏览器 Activity 刷导航栏状态（后退/前进置灰、锁图标、✕/↻）。 */

@@ -1,0 +1,569 @@
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+index 2ea97a3..9ae7f69 100644
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -73,6 +73,14 @@
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:exported="false" />
+ 
++    <!-- 浏览器历史记录（stateHidden：进页面不自动弹搜索框键盘） -->
++    <activity
++      android:name=".BrowserHistoryActivity"
++      android:label="历史记录"
++      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
++      android:windowSoftInputMode="stateHidden|adjustResize"
++      android:exported="false" />
++
+     <activity
+       android:name=".Media3PlayerActivity"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index d09567e..1e4c869 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -217,6 +217,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       Intent in = new Intent(BrowserActivity_Base.this, BrowserBookmarkActivity.class);
+       startActivity(in);
+       return true;
++    } else if (item.getItemId() == R.id.menu_history) {
++      Intent in = new Intent(BrowserActivity_Base.this, BrowserHistoryActivity.class);
++      startActivity(in);
++      return true;
+     } else if (item.getItemId() == R.id.menu_extract_cookie) {
+       showCookieDialog();
+       return true;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHistory.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHistory.java
+new file mode 100644
+index 0000000..8aeeb36
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHistory.java
+@@ -0,0 +1,135 @@
++package com.github.warren_bank.webmonkey;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++
++/**
++ * 浏览器历史记录：存在 SharedPreferences "browser_history" 里，
++ * 一条就是 {title, url, time}，最新的在最前。跟收藏（BrowserBookmarks）
++ * 同一套存法，不用数据库，够用。
++ * 记录点在 WmScriptBrowserWebViewClient_Base 的页面回调里，
++ * 入口是浏览器菜单“历史记录”，打开 BrowserHistoryActivity。
++ */
++public final class BrowserHistory {
++    private BrowserHistory() {}
++
++    private static final String PREFS = "browser_history";
++    private static final String KEY_LIST = "list";
++    private static final int MAX = 500;
++
++    public static final class Entry {
++        public final String title;
++        public final String url;
++        public final long time;
++        public Entry(String title, String url, long time) {
++            this.title = title;
++            this.url = url;
++            this.time = time;
++        }
++    }
++
++    public static List<Entry> load(Context ctx) {
++        List<Entry> out = new ArrayList<Entry>();
++        try {
++            String s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LIST, null);
++            if (s == null || s.length() == 0) return out;
++            JSONArray a = new JSONArray(s);
++            for (int i = 0; i < a.length(); i++) {
++                JSONObject o = a.optJSONObject(i);
++                if (o == null) continue;
++                String url = o.optString("url", "");
++                if (url.length() == 0) continue;
++                out.add(new Entry(o.optString("title", url), url, o.optLong("time", 0)));
++            }
++        } catch (Throwable ignored) {}
++        return out;
++    }
++
++    public static void save(Context ctx, List<Entry> list) {
++        try {
++            JSONArray a = new JSONArray();
++            for (Entry e : list) {
++                JSONObject o = new JSONObject();
++                o.put("title", e.title);
++                o.put("url", e.url);
++                o.put("time", e.time);
++                a.put(o);
++            }
++            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++                    .edit().putString(KEY_LIST, a.toString()).apply();
++        } catch (Throwable ignored) {}
++    }
++
++    /**
++     * 记一条历史：只记 http/https；同网址去重，移到最前并更新时间；
++     * 标题给了就更新标题，没给（null/空）就保留旧标题，新条目先用网址
++     * 兜底（单页应用跳转时标题还没到，先记网址，页面加载完再补标题）。
++     * 超过 500 条删最旧的。
++     */
++    public static void record(Context ctx, String title, String url) {
++        if (ctx == null || url == null) return;
++        String lower = url.toLowerCase(Locale.US);
++        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return;
++        List<Entry> list = load(ctx);
++        // 网址变化和页面加载完会连着记两次同一个网址：已经在最前、
++        // 标题也没变、又是刚记的，就不用重复写了。
++        if (!list.isEmpty() && list.get(0).url.equals(url)) {
++            Entry first = list.get(0);
++            boolean titleSame = (title == null || title.length() == 0)
++                    || title.equals(first.title);
++            if (titleSame && System.currentTimeMillis() - first.time < 10000) return;
++        }
++        String oldTitle = null;
++        for (int i = list.size() - 1; i >= 0; i--) {
++            if (list.get(i).url.equals(url)) {
++                oldTitle = list.get(i).title;
++                list.remove(i);
++            }
++        }
++        String t = title;
++        if (t == null || t.length() == 0) t = oldTitle;
++        if (t == null || t.length() == 0) t = url;
++        list.add(0, new Entry(t, url, System.currentTimeMillis()));
++        while (list.size() > MAX) list.remove(list.size() - 1);
++        save(ctx, list);
++    }
++
++    public static void remove(Context ctx, String url) {
++        if (url == null) return;
++        List<Entry> list = load(ctx);
++        boolean changed = false;
++        for (int i = list.size() - 1; i >= 0; i--) {
++            if (list.get(i).url.equals(url)) { list.remove(i); changed = true; }
++        }
++        if (changed) save(ctx, list);
++    }
++
++    public static void clear(Context ctx) {
++        try {
++            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++                    .edit().remove(KEY_LIST).apply();
++        } catch (Throwable ignored) {}
++    }
++
++    /** 按标题/网址过滤（不分大小写）；关键词为空返回全部。 */
++    public static List<Entry> search(Context ctx, String keyword) {
++        List<Entry> all = load(ctx);
++        if (keyword == null || keyword.trim().length() == 0) return all;
++        String kw = keyword.trim().toLowerCase(Locale.US);
++        List<Entry> out = new ArrayList<Entry>();
++        for (Entry e : all) {
++            if (e.title.toLowerCase(Locale.US).contains(kw)
++                    || e.url.toLowerCase(Locale.US).contains(kw)) {
++                out.add(e);
++            }
++        }
++        return out;
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHistoryActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHistoryActivity.java
+new file mode 100644
+index 0000000..e9db2fe
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHistoryActivity.java
+@@ -0,0 +1,313 @@
++package com.github.warren_bank.webmonkey;
++
++import com.github.warren_bank.webmonkey.spider.SpiderTheme;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.ClipData;
++import android.content.ClipboardManager;
++import android.content.Context;
++import android.content.DialogInterface;
++import android.content.Intent;
++import android.net.Uri;
++import android.os.Bundle;
++import android.text.Editable;
++import android.text.TextWatcher;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.view.Window;
++import android.widget.AdapterView;
++import android.widget.BaseAdapter;
++import android.widget.EditText;
++import android.widget.LinearLayout;
++import android.widget.ListView;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import java.text.SimpleDateFormat;
++import java.util.Date;
++import java.util.List;
++import java.util.Locale;
++
++/**
++ * 历史记录：列出浏览过的网页（最新在最前），点一下在浏览器里打开，
++ * 长按可复制网址或删除，顶部可搜索、清空全部。
++ * 入口：浏览器菜单“历史记录”。标题栏藏掉（跟收藏管理页一样）。
++ */
++public class BrowserHistoryActivity extends Activity {
++
++    private List<BrowserHistory.Entry> entries;
++    private HistoryAdapter adapter;
++    private ListView listView;
++    private TextView tvEmpty;
++    private TextView tvCount;
++    private TextView tvClear;
++    private EditText etSearch;
++    private SpiderTheme theme;
++    private final SimpleDateFormat timeFmt =
++            new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
++
++    private static int dp(Activity a, int v) {
++        return (int) (v * a.getResources().getDisplayMetrics().density + 0.5f);
++    }
++
++    /** 系统状态栏高度（px）。历史记录页是全屏无标题栏的，顶部要留出这段，
++     * 不然“‹ 返回 历史记录”那行会被状态栏（时间/电量那行）盖住。 */
++    private static int statusBarHeight(Activity a) {
++        try {
++            int id = a.getResources().getIdentifier("status_bar_height", "dimen", "android");
++            if (id > 0) return a.getResources().getDimensionPixelSize(id);
++        } catch (Throwable ignored) {}
++        return dp(a, 24);
++    }
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        requestWindowFeature(Window.FEATURE_NO_TITLE);
++        super.onCreate(savedInstanceState);
++        theme = SpiderTheme.load(this);
++
++        LinearLayout root = new LinearLayout(this);
++        root.setOrientation(LinearLayout.VERTICAL);
++        root.setBackgroundColor(theme.bg);
++        int pad = dp(this, 16);
++        // 顶部多留一个状态栏高度，不然顶栏会被系统状态栏盖住。
++        root.setPadding(pad, pad + statusBarHeight(this), pad, pad);
++
++        // 顶栏：返回 + 标题 + 数量 + 清空
++        LinearLayout head = new LinearLayout(this);
++        head.setOrientation(LinearLayout.HORIZONTAL);
++        head.setGravity(Gravity.CENTER_VERTICAL);
++        TextView tvBack = new TextView(this);
++        tvBack.setText("‹ 返回");
++        tvBack.setTextSize(16);
++        tvBack.setTextColor(theme.accent);
++        tvBack.setPadding(0, dp(this, 4), dp(this, 12), dp(this, 4));
++        tvBack.setOnClickListener(new View.OnClickListener() {
++            @Override public void onClick(View v) { finish(); }
++        });
++        head.addView(tvBack);
++        TextView tvTitle = new TextView(this);
++        tvTitle.setText("历史记录");
++        tvTitle.setTextSize(20);
++        tvTitle.setTextColor(theme.text);
++        tvTitle.getPaint().setFakeBoldText(true);
++        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
++        tvTitle.setLayoutParams(titleLp);
++        head.addView(tvTitle);
++        tvCount = new TextView(this);
++        tvCount.setTextSize(13);
++        tvCount.setTextColor(theme.textSub);
++        head.addView(tvCount);
++        tvClear = new TextView(this);
++        tvClear.setText("清空");
++        tvClear.setTextSize(14);
++        tvClear.setTextColor(theme.accent);
++        tvClear.setPadding(dp(this, 16), dp(this, 4), 0, dp(this, 4));
++        tvClear.setOnClickListener(new View.OnClickListener() {
++            @Override public void onClick(View v) { confirmClear(); }
++        });
++        head.addView(tvClear);
++        root.addView(head);
++
++        // 搜索框：按标题/网址过滤，边输边筛。
++        etSearch = new EditText(this);
++        etSearch.setHint("搜索历史（标题或网址）");
++        etSearch.setSingleLine(true);
++        etSearch.setTextSize(15);
++        etSearch.setTextColor(theme.text);
++        etSearch.setHintTextColor(theme.textSub);
++        etSearch.setBackgroundColor(theme.card);
++        int sp = dp(this, 12);
++        etSearch.setPadding(sp, sp, sp, sp);
++        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++        searchLp.setMargins(0, dp(this, 12), 0, 0);
++        etSearch.setLayoutParams(searchLp);
++        etSearch.addTextChangedListener(new TextWatcher() {
++            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
++            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
++            @Override public void afterTextChanged(Editable s) { refresh(); }
++        });
++        root.addView(etSearch);
++
++        // 提示：长按才能看到复制/删除，不写出来没人知道。
++        TextView tvHint = new TextView(this);
++        tvHint.setText("长按一条：打开 / 复制网址 / 删除");
++        tvHint.setTextSize(12);
++        tvHint.setTextColor(theme.textSub);
++        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++        hintLp.setMargins(0, dp(this, 8), 0, 0);
++        tvHint.setLayoutParams(hintLp);
++        root.addView(tvHint);
++
++        tvEmpty = new TextView(this);
++        tvEmpty.setTextSize(14);
++        tvEmpty.setTextColor(theme.textSub);
++        tvEmpty.setGravity(Gravity.CENTER);
++        tvEmpty.setPadding(0, dp(this, 48), 0, 0);
++        tvEmpty.setVisibility(View.GONE);
++        root.addView(tvEmpty);
++
++        listView = new ListView(this);
++        listView.setDivider(null);
++        listView.setDividerHeight(0);
++        listView.setSelector(android.R.color.transparent);
++        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT);
++        lvLp.setMargins(0, dp(this, 12), 0, 0);
++        listView.setLayoutParams(lvLp);
++        root.addView(listView);
++
++        entries = BrowserHistory.load(this);
++        adapter = new HistoryAdapter();
++        listView.setAdapter(adapter);
++        listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
++            @Override
++            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
++                if (position < 0 || position >= entries.size()) return;
++                openEntry(entries.get(position).url);
++            }
++        });
++        listView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
++            @Override
++            public boolean onItemLongClick(AdapterView<?> parent, View view, final int position, long id) {
++                if (position < 0 || position >= entries.size()) return true;
++                final BrowserHistory.Entry e = entries.get(position);
++                new AlertDialog.Builder(BrowserHistoryActivity.this)
++                        .setTitle(e.title)
++                        .setItems(new String[]{"打开", "复制网址", "删除"}, new DialogInterface.OnClickListener() {
++                            @Override
++                            public void onClick(DialogInterface dialog, int which) {
++                                if (which == 0) {
++                                    openEntry(e.url);
++                                } else if (which == 1) {
++                                    copyText(e.url);
++                                    Toast.makeText(BrowserHistoryActivity.this, "网址已复制", Toast.LENGTH_SHORT).show();
++                                } else {
++                                    BrowserHistory.remove(BrowserHistoryActivity.this, e.url);
++                                    refresh();
++                                    Toast.makeText(BrowserHistoryActivity.this, "已删除", Toast.LENGTH_SHORT).show();
++                                }
++                            }
++                        })
++                        .show();
++                return true;
++            }
++        });
++
++        refresh();
++        setContentView(root);
++    }
++
++    private void refresh() {
++        String keyword = etSearch == null ? "" : etSearch.getText().toString();
++        entries = BrowserHistory.search(this, keyword);
++        adapter.notifyDataSetChanged();
++        int total = BrowserHistory.load(this).size();
++        tvCount.setText("共 " + total + " 条");
++        tvClear.setVisibility(total > 0 ? View.VISIBLE : View.GONE);
++        boolean empty = entries.isEmpty();
++        if (empty) {
++            tvEmpty.setText(keyword.trim().length() > 0
++                    ? "没找到匹配的历史"
++                    : "还没有历史记录\n在浏览器里打开网页，这里会自动记下来。");
++        }
++        tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
++        listView.setVisibility(empty ? View.GONE : View.VISIBLE);
++    }
++
++    private void confirmClear() {
++        new AlertDialog.Builder(this)
++                .setTitle("清空历史记录")
++                .setMessage("全部历史记录都会删掉，删了找不回来。确定清空？")
++                .setPositiveButton("清空", new DialogInterface.OnClickListener() {
++                    @Override
++                    public void onClick(DialogInterface dialog, int which) {
++                        BrowserHistory.clear(BrowserHistoryActivity.this);
++                        refresh();
++                        Toast.makeText(BrowserHistoryActivity.this, "已清空", Toast.LENGTH_SHORT).show();
++                    }
++                })
++                .setNegativeButton("取消", null)
++                .show();
++    }
++
++    private void openEntry(String url) {
++        try {
++            Intent in = new Intent(BrowserHistoryActivity.this, BrowserActivity.class);
++            in.setAction(Intent.ACTION_VIEW);
++            in.setData(Uri.parse(url));
++            in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
++            startActivity(in);
++            finish();
++        } catch (Throwable e) {
++            Toast.makeText(this, "打不开这个网址", Toast.LENGTH_SHORT).show();
++        }
++    }
++
++    private void copyText(String s) {
++        try {
++            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
++            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("url", s));
++        } catch (Throwable ignored) {}
++    }
++
++    private class HistoryAdapter extends BaseAdapter {
++        @Override public int getCount() { return entries.size(); }
++        @Override public Object getItem(int position) { return entries.get(position); }
++        @Override public long getItemId(int position) { return position; }
++
++        @Override
++        public View getView(int position, View convertView, ViewGroup parent) {
++            LinearLayout row;
++            TextView tvTitle;
++            TextView tvUrl;
++            TextView tvTime;
++            if (convertView instanceof LinearLayout) {
++                row = (LinearLayout) convertView;
++                tvTitle = (TextView) row.getChildAt(0);
++                tvUrl = (TextView) row.getChildAt(1);
++                tvTime = (TextView) row.getChildAt(2);
++            } else {
++                row = new LinearLayout(BrowserHistoryActivity.this);
++                row.setOrientation(LinearLayout.VERTICAL);
++                row.setBackgroundColor(theme.card);
++                int p = dp(BrowserHistoryActivity.this, 12);
++                row.setPadding(p, p, p, p);
++                tvTitle = new TextView(BrowserHistoryActivity.this);
++                tvTitle.setTextSize(16);
++                tvTitle.setTextColor(theme.text);
++                tvTitle.getPaint().setFakeBoldText(true);
++                tvTitle.setSingleLine(true);
++                tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
++                row.addView(tvTitle);
++                tvUrl = new TextView(BrowserHistoryActivity.this);
++                tvUrl.setTextSize(13);
++                tvUrl.setTextColor(theme.textSub);
++                tvUrl.setSingleLine(true);
++                tvUrl.setEllipsize(android.text.TextUtils.TruncateAt.END);
++                LinearLayout.LayoutParams urlLp = new LinearLayout.LayoutParams(
++                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++                urlLp.setMargins(0, dp(BrowserHistoryActivity.this, 4), 0, 0);
++                tvUrl.setLayoutParams(urlLp);
++                row.addView(tvUrl);
++                tvTime = new TextView(BrowserHistoryActivity.this);
++                tvTime.setTextSize(12);
++                tvTime.setTextColor(theme.textSub);
++                LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
++                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++                timeLp.setMargins(0, dp(BrowserHistoryActivity.this, 2), 0, 0);
++                tvTime.setLayoutParams(timeLp);
++                row.addView(tvTime);
++            }
++            BrowserHistory.Entry e = entries.get(position);
++            tvTitle.setText(e.title);
++            tvUrl.setText(e.url);
++            tvTime.setText(e.time > 0 ? timeFmt.format(new Date(e.time)) : "");
++            return row;
++        }
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index c24b308..66e7b2e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -91,6 +91,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     Media3Injector.inject(view, 150);
+     // 导航栏：页面加载完，刷后退/前进置灰和锁图标。
+     notifyNavBar();
++    // 历史记录：页面加载完记一条，标题这时一般已经到了。
++    recordHistory(view, url, true);
+   }
+ 
+   @Override
+@@ -98,6 +100,20 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     super.doUpdateVisitedHistory(view, url, isReload);
+     // 导航栏：历史栈变化（前进/后退可用性、当前 URL）就刷状态。
+     notifyNavBar();
++    // 历史记录：网址一变先记网址（单页应用跳转不走 onPageFinished，
++    // 只靠它会漏记）；标题还没到，不带标题记，加载完 onPageFinished
++    // 会把标题补上，已有标题不会被覆盖。
++    recordHistory(view, url, false);
++  }
++
++  /** 记历史：只记 http/https（BrowserHistory.record 里过滤），失败不影响页面。 */
++  private void recordHistory(WebView view, String url, boolean withTitle) {
++    try {
++      String title = null;
++      if (withTitle && view != null) title = view.getTitle();
++      BrowserHistory.record(context, title, url);
++    } catch (Throwable ignored) {
++    }
+   }
+ 
+   /** 通知浏览器 Activity 刷导航栏状态（后退/前进置灰、锁图标、✕/↻）。 */
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+index 33d80c0..560453a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+@@ -88,7 +88,8 @@ public class WebViewSettingsMgr {
+     webView.setHorizontalScrollBarEnabled(false);
+     webView.setVerticalScrollBarEnabled(false);
+     webView.clearCache(true);
+-    webView.clearHistory();
++    // 不清历史：clearHistory() 会把后退栈一起清掉，历史记录功能
++    // （BrowserHistory）也要靠浏览记录留着。启动只清缓存。
+   }
+ 
+   public static String getDefaultUserAgent() {
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 4548cb1..4796b4f 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -17,6 +17,10 @@
+         android:id="@+id/menu_bookmarks"
+         android:title="@string/menu_bookmarks">
+     </item>
++    <item
++        android:id="@+id/menu_history"
++        android:title="@string/menu_history">
++    </item>
+     <item
+         android:id="@+id/menu_extract_cookie"
+         android:title="@string/menu_extract_cookie">
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 4f8c40d..80ae5db 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -7,6 +7,7 @@
+   <string name="menu_remove_cookies">Remove Cookies</string>
+   <string name="menu_bookmark_add">收藏当前页</string>
+   <string name="menu_bookmarks">收藏管理</string>
++  <string name="menu_history">历史记录</string>
+   <string name="menu_extract_cookie">提取Cookie</string>
+   <string name="menu_copy_url">复制网址</string>
+   <string name="menu_share">分享</string>

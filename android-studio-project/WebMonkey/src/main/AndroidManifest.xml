@@ -73,6 +73,14 @@
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
       android:exported="false" />
 
+    <!-- 浏览器历史记录（stateHidden：进页面不自动弹搜索框键盘） -->
+    <activity
+      android:name=".BrowserHistoryActivity"
+      android:label="历史记录"
+      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+      android:windowSoftInputMode="stateHidden|adjustResize"
+      android:exported="false" />
+
     <activity
       android:name=".Media3PlayerActivity"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"

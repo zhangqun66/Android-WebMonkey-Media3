@@ -88,7 +88,8 @@ public class WebViewSettingsMgr {
     webView.setHorizontalScrollBarEnabled(false);
     webView.setVerticalScrollBarEnabled(false);
     webView.clearCache(true);
-    webView.clearHistory();
+    // 不清历史：clearHistory() 会把后退栈一起清掉，历史记录功能
+    // （BrowserHistory）也要靠浏览记录留着。启动只清缓存。
   }
 
   public static String getDefaultUserAgent() {

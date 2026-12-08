@@ -373,8 +373,11 @@ public class SpiderHelper {
         for (int i = 0; i < urls.length; i++) {
             if (urls[i] == null || urls[i].length() == 0) continue;
             Source s = new Source();
-            s.from = (i < froms.length && froms[i] != null && froms[i].length() > 0)
-                    ? froms[i] : ("源" + (i + 1));
+            // player-lines-fix2：线路名去首尾空白，纯空白当无名走兜底，
+            // 免得 chip 显示成空白看着像无线路。
+            String fromName = (i < froms.length && froms[i] != null)
+                    ? froms[i].trim() : "";
+            s.from = fromName.length() > 0 ? fromName : ("源" + (i + 1));
             String[] parts = urls[i].split("#");
             for (int j = 0; j < parts.length; j++) {
                 String part = parts[j];

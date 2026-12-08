@@ -1,0 +1,116 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+index fc0e723..3512c9c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+@@ -373,8 +373,11 @@ public class SpiderHelper {
+         for (int i = 0; i < urls.length; i++) {
+             if (urls[i] == null || urls[i].length() == 0) continue;
+             Source s = new Source();
+-            s.from = (i < froms.length && froms[i] != null && froms[i].length() > 0)
+-                    ? froms[i] : ("源" + (i + 1));
++            // player-lines-fix2：线路名去首尾空白，纯空白当无名走兜底，
++            // 免得 chip 显示成空白看着像无线路。
++            String fromName = (i < froms.length && froms[i] != null)
++                    ? froms[i].trim() : "";
++            s.from = fromName.length() > 0 ? fromName : ("源" + (i + 1));
+             String[] parts = urls[i].split("#");
+             for (int j = 0; j < parts.length; j++) {
+                 String part = parts[j];
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index b232636..6ccd84b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3380,14 +3380,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         if (srcSection == null || srcRow == null) return;
+         srcRow.removeAllViews();
+         if ((sources == null || sources.isEmpty())
+-                && (flag == null || flag.length() == 0)) {
++                && (flag == null || flag.trim().length() == 0)) {
+             srcSection.setVisibility(View.GONE);
++            SpiderLog.log("player-lines-fix2 render sources=0 flag="
++                    + flag + " show=false");
+             return;
+         }
+         srcSection.setVisibility(View.VISIBLE);
+         if (sources == null || sources.isEmpty()) {
+             TextView only = new TextView(this);
+-            only.setText(flag);
++            only.setText(flag.trim());
+             only.setTextSize(13);
+             only.setPadding(dp(13), dp(6), dp(13), dp(6));
+             only.setSingleLine(true);
+@@ -3396,11 +3398,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             srcRow.addView(only);
+             return;
+         }
++        StringBuilder names = new StringBuilder();
+         for (int i = 0; i < sources.size(); i++) {
+             final int idx = i;
+             SpiderHelper.Source s = sources.get(i);
+             final TextView chip = new TextView(this);
+-            chip.setText(s == null || s.from == null ? "" : s.from);
++            // player-lines-fix2：线路名空时当前条用 flag 兜底、其余用
++            // “线路N”，单线路也显示名，不再出现有线路却看不到名字。
++            String lineName = (s == null || s.from == null) ? "" : s.from.trim();
++            if (lineName.length() == 0) {
++                lineName = (idx == srcIdx && flag != null
++                        && flag.trim().length() > 0)
++                        ? flag.trim() : ("线路" + (idx + 1));
++            }
++            if (names.length() > 0) names.append(",");
++            names.append(lineName);
++            chip.setText(lineName);
+             chip.setTextSize(13);
+             chip.setPadding(dp(13), dp(6), dp(13), dp(6));
+             chip.setSingleLine(true);
+@@ -3421,6 +3434,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             });
+             srcRow.addView(chip);
+         }
++        SpiderLog.log("player-lines-fix2 render sources=" + sources.size()
++                + " srcIdx=" + srcIdx + " flag=" + flag
++                + " names=[" + names + "] show=true");
+     }
+ 
+     /** 切线路：换该源的剧集列表，尽量停在同一集（先按集名匹配、
+@@ -6036,8 +6052,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             SpiderHelper.PlayLine ln = (qualityIdx >= 0 && qualityIdx < qualityLines.size())
+                     ? qualityLines.get(qualityIdx) : null;
+             quality = (ln != null && ln.label != null && ln.label.length() > 0) ? ln.label : "多音质";
+-        } else if (sources != null && sources.size() > 1) {
+-            quality = flag != null && flag.length() > 0 ? flag : "多线路";
++        } else if (sources != null && !sources.isEmpty()) {
++            // player-lines-fix2：单线路也显示线路名（油管 YouTube直连），
++            // 不再落到“仅一个”看着像无线路。
++            quality = flag != null && flag.trim().length() > 0
++                    ? flag.trim() : "多线路";
+         }
+         String audio = currentAudioTrackName();
+         // fix71：纯音频时多一项“进入音乐播放器”（放最后，前面 7 项下标不动）。
+@@ -6319,7 +6338,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+      *  两维同时存在时打勾只标音质线路那一维（源线路当前是哪条，下面详情区的“线路”行里看得到）。 */
+     private void showQualityDialog() {
+         final boolean hasQuality = qualityLines != null && qualityLines.size() > 1;
+-        final boolean hasSources = sources != null && sources.size() > 1;
++        // player-lines-fix2：单线路也列进清晰度弹窗（当前打勾），
++        // 油管只有 YouTube直连 一条时也能看到线路名。
++        final boolean hasSources = sources != null && !sources.isEmpty();
+         // bili-quality-fix1：media3 视频轨道多高度时，清晰度先列轨道档位
+         // （480P/720P/1080P，点选切轨道保进度），再列音质线路与源线路。
+         final java.util.ArrayList<Integer> heights = exoVideoHeights();
+@@ -6355,7 +6376,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         if (hasSources) {
+             for (int i = 0; i < sources.size(); i++) {
+                 SpiderHelper.Source s = sources.get(i);
+-                namesList.add((s == null || s.from == null) ? "" : s.from);
++                String lineName = (s == null || s.from == null)
++                        ? "" : s.from.trim();
++                if (lineName.length() == 0) {
++                    lineName = (i == srcIdx && flag != null
++                            && flag.trim().length() > 0)
++                            ? flag.trim() : ("线路" + (i + 1));
++                }
++                namesList.add(lineName);
+             }
+         }
+         final String[] names = namesList.toArray(new String[0]);

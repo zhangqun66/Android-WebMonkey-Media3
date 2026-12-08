@@ -150,16 +150,34 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- 主播放按钮：文案就「播放」 -->
-                    <Button
+                    <!-- 主播放按钮：图标+「播放」横排整体居中（fix2，原 compound
+                         drawable 贴左边缘、文字单独居中，看着散） -->
+                    <LinearLayout
                         android:id="@+id/btn_play"
                         android:layout_width="match_parent"
                         android:layout_height="52dp"
                         android:layout_marginTop="16dp"
-                        android:text="播放"
-                        android:textSize="16sp"
-                        android:textStyle="bold"
-                        android:textAllCaps="false" />
+                        android:orientation="horizontal"
+                        android:gravity="center"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <ImageView
+                            android:id="@+id/iv_play_icon"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:src="@drawable/ic_detail_play"
+                            android:contentDescription="播放" />
+
+                        <TextView
+                            android:id="@+id/tv_play_text"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginLeft="6dp"
+                            android:text="播放"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
             </FrameLayout>
 
@@ -214,6 +232,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:scrollbars="none"
+                        android:requiresFadingEdge="horizontal"
+                        android:fadingEdgeLength="28dp"
                         android:paddingTop="12dp"
                         android:paddingBottom="2dp">
 
@@ -270,12 +290,16 @@
                         android:orientation="horizontal"
                         android:gravity="center_vertical">
 
+                        <!-- fix2：右边缘渐隐，被裁的格子淡出而不是硬贴「更多」，
+                             看着像被盖住的半格消失 -->
                         <HorizontalScrollView
                             android:id="@+id/eps_scroll"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:scrollbars="none">
+                            android:scrollbars="none"
+                            android:requiresFadingEdge="horizontal"
+                            android:fadingEdgeLength="28dp">
 
                             <LinearLayout
                                 android:id="@+id/eps_row"
@@ -288,7 +312,7 @@
                             android:id="@+id/btn_eps_more"
                             android:layout_width="62dp"
                             android:layout_height="48dp"
-                            android:layout_marginLeft="8dp"
+                            android:layout_marginLeft="12dp"
                             android:gravity="center"
                             android:text="更多"
                             android:textSize="13sp" />

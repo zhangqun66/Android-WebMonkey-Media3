@@ -77,7 +77,9 @@ public class SpiderDetailActivity extends Activity {
     private LinearLayout metaRow;
     private TextView tvDirector;
     private TextView tvActor;
-    private Button btnPlay;
+    private LinearLayout btnPlay;
+    private ImageView ivPlayIcon;
+    private TextView tvPlayText;
     private LinearLayout srcSection;
     private View barSrc;
     private TextView tvSrcTitle;
@@ -158,7 +160,9 @@ public class SpiderDetailActivity extends Activity {
         metaRow = (LinearLayout) findViewById(R.id.meta_row);
         tvDirector = (TextView) findViewById(R.id.tv_director);
         tvActor = (TextView) findViewById(R.id.tv_actor);
-        btnPlay = (Button) findViewById(R.id.btn_play);
+        btnPlay = (LinearLayout) findViewById(R.id.btn_play);
+        ivPlayIcon = (ImageView) findViewById(R.id.iv_play_icon);
+        tvPlayText = (TextView) findViewById(R.id.tv_play_text);
         srcSection = (LinearLayout) findViewById(R.id.src_section);
         barSrc = findViewById(R.id.bar_src);
         tvSrcTitle = (TextView) findViewById(R.id.tv_src_title);
@@ -261,20 +265,12 @@ public class SpiderDetailActivity extends Activity {
         posterCard.setClipToOutline(true);
         ivPoster.setClipToOutline(true);
         tvTitle.setTextColor(theme.isDark() ? 0xFFFFFFFF : theme.text);
-        // 主播放按钮：整宽 accent 胶囊 + 播放图标，文案就「播放」
+        // 主播放按钮：整宽 accent 胶囊，图标+「播放」横排整体居中
+        // （fix2：原 compound drawable 贴按钮左边缘、文字单独居中，看着散）
         btnPlay.setBackground(SpiderTheme.rounded(this, theme.accent, 26));
-        btnPlay.setTextColor(theme.accentText);
         btnPlay.setForeground(SpiderTheme.ripple(this, false));
-        try {
-            Drawable play = getDrawable(R.drawable.ic_detail_play);
-            if (play != null) {
-                play = play.mutate();
-                play.setTint(theme.accentText);
-                btnPlay.setCompoundDrawablesWithIntrinsicBounds(play, null, null, null);
-                btnPlay.setCompoundDrawablePadding(dp(6));
-            }
-        } catch (Throwable ignored) {
-        }
+        ivPlayIcon.setColorFilter(theme.accentText);
+        tvPlayText.setTextColor(theme.accentText);
         barSrc.setBackgroundColor(theme.accent);
         barEps.setBackgroundColor(theme.accent);
         barDesc.setBackgroundColor(theme.accent);
@@ -333,7 +329,9 @@ public class SpiderDetailActivity extends Activity {
 
     /**
      * 海报加载：小卡清晰图 + 头部模糊背景 + 主色计算一次到位。
-     * 模糊不用库：缩到 28px 宽再放大，像素块糊成色块过渡，低清图反而看不出来。
+     * 虚化走 AmbientColor.blurredBackground 强虚化（fix2：28px 缩图放大
+     * 海报标题字形还在、成巨型像素块；现缩 14px + 3 遍盒式模糊 +
+     * 压暗降饱和，字形彻底融成氛围色块）。
      */
     private void loadPoster(final String url) {
         if (url == null || url.length() == 0) return;
@@ -341,14 +339,16 @@ public class SpiderDetailActivity extends Activity {
         posterUrlShown = url;
         int[] cached = AmbientColor.getCached(url);
         if (cached != null) applyAmbient(cached, false);
+        final boolean dark = theme.isDark();
         PosterLoader.loadBitmap(url, new PosterLoader.BitmapCallback() {
             @Override
             public void onBitmap(final Bitmap bmp) {
                 if (bmp == null) return;
-                // 主色在回调线程（下载线程池/调用线程）算，不堵主线程
+                // 主色和虚化都在回调线程（下载线程池/调用线程）算，不堵主线程
                 final int[] colors = AmbientColor.getCached(url) != null
                         ? null : AmbientColor.compute(bmp);
                 if (colors != null) AmbientColor.putCached(url, colors);
+                final Bitmap blur = AmbientColor.blurredBackground(bmp, dark);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -357,12 +357,10 @@ public class SpiderDetailActivity extends Activity {
                         try {
                             ivPoster.setImageBitmap(bmp);
                             ivPoster.setVisibility(View.VISIBLE);
-                            int bw = 28;
-                            int bh = Math.max(1, Math.round(28f * bmp.getHeight()
-                                    / Math.max(1, bmp.getWidth())));
-                            Bitmap blur = Bitmap.createScaledBitmap(bmp, bw, bh, true);
-                            ivBgPoster.setImageBitmap(blur);
-                            ivBgPoster.setVisibility(View.VISIBLE);
+                            if (blur != null) {
+                                ivBgPoster.setImageBitmap(blur);
+                                ivBgPoster.setVisibility(View.VISIBLE);
+                            }
                         } catch (Throwable ignored) {
                         }
                         if (colors != null) applyAmbient(colors, true);

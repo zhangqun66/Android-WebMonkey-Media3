@@ -134,4 +134,94 @@ public class AmbientColor {
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[] { top, bottom });
     }
+
+    /**
+     * 海报氛围背景强虚化（详情页头部/播放页歌词背景共用，fix2 2026-12-08）。
+     * 上一版只缩到 28px 宽放大，海报上的白色书法标题字形还在，被放大成
+     * 巨型像素块。这一版四招叠加，字形/人脸彻底融成氛围色块：
+     *   1. 缩到 14px 宽（高按比例，钳制 8~20），细节先没大半；
+     *   2. 小图上 3 遍半径 3 的盒式模糊（图小，纯 Java 毫秒级），
+     *      残余笔画边缘全化开；
+     *   3. 压暗 + 降饱和（深色主题亮度 x0.68、饱和 -35%；浅色 x0.88/-25%），
+     *      白标题块压下去，背景只留氛围色；
+     *   4. 双线性放大回 196px 宽再交给 ImageView 拉满，放大链全程平滑，
+     *      不出马赛克块。
+     * 调用线程跑（后台），失败返回 null，调用方回落主题背景。
+     */
+    public static Bitmap blurredBackground(Bitmap src, boolean darkTheme) {
+        try {
+            if (src == null || src.isRecycled()) return null;
+            int sw = src.getWidth();
+            int sh = src.getHeight();
+            if (sw <= 0 || sh <= 0) return null;
+            int w = 14;
+            int h = Math.max(8, Math.min(20, Math.round(14f * sh / sw)));
+            Bitmap small = Bitmap.createScaledBitmap(src, w, h, true);
+            if (small == null) return null;
+            int[] px = new int[w * h];
+            small.getPixels(px, 0, w, 0, 0, w, h);
+            if (small != src) small.recycle();
+            for (int pass = 0; pass < 3; pass++) {
+                px = boxBlur(px, w, h, 3);
+            }
+            float dim = darkTheme ? 0.68f : 0.88f;
+            float desat = darkTheme ? 0.35f : 0.25f;
+            for (int i = 0; i < px.length; i++) {
+                int c = px[i];
+                int r = Color.red(c);
+                int g = Color.green(c);
+                int b = Color.blue(c);
+                int gray = (r * 30 + g * 59 + b * 11) / 100;
+                r = Math.round((r + (gray - r) * desat) * dim);
+                g = Math.round((g + (gray - g) * desat) * dim);
+                b = Math.round((b + (gray - b) * desat) * dim);
+                px[i] = Color.rgb(clamp255(r), clamp255(g), clamp255(b));
+            }
+            Bitmap tiny = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+            Bitmap big = Bitmap.createScaledBitmap(tiny, 196,
+                    Math.max(1, Math.round(196f * h / w)), true);
+            if (big != tiny) tiny.recycle();
+            return big;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int clamp255(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    /** 一遍可分离盒式模糊（横+竖），边缘钳制不缩边。 */
+    private static int[] boxBlur(int[] px, int w, int h, int radius) {
+        int[] tmp = new int[px.length];
+        int[] out = new int[px.length];
+        int span = radius * 2 + 1;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int r = 0, g = 0, b = 0;
+                for (int k = -radius; k <= radius; k++) {
+                    int sx = Math.max(0, Math.min(w - 1, x + k));
+                    int c = px[y * w + sx];
+                    r += Color.red(c);
+                    g += Color.green(c);
+                    b += Color.blue(c);
+                }
+                tmp[y * w + x] = Color.rgb(r / span, g / span, b / span);
+            }
+        }
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int r = 0, g = 0, b = 0;
+                for (int k = -radius; k <= radius; k++) {
+                    int sy = Math.max(0, Math.min(h - 1, y + k));
+                    int c = tmp[sy * w + x];
+                    r += Color.red(c);
+                    g += Color.green(c);
+                    b += Color.blue(c);
+                }
+                out[y * w + x] = Color.rgb(r / span, g / span, b / span);
+            }
+        }
+        return out;
+    }
 }

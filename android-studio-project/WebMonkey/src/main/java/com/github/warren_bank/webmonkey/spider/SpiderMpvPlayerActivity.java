@@ -3988,27 +3988,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     /**
-     * 快速模糊：先缩到很小再放大（双线性过滤 → 柔和模糊），再压暗 35%，
-     * 歌词大字压在上面可读。目标尺寸封顶 540px，够糊就行，不占内存。
+     * 歌词背景虚化：走 AmbientColor.blurredBackground 强虚化（fix2 与详情页
+     * 头部共用一条路径：缩 14px + 3 遍盒式模糊 + 压暗降饱和，封面上的字
+     * 融成氛围色块，歌词大字压在上面可读）。原 32px 缩图放大同详情页
+     * 一样字形残留、像素块明显。
      */
     private static Bitmap blurBitmap(Bitmap src) {
-        try {
-            int w = src.getWidth();
-            int h = src.getHeight();
-            if (w <= 0 || h <= 0) return null;
-            int smallW = 32;
-            int smallH = Math.max(1, (int) (32f * h / w));
-            Bitmap small = Bitmap.createScaledBitmap(src, smallW, smallH, true);
-            int tw = 540;
-            int th = Math.max(1, (int) (540f * h / w));
-            Bitmap big = Bitmap.createScaledBitmap(small, tw, th, true);
-            small.recycle();
-            Canvas c = new Canvas(big);
-            c.drawColor(0x59000000);
-            return big;
-        } catch (Throwable ignored) {
-            return null;
-        }
+        return AmbientColor.blurredBackground(src, true);
     }
 
     /**

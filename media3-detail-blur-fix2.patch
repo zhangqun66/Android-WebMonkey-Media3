@@ -1,0 +1,314 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/AmbientColor.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/AmbientColor.java
+index 25310f9..814fe4d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/AmbientColor.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/AmbientColor.java
+@@ -134,4 +134,94 @@ public class AmbientColor {
+         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                 new int[] { top, bottom });
+     }
++
++    /**
++     * 海报氛围背景强虚化（详情页头部/播放页歌词背景共用，fix2 2026-12-08）。
++     * 上一版只缩到 28px 宽放大，海报上的白色书法标题字形还在，被放大成
++     * 巨型像素块。这一版四招叠加，字形/人脸彻底融成氛围色块：
++     *   1. 缩到 14px 宽（高按比例，钳制 8~20），细节先没大半；
++     *   2. 小图上 3 遍半径 3 的盒式模糊（图小，纯 Java 毫秒级），
++     *      残余笔画边缘全化开；
++     *   3. 压暗 + 降饱和（深色主题亮度 x0.68、饱和 -35%；浅色 x0.88/-25%），
++     *      白标题块压下去，背景只留氛围色；
++     *   4. 双线性放大回 196px 宽再交给 ImageView 拉满，放大链全程平滑，
++     *      不出马赛克块。
++     * 调用线程跑（后台），失败返回 null，调用方回落主题背景。
++     */
++    public static Bitmap blurredBackground(Bitmap src, boolean darkTheme) {
++        try {
++            if (src == null || src.isRecycled()) return null;
++            int sw = src.getWidth();
++            int sh = src.getHeight();
++            if (sw <= 0 || sh <= 0) return null;
++            int w = 14;
++            int h = Math.max(8, Math.min(20, Math.round(14f * sh / sw)));
++            Bitmap small = Bitmap.createScaledBitmap(src, w, h, true);
++            if (small == null) return null;
++            int[] px = new int[w * h];
++            small.getPixels(px, 0, w, 0, 0, w, h);
++            if (small != src) small.recycle();
++            for (int pass = 0; pass < 3; pass++) {
++                px = boxBlur(px, w, h, 3);
++            }
++            float dim = darkTheme ? 0.68f : 0.88f;
++            float desat = darkTheme ? 0.35f : 0.25f;
++            for (int i = 0; i < px.length; i++) {
++                int c = px[i];
++                int r = Color.red(c);
++                int g = Color.green(c);
++                int b = Color.blue(c);
++                int gray = (r * 30 + g * 59 + b * 11) / 100;
++                r = Math.round((r + (gray - r) * desat) * dim);
++                g = Math.round((g + (gray - g) * desat) * dim);
++                b = Math.round((b + (gray - b) * desat) * dim);
++                px[i] = Color.rgb(clamp255(r), clamp255(g), clamp255(b));
++            }
++            Bitmap tiny = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
++            Bitmap big = Bitmap.createScaledBitmap(tiny, 196,
++                    Math.max(1, Math.round(196f * h / w)), true);
++            if (big != tiny) tiny.recycle();
++            return big;
++        } catch (Throwable ignored) {
++            return null;
++        }
++    }
++
++    private static int clamp255(int v) {
++        return v < 0 ? 0 : (v > 255 ? 255 : v);
++    }
++
++    /** 一遍可分离盒式模糊（横+竖），边缘钳制不缩边。 */
++    private static int[] boxBlur(int[] px, int w, int h, int radius) {
++        int[] tmp = new int[px.length];
++        int[] out = new int[px.length];
++        int span = radius * 2 + 1;
++        for (int y = 0; y < h; y++) {
++            for (int x = 0; x < w; x++) {
++                int r = 0, g = 0, b = 0;
++                for (int k = -radius; k <= radius; k++) {
++                    int sx = Math.max(0, Math.min(w - 1, x + k));
++                    int c = px[y * w + sx];
++                    r += Color.red(c);
++                    g += Color.green(c);
++                    b += Color.blue(c);
++                }
++                tmp[y * w + x] = Color.rgb(r / span, g / span, b / span);
++            }
++        }
++        for (int y = 0; y < h; y++) {
++            for (int x = 0; x < w; x++) {
++                int r = 0, g = 0, b = 0;
++                for (int k = -radius; k <= radius; k++) {
++                    int sy = Math.max(0, Math.min(h - 1, y + k));
++                    int c = tmp[sy * w + x];
++                    r += Color.red(c);
++                    g += Color.green(c);
++                    b += Color.blue(c);
++                }
++                out[y * w + x] = Color.rgb(r / span, g / span, b / span);
++            }
++        }
++        return out;
++    }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index 21ed0f7..be40016 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -77,7 +77,9 @@ public class SpiderDetailActivity extends Activity {
+     private LinearLayout metaRow;
+     private TextView tvDirector;
+     private TextView tvActor;
+-    private Button btnPlay;
++    private LinearLayout btnPlay;
++    private ImageView ivPlayIcon;
++    private TextView tvPlayText;
+     private LinearLayout srcSection;
+     private View barSrc;
+     private TextView tvSrcTitle;
+@@ -158,7 +160,9 @@ public class SpiderDetailActivity extends Activity {
+         metaRow = (LinearLayout) findViewById(R.id.meta_row);
+         tvDirector = (TextView) findViewById(R.id.tv_director);
+         tvActor = (TextView) findViewById(R.id.tv_actor);
+-        btnPlay = (Button) findViewById(R.id.btn_play);
++        btnPlay = (LinearLayout) findViewById(R.id.btn_play);
++        ivPlayIcon = (ImageView) findViewById(R.id.iv_play_icon);
++        tvPlayText = (TextView) findViewById(R.id.tv_play_text);
+         srcSection = (LinearLayout) findViewById(R.id.src_section);
+         barSrc = findViewById(R.id.bar_src);
+         tvSrcTitle = (TextView) findViewById(R.id.tv_src_title);
+@@ -261,20 +265,12 @@ public class SpiderDetailActivity extends Activity {
+         posterCard.setClipToOutline(true);
+         ivPoster.setClipToOutline(true);
+         tvTitle.setTextColor(theme.isDark() ? 0xFFFFFFFF : theme.text);
+-        // 主播放按钮：整宽 accent 胶囊 + 播放图标，文案就「播放」
++        // 主播放按钮：整宽 accent 胶囊，图标+「播放」横排整体居中
++        // （fix2：原 compound drawable 贴按钮左边缘、文字单独居中，看着散）
+         btnPlay.setBackground(SpiderTheme.rounded(this, theme.accent, 26));
+-        btnPlay.setTextColor(theme.accentText);
+         btnPlay.setForeground(SpiderTheme.ripple(this, false));
+-        try {
+-            Drawable play = getDrawable(R.drawable.ic_detail_play);
+-            if (play != null) {
+-                play = play.mutate();
+-                play.setTint(theme.accentText);
+-                btnPlay.setCompoundDrawablesWithIntrinsicBounds(play, null, null, null);
+-                btnPlay.setCompoundDrawablePadding(dp(6));
+-            }
+-        } catch (Throwable ignored) {
+-        }
++        ivPlayIcon.setColorFilter(theme.accentText);
++        tvPlayText.setTextColor(theme.accentText);
+         barSrc.setBackgroundColor(theme.accent);
+         barEps.setBackgroundColor(theme.accent);
+         barDesc.setBackgroundColor(theme.accent);
+@@ -333,7 +329,9 @@ public class SpiderDetailActivity extends Activity {
+ 
+     /**
+      * 海报加载：小卡清晰图 + 头部模糊背景 + 主色计算一次到位。
+-     * 模糊不用库：缩到 28px 宽再放大，像素块糊成色块过渡，低清图反而看不出来。
++     * 虚化走 AmbientColor.blurredBackground 强虚化（fix2：28px 缩图放大
++     * 海报标题字形还在、成巨型像素块；现缩 14px + 3 遍盒式模糊 +
++     * 压暗降饱和，字形彻底融成氛围色块）。
+      */
+     private void loadPoster(final String url) {
+         if (url == null || url.length() == 0) return;
+@@ -341,14 +339,16 @@ public class SpiderDetailActivity extends Activity {
+         posterUrlShown = url;
+         int[] cached = AmbientColor.getCached(url);
+         if (cached != null) applyAmbient(cached, false);
++        final boolean dark = theme.isDark();
+         PosterLoader.loadBitmap(url, new PosterLoader.BitmapCallback() {
+             @Override
+             public void onBitmap(final Bitmap bmp) {
+                 if (bmp == null) return;
+-                // 主色在回调线程（下载线程池/调用线程）算，不堵主线程
++                // 主色和虚化都在回调线程（下载线程池/调用线程）算，不堵主线程
+                 final int[] colors = AmbientColor.getCached(url) != null
+                         ? null : AmbientColor.compute(bmp);
+                 if (colors != null) AmbientColor.putCached(url, colors);
++                final Bitmap blur = AmbientColor.blurredBackground(bmp, dark);
+                 runOnUiThread(new Runnable() {
+                     @Override
+                     public void run() {
+@@ -357,12 +357,10 @@ public class SpiderDetailActivity extends Activity {
+                         try {
+                             ivPoster.setImageBitmap(bmp);
+                             ivPoster.setVisibility(View.VISIBLE);
+-                            int bw = 28;
+-                            int bh = Math.max(1, Math.round(28f * bmp.getHeight()
+-                                    / Math.max(1, bmp.getWidth())));
+-                            Bitmap blur = Bitmap.createScaledBitmap(bmp, bw, bh, true);
+-                            ivBgPoster.setImageBitmap(blur);
+-                            ivBgPoster.setVisibility(View.VISIBLE);
++                            if (blur != null) {
++                                ivBgPoster.setImageBitmap(blur);
++                                ivBgPoster.setVisibility(View.VISIBLE);
++                            }
+                         } catch (Throwable ignored) {
+                         }
+                         if (colors != null) applyAmbient(colors, true);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 8d1f8cd..7d4a4a8 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3988,27 +3988,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     }
+ 
+     /**
+-     * 快速模糊：先缩到很小再放大（双线性过滤 → 柔和模糊），再压暗 35%，
+-     * 歌词大字压在上面可读。目标尺寸封顶 540px，够糊就行，不占内存。
++     * 歌词背景虚化：走 AmbientColor.blurredBackground 强虚化（fix2 与详情页
++     * 头部共用一条路径：缩 14px + 3 遍盒式模糊 + 压暗降饱和，封面上的字
++     * 融成氛围色块，歌词大字压在上面可读）。原 32px 缩图放大同详情页
++     * 一样字形残留、像素块明显。
+      */
+     private static Bitmap blurBitmap(Bitmap src) {
+-        try {
+-            int w = src.getWidth();
+-            int h = src.getHeight();
+-            if (w <= 0 || h <= 0) return null;
+-            int smallW = 32;
+-            int smallH = Math.max(1, (int) (32f * h / w));
+-            Bitmap small = Bitmap.createScaledBitmap(src, smallW, smallH, true);
+-            int tw = 540;
+-            int th = Math.max(1, (int) (540f * h / w));
+-            Bitmap big = Bitmap.createScaledBitmap(small, tw, th, true);
+-            small.recycle();
+-            Canvas c = new Canvas(big);
+-            c.drawColor(0x59000000);
+-            return big;
+-        } catch (Throwable ignored) {
+-            return null;
+-        }
++        return AmbientColor.blurredBackground(src, true);
+     }
+ 
+     /**
+diff --git a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
+index a2276e0..cb62b61 100644
+--- a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
++++ b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
+@@ -150,16 +150,34 @@
+                         </LinearLayout>
+                     </LinearLayout>
+ 
+-                    <!-- 主播放按钮：文案就「播放」 -->
+-                    <Button
++                    <!-- 主播放按钮：图标+「播放」横排整体居中（fix2，原 compound
++                         drawable 贴左边缘、文字单独居中，看着散） -->
++                    <LinearLayout
+                         android:id="@+id/btn_play"
+                         android:layout_width="match_parent"
+                         android:layout_height="52dp"
+                         android:layout_marginTop="16dp"
+-                        android:text="播放"
+-                        android:textSize="16sp"
+-                        android:textStyle="bold"
+-                        android:textAllCaps="false" />
++                        android:orientation="horizontal"
++                        android:gravity="center"
++                        android:clickable="true"
++                        android:focusable="true">
++
++                        <ImageView
++                            android:id="@+id/iv_play_icon"
++                            android:layout_width="18dp"
++                            android:layout_height="18dp"
++                            android:src="@drawable/ic_detail_play"
++                            android:contentDescription="播放" />
++
++                        <TextView
++                            android:id="@+id/tv_play_text"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginLeft="6dp"
++                            android:text="播放"
++                            android:textSize="16sp"
++                            android:textStyle="bold" />
++                    </LinearLayout>
+                 </LinearLayout>
+             </FrameLayout>
+ 
+@@ -214,6 +232,8 @@
+                         android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+                         android:scrollbars="none"
++                        android:requiresFadingEdge="horizontal"
++                        android:fadingEdgeLength="28dp"
+                         android:paddingTop="12dp"
+                         android:paddingBottom="2dp">
+ 
+@@ -270,12 +290,16 @@
+                         android:orientation="horizontal"
+                         android:gravity="center_vertical">
+ 
++                        <!-- fix2：右边缘渐隐，被裁的格子淡出而不是硬贴「更多」，
++                             看着像被盖住的半格消失 -->
+                         <HorizontalScrollView
+                             android:id="@+id/eps_scroll"
+                             android:layout_width="0dp"
+                             android:layout_height="wrap_content"
+                             android:layout_weight="1"
+-                            android:scrollbars="none">
++                            android:scrollbars="none"
++                            android:requiresFadingEdge="horizontal"
++                            android:fadingEdgeLength="28dp">
+ 
+                             <LinearLayout
+                                 android:id="@+id/eps_row"
+@@ -288,7 +312,7 @@
+                             android:id="@+id/btn_eps_more"
+                             android:layout_width="62dp"
+                             android:layout_height="48dp"
+-                            android:layout_marginLeft="8dp"
++                            android:layout_marginLeft="12dp"
+                             android:gravity="center"
+                             android:text="更多"
+                             android:textSize="13sp" />

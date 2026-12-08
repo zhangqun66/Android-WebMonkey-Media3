@@ -4,8 +4,9 @@
      (52vh 羽化) + 内容上移 50dp + 居中大标题 29sp + 原名副标题 + pill 居中
      + 整宽播放按钮 48dp/圆角24 + 分区标题 16sp 左竖条 + 简介毛玻璃卡
      + 演职员横滑 (70dp 卡/54dp 圆头像) + 相关推荐 3 列网格。
-     原页没有线路/选集，插入播放按钮之后、简介之前（不破坏原页层级，
-     顺序仍是信息 → 线路 → 选集 → 简介 → 演职员 → 推荐）。
+     详情页纯影片信息（用户 2026-12-08 定）：不放线路/选集，顺序
+     剧照轮播 → 标题/pill → 播放 → 简介 → 演职员 → 推荐；线路和
+     集数点播放进播放页里选。
      小海报卡已去掉（用户 2026-12-08 定）。颜色全在代码里按主题/主色刷。
      安全区：根布局 fitsSystemWindows。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -210,142 +211,6 @@
                         android:text="播放"
                         android:textSize="16sp"
                         android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- 线路（原页没有，插入播放之后、简介之前） -->
-                <LinearLayout
-                    android:id="@+id/src_section"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="18dp"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical">
-
-                        <View
-                            android:id="@+id/bar_src"
-                            android:layout_width="3dp"
-                            android:layout_height="16dp" />
-
-                        <TextView
-                            android:id="@+id/tv_src_title"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginLeft="8dp"
-                            android:text="线路"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tv_src_count"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginLeft="8dp"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <HorizontalScrollView
-                        android:id="@+id/src_scroll"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:scrollbars="none"
-                        android:requiresFadingEdge="horizontal"
-                        android:fadingEdgeLength="28dp"
-                        android:paddingTop="10dp"
-                        android:paddingBottom="2dp">
-
-                        <LinearLayout
-                            android:id="@+id/src_row"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal" />
-                    </HorizontalScrollView>
-                </LinearLayout>
-
-                <!-- 选集（同上插入；单行横滑等宽格 + 右侧固定虚线「更多」） -->
-                <LinearLayout
-                    android:id="@+id/eps_section"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="18dp"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical">
-
-                        <View
-                            android:id="@+id/bar_eps"
-                            android:layout_width="3dp"
-                            android:layout_height="16dp" />
-
-                        <TextView
-                            android:id="@+id/tv_eps_title"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginLeft="8dp"
-                            android:text="选集"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tv_eps_count"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginLeft="8dp"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/eps_bar"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical">
-
-                        <HorizontalScrollView
-                            android:id="@+id/eps_scroll"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:scrollbars="none"
-                            android:requiresFadingEdge="horizontal"
-                            android:fadingEdgeLength="28dp">
-
-                            <LinearLayout
-                                android:id="@+id/eps_row"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:orientation="horizontal" />
-                        </HorizontalScrollView>
-
-                        <TextView
-                            android:id="@+id/btn_eps_more"
-                            android:layout_width="62dp"
-                            android:layout_height="48dp"
-                            android:layout_marginLeft="12dp"
-                            android:gravity="center"
-                            android:text="更多"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-
-                    <!-- 音乐模式：歌名长，保留整行列表 -->
-                    <LinearLayout
-                        android:id="@+id/eps_list"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="vertical"
-                        android:visibility="gone" />
                 </LinearLayout>
 
                 <!-- 剧情简介（原页毛玻璃卡 padding14/圆角12/13.5px/行高1.75） -->

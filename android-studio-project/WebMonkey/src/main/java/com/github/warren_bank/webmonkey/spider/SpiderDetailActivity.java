@@ -5,7 +5,6 @@ import com.github.warren_bank.webmonkey.R;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
@@ -18,17 +17,16 @@ import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,11 +37,13 @@ import java.util.List;
  * 头部大图直显（TMDB 命中用高清剧照、没命中用分类列表海报图直显，
  * 不虚化——用户 2026-12-08 纠正）+ 渐变遮罩溶入下半页（下半页背景是海报主色调
  * 算出的渐变，AmbientColor；浅色主题不整页染色、保持主题底），左下清晰
- * 小海报卡 + 标题 + meta chip（备注/年份/地区）+ 导演/演员，整宽「播放」
- * 按钮播当前线路第一集，顺序信息 → 线路 → 选集 → 简介。选集单行横滑
- * 等宽格 + 右侧固定虚线「更多」开全集抽屉；音乐模式歌名长，选集保留
- * 整行列表。数据解析、预取、openPlayer 参数和之前一样，只换版式与背景，
- * openPlayer 另带主色四色给播放页延续氛围。
+ * 居中标题 + meta chip（备注/年份/地区）+ 导演/演员，整宽「播放」
+ * 按钮播默认线路第一集。详情页是纯影片信息页（用户 2026-12-08 定）：
+ * 剧照轮播 → 标题/pill → 播放 → 简介 → 演职员 → 相关推荐，不放线路/
+ * 选集；线路和集数都在播放页里选（播放页下方已有线路 chips、选集横排
+ * + 带搜索全集抽屉，音乐模式在播放页按歌名选曲）。数据层照常解析
+ * 线路/集数随 openPlayer 带过去，openPlayer 另带主色四色给播放页
+ * 延续氛围。
  */
 public class SpiderDetailActivity extends Activity {
 
@@ -112,19 +112,6 @@ public class SpiderDetailActivity extends Activity {
     private LinearLayout btnPlay;
     private ImageView ivPlayIcon;
     private TextView tvPlayText;
-    private LinearLayout srcSection;
-    private View barSrc;
-    private TextView tvSrcTitle;
-    private TextView tvSrcCount;
-    private LinearLayout srcRow;
-    private LinearLayout epsSection;
-    private View barEps;
-    private TextView tvEpsTitle;
-    private TextView tvEpsCount;
-    private LinearLayout epsBar;
-    private LinearLayout epsRow;
-    private TextView btnEpsMore;
-    private LinearLayout epsList;
     private LinearLayout descSection;
     private View barDesc;
     private TextView tvDescTitle;
@@ -143,10 +130,6 @@ public class SpiderDetailActivity extends Activity {
     private LinearLayout errorBox;
     private TextView tvError;
     private Button btnRetry;
-
-    // 主色晚到时只重刷背景，不重建控件：记下 chip/格子引用。
-    private final List<TextView> srcChips = new ArrayList<TextView>();
-    private final List<View> epCells = new ArrayList<View>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -206,19 +189,6 @@ public class SpiderDetailActivity extends Activity {
         btnPlay = (LinearLayout) findViewById(R.id.btn_play);
         ivPlayIcon = (ImageView) findViewById(R.id.iv_play_icon);
         tvPlayText = (TextView) findViewById(R.id.tv_play_text);
-        srcSection = (LinearLayout) findViewById(R.id.src_section);
-        barSrc = findViewById(R.id.bar_src);
-        tvSrcTitle = (TextView) findViewById(R.id.tv_src_title);
-        tvSrcCount = (TextView) findViewById(R.id.tv_src_count);
-        srcRow = (LinearLayout) findViewById(R.id.src_row);
-        epsSection = (LinearLayout) findViewById(R.id.eps_section);
-        barEps = findViewById(R.id.bar_eps);
-        tvEpsTitle = (TextView) findViewById(R.id.tv_eps_title);
-        tvEpsCount = (TextView) findViewById(R.id.tv_eps_count);
-        epsBar = (LinearLayout) findViewById(R.id.eps_bar);
-        epsRow = (LinearLayout) findViewById(R.id.eps_row);
-        btnEpsMore = (TextView) findViewById(R.id.btn_eps_more);
-        epsList = (LinearLayout) findViewById(R.id.eps_list);
         descSection = (LinearLayout) findViewById(R.id.desc_section);
         barDesc = findViewById(R.id.bar_desc);
         tvDescTitle = (TextView) findViewById(R.id.tv_desc_title);
@@ -255,9 +225,14 @@ public class SpiderDetailActivity extends Activity {
         btnPlay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (sources.isEmpty() || srcIdx >= sources.size()) return;
+                if (sources.isEmpty() || srcIdx >= sources.size()
+                        || sources.get(srcIdx).eps == null
+                        || sources.get(srcIdx).eps.isEmpty()) {
+                    Toast.makeText(SpiderDetailActivity.this,
+                            "没有可播放的线路", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 SpiderHelper.Source src = sources.get(srcIdx);
-                if (src.eps == null || src.eps.isEmpty()) return;
                 openPlayer(src, src.eps.get(0), 0);
             }
         });
@@ -267,22 +242,6 @@ public class SpiderDetailActivity extends Activity {
                 descExpanded = !descExpanded;
                 tvDesc.setMaxLines(descExpanded ? Integer.MAX_VALUE : 3);
                 btnDescToggle.setText(descExpanded ? "收起简介" : "展开简介");
-            }
-        });
-        btnEpsMore.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (sources.isEmpty() || srcIdx >= sources.size()) return;
-                final SpiderHelper.Source src = sources.get(srcIdx);
-                SpiderSheet.showEpisodesSheet(SpiderDetailActivity.this, theme, src.eps, -1,
-                        new SpiderSheet.EpisodeListener() {
-                    @Override
-                    public void onEpisodeSelected(int index) {
-                        if (index >= 0 && index < src.eps.size()) {
-                            openPlayer(src, src.eps.get(index), index);
-                        }
-                    }
-                });
             }
         });
         btnRetry.setOnClickListener(new View.OnClickListener() {
@@ -343,13 +302,9 @@ public class SpiderDetailActivity extends Activity {
         btnPlay.setForeground(SpiderTheme.ripple(this, false));
         ivPlayIcon.setColorFilter(theme.accentText);
         tvPlayText.setTextColor(theme.accentText);
-        barSrc.setBackgroundColor(theme.accent);
-        barEps.setBackgroundColor(theme.accent);
         barDesc.setBackgroundColor(theme.accent);
         barCast.setBackgroundColor(theme.accent);
         barRec.setBackgroundColor(theme.accent);
-        tvSrcTitle.setTextColor(theme.text);
-        tvEpsTitle.setTextColor(theme.text);
         tvDescTitle.setTextColor(theme.text);
         tvCastTitle.setTextColor(theme.text);
         tvRecTitle.setTextColor(theme.text);
@@ -357,13 +312,8 @@ public class SpiderDetailActivity extends Activity {
         descCard.setBackground(SpiderTheme.roundedStroke(this,
                 theme.isDark() ? 0x52000000 : theme.card,
                 theme.isDark() ? 0x14FFFFFF : theme.border, 12));
-        tvSrcCount.setTextColor(theme.textSub);
-        tvEpsCount.setTextColor(theme.textSub);
         tvDesc.setTextColor(theme.textSub);
         btnDescToggle.setTextColor(theme.accent);
-        btnEpsMore.setTextColor(theme.accent);
-        btnEpsMore.setBackground(moreCellBg());
-        btnEpsMore.setForeground(SpiderTheme.ripple(this, false));
         btnRetry.setBackground(SpiderTheme.btnNormal(this, theme));
         btnRetry.setTextColor(theme.text);
         updatePlayEnabled();
@@ -386,26 +336,6 @@ public class SpiderDetailActivity extends Activity {
                         0x00000000, AmbientColor.withAlpha(end, 0xCC), end });
         scrim.setGradientCenter(0.5f, 0.5f);
         bgScrim.setBackground(scrim);
-    }
-
-    /** 「更多」格：虚线描边，底色跟氛围/主题走。 */
-    private GradientDrawable moreCellBg() {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.RECTANGLE);
-        d.setColor(ambientOn && ambientColors != null
-                ? ambientColors[AmbientColor.CHIP_BG] : theme.pillBg);
-        d.setCornerRadius(dp(12));
-        d.setStroke(Math.max(1, dp(1)), theme.accent, dp(4), dp(3));
-        return d;
-    }
-
-    /** 未选 chip/格子底：氛围开时用主色派生色，否则主题 pillBg+border。 */
-    private GradientDrawable chipOffBg(int radiusDp) {
-        if (ambientOn && ambientColors != null) {
-            return SpiderTheme.roundedStroke(this, ambientColors[AmbientColor.CHIP_BG],
-                    ambientColors[AmbientColor.CHIP_STROKE], radiusDp);
-        }
-        return SpiderTheme.roundedStroke(this, theme.pillBg, theme.border, radiusDp);
     }
 
     /**
@@ -468,34 +398,14 @@ public class SpiderDetailActivity extends Activity {
             getWindow().setStatusBarColor(colors[AmbientColor.BOTTOM]);
             getWindow().setNavigationBarColor(colors[AmbientColor.BOTTOM]);
         }
-        btnEpsMore.setBackground(moreCellBg());
-        repaintChipsAndCells();
         if (vod != null) renderMeta(vod);
-    }
-
-    /** 只换背景色，不重建控件（不触发预取、不丢滚动位置）。 */
-    private void repaintChipsAndCells() {
-        for (int i = 0; i < srcChips.size(); i++) {
-            setChipOn(srcChips.get(i), i == srcIdx);
-        }
-        for (int i = 0; i < epCells.size(); i++) {
-            epCells.get(i).setBackground(epCellBg(i == 0));
-        }
-    }
-
-    private GradientDrawable epCellBg(boolean first) {
-        if (first) {
-            int fill = ambientOn && ambientColors != null
-                    ? ambientColors[AmbientColor.CHIP_BG] : theme.pillBg;
-            return SpiderTheme.roundedStroke(this, fill, theme.accent, 12);
-        }
-        return chipOffBg(12);
     }
 
     private void updatePlayEnabled() {
         boolean has = !sources.isEmpty() && srcIdx < sources.size()
                 && sources.get(srcIdx).eps != null && !sources.get(srcIdx).eps.isEmpty();
-        btnPlay.setEnabled(has);
+        // 没线路时也保持可点，点了给明确提示（不静默没反应）
+        btnPlay.setEnabled(true);
         btnPlay.setAlpha(has ? 1f : 0.5f);
     }
 
@@ -531,8 +441,8 @@ public class SpiderDetailActivity extends Activity {
         sources.clear();
         sources.add(src);
         srcIdx = 0;
-        renderSrcTabs();
-        renderEps(0);
+        // 详情页不放选曲列表：点播放进播放页，歌名在播放页选集区选
+        updatePlayEnabled();
         SpiderLog.log("native detail music mode eps=" + src.eps.size());
     }
 
@@ -628,8 +538,17 @@ public class SpiderDetailActivity extends Activity {
 
         sources = SpiderHelper.splitSources(v.vod_play_from, v.vod_play_url);
         srcIdx = 0;
-        renderSrcTabs();
-        renderEps(0);
+        updatePlayEnabled();
+        // fix58：详情页刚打开还没播，只预取默认线路第 1、2 集的头部，
+        // 点播放进播放页立刻起播；再往后的集等进了播放页再说。
+        if (!sources.isEmpty() && sources.get(0).eps != null
+                && !sources.get(0).eps.isEmpty()) {
+            try {
+                SpiderEpisodePrefetch.prefetchDetailHeads(this, siteKey,
+                        sources.get(0).from, sources.get(0).eps);
+            } catch (Throwable ignored) {
+            }
+        }
 
         // TMDB 增强：后台查，命中才动背景/meta/简介；无 key/无网/没
         // 匹配回调 null，头部保持列表海报直显+小卡（不虚化）。
@@ -1096,193 +1015,6 @@ public class SpiderDetailActivity extends Activity {
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         tv.setText(ss);
         tv.setVisibility(View.VISIBLE);
-    }
-
-    /**
-     * 线路区：分区头 + chips 横滑，选中 accent 底 + ✓；单源也显示一个选中
-     * chip（不再有重复的当前线路 tag 和 ⚡）。没有线路整区隐藏。
-     */
-    private void renderSrcTabs() {
-        srcRow.removeAllViews();
-        srcChips.clear();
-        if (sources.isEmpty()) {
-            srcSection.setVisibility(View.GONE);
-            updatePlayEnabled();
-            return;
-        }
-        srcSection.setVisibility(View.VISIBLE);
-        tvSrcCount.setText(sources.size() > 1
-                ? sources.size() + " 条 · 点选切换" : "1 条");
-        for (int i = 0; i < sources.size(); i++) {
-            final int idx = i;
-            final TextView chip = new TextView(this);
-            chip.setText((idx == srcIdx ? "✓ " : "") + sources.get(i).from);
-            chip.setTextSize(13);
-            chip.setGravity(Gravity.CENTER);
-            chip.setMinHeight(dp(37));
-            chip.setPadding(dp(14), dp(6), dp(14), dp(6));
-            chip.setSingleLine(true);
-            chip.setForeground(SpiderTheme.ripple(this, false));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(8);
-            chip.setLayoutParams(lp);
-            setChipOn(chip, idx == srcIdx);
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (idx == srcIdx) return;
-                    srcIdx = idx;
-                    renderSrcTabs();
-                    renderEps(idx);
-                }
-            });
-            srcRow.addView(chip);
-            srcChips.add(chip);
-        }
-        updatePlayEnabled();
-    }
-
-    private void setChipOn(TextView chip, boolean on) {
-        chip.setBackground(on ? SpiderTheme.rounded(this, theme.accent, 19) : chipOffBg(19));
-        chip.setTextColor(on ? theme.accentText : theme.text);
-    }
-
-    /**
-     * 选集：单行横滑等宽格 62x48（大集号 + 小集名），第 1 格 accent 描边
-     * 呼应主播放按钮；右侧固定虚线「更多」开全集抽屉。音乐模式歌名长，
-     * 保留整行列表。没有剧集整区隐藏。
-     */
-    private void renderEps(final int idx) {
-        epsRow.removeAllViews();
-        epsList.removeAllViews();
-        epCells.clear();
-        if (sources.isEmpty() || idx >= sources.size()
-                || sources.get(idx).eps == null || sources.get(idx).eps.isEmpty()) {
-            epsSection.setVisibility(View.GONE);
-            updatePlayEnabled();
-            return;
-        }
-        final SpiderHelper.Source src = sources.get(idx);
-        epsSection.setVisibility(View.VISIBLE);
-        tvEpsCount.setText("共 " + src.eps.size() + " 集");
-        if (isMusicMode) {
-            epsBar.setVisibility(View.GONE);
-            epsList.setVisibility(View.VISIBLE);
-            for (int i = 0; i < src.eps.size(); i++) {
-                final SpiderHelper.Episode ep = src.eps.get(i);
-                final int epIndex = i;
-                TextView row = new TextView(this);
-                row.setText(ep.name);
-                row.setTextSize(14);
-                row.setTextColor(theme.text);
-                row.setSingleLine(true);
-                row.setEllipsize(TextUtils.TruncateAt.END);
-                row.setPadding(dp(14), dp(12), dp(14), dp(12));
-                row.setBackground(epCellBg(i == 0));
-                row.setForeground(SpiderTheme.ripple(this, false));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.bottomMargin = dp(8);
-                row.setLayoutParams(lp);
-                row.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openPlayer(src, ep, epIndex);
-                    }
-                });
-                epsList.addView(row);
-                epCells.add(row);
-            }
-        } else {
-            epsBar.setVisibility(View.VISIBLE);
-            epsList.setVisibility(View.GONE);
-            for (int i = 0; i < src.eps.size(); i++) {
-                final SpiderHelper.Episode ep = src.eps.get(i);
-                final int epIndex = i;
-                LinearLayout cell = new LinearLayout(this);
-                cell.setOrientation(LinearLayout.VERTICAL);
-                cell.setGravity(Gravity.CENTER);
-                cell.setBackground(epCellBg(i == 0));
-                cell.setForeground(SpiderTheme.ripple(this, false));
-                TextView tvNum = new TextView(this);
-                tvNum.setText(episodeNumber(ep.name, i));
-                tvNum.setTextSize(15);
-                tvNum.setTextColor(theme.text);
-                tvNum.setGravity(Gravity.CENTER);
-                tvNum.setSingleLine(true);
-                cell.addView(tvNum, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                String sub = episodeSubName(ep.name, i);
-                if (sub.length() > 0) {
-                    TextView tvSub = new TextView(this);
-                    tvSub.setText(sub);
-                    tvSub.setTextSize(10);
-                    tvSub.setTextColor(theme.textSub);
-                    tvSub.setGravity(Gravity.CENTER);
-                    tvSub.setSingleLine(true);
-                    tvSub.setEllipsize(TextUtils.TruncateAt.END);
-                    tvSub.setPadding(dp(4), 0, dp(4), 0);
-                    cell.addView(tvSub, new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                }
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(62), dp(48));
-                if (i > 0) lp.leftMargin = dp(8);
-                cell.setLayoutParams(lp);
-                cell.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openPlayer(src, ep, epIndex);
-                    }
-                });
-                epsRow.addView(cell);
-                epCells.add(cell);
-            }
-        }
-        updatePlayEnabled();
-        // fix58：详情页刚打开还没播，只预取第 1 集和第 2 集的头部（下标 0、1），
-        // 点开就立刻起播；再往后的集等进了播放页、窗口滑过去再说。
-        // 换线路切到别的源时也一样（只预取这个源的前两集）。
-        // 音乐模式不预取：分集按 vod_id 懒解析，播到哪集解析哪集。
-        if (!isMusicMode) {
-            try {
-                SpiderEpisodePrefetch.prefetchDetailHeads(this, siteKey, src.from, src.eps);
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    /** 格子大字：集名里能抽出数字就用数字（“第12集”→12），抽不出用序号。 */
-    private String episodeNumber(String name, int index) {
-        String digits = extractDigits(name);
-        return digits.length() > 0 ? digits : String.valueOf(index + 1);
-    }
-
-    /** 格子小字：集名本身就是“第X集/纯数字”时不重复显示，其余（综艺日期等）显示集名。 */
-    private String episodeSubName(String name, int index) {
-        if (name == null) return "";
-        String n = name.trim();
-        if (n.length() == 0) return "";
-        String digits = extractDigits(n);
-        if (digits.length() > 0 && n.replace(digits, "").replace("第", "")
-                .replace("集", "").replace("话", "").replace("期", "").trim().length() == 0) {
-            return "";
-        }
-        return n;
-    }
-
-    private String extractDigits(String name) {
-        if (name == null) return "";
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < name.length(); i++) {
-            char c = name.charAt(i);
-            if (c >= '0' && c <= '9') {
-                sb.append(c);
-            } else if (sb.length() > 0) {
-                break;
-            }
-        }
-        return sb.toString();
     }
 
     /** 进播放页：默认用 Media3 播（SpiderMpvPlayerActivity 解析完直链就交给

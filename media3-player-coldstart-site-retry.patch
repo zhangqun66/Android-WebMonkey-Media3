@@ -1,0 +1,61 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 6ccd84b..79bc26f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1026,6 +1026,24 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         SpiderLog.log("native mpvplayer playerContent fallback hasUrl="
+                                 + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err);
+                     }
++                    // 冷启动自愈：恢复进播放页时可能先拿到 verify 建的内置
++                    // 3 站 SiteApi（线路还没应用），playerContent 报
++                    // "site not found"、空 url 白弹失败框。照详情页模式
++                    // 强制重拉一次当前线路（重建共用 SiteApi）再重试一次；
++                    // 重试还失败就按原样弹框，不循环。
++                    if ((info == null || info.url.length() == 0)
++                            && err != null && err.contains("site not found")) {
++                        SpiderLog.log("native mpvplayer site not found, forcing line re-apply and retry site=" + siteKey);
++                        SpiderLine.applyLineForced(SpiderMpvPlayerActivity.this);
++                        SiteApi api2 = SpiderHelper.getApi(SpiderMpvPlayerActivity.this);
++                        if (api2 != null) {
++                            String json = api2.playerContent(siteKey, flag, targetEpUrl, "[]");
++                            err = api2.getLastError();
++                            info = SpiderHelper.parsePlay(json);
++                            SpiderLog.log("native mpvplayer playerContent retry hasUrl="
++                                    + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err);
++                        }
++                    }
+                     final SpiderHelper.PlayInfo finalInfo = info;
+                     final String finalErr = err;
+                     runOnUiThread(new Runnable() {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
+index c4f44e7..b4ffe45 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
+@@ -597,8 +597,25 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
+                         return;
+                     }
+                     String json = api.playerContent(siteKey, flag, epUrl, "[]");
+-                    final String err = api.getLastError();
+-                    final SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
++                    String err0 = api.getLastError();
++                    SpiderHelper.PlayInfo info0 = SpiderHelper.parsePlay(json);
++                    // 冷启动自愈：同 MPV 播放页，site not found 时强制
++                    // 重拉一次线路再重试一次，还失败按原样报错，不循环。
++                    if (info0.url.length() == 0
++                            && err0 != null && err0.contains("site not found")) {
++                        SpiderLog.log("native player site not found, forcing line re-apply and retry site=" + siteKey);
++                        SpiderLine.applyLineForced(SpiderPlayerActivity.this);
++                        SiteApi api2 = SpiderHelper.getApi(SpiderPlayerActivity.this);
++                        if (api2 != null) {
++                            json = api2.playerContent(siteKey, flag, epUrl, "[]");
++                            err0 = api2.getLastError();
++                            info0 = SpiderHelper.parsePlay(json);
++                            SpiderLog.log("native player playerContent retry hasUrl="
++                                    + (info0.url.length() > 0) + " parse=" + info0.parse + " err=" + err0);
++                        }
++                    }
++                    final String err = err0;
++                    final SpiderHelper.PlayInfo info = info0;
+                     SpiderLog.log("native player playerContent done hasUrl=" + (info.url.length() > 0)
+                             + " parse=" + info.parse + " err=" + err);
+                     // fix51：py 音乐源歌词字段只记日志（原生 MediaPlayer 外挂字幕不好接，

@@ -1026,6 +1026,24 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         SpiderLog.log("native mpvplayer playerContent fallback hasUrl="
                                 + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err);
                     }
+                    // 冷启动自愈：恢复进播放页时可能先拿到 verify 建的内置
+                    // 3 站 SiteApi（线路还没应用），playerContent 报
+                    // "site not found"、空 url 白弹失败框。照详情页模式
+                    // 强制重拉一次当前线路（重建共用 SiteApi）再重试一次；
+                    // 重试还失败就按原样弹框，不循环。
+                    if ((info == null || info.url.length() == 0)
+                            && err != null && err.contains("site not found")) {
+                        SpiderLog.log("native mpvplayer site not found, forcing line re-apply and retry site=" + siteKey);
+                        SpiderLine.applyLineForced(SpiderMpvPlayerActivity.this);
+                        SiteApi api2 = SpiderHelper.getApi(SpiderMpvPlayerActivity.this);
+                        if (api2 != null) {
+                            String json = api2.playerContent(siteKey, flag, targetEpUrl, "[]");
+                            err = api2.getLastError();
+                            info = SpiderHelper.parsePlay(json);
+                            SpiderLog.log("native mpvplayer playerContent retry hasUrl="
+                                    + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err);
+                        }
+                    }
                     final SpiderHelper.PlayInfo finalInfo = info;
                     final String finalErr = err;
                     runOnUiThread(new Runnable() {

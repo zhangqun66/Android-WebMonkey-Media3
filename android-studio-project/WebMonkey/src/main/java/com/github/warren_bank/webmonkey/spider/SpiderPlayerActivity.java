@@ -597,8 +597,25 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
                         return;
                     }
                     String json = api.playerContent(siteKey, flag, epUrl, "[]");
-                    final String err = api.getLastError();
-                    final SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
+                    String err0 = api.getLastError();
+                    SpiderHelper.PlayInfo info0 = SpiderHelper.parsePlay(json);
+                    // 冷启动自愈：同 MPV 播放页，site not found 时强制
+                    // 重拉一次线路再重试一次，还失败按原样报错，不循环。
+                    if (info0.url.length() == 0
+                            && err0 != null && err0.contains("site not found")) {
+                        SpiderLog.log("native player site not found, forcing line re-apply and retry site=" + siteKey);
+                        SpiderLine.applyLineForced(SpiderPlayerActivity.this);
+                        SiteApi api2 = SpiderHelper.getApi(SpiderPlayerActivity.this);
+                        if (api2 != null) {
+                            json = api2.playerContent(siteKey, flag, epUrl, "[]");
+                            err0 = api2.getLastError();
+                            info0 = SpiderHelper.parsePlay(json);
+                            SpiderLog.log("native player playerContent retry hasUrl="
+                                    + (info0.url.length() > 0) + " parse=" + info0.parse + " err=" + err0);
+                        }
+                    }
+                    final String err = err0;
+                    final SpiderHelper.PlayInfo info = info0;
                     SpiderLog.log("native player playerContent done hasUrl=" + (info.url.length() > 0)
                             + " parse=" + info.parse + " err=" + err);
                     // fix51：py 音乐源歌词字段只记日志（原生 MediaPlayer 外挂字幕不好接，

@@ -5,6 +5,7 @@ import android.util.Log;
 
 import com.github.catvod.crawler.JarLoader;
 import com.github.catvod.crawler.Spider;
+import com.github.catvod.utils.Path;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -12,6 +13,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -205,14 +207,13 @@ public class SiteApi {
         SpiderLog.log("bili-quality-fix1 getSpider site=" + site.getKey()
                 + " extLen=" + ext.length()
                 + " extHasCookie=" + ext.toLowerCase(java.util.Locale.US).contains("cookie"));
-        // bili-ext-fix1：ext 对象完整传递本就没问题（Site.getExt 对象型
-        // 紧凑序列化、JarLoader init(context, ext) 原样）。真问题是哔哩
-        // 这类源 ext 只有 {"json":"...bilibili.json"}，cookie 写在
-        // bilibili.json 文件里；蜘蛛 init 时只读 ext.cookie 判登录，
-        // homeContent 才读 json 文件拿 class/filters，cookie 永远进不了
-        // 登录判定，高清 qn 全被过滤。这里在 init 前把 json 文件里的
-        // cookie 合并进 ext（只补缺失，不覆盖配置已有 cookie）。
-        ext = enrichExtCookie(site, ext);
+        // bili-ext-fix4：fix3 把 ext 改写成 {"json":...,"cookie":...}
+        // 对象后，sojar 版 csp_Bilibili（JNI/Go native，nInit(extend)
+        // 预期纯字符串 txt 地址、自己读文件拿 class/filters/cookie）
+        // 解析路径变了：homeContent 从 class=42 掉到默认 class=4。
+        // 换路线：ext 原样传，init 前把 ext 指向文件里的 cookie 写进
+        // 蜘蛛缓存文件 Path.tv("bilibili")，让 setCookie 兜底读到。
+        prepareCookieCache(site, ext);
         spider = jarLoader.getSpider(site.getKey(), api, ext);
         spiders.put(site.getKey(), spider);
         spiderExts.put(site.getKey(), site.getExt() == null ? "" : site.getExt());
@@ -247,95 +248,54 @@ public class SiteApi {
     }
 
     /**
-     * bili-ext-fix1：ext 是 JSON 对象时打键名判别日志（绝不打值）；
-     * ext 缺 cookie 而带 json 指针时，读 json 文件（本地路径按配置
-     * 目录解析、http(s) 拉取），文件顶层有 cookie 就合并进 ext 再
-     * 交给蜘蛛 init。任何失败原样返回 ext，不比原来更差。
-     * getSpider 只在后台线程调，拉取带超时不会卡主线程。
+     * bili-ext-fix4：ext 原样传给蜘蛛（fix3 改写 ext 把 sojar 版
+     * csp_Bilibili 的 class/filters 弄丢了，class 42→4）。改为
+     * init 前从 ext 指向的 txt/json 文件里取出 cookie，写入蜘蛛
+     * 缓存文件 Path.tv("bilibili")（宿主 catvod Path 实现：
+     * /storage/emulated/0/TV/.bilibili），FongMi Bili.setCookie
+     * 兜底读它判登录。只对哔哩类站点做，避免别的源的 cookie
+     * 写进哔哩缓存；内容相同不重写；任何失败只打日志不影响 init。
+     * 日志绝不打 cookie 值。
      */
-    private String enrichExtCookie(Site site, String ext) {
+    private void prepareCookieCache(Site site, String ext) {
         try {
+            String api = site.getApi() == null ? "" : site.getApi();
+            String key = site.getKey() == null ? "" : site.getKey();
+            boolean bili = api.toLowerCase(java.util.Locale.US).contains("bili")
+                    || key.contains("\u54d4\u54e9");
+            if (!bili) return;
             String trimmed = ext == null ? "" : ext.trim();
-            if (!trimmed.startsWith("{")) {
-                // bili-ext-fix3：真机哔哩 ext 是纯字符串
-                // http://127.0.0.1:9978/file/lz/bilibili.txt（.txt 后缀、
-                // 走 9978 本地文件服务），fix2 只认 .json 没认上，
-                // cookie 没合并。纯字符串 ext 只要是 http(s) 地址或
-                // 路径形态（.json/.txt/无后缀都认），就读文件尝试按
-                // JSON 解析找 cookie；找到拼 {"json":原地址,"cookie":...}
-                // 给蜘蛛 init（homeContent 仍按 json 指针拉 class/filters，
-                // setCookie 读 ext.cookie 判登录）；解析不出原样返回。
-                String lowerExt = trimmed.toLowerCase(java.util.Locale.US);
-                boolean httpRef = lowerExt.startsWith("http://")
-                        || lowerExt.startsWith("https://");
-                boolean pathRef = trimmed.contains("/") || trimmed.contains(".");
-                boolean fileRef = trimmed.length() > 0 && (httpRef || pathRef);
-                String refKind = !fileRef ? "none"
-                        : (localFileForRef(trimmed) != null ? "local-file"
-                        : (httpRef ? "http" : "local-path"));
-                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                        + " extForm=plain extLen=" + trimmed.length()
-                        + " fileRef=" + fileRef + " refKind=" + refKind);
-                if (!fileRef) return ext;
-                String text = readExtJsonRef(trimmed);
-                if (text == null || text.length() == 0) {
-                    SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                            + " ref unreadable refKind=" + refKind
-                            + ", cookie not merged");
-                    return ext;
+            String extForm = trimmed.startsWith("{") ? "object" : "plain";
+            String ref = null;
+            if (trimmed.startsWith("{")) {
+                JSONObject obj = new JSONObject(trimmed);
+                if (obj.optString("cookie", "").length() > 0) {
+                    SpiderLog.log("bili-ext-fix4 site=" + key
+                            + " extForm=object cookie already in ext, cache untouched");
+                    return;
                 }
-                JSONObject fileObj;
-                try {
-                    fileObj = new JSONObject(text);
-                } catch (Throwable parseErr) {
-                    SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                            + " ref not json, cookie not merged");
-                    return ext;
-                }
-                StringBuilder fileKeys = new StringBuilder();
-                Iterator<String> fit = fileObj.keys();
-                while (fit.hasNext()) {
-                    if (fileKeys.length() > 0) fileKeys.append(",");
-                    fileKeys.append(fit.next());
-                }
-                String fileCookie = fileObj.optString("cookie", "");
-                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                        + " fileKeys=[" + fileKeys + "]"
-                        + " cookieLen=" + fileCookie.length());
-                if (fileCookie.length() == 0) return ext;
-                JSONObject merged = new JSONObject();
-                merged.put("json", trimmed);
-                merged.put("cookie", fileCookie);
-                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                        + " cookie merged into ext cookieLen=" + fileCookie.length());
-                return merged.toString();
+                ref = obj.optString("json", "");
+                if (ref.length() == 0) ref = null;
+            } else if (trimmed.length() > 0
+                    && (trimmed.contains("/") || trimmed.contains("."))) {
+                ref = trimmed;
             }
-            JSONObject obj = new JSONObject(ext);
-            StringBuilder keys = new StringBuilder();
-            Iterator<String> it = obj.keys();
-            while (it.hasNext()) {
-                if (keys.length() > 0) keys.append(",");
-                keys.append(it.next());
-            }
-            String cookie = obj.optString("cookie", "");
-            SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                    + " extKeys=[" + keys + "] extLen=" + ext.length()
-                    + " hasCookieKey=" + obj.has("cookie")
-                    + " cookieLen=" + cookie.length());
-            if (cookie.length() > 0) return ext;
-            String jsonRef = obj.optString("json", "");
-            if (jsonRef.length() == 0) {
-                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                        + " no cookie in ext and no json ref, config must supply cookie");
-                return ext;
-            }
-            String text = readExtJsonRef(jsonRef);
+            SpiderLog.log("bili-ext-fix4 site=" + key
+                    + " extForm=" + extForm + " extLen=" + trimmed.length()
+                    + " extIntact=true ref=" + (ref != null));
+            if (ref == null) return;
+            String text = readExtJsonRef(ref);
             if (text == null || text.length() == 0) {
-                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                        + " json ref unreadable, cookie not merged");
-                return ext;
+                SpiderLog.log("bili-ext-fix4 site=" + key + " ref unreadable, cache untouched");
+                return;
             }
-            JSONObject fileObj = new JSONObject(text);
+            JSONObject fileObj;
+            try {
+                fileObj = new JSONObject(text);
+            } catch (Throwable parseErr) {
+                SpiderLog.log("bili-ext-fix4 site=" + key + " ref not json, cache untouched");
+                return;
+            }
             StringBuilder fileKeys = new StringBuilder();
             Iterator<String> fit = fileObj.keys();
             while (fit.hasNext()) {
@@ -343,17 +303,27 @@ public class SiteApi {
                 fileKeys.append(fit.next());
             }
             String fileCookie = fileObj.optString("cookie", "");
-            SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                    + " fileKeys=[" + fileKeys + "]"
-                    + " jsonCookieLen=" + fileCookie.length());
-            if (fileCookie.length() == 0) return ext;
-            obj.put("cookie", fileCookie);
-            SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
-                    + " cookie merged into ext cookieLen=" + fileCookie.length());
-            return obj.toString();
+            SpiderLog.log("bili-ext-fix4 site=" + key
+                    + " fileKeys=[" + fileKeys + "] cookieLen=" + fileCookie.length());
+            if (fileCookie.length() == 0) return;
+            File cache = Path.tv("bilibili");
+            String existing = cache.isFile() ? Path.read(cache) : "";
+            if (fileCookie.equals(existing)) {
+                SpiderLog.log("bili-ext-fix4 site=" + key
+                        + " cookie cache already same len=" + fileCookie.length()
+                        + " path=" + cache.getAbsolutePath());
+                return;
+            }
+            File parent = cache.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            FileOutputStream fos = new FileOutputStream(cache);
+            fos.write(fileCookie.getBytes("UTF-8"));
+            fos.close();
+            SpiderLog.log("bili-ext-fix4 site=" + key
+                    + " cookie cache written len=" + fileCookie.length()
+                    + " path=" + cache.getAbsolutePath());
         } catch (Throwable e) {
-            SpiderLog.log("bili-ext-fix3 enrich fail site=" + site.getKey() + " err=" + e);
-            return ext;
+            SpiderLog.log("bili-ext-fix4 prepare fail site=" + site.getKey() + " err=" + e);
         }
     }
 

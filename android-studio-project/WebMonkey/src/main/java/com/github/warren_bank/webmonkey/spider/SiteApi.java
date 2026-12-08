@@ -257,28 +257,41 @@ public class SiteApi {
         try {
             String trimmed = ext == null ? "" : ext.trim();
             if (!trimmed.startsWith("{")) {
-                // bili-ext-fix2：真机 extLen=42 且无 bili-ext-fix1 日志，
-                // 根因是哔哩 ext 不是 JSON 对象、是纯字符串指针（指向
-                // bilibili.json 的路径/地址），旧版在这里静默早退，
-                // cookie 合并从没触发。纯字符串 ext 若指向 .json，
-                // 读文件找 cookie，找到就拼成 {"json":指针,"cookie":...}
-                // 交给蜘蛛 init（class/filters 来源不变，登录判定拿到
-                // cookie）；找不到原样返回，不改变蜘蛛原有读法。
+                // bili-ext-fix3：真机哔哩 ext 是纯字符串
+                // http://127.0.0.1:9978/file/lz/bilibili.txt（.txt 后缀、
+                // 走 9978 本地文件服务），fix2 只认 .json 没认上，
+                // cookie 没合并。纯字符串 ext 只要是 http(s) 地址或
+                // 路径形态（.json/.txt/无后缀都认），就读文件尝试按
+                // JSON 解析找 cookie；找到拼 {"json":原地址,"cookie":...}
+                // 给蜘蛛 init（homeContent 仍按 json 指针拉 class/filters，
+                // setCookie 读 ext.cookie 判登录）；解析不出原样返回。
                 String lowerExt = trimmed.toLowerCase(java.util.Locale.US);
-                boolean jsonRef = lowerExt.endsWith(".json")
-                        || ((lowerExt.startsWith("http://") || lowerExt.startsWith("https://"))
-                                && lowerExt.contains(".json"));
-                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                boolean httpRef = lowerExt.startsWith("http://")
+                        || lowerExt.startsWith("https://");
+                boolean pathRef = trimmed.contains("/") || trimmed.contains(".");
+                boolean fileRef = trimmed.length() > 0 && (httpRef || pathRef);
+                String refKind = !fileRef ? "none"
+                        : (localFileForRef(trimmed) != null ? "local-file"
+                        : (httpRef ? "http" : "local-path"));
+                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
                         + " extForm=plain extLen=" + trimmed.length()
-                        + " jsonRef=" + jsonRef);
-                if (!jsonRef || trimmed.length() == 0) return ext;
+                        + " fileRef=" + fileRef + " refKind=" + refKind);
+                if (!fileRef) return ext;
                 String text = readExtJsonRef(trimmed);
                 if (text == null || text.length() == 0) {
-                    SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
-                            + " json ref unreadable, cookie not merged");
+                    SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
+                            + " ref unreadable refKind=" + refKind
+                            + ", cookie not merged");
                     return ext;
                 }
-                JSONObject fileObj = new JSONObject(text);
+                JSONObject fileObj;
+                try {
+                    fileObj = new JSONObject(text);
+                } catch (Throwable parseErr) {
+                    SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
+                            + " ref not json, cookie not merged");
+                    return ext;
+                }
                 StringBuilder fileKeys = new StringBuilder();
                 Iterator<String> fit = fileObj.keys();
                 while (fit.hasNext()) {
@@ -286,14 +299,14 @@ public class SiteApi {
                     fileKeys.append(fit.next());
                 }
                 String fileCookie = fileObj.optString("cookie", "");
-                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
-                        + " jsonFileKeys=[" + fileKeys + "]"
-                        + " jsonCookieLen=" + fileCookie.length());
+                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
+                        + " fileKeys=[" + fileKeys + "]"
+                        + " cookieLen=" + fileCookie.length());
                 if (fileCookie.length() == 0) return ext;
                 JSONObject merged = new JSONObject();
                 merged.put("json", trimmed);
                 merged.put("cookie", fileCookie);
-                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
                         + " cookie merged into ext cookieLen=" + fileCookie.length());
                 return merged.toString();
             }
@@ -305,20 +318,20 @@ public class SiteApi {
                 keys.append(it.next());
             }
             String cookie = obj.optString("cookie", "");
-            SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+            SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
                     + " extKeys=[" + keys + "] extLen=" + ext.length()
                     + " hasCookieKey=" + obj.has("cookie")
                     + " cookieLen=" + cookie.length());
             if (cookie.length() > 0) return ext;
             String jsonRef = obj.optString("json", "");
             if (jsonRef.length() == 0) {
-                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
                         + " no cookie in ext and no json ref, config must supply cookie");
                 return ext;
             }
             String text = readExtJsonRef(jsonRef);
             if (text == null || text.length() == 0) {
-                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
                         + " json ref unreadable, cookie not merged");
                 return ext;
             }
@@ -330,25 +343,51 @@ public class SiteApi {
                 fileKeys.append(fit.next());
             }
             String fileCookie = fileObj.optString("cookie", "");
-            SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
-                    + " jsonFileKeys=[" + fileKeys + "]"
+            SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
+                    + " fileKeys=[" + fileKeys + "]"
                     + " jsonCookieLen=" + fileCookie.length());
             if (fileCookie.length() == 0) return ext;
             obj.put("cookie", fileCookie);
-            SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+            SpiderLog.log("bili-ext-fix3 site=" + site.getKey()
                     + " cookie merged into ext cookieLen=" + fileCookie.length());
             return obj.toString();
         } catch (Throwable e) {
-            SpiderLog.log("bili-ext-fix2 enrich fail site=" + site.getKey() + " err=" + e);
+            SpiderLog.log("bili-ext-fix3 enrich fail site=" + site.getKey() + " err=" + e);
             return ext;
         }
     }
 
-    /** 读 ext.json 指向的文件：http(s) 拉取（8 秒超时、上限 1MB），本地按配置目录解析。 */
+    /**
+     * bili-ext-fix3：127.0.0.1/localhost 的 /file/<path> 是 TVBox 本地
+     * 文件服务形态（真机 http://127.0.0.1:9978/file/lz/bilibili.txt），
+     * 9978 服务在我们这边未必在（代理在 9979），优先直读本地文件
+     * /storage/emulated/0/<path>。不是这种形态返回 null。
+     */
+    private File localFileForRef(String ref) {
+        try {
+            String lower = ref.toLowerCase(java.util.Locale.US);
+            if (!lower.startsWith("http://127.0.0.1")
+                    && !lower.startsWith("http://localhost")) return null;
+            int idx = lower.indexOf("/file/");
+            if (idx < 0) return null;
+            String path = ref.substring(idx + "/file/".length());
+            int q = path.indexOf('?');
+            if (q >= 0) path = path.substring(0, q);
+            if (path.length() == 0 || path.contains("..")) return null;
+            return new File("/storage/emulated/0/" + path);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** 读 ext 指向的文件：本地文件服务形态直读，http(s) 拉取（8 秒超时、上限 1MB），本地按配置目录解析。 */
     private String readExtJsonRef(String ref) {
         try {
             InputStream is;
-            if (ref.startsWith("http://") || ref.startsWith("https://")) {
+            File local = localFileForRef(ref);
+            if (local != null && local.isFile()) {
+                is = new FileInputStream(local);
+            } else if (ref.startsWith("http://") || ref.startsWith("https://")) {
                 HttpURLConnection conn = (HttpURLConnection) new URL(ref).openConnection();
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);

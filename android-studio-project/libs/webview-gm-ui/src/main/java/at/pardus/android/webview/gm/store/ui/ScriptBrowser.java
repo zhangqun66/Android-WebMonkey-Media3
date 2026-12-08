@@ -355,6 +355,27 @@ public class ScriptBrowser {
     return browser == null ? null : browser.findViewById(R.id.btnMenu);
   }
 
+  // 标签计数按钮（多标签）：跟上面同款，App 侧
+  // BrowserActivity_Base.setupTabsButton() 接点击（开标签列表）、
+  // updateTabCountButtons() 刷数字。
+  public View getTabsButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnTabs);
+  }
+
+  /**
+   * 关标签时调：清掉 loadUrl 防抖定时器的待执行回调，免得关标签后
+   * 定时器对已销毁的 WebView 调 loadUrl；并停掉当前加载。
+   * WebView 本身的 destroy 由 App 侧在摘完 JS 接口后调。
+   */
+  public void dispose() {
+    unsetLoadUrlTimer();
+    pendingLoadingUrl = null;
+    pendingLoadingUrlWithHash = null;
+    if (webView != null) {
+      webView.stopLoading();
+    }
+  }
+
   // 导航栏补齐（后退/前进/主页/锁图标/进度条）：跟上面同款，
   // App 侧 BrowserActivity_Base.setupNavBar() 接点击、refreshNavBar()
   // 刷状态、onBrowserProgress() 驱动进度条。

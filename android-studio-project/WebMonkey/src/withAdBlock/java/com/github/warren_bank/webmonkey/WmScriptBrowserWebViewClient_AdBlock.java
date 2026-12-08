@@ -60,15 +60,29 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
 
   @Override
   public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-    Media3Sniffer.note(url);
+    Media3Sniffer.note(view, url);
     return shouldBlockRequest(url);
   }
 
   @Override
   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
     String url = request.getUrl().toString();
-    Media3Sniffer.note(url);
+    Media3Sniffer.note(view, url);
     return shouldBlockRequest(url);
+  }
+
+  /** 关标签时调：注销自己的偏好监听，再走父类的注销。 */
+  @Override
+  public void dispose() {
+    try {
+      if (prefsChangeListener != null) {
+        SettingsUtils.getPrefs(context)
+                .unregisterOnSharedPreferenceChangeListener(prefsChangeListener);
+        prefsChangeListener = null;
+      }
+    } catch (Throwable ignored) {
+    }
+    super.dispose();
   }
 
   private void updateIsEnabled(Context context) {

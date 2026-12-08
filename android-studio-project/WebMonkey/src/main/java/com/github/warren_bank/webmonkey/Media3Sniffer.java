@@ -1,96 +1,135 @@
 package com.github.warren_bank.webmonkey;
 
+import android.webkit.WebView;
+
+import java.util.ArrayList;
+import java.util.WeakHashMap;
+
 /**
- * Remembers the most recent media request seen by the WebView.
+ * Remembers the most recent media request seen by each browser tab's WebView.
  *
  * This is the native-side fallback for players the injected script cannot reach:
  * a <video> inside a cross-origin iframe, or a player that builds a blob: URL.
  * Manifest URLs (m3u8 / mpd) are preferred over progressive files.
+ *
+ * 多标签隔离：状态按 WebView 分键存（WeakHashMap，标签关掉 WebView 被回收
+ * 后条目自动消失）。后台标签进新页 clear() 只清自己的列表，不会清掉当前
+ * 标签的；“Play with Media3”/嗅探列表只读当前标签的，不会播错标签的视频。
  */
 public final class Media3Sniffer {
 
   private static final long MAX_AGE_MS = 30000L;
 
-  // 浏览器嗅探列表：本页抓到的媒体地址（去重、最新在前、上限 20 条）。
-  // note() 从 shouldInterceptRequest（IO 线程）调，list()/clear() 从 UI 线程调，
-  // 用 synchronized 护着，避免遍历时被改。recent()/hasRecentManifest() 不动，
-  // 菜单“Play with Media3”和全屏交接还走它们。
+  // 每标签一份状态：嗅探列表（去重、最新在前、上限 20 条）+
+  // 最近的 manifest/文件地址（30 秒有效期）。
   private static final int MAX_LIST = 20;
-  private static final java.util.ArrayList<String> recentList = new java.util.ArrayList<String>();
 
-  private static volatile String lastManifestUrl;
-  private static volatile long lastManifestTs;
+  private static final class State {
+    final ArrayList<String> list = new ArrayList<String>();
+    String lastManifestUrl;
+    long lastManifestTs;
+    String lastFileUrl;
+    long lastFileTs;
+  }
 
-  private static volatile String lastFileUrl;
-  private static volatile long lastFileTs;
+  // note() 从 shouldInterceptRequest（IO 线程）调，list()/clear()/recent()
+  // 从 UI 线程调，全部 synchronized(states) 护着，避免遍历时被改。
+  private static final WeakHashMap<WebView, State> states =
+          new WeakHashMap<WebView, State>();
 
   private Media3Sniffer() {}
 
-  /** 本页嗅到的媒体地址（最新在前，返回副本，外面随便改）。 */
-  public static java.util.ArrayList<String> list() {
-    synchronized (recentList) {
-      return new java.util.ArrayList<String>(recentList);
+  private static State stateFor(WebView view, boolean create) {
+    if (view == null) return null;
+    State state = states.get(view);
+    if ((state == null) && create) {
+      state = new State();
+      states.put(view, state);
+    }
+    return state;
+  }
+
+  /** 本标签本页嗅到的媒体地址（最新在前，返回副本，外面随便改）。 */
+  public static ArrayList<String> list(WebView view) {
+    synchronized (states) {
+      State state = stateFor(view, false);
+      return (state == null)
+              ? new ArrayList<String>()
+              : new ArrayList<String>(state.list);
     }
   }
 
-  /** 进新页时清空（浏览器 onPageStarted 调），免得旧页的地址混进来。 */
-  public static void clear() {
-    synchronized (recentList) {
-      recentList.clear();
-    }
-    lastManifestUrl = null;
-    lastFileUrl = null;
-  }
-
-  /** 记一条媒体地址进列表（去重、最新在前、超 20 条丢最旧的）。 */
-  private static void noteList(String url) {
-    synchronized (recentList) {
-      recentList.remove(url);
-      recentList.add(0, url);
-      while (recentList.size() > MAX_LIST) recentList.remove(recentList.size() - 1);
+  /** 进新页时清空本标签的记录（浏览器 onPageStarted 调），免得旧页的地址混进来。 */
+  public static void clear(WebView view) {
+    synchronized (states) {
+      State state = stateFor(view, false);
+      if (state == null) return;
+      state.list.clear();
+      state.lastManifestUrl = null;
+      state.lastFileUrl = null;
     }
   }
 
-  public static void note(String url) {
-    if (url == null || url.isEmpty()) return;
+  /** 记一条媒体地址进本标签列表（去重、最新在前、超 20 条丢最旧的）。 */
+  private static void noteList(State state, String url) {
+    state.list.remove(url);
+    state.list.add(0, url);
+    while (state.list.size() > MAX_LIST) state.list.remove(state.list.size() - 1);
+  }
+
+  public static void note(WebView view, String url) {
+    if ((view == null) || (url == null) || url.isEmpty()) return;
 
     String lower = url.toLowerCase();
     int cut = lower.indexOf('?');
     if (cut < 0) cut = lower.indexOf('#');
     String path = (cut < 0) ? lower : lower.substring(0, cut);
 
+    boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
+    boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
+      || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
+    if (!manifest && !file) return;
+
     long now = System.currentTimeMillis();
 
-    if (path.endsWith(".m3u8") || path.endsWith(".mpd")) {
-      lastManifestUrl = url;
-      lastManifestTs = now;
-      noteList(url);
-      return;
-    }
-
-    if (path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
-      || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov")) {
-      lastFileUrl = url;
-      lastFileTs = now;
-      noteList(url);
+    synchronized (states) {
+      State state = stateFor(view, true);
+      if (manifest) {
+        state.lastManifestUrl = url;
+        state.lastManifestTs = now;
+      } else {
+        state.lastFileUrl = url;
+        state.lastFileTs = now;
+      }
+      noteList(state, url);
     }
   }
 
-  /** newest usable media URL, manifests first */
-  public static String recent() {
-    long now = System.currentTimeMillis();
+  /** newest usable media URL for this tab, manifests first */
+  public static String recent(WebView view) {
+    synchronized (states) {
+      State state = stateFor(view, false);
+      if (state == null) return null;
 
-    if (lastManifestUrl != null && (now - lastManifestTs) <= MAX_AGE_MS) {
-      return lastManifestUrl;
+      long now = System.currentTimeMillis();
+
+      if (state.lastManifestUrl != null && (now - state.lastManifestTs) <= MAX_AGE_MS) {
+        return state.lastManifestUrl;
+      }
+      if (state.lastFileUrl != null && (now - state.lastFileTs) <= MAX_AGE_MS) {
+        return state.lastFileUrl;
+      }
+      return null;
     }
-    if (lastFileUrl != null && (now - lastFileTs) <= MAX_AGE_MS) {
-      return lastFileUrl;
-    }
-    return null;
   }
 
-  /** true when a stream manifest was seen recently (used to decide on full-screen hand-off) */
-  public static boolean hasRecentManifest() {
-    return lastManifestUrl != null && (System.currentTimeMillis() - lastManifestTs) <= MAX_AGE_MS;
+  /** true when a stream manifest was seen recently in this tab (used to decide on full-screen hand-off) */
+  public static boolean hasRecentManifest(WebView view) {
+    synchronized (states) {
+      State state = stateFor(view, false);
+      return (state != null)
+        && (state.lastManifestUrl != null)
+        && ((System.currentTimeMillis() - state.lastManifestTs) <= MAX_AGE_MS);
+    }
   }
 }

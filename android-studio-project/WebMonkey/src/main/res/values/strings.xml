@@ -9,6 +9,7 @@
   <string name="menu_bookmarks">收藏管理</string>
   <string name="menu_history">历史记录</string>
   <string name="menu_downloads">下载管理</string>
+  <string name="menu_new_tab">新建标签</string>
   <string name="menu_find">页内查找</string>
   <string name="menu_desktop">桌面版</string>
   <string name="menu_textzoom">字号</string>

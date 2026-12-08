@@ -1,0 +1,2073 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 4902d53..4db07c6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1,6 +1,7 @@
+ package com.github.warren_bank.webmonkey;
+ 
+ import com.github.warren_bank.webmonkey.file_input.CaptureImageFileHelper;
++import com.github.warren_bank.webmonkey.file_input.FileUriListener;
+ import com.github.warren_bank.webmonkey.file_input.InputFileHelper;
+ import com.github.warren_bank.webmonkey.settings.SettingsActivity;
+ import com.github.warren_bank.webmonkey.settings.SettingsUtils;
+@@ -19,6 +20,7 @@ import java.util.List;
+ import at.pardus.android.webview.gm.demo.WebViewGmImpl;
+ import at.pardus.android.webview.gm.run.WebViewClientGm;
+ import at.pardus.android.webview.gm.run.WebViewGm;
++import at.pardus.android.webview.gm.store.ui.ScriptBrowser;
+ 
+ import android.app.AlertDialog;
+ import android.app.DownloadManager;
+@@ -40,6 +42,7 @@ import android.os.Message;
+ import android.text.Editable;
+ import android.text.TextWatcher;
+ import android.util.Rational;
++import android.view.Gravity;
+ import android.view.Menu;
+ import android.view.MenuItem;
+ import android.view.View;
+@@ -50,6 +53,7 @@ import android.webkit.CookieManager;
+ import android.webkit.URLUtil;
+ import android.webkit.WebView;
+ import android.widget.EditText;
++import android.widget.FrameLayout;
+ import android.widget.LinearLayout;
+ import android.widget.ProgressBar;
+ import android.widget.ScrollView;
+@@ -62,16 +66,33 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   private LinearLayout tabBarView;
+ 
+   // AI 写源（fix43）：菜单“AI 写源”打开，底部浮出写源面板；懒建，
+-  // 第一次点菜单时才建（那时 scriptBrowser 已有）。
++  // 第一次点菜单时才建（那时 scriptBrowser 已有）。多标签下它绑的是
++  // 建它时那个标签的 WebView，切了标签再开要按当前 WebView 重建，
++  // 所以把绑定的 WebView 也记下来比对。
+   private AiSourceWriter aiSourceWriter;
+-
+-  // 当前页是否正在加载（WmWebChromeClient.onProgressChanged 转发进来，
+-  // 见 onBrowserProgress）：决定刷新按钮显示 ✕ 还是 ↻、进度条显隐。
+-  private boolean browserLoading;
+-
+-  // 页内查找栏是否开着（⋮ 菜单“页内查找”打开）：进小窗时随工具栏
+-  // 一起藏、出小窗按这个状态恢复；返回键先关它再走原来的返回。
+-  private boolean findBarOpen;
++  private WebView aiSourceWriterWebView;
++
++  // ---- 多标签（P1-1 第一轮）----
++  // 每标签一个完整的 ScriptBrowser（工具栏+地址栏+查找栏+WebViewGm
++  // 整套），切换就是把整套视图换进常驻容器；父类字段 scriptBrowser
++  // 始终指向当前标签，既有代码读它即操作当前标签。
++  // 不变量：scriptBrowser == tabs.get(currentTabIndex).scriptBrowser
++  //（tabs 非空时）。
++  private static final int MAX_TABS = 10;
++  private final java.util.List<BrowserTab> tabs =
++          new java.util.ArrayList<BrowserTab>();
++  private int currentTabIndex = -1;
++  private long nextTabId = 1;
++
++  // 浏览器外壳：顶部标签栏 + 容器，只建一次；切标签只换容器里的
++  // 子视图（整套 ScriptBrowser 视图），不重建外壳，防
++  // child-already-has-parent 崩溃（换子视图前摘 parent）。
++  private LinearLayout browserWrapper;
++  private FrameLayout browserContainer;
++  private boolean browserWrapperShown;
++
++  // WmScriptJsCode 静态资源只初始化一次（每标签接线都会走到这里）。
++  private boolean scriptJsCodeStaticInitDone;
+ 
+   @Override
+   public void onCreate(Bundle savedInstanceState) {
+@@ -81,35 +102,470 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     requestWindowFeature(Window.FEATURE_NO_TITLE);
+     super.onCreate(savedInstanceState);
+ 
++    // 文件选择回调路由：静态监听只注册这一个路由器，转发给当前
++    // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
++    registerFileUriRouter();
++
++    // 首个标签：父类 openScriptBrowser 已建好 scriptBrowser 并
++    // setContentView（主页加载的 250ms 防抖还没到），登记成
++    // tab[0] 并接线，跟单标签时同一套接线、同一时机。
++    BrowserTab firstTab = new BrowserTab(nextTabId++, scriptBrowser);
++    tabs.add(firstTab);
++    currentTabIndex = 0;
++    wireTab(firstTab);
++
++    processIntent(getIntent());
++
++    WmScriptUpdateMgr.run_check_interval(this, scriptStore);
++  }
++
++  /**
++   * 给一个标签全套接线：菜单/导航/长按/查找栏/标签计数按钮、
++   * WebViewClient（嗅探+注入）、WmJsApi 桥、下载/Media3 桥/
++   * WebChromeClient/WebView 设置。首个标签和新建标签都走这里；
++   * ScriptBrowser 构造即开始加载主页（250ms 防抖），同步接线在
++   * 首载之前完成，嗅探/注入不会漏首载。
++   */
++  private void wireTab(final BrowserTab tab) {
++    ScriptBrowser sb = tab.scriptBrowser;
++
+     // ⋮ 菜单按钮改成 PopupMenu（见 setupMenuButton 的注释）。
+-    setupMenuButton();
++    setupMenuButton(sb);
+ 
+     // 导航栏按钮（后退/前进/主页/停止-刷新合一，见 setupNavBar）。
+-    setupNavBar();
++    setupNavBar(tab);
+ 
+     // 长按菜单（链接打开/复制/分享、图片保存，见 setupLongPressMenu）。
+-    setupLongPressMenu();
++    setupLongPressMenu(tab);
+ 
+     // 页内查找栏接线（默认隐藏，⋮ 菜单打开，见 setupFindBar）。
+-    setupFindBar();
++    setupFindBar(tab);
+ 
+-    WebViewGm webViewGm = scriptBrowser.getWebView();
++    // 标签计数按钮（点开标签列表、长按新建，见 setupTabsButton）。
++    setupTabsButton(tab);
++
++    WebViewGm webViewGm = sb.getWebView();
+     customizeWebView(webViewGm);
+ 
+     WebViewClientGm webViewClient = webViewGm.getWebViewClient();
++    tab.webViewClient = webViewClient;
+     String secret = webViewClient.getSecret();
+-    WmJsApi jsApi = new WmJsApi(secret, /* Activity */ this, /* WebViewGm */ webViewGm, /* IBrowser */ this);
++    // IBrowser 按标签绑定：后台标签的 GM 脚本调 loadUrl 只改它自己
++    // 的地址栏，不串到前台（见 tabBrowser）。
++    WmJsApi jsApi = new WmJsApi(secret, /* Activity */ this, /* WebViewGm */ webViewGm, /* IBrowser */ tabBrowser(tab));
+ 
+-    WmScriptJsCode.initStaticResources(/* Context */ this);
++    if (!scriptJsCodeStaticInitDone) {
++      scriptJsCodeStaticInitDone = true;
++      WmScriptJsCode.initStaticResources(/* Context */ this);
++    }
+     WmScriptJsCode scriptJsCode = new WmScriptJsCode(jsApi);
+     webViewGm.addJavascriptInterface(jsApi.getJsInterface(), WmJsApi.GlobalJsApiNamespace);
+     webViewClient.setScriptJsCode(scriptJsCode);
+ 
+-    initWebView(webViewGm);
++    initWebView(tab);
+ 
+-    processIntent(getIntent());
++    updateTabCountButtons();
++  }
+ 
+-    WmScriptUpdateMgr.run_check_interval(this, scriptStore);
++  /** 绑到某个标签的 IBrowser：GM 脚本读/改的都是这个标签的地址。 */
++  private IBrowser tabBrowser(final BrowserTab tab) {
++    return new IBrowser() {
++      @Override
++      public String getCurrentUrl() {
++        return tab.scriptBrowser.getCurrentUrl();
++      }
++
++      @Override
++      public void setCurrentUrl(String url) {
++        tab.scriptBrowser.changeAddressField(url);
++      }
++    };
++  }
++
++  // ---- 多标签管理（新建/切换/关闭/列表）----
++
++  /** 当前标签（没有则 null）。 */
++  private BrowserTab currentTab() {
++    if (currentTabIndex < 0 || currentTabIndex >= tabs.size()) return null;
++    return tabs.get(currentTabIndex);
++  }
++
++  /** WebView 对应的标签（进度回调等按来源找标签用）。 */
++  private BrowserTab tabForWebView(WebView view) {
++    if (view == null) return null;
++    for (BrowserTab tab : tabs) {
++      if (tab.webView == view) return tab;
++    }
++    return null;
++  }
++
++  /**
++   * 这个 WebView 是不是当前标签的。嗅探/进度/SSL/Media3 交接等
++   * 回调靠它区分前台后台：后台标签的事件不碰前台 UI、不抢播放器。
++   */
++  public boolean isCurrentTabWebView(WebView view) {
++    BrowserTab current = currentTab();
++    return current != null && current.webView == view;
++  }
++
++  /**
++   * 文件选择回调路由：InputFileHelper/CaptureImageFileHelper 的静态
++   * 监听只注册这一个路由器，结果转发给当前标签的 WmWebChromeClient。
++   * 以前每建一个 WmWebChromeClient 就把自己注册进去，多标签下后建
++   * 的顶掉先建的，在旧标签点上传回调会投递错标签、选择丢失。
++   * 上传选择器打开期间浏览器不在前台、切不了标签，回来时当前标签
++   * 还是发起上传的那个，路由到当前标签是对的。
++   */
++  private void registerFileUriRouter() {
++    FileUriListener router = new FileUriListener() {
++      @Override
++      public void onFileUri(Uri[] files) {
++        BrowserTab current = currentTab();
++        if (current != null && current.chromeClient != null) {
++          current.chromeClient.onFileUri(files);
++        }
++      }
++    };
++    CaptureImageFileHelper.setFileUriListener(router);
++    InputFileHelper.setFileUriListener(router);
++  }
++
++  /** 标签计数按钮接线：点开标签列表，长按直接新建标签。 */
++  private void setupTabsButton(BrowserTab tab) {
++    try {
++      View btnTabs = tab.scriptBrowser.getTabsButton();
++      if (btnTabs == null) return;
++      btnTabs.setOnClickListener(new View.OnClickListener() {
++        @Override
++        public void onClick(View v) {
++          showTabList();
++        }
++      });
++      btnTabs.setOnLongClickListener(new View.OnLongClickListener() {
++        @Override
++        public boolean onLongClick(View v) {
++          openNewTab(null, true);
++          return true;
++        }
++      });
++    } catch (Throwable ignored) {}
++  }
++
++  /** 所有标签的计数按钮同步显示标签个数。 */
++  private void updateTabCountButtons() {
++    String count = String.valueOf(tabs.size());
++    for (BrowserTab tab : tabs) {
++      try {
++        TextView btnTabs = (TextView) tab.scriptBrowser.getTabsButton();
++        if (btnTabs != null) btnTabs.setText(count);
++      } catch (Throwable ignored) {}
++    }
++  }
++
++  /**
++   * 新建标签：url 为 null/空开主页。满 10 个提示先关几个。
++   * switchTo=false 时后台开（第二轮长按“新标签打开”用），
++   * 开完即 onPause，不出声、不抢前台。
++   */
++  public void openNewTab(String url, boolean switchTo) {
++    try {
++      if (tabs.size() >= MAX_TABS) {
++        Toast.makeText(this, "标签已满（最多 " + MAX_TABS + " 个），先关几个",
++                Toast.LENGTH_SHORT).show();
++        return;
++      }
++      if (scriptStore == null) {
++        Toast.makeText(this, "浏览器还没准备好", Toast.LENGTH_SHORT).show();
++        return;
++      }
++      String startUrl = (url != null && url.length() > 0)
++              ? url : SettingsUtils.getHomePage(this);
++      ScriptBrowser sb = new ScriptBrowser(this, scriptStore, startUrl);
++      BrowserTab tab = new BrowserTab(nextTabId++, sb);
++      tabs.add(tab);
++      wireTab(tab);
++      if (switchTo) {
++        switchToTab(tabs.size() - 1);
++      } else {
++        try { tab.webView.onPause(); } catch (Throwable ignored) {}
++        updateTabCountButtons();
++      }
++    } catch (Throwable e) {
++      Toast.makeText(this, "新建标签失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  /**
++   * 切到某个标签：旧标签 webView.onPause()（只停它自己的 JS/渲染，
++   * 绝不能用 ScriptBrowser.pause()，pauseTimers 是进程级的，会把
++   * 所有标签的定时器都停了）→ 容器换整套视图 → 父类字段改指 →
++   * 新标签 onResume + 主题着色 + 导航栏/进度条按记录的状态恢复。
++   */
++  private void switchToTab(int index) {
++    if (index < 0 || index >= tabs.size()) return;
++    BrowserTab target = tabs.get(index);
++    BrowserTab current = currentTab();
++    target.lastActiveAt = System.currentTimeMillis();
++    if (target == current) return;
++
++    if (current != null) {
++      try { current.webView.onPause(); } catch (Throwable ignored) {}
++    }
++    currentTabIndex = index;
++    scriptBrowser = target.scriptBrowser;
++    showBrowserView(target.scriptBrowser.getBrowser());
++    WebViewSettingsMgr.setCurrentWebView(target.webView);
++    try { target.webView.onResume(); } catch (Throwable ignored) {}
++    try { target.webView.requestFocus(); } catch (Throwable ignored) {}
++    applyBrowserToolbarTheme(target.scriptBrowser, SpiderTheme.load(this));
++    refreshNavBar(target);
++    // 进度条按这个标签记录的加载状态恢复。
++    try {
++      ProgressBar bar = (ProgressBar) target.scriptBrowser.getProgressBar();
++      if (bar != null) {
++        bar.setProgress(target.progress);
++        bar.setVisibility(target.loading ? View.VISIBLE : View.GONE);
++      }
++    } catch (Throwable ignored) {}
++    updateTabCountButtons();
++  }
++
++  /**
++   * 关闭一个标签：关当前切邻居（优先前一个）；关到只剩一个再关，
++   * 变成主页新标签（保持浏览器可用）。销毁走 destroyTab 的释放顺序。
++   */
++  private void closeTab(BrowserTab tab) {
++    int index = tabs.indexOf(tab);
++    if (index < 0) return;
++    if (tabs.size() == 1) {
++      // 先后台开一个主页标签，再关旧的（递归走下面的正常关闭，
++      // 当前标签切到新主页标签）。新建失败就留着旧的，不关。
++      openNewTab(null, false);
++      if (tabs.size() == 1) return;
++      closeTab(tab);
++      return;
++    }
++    boolean wasCurrent = (index == currentTabIndex);
++    tabs.remove(index);
++    if (index < currentTabIndex) currentTabIndex--;
++    if (wasCurrent) {
++      currentTabIndex = -1;
++      switchToTab(index > 0 ? index - 1 : 0);
++    }
++    destroyTab(tab);
++    updateTabCountButtons();
++  }
++
++  /**
++   * 销毁一个已从列表摘掉的标签，释放顺序：摘视图 → 清防抖定时器
++   * 并停加载（ScriptBrowser.dispose）→ 注销偏好监听（Client.dispose）
++   * → 从设置注册表移除 → 摘 JS 接口 → destroy。
++   */
++  private void destroyTab(BrowserTab tab) {
++    try {
++      View browserView = tab.scriptBrowser.getBrowser();
++      if (browserView != null && browserView.getParent() != null) {
++        ((ViewGroup) browserView.getParent()).removeView(browserView);
++      }
++    } catch (Throwable ignored) {}
++    try { tab.scriptBrowser.dispose(); } catch (Throwable ignored) {}
++    try {
++      if (tab.webViewClient instanceof WmScriptBrowserWebViewClient_Base) {
++        ((WmScriptBrowserWebViewClient_Base) tab.webViewClient).dispose();
++      }
++    } catch (Throwable ignored) {}
++    WebViewSettingsMgr.unregisterWebView(tab.webView);
++    try { tab.webView.removeJavascriptInterface("WebViewGM"); } catch (Throwable ignored) {}
++    try { tab.webView.removeJavascriptInterface(WmJsApi.GlobalJsApiNamespace); } catch (Throwable ignored) {}
++    try { tab.webView.removeJavascriptInterface(Media3Bridge.JS_NAME); } catch (Throwable ignored) {}
++    try { tab.webView.destroy(); } catch (Throwable ignored) {}
++    if (aiSourceWriterWebView == tab.webView) {
++      aiSourceWriter = null;
++      aiSourceWriterWebView = null;
++    }
++  }
++
++  private int dp(int v) {
++    return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
++  }
++
++  /**
++   * 标签列表弹窗：顶部“标签（N）”+“+ 新建”，下面卡片列表
++   *（仿历史页版式）：标题+网址+右侧 ✕，当前标签 accent 描边并
++   * 标“当前”。点卡片切换并关弹窗；点 ✕ 关该标签，弹窗不关、
++   * 列表刷新、计数同步。
++   */
++  private void showTabList() {
++    try {
++      final SpiderTheme theme = SpiderTheme.load(this);
++      int pad = dp(16);
++
++      LinearLayout root = new LinearLayout(this);
++      root.setOrientation(LinearLayout.VERTICAL);
++      root.setBackgroundColor(theme.bg);
++      root.setPadding(pad, pad, pad, pad);
++
++      LinearLayout head = new LinearLayout(this);
++      head.setOrientation(LinearLayout.HORIZONTAL);
++      head.setGravity(Gravity.CENTER_VERTICAL);
++      final TextView tvTitle = new TextView(this);
++      tvTitle.setTextSize(18);
++      tvTitle.setTextColor(theme.text);
++      tvTitle.getPaint().setFakeBoldText(true);
++      tvTitle.setLayoutParams(new LinearLayout.LayoutParams(
++              0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
++      head.addView(tvTitle);
++      TextView tvNew = new TextView(this);
++      tvNew.setText("+ 新建");
++      tvNew.setTextSize(15);
++      tvNew.setTextColor(theme.accent);
++      tvNew.setPadding(dp(12), dp(4), 0, dp(4));
++      head.addView(tvNew);
++      root.addView(head);
++
++      ScrollView scroll = new ScrollView(this);
++      final LinearLayout list = new LinearLayout(this);
++      list.setOrientation(LinearLayout.VERTICAL);
++      scroll.addView(list);
++      LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
++              LinearLayout.LayoutParams.MATCH_PARENT,
++              LinearLayout.LayoutParams.WRAP_CONTENT);
++      scrollLp.setMargins(0, dp(8), 0, 0);
++      scroll.setLayoutParams(scrollLp);
++      root.addView(scroll);
++
++      final AlertDialog dialog = new AlertDialog.Builder(this)
++              .setView(root)
++              .create();
++
++      final Runnable rebuild = new Runnable() {
++        @Override
++        public void run() {
++          rebuildTabList(theme, tvTitle, list, dialog, this);
++        }
++      };
++
++      tvNew.setOnClickListener(new View.OnClickListener() {
++        @Override
++        public void onClick(View v) {
++          if (tabs.size() >= MAX_TABS) {
++            Toast.makeText(BrowserActivity_Base.this,
++                    "标签已满（最多 " + MAX_TABS + " 个），先关几个",
++                    Toast.LENGTH_SHORT).show();
++            return;
++          }
++          openNewTab(null, true);
++          dialog.dismiss();
++        }
++      });
++
++      rebuild.run();
++      dialog.show();
++    } catch (Throwable ignored) {}
++  }
++
++  /** 重建标签列表弹窗的卡片（关标签后刷新用）。 */
++  private void rebuildTabList(SpiderTheme theme, TextView tvTitle,
++          LinearLayout list, AlertDialog dialog, Runnable rebuild) {
++    tvTitle.setText("标签（" + tabs.size() + "）");
++    list.removeAllViews();
++    for (BrowserTab tab : tabs) {
++      list.addView(buildTabCard(theme, tab, rebuild, dialog));
++    }
++  }
++
++  /** 标签列表里的一张卡片：标题+网址+✕，当前标签 accent 描边。 */
++  private View buildTabCard(final SpiderTheme theme, final BrowserTab tab,
++          final Runnable rebuild, final AlertDialog dialog) {
++    boolean isCurrent = tab == currentTab();
++
++    LinearLayout card = new LinearLayout(this);
++    card.setOrientation(LinearLayout.HORIZONTAL);
++    card.setGravity(Gravity.CENTER_VERTICAL);
++    card.setBackground(isCurrent
++            ? SpiderTheme.roundedStroke(this, theme.card, theme.accent, 12)
++            : SpiderTheme.card(this, theme, 12));
++    int p = dp(12);
++    card.setPadding(p, p, dp(4), p);
++    LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
++            LinearLayout.LayoutParams.MATCH_PARENT,
++            LinearLayout.LayoutParams.WRAP_CONTENT);
++    cardLp.setMargins(0, dp(8), 0, 0);
++    card.setLayoutParams(cardLp);
++
++    LinearLayout texts = new LinearLayout(this);
++    texts.setOrientation(LinearLayout.VERTICAL);
++    texts.setLayoutParams(new LinearLayout.LayoutParams(
++            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
++
++    String title = null;
++    String url = null;
++    try { title = tab.webView.getTitle(); } catch (Throwable ignored) {}
++    try { url = tab.webView.getUrl(); } catch (Throwable ignored) {}
++    if (url == null || url.length() == 0) {
++      try { url = tab.scriptBrowser.getCurrentUrl(); } catch (Throwable ignored) {}
++    }
++    if (title == null || title.length() == 0) title = url;
++    if (title == null || title.length() == 0) title = "新标签";
++    if (url == null) url = "";
++
++    LinearLayout titleRow = new LinearLayout(this);
++    titleRow.setOrientation(LinearLayout.HORIZONTAL);
++    titleRow.setGravity(Gravity.CENTER_VERTICAL);
++    TextView tvTitle = new TextView(this);
++    tvTitle.setText(title);
++    tvTitle.setTextSize(16);
++    tvTitle.setTextColor(theme.text);
++    tvTitle.setSingleLine(true);
++    tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
++    tvTitle.setLayoutParams(new LinearLayout.LayoutParams(
++            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
++    titleRow.addView(tvTitle);
++    if (isCurrent) {
++      TextView tvCurrent = new TextView(this);
++      tvCurrent.setText("当前");
++      tvCurrent.setTextSize(12);
++      tvCurrent.setTextColor(theme.accent);
++      tvCurrent.setPadding(dp(8), 0, 0, 0);
++      titleRow.addView(tvCurrent);
++    }
++    texts.addView(titleRow);
++
++    TextView tvUrl = new TextView(this);
++    tvUrl.setText(url);
++    tvUrl.setTextSize(13);
++    tvUrl.setTextColor(theme.textSub);
++    tvUrl.setSingleLine(true);
++    tvUrl.setEllipsize(android.text.TextUtils.TruncateAt.END);
++    texts.addView(tvUrl);
++
++    card.addView(texts);
++
++    TextView btnClose = new TextView(this);
++    btnClose.setText("✕");
++    btnClose.setTextSize(18);
++    btnClose.setTextColor(theme.textSub);
++    btnClose.setGravity(Gravity.CENTER);
++    btnClose.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
++    btnClose.setOnClickListener(new View.OnClickListener() {
++      @Override
++      public void onClick(View v) {
++        closeTab(tab);
++        rebuild.run();
++      }
++    });
++    card.addView(btnClose);
++
++    card.setOnClickListener(new View.OnClickListener() {
++      @Override
++      public void onClick(View v) {
++        int index = tabs.indexOf(tab);
++        if (index >= 0) switchToTab(index);
++        dialog.dismiss();
++      }
++    });
++
++    return card;
+   }
+ 
+   @Override
+@@ -120,80 +576,129 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+ 
+   @Override
+   public void setContentView(View view) {
+-    // 只有浏览器主视图才加顶部标签栏（浏览/影视/阅读）：脚本列表、脚本编辑器
+-    // 那两个子页面不加。scriptBrowser 是父类 ScriptManagerActivity 的字段。
+-    if (scriptBrowser != null && view == scriptBrowser.getBrowser()) {
+-      SpiderTheme theme = SpiderTheme.load(this);
+-      LinearLayout wrapper = new LinearLayout(this);
+-      wrapper.setOrientation(LinearLayout.VERTICAL);
+-      tabBarView = MainTabs.buildTabBar(this, MainTabs.TAB_BROWSE,
+-              theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);
+-      wrapper.addView(tabBarView);
+-      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+-              LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+-      view.setLayoutParams(lp);
+-      // 崩溃修复：从脚本列表/编辑器返回时，浏览器视图还挂在上一个
+-      // wrapper 里，直接 addView 会抛 "child already has a parent"
+-      // 崩掉。挂新 wrapper 前先从旧 parent 上摘下来。
+-      if (view.getParent() != null) ((ViewGroup) view.getParent()).removeView(view);
+-      wrapper.addView(view);
+-      // 工具栏按当前主题着色，跟标签栏一个色系，不突兀。
+-      applyBrowserToolbarTheme(theme);
+-      super.setContentView(wrapper);
++    // 只有浏览器主视图（任一标签的整套视图）才加顶部标签栏
++    //（浏览/影视/阅读）：脚本列表、脚本编辑器那两个子页面不加。
++    if (isBrowserView(view)) {
++      showBrowserView(view);
+     } else {
+-      // 同上：子页面视图若还挂在旧 parent 上，先摘再 setContentView。
++      // 子页面视图若还挂在旧 parent 上，先摘再 setContentView，
++      // 防 "child already has a parent" 崩溃。
+       if (view.getParent() != null) ((ViewGroup) view.getParent()).removeView(view);
++      browserWrapperShown = false;
+       super.setContentView(view);
+     }
+   }
+ 
++  /** 这个视图是不是某个标签的浏览器整套视图。 */
++  private boolean isBrowserView(View view) {
++    if (view == null) return false;
++    for (BrowserTab tab : tabs) {
++      if (tab.scriptBrowser.getBrowser() == view) return true;
++    }
++    // 首个标签登记进 tabs 之前（父类 onCreate 里 openScriptBrowser
++    // 先 setContentView），靠父类字段认。
++    return scriptBrowser != null && view == scriptBrowser.getBrowser();
++  }
++
++  /** 建浏览器外壳（容器），只建一次；顶部标签栏在显示时建/重建。 */
++  private void ensureBrowserWrapper() {
++    if (browserWrapper != null) return;
++    browserWrapper = new LinearLayout(this);
++    browserWrapper.setOrientation(LinearLayout.VERTICAL);
++    browserContainer = new FrameLayout(this);
++    browserWrapper.addView(browserContainer, new LinearLayout.LayoutParams(
++            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
++  }
++
++  /**
++   * 把某个标签的整套视图放进容器并显示浏览器外壳。切标签、从脚本
++   * 列表/编辑器返回、父类 openScriptBrowser 都走这里：外壳只建
++   * 一次，换子视图前先摘 parent（沿用第一批已验证的崩溃修复手法）。
++   */
++  private void showBrowserView(View view) {
++    ensureBrowserWrapper();
++    if (view.getParent() != browserContainer) {
++      if (view.getParent() != null) ((ViewGroup) view.getParent()).removeView(view);
++      browserContainer.removeAllViews();
++      view.setLayoutParams(new FrameLayout.LayoutParams(
++              FrameLayout.LayoutParams.MATCH_PARENT,
++              FrameLayout.LayoutParams.MATCH_PARENT));
++      browserContainer.addView(view);
++    }
++    if (!browserWrapperShown) {
++      // 从子页面（脚本列表/编辑器）回来：顶部标签栏按当前主题
++      // 重建一次（影视侧可能改过主题），容器和标签视图不动。
++      SpiderTheme theme = SpiderTheme.load(this);
++      LinearLayout newTabBar = MainTabs.buildTabBar(this, MainTabs.TAB_BROWSE,
++              theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);
++      if (tabBarView != null) browserWrapper.removeView(tabBarView);
++      tabBarView = newTabBar;
++      browserWrapper.addView(tabBarView, 0);
++      super.setContentView(browserWrapper);
++      browserWrapperShown = true;
++    }
++    // 工具栏按当前主题着色，跟标签栏一个色系，不突兀。
++    ScriptBrowser sb = scriptBrowserForView(view);
++    if (sb != null) applyBrowserToolbarTheme(sb, SpiderTheme.load(this));
++  }
++
++  /** 浏览器视图对应的 ScriptBrowser（主题着色用）。 */
++  private ScriptBrowser scriptBrowserForView(View view) {
++    for (BrowserTab tab : tabs) {
++      if (tab.scriptBrowser.getBrowser() == view) return tab.scriptBrowser;
++    }
++    return scriptBrowser;
++  }
++
+   // 浏览器工具栏（地址栏那一行）按 SpiderTheme 着色：工具栏底=顶栏底、
+   // 地址 pill=输入框底、字=主字、提示=次字、分割线=边框色、刷新=次字。
+   // 工具栏的视图从 ScriptBrowser 拿（库里才能用 R.id，App 侧的 R 里
+   // 没有库布局的 id，直接写 R.id.browserToolbar 会编不过）。
+   // 着色失败（视图拿不到之类）也不能把浏览器弄崩，包一层 try。
+-  private void applyBrowserToolbarTheme(SpiderTheme theme) {
++  private void applyBrowserToolbarTheme(ScriptBrowser sb, SpiderTheme theme) {
+     try {
+-      if (scriptBrowser == null) return;
+-      View toolbar = scriptBrowser.getToolbar();
++      if (sb == null) return;
++      View toolbar = sb.getToolbar();
+       if (toolbar != null) toolbar.setBackgroundColor(theme.topBg);
+-      View pill = scriptBrowser.getAddressPill();
++      View pill = sb.getAddressPill();
+       if (pill != null) pill.setBackground(SpiderTheme.rounded(this, theme.inputBg, 20));
+-      EditText addressField = scriptBrowser.getAddressField();
++      EditText addressField = sb.getAddressField();
+       if (addressField != null) {
+         addressField.setTextColor(theme.text);
+         addressField.setHintTextColor(theme.textSub);
+       }
+-      View divider = scriptBrowser.getToolbarDivider();
++      View divider = sb.getToolbarDivider();
+       if (divider != null) divider.setBackgroundColor(theme.border);
+-      TextView btnReload = (TextView) scriptBrowser.getReloadButton();
++      TextView btnReload = (TextView) sb.getReloadButton();
+       if (btnReload != null) btnReload.setTextColor(theme.textSub);
+-      TextView btnMenu = (TextView) scriptBrowser.getMenuButton();
++      TextView btnMenu = (TextView) sb.getMenuButton();
+       if (btnMenu != null) btnMenu.setTextColor(theme.textSub);
+       // 导航栏补齐的新按钮/锁图标同款着色（次字色）。
+-      TextView btnBack = (TextView) scriptBrowser.getBackButton();
++      TextView btnBack = (TextView) sb.getBackButton();
+       if (btnBack != null) btnBack.setTextColor(theme.textSub);
+-      TextView btnForward = (TextView) scriptBrowser.getForwardButton();
++      TextView btnForward = (TextView) sb.getForwardButton();
+       if (btnForward != null) btnForward.setTextColor(theme.textSub);
+-      TextView btnHome = (TextView) scriptBrowser.getHomeButton();
++      TextView btnHome = (TextView) sb.getHomeButton();
+       if (btnHome != null) btnHome.setTextColor(theme.textSub);
+-      TextView lockIcon = (TextView) scriptBrowser.getLockIcon();
++      TextView lockIcon = (TextView) sb.getLockIcon();
+       if (lockIcon != null) lockIcon.setTextColor(theme.textSub);
++      TextView btnTabs = (TextView) sb.getTabsButton();
++      if (btnTabs != null) btnTabs.setTextColor(theme.textSub);
+       // 页内查找栏同款着色：底=顶栏底、输入字=主字、提示/计数/按钮=次字。
+-      View findBar = scriptBrowser.getFindBar();
++      View findBar = sb.getFindBar();
+       if (findBar != null) findBar.setBackgroundColor(theme.topBg);
+-      EditText findField = scriptBrowser.getFindField();
++      EditText findField = sb.getFindField();
+       if (findField != null) {
+         findField.setTextColor(theme.text);
+         findField.setHintTextColor(theme.textSub);
+       }
+-      TextView findCount = (TextView) scriptBrowser.getFindCount();
++      TextView findCount = (TextView) sb.getFindCount();
+       if (findCount != null) findCount.setTextColor(theme.textSub);
+-      TextView btnFindPrev = (TextView) scriptBrowser.getFindPrevButton();
++      TextView btnFindPrev = (TextView) sb.getFindPrevButton();
+       if (btnFindPrev != null) btnFindPrev.setTextColor(theme.textSub);
+-      TextView btnFindNext = (TextView) scriptBrowser.getFindNextButton();
++      TextView btnFindNext = (TextView) sb.getFindNextButton();
+       if (btnFindNext != null) btnFindNext.setTextColor(theme.textSub);
+-      TextView btnFindClose = (TextView) scriptBrowser.getFindCloseButton();
++      TextView btnFindClose = (TextView) sb.getFindCloseButton();
+       if (btnFindClose != null) btnFindClose.setTextColor(theme.textSub);
+     } catch (Throwable ignored) {}
+   }
+@@ -203,41 +708,72 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+           Configuration newConfig) {
+     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+     // 进小窗只留网页（视频）：标签栏和工具栏都藏，网页铺满小窗；出小窗恢复。
++    // scriptBrowser 始终是当前标签，藏/恢复的都是它的工具栏。
+     int vis = isInPictureInPictureMode ? View.GONE : View.VISIBLE;
+     if (tabBarView != null) tabBarView.setVisibility(vis);
+     if (scriptBrowser != null) {
++      BrowserTab current = currentTab();
+       View toolbar = scriptBrowser.getToolbar();
+       if (toolbar != null) toolbar.setVisibility(vis);
+       View divider = scriptBrowser.getToolbarDivider();
+       if (divider != null) divider.setVisibility(vis);
+-      // 进度条随工具栏一起藏；出小窗时只在还在加载时才恢复显示。
++      // 进度条随工具栏一起藏；出小窗时只在当前标签还在加载时才恢复。
+       View progress = scriptBrowser.getProgressBar();
+       if (progress != null) {
+         progress.setVisibility(isInPictureInPictureMode
+                 ? View.GONE
+-                : (browserLoading ? View.VISIBLE : View.GONE));
++                : (current != null && current.loading ? View.VISIBLE : View.GONE));
+       }
+-      // 页内查找栏同理：进小窗藏，出小窗只在开着时才恢复。
++      // 页内查找栏同理：进小窗藏，出小窗只在当前标签开着时才恢复。
+       View findBar = scriptBrowser.getFindBar();
+       if (findBar != null) {
+         findBar.setVisibility(isInPictureInPictureMode
+                 ? View.GONE
+-                : (findBarOpen ? View.VISIBLE : View.GONE));
++                : (current != null && current.findBarOpen ? View.VISIBLE : View.GONE));
+       }
+     }
+   }
+ 
+   @Override
+   public void onBackPressed() {
+-    // 页内查找栏开着时，返回键先关查找栏（清高亮），不退页面；
+-    // 没开就走原来的返回。
+-    if (findBarOpen) {
+-      hideFindBar();
++    BrowserTab current = currentTab();
++    // 页内查找栏开着时，返回键先关查找栏（清高亮），不退页面。
++    if (current != null && current.findBarOpen) {
++      hideFindBar(current);
++      return;
++    }
++    // 多标签最小版：当前标签没后退栈（比如刚开的新标签）且还有
++    // 别的标签时，返回键关掉当前标签、切回前一个，不走父类的
++    // placeHistory（不然会跳去脚本列表/退出，很反直觉）。
++    if (current != null && tabs.size() > 1 && !current.webView.canGoBack()) {
++      closeTab(current);
+       return;
+     }
+     super.onBackPressed();
+   }
+ 
++  @Override
++  protected void onPause() {
++    // 去影视/阅读或退后台：先停掉所有标签的加载，再走父类
++    //（父类存 lastUrl、停当前标签、关脚本库）。不停后台标签的话，
++    // 它加载完查脚本会撞已关闭的脚本库。
++    for (BrowserTab tab : tabs) {
++      try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
++    }
++    super.onPause();
++  }
++
++  @Override
++  protected void onResume() {
++    super.onResume();
++    // 父类已开脚本库 + resumeTimers（进程级）；只恢复当前标签的
++    // WebView，后台标签保持 onPause 状态（省电、不出声）。
++    BrowserTab current = currentTab();
++    if (current != null) {
++      try { current.webView.onResume(); } catch (Throwable ignored) {}
++    }
++  }
++
+   @Override
+   public boolean onCreateOptionsMenu(Menu menu) {
+     super.onCreateOptionsMenu(menu);
+@@ -279,6 +815,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       Intent in = new Intent(BrowserActivity_Base.this, BrowserDownloadsActivity.class);
+       startActivity(in);
+       return true;
++    } else if (item.getItemId() == R.id.menu_new_tab) {
++      openNewTab(null, true);
++      return true;
+     } else if (item.getItemId() == R.id.menu_find) {
+       showFindBar();
+       return true;
+@@ -384,15 +923,18 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     }
+   }
+ 
+-  /** AI 写源面板开关（fix43）。 */
++  /** AI 写源面板开关（fix43）。多标签下它绑建它时那个标签的
++   * WebView，切了标签再开要按当前 WebView 重建。 */
+   private void toggleAiWriter() {
+     try {
+-      if (aiSourceWriter == null) {
+-        if (scriptBrowser == null || scriptBrowser.getWebView() == null) {
+-          Toast.makeText(this, "浏览器还没准备好", Toast.LENGTH_SHORT).show();
+-          return;
+-        }
+-        aiSourceWriter = new AiSourceWriter(this, scriptBrowser.getWebView());
++      WebView currentWebView = scriptBrowser == null ? null : scriptBrowser.getWebView();
++      if (currentWebView == null) {
++        Toast.makeText(this, "浏览器还没准备好", Toast.LENGTH_SHORT).show();
++        return;
++      }
++      if (aiSourceWriter == null || aiSourceWriterWebView != currentWebView) {
++        aiSourceWriter = new AiSourceWriter(this, currentWebView);
++        aiSourceWriterWebView = currentWebView;
+       }
+       aiSourceWriter.togglePanel();
+     } catch (Throwable e) {
+@@ -532,12 +1074,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    * ⋮ 菜单按钮：不要用 openOptionsMenu()——藏了标题栏之后它第二次点
+    * 经常弹不出来（疑似被 WebView 盖住）。改成 PopupMenu 直接挂在 ⋮
+    * 按钮上，每次点都新建一个，稳。
+-   * 在 onCreate 里 super.onCreate 之后调（那时 scriptBrowser 已有）。
++   * 每标签接线时调（wireTab），菜单动作读父类字段 scriptBrowser，
++   * 即作用于当前标签（⋮ 按钮只在可见标签上点得到）。
+    */
+-  private void setupMenuButton() {
++  private void setupMenuButton(ScriptBrowser sb) {
+     try {
+-      if (scriptBrowser == null) return;
+-      View btnMenu = scriptBrowser.getMenuButton();
++      if (sb == null) return;
++      View btnMenu = sb.getMenuButton();
+       if (btnMenu == null) return;
+       btnMenu.setOnClickListener(new View.OnClickListener() {
+         @Override
+@@ -569,69 +1112,65 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    * ScriptBrowser 拿（库布局 id，App 侧 R 里没有）。刷新按钮库里
+    * 原本接的是 reload()，这里重设监听覆盖成停止/刷新合一：
+    * 加载中显示 ✕、点了 stopLoading()；加载完显示 ↻、点了 reload()。
+-   * 在 onCreate 里 setupMenuButton() 之后调。
++   * 每标签接线时调（wireTab），监听闭包捕获这个标签实例。
+    */
+-  private void setupNavBar() {
++  private void setupNavBar(final BrowserTab tab) {
+     try {
+-      if (scriptBrowser == null) return;
+-      View btnBack = scriptBrowser.getBackButton();
++      ScriptBrowser sb = tab.scriptBrowser;
++      View btnBack = sb.getBackButton();
+       if (btnBack != null) {
+         btnBack.setOnClickListener(new View.OnClickListener() {
+           @Override
+           public void onClick(View v) {
+             try {
+-              WebViewGm webView = scriptBrowser.getWebView();
+-              if (webView != null && webView.canGoBack()) webView.goBack();
++              if (tab.webView.canGoBack()) tab.webView.goBack();
+             } catch (Throwable ignored) {}
+-            refreshNavBar();
++            refreshNavBar(tab);
+           }
+         });
+       }
+-      View btnForward = scriptBrowser.getForwardButton();
++      View btnForward = sb.getForwardButton();
+       if (btnForward != null) {
+         btnForward.setOnClickListener(new View.OnClickListener() {
+           @Override
+           public void onClick(View v) {
+             try {
+-              WebViewGm webView = scriptBrowser.getWebView();
+-              if (webView != null && webView.canGoForward()) webView.goForward();
++              if (tab.webView.canGoForward()) tab.webView.goForward();
+             } catch (Throwable ignored) {}
+-            refreshNavBar();
++            refreshNavBar(tab);
+           }
+         });
+       }
+-      View btnHome = scriptBrowser.getHomeButton();
++      View btnHome = sb.getHomeButton();
+       if (btnHome != null) {
+         btnHome.setOnClickListener(new View.OnClickListener() {
+           @Override
+           public void onClick(View v) {
+             try {
+-              scriptBrowser.loadUrl(SettingsUtils.getHomePage(BrowserActivity_Base.this));
++              tab.scriptBrowser.loadUrl(SettingsUtils.getHomePage(BrowserActivity_Base.this));
+             } catch (Throwable ignored) {}
+           }
+         });
+       }
+-      View btnReload = scriptBrowser.getReloadButton();
++      View btnReload = sb.getReloadButton();
+       if (btnReload != null) {
+         btnReload.setOnClickListener(new View.OnClickListener() {
+           @Override
+           public void onClick(View v) {
+             try {
+-              WebViewGm webView = scriptBrowser.getWebView();
+-              if (webView == null) return;
+-              if (browserLoading) {
+-                webView.stopLoading();
++              if (tab.loading) {
++                tab.webView.stopLoading();
+                 // 停了之后进度回调不一定再来，手动收尾：
+                 // 进度条隐藏、按钮变回 ↻。
+-                onBrowserProgress(100);
++                onBrowserProgress(tab.webView, 100);
+               } else {
+-                webView.reload();
++                tab.webView.reload();
+               }
+             } catch (Throwable ignored) {}
+           }
+         });
+       }
+-      refreshNavBar();
++      refreshNavBar(tab);
+     } catch (Throwable ignored) {}
+   }
+ 
+@@ -642,49 +1181,58 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    * 时由 WmScriptBrowserWebViewClient_Base 通知调用。
+    */
+   public void refreshNavBar() {
++    BrowserTab current = currentTab();
++    if (current != null) refreshNavBar(current);
++  }
++
++  /** 刷某个标签的导航栏状态（状态全读这个标签自己的）。 */
++  private void refreshNavBar(BrowserTab tab) {
+     try {
+-      if (scriptBrowser == null) return;
+-      WebViewGm webView = scriptBrowser.getWebView();
+-      View btnBack = scriptBrowser.getBackButton();
++      ScriptBrowser sb = tab.scriptBrowser;
++      View btnBack = sb.getBackButton();
+       if (btnBack != null) {
+-        btnBack.setAlpha(webView != null && webView.canGoBack() ? 1f : 0.3f);
++        btnBack.setAlpha(tab.webView.canGoBack() ? 1f : 0.3f);
+       }
+-      View btnForward = scriptBrowser.getForwardButton();
++      View btnForward = sb.getForwardButton();
+       if (btnForward != null) {
+-        btnForward.setAlpha(webView != null && webView.canGoForward() ? 1f : 0.3f);
++        btnForward.setAlpha(tab.webView.canGoForward() ? 1f : 0.3f);
+       }
+-      TextView lockIcon = (TextView) scriptBrowser.getLockIcon();
++      TextView lockIcon = (TextView) sb.getLockIcon();
+       if (lockIcon != null) {
+-        String url = currentUrl();
++        String url = tab.webView.getUrl();
+         boolean https = url != null && url.toLowerCase().startsWith("https:");
+         lockIcon.setText(https ? "🔒" : "⚠");
+       }
+-      TextView btnReload = (TextView) scriptBrowser.getReloadButton();
++      TextView btnReload = (TextView) sb.getReloadButton();
+       if (btnReload != null) {
+-        btnReload.setText(browserLoading ? "✕" : "↻");
++        btnReload.setText(tab.loading ? "✕" : "↻");
+       }
+     } catch (Throwable ignored) {}
+   }
+ 
+   /**
+-   * 加载进度（WmWebChromeClient.onProgressChanged 转发进来；库的
+-   * onProgressChanged 已被 App 的 WmWebChromeClient 替换失效，所以
+-   * 进度必须从这里走）。驱动进度条显隐/数值并维护加载标志；
+-   * 加载状态翻转时刷一次导航栏（✕/↻ 字形）。
++   * 加载进度（WmWebChromeClient.onProgressChanged 转发进来，带来源
++   * WebView；库的 onProgressChanged 已被 App 的 WmWebChromeClient
++   * 替换失效，所以进度必须从这里走）。记到来源标签上；是当前标签
++   * 才驱动进度条显隐/数值，加载状态翻转时刷一次导航栏（✕/↻）。
+    */
+-  public void onBrowserProgress(int progress) {
++  public void onBrowserProgress(WebView source, int progress) {
+     try {
++      BrowserTab tab = tabForWebView(source);
++      if (tab == null) return;
+       boolean loading = progress < 100;
+-      if (scriptBrowser != null) {
+-        ProgressBar bar = (ProgressBar) scriptBrowser.getProgressBar();
++      tab.progress = progress;
++      boolean flipped = tab.loading != loading;
++      tab.loading = loading;
++      // 只有当前标签的进度刷前台 UI；后台标签只记状态，
++      // 切回来时 switchToTab 按记录恢复进度条和 ✕/↻。
++      if (tab == currentTab()) {
++        ProgressBar bar = (ProgressBar) tab.scriptBrowser.getProgressBar();
+         if (bar != null) {
+           bar.setProgress(progress);
+           bar.setVisibility(loading ? View.VISIBLE : View.GONE);
+         }
+-      }
+-      if (browserLoading != loading) {
+-        browserLoading = loading;
+-        refreshNavBar();
++        if (flipped) refreshNavBar(tab);
+       }
+     } catch (Throwable ignored) {}
+   }
+@@ -693,22 +1241,22 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    * 页内查找栏接线（默认隐藏，⋮ 菜单“页内查找”打开）。查找栏视图
+    * 在库布局 script_browser.xml 里（工具栏下方），从 ScriptBrowser
+    * 拿。输入边打边查（findAllAsync 本身异步，直接查不防抖）；
+-   * 上一个/下一个 findNext 跳转；关闭清高亮收键盘。在 onCreate 里
+-   * setupLongPressMenu() 之后调。
++   * 上一个/下一个 findNext 跳转；关闭清高亮收键盘。每标签接线时
++   * 调（wireTab），查找栏随标签视图走，开合状态存标签对象。
+    */
+-  private void setupFindBar() {
++  private void setupFindBar(final BrowserTab tab) {
+     try {
+-      if (scriptBrowser == null) return;
+-      final WebViewGm webView = scriptBrowser.getWebView();
+-      final EditText findField = scriptBrowser.getFindField();
+-      if (webView == null || findField == null) return;
++      final ScriptBrowser sb = tab.scriptBrowser;
++      final WebViewGm webView = tab.webView;
++      final EditText findField = sb.getFindField();
++      if (findField == null) return;
+ 
+       webView.setFindListener(new WebView.FindListener() {
+         @Override
+         public void onFindResultReceived(int activeMatchOrdinal,
+                 int numberOfMatches, boolean isDoneCounting) {
+           try {
+-            TextView findCount = (TextView) scriptBrowser.getFindCount();
++            TextView findCount = (TextView) sb.getFindCount();
+             if (findCount == null) return;
+             if (numberOfMatches <= 0) {
+               findCount.setText("0/0");
+@@ -728,7 +1276,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+ 
+         @Override
+         public void afterTextChanged(Editable s) {
+-          runFind(s == null ? "" : s.toString());
++          runFind(tab, s == null ? "" : s.toString());
+         }
+       });
+ 
+@@ -741,7 +1289,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+         }
+       });
+ 
+-      View btnPrev = scriptBrowser.getFindPrevButton();
++      View btnPrev = sb.getFindPrevButton();
+       if (btnPrev != null) {
+         btnPrev.setOnClickListener(new View.OnClickListener() {
+           @Override
+@@ -750,7 +1298,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+           }
+         });
+       }
+-      View btnNext = scriptBrowser.getFindNextButton();
++      View btnNext = sb.getFindNextButton();
+       if (btnNext != null) {
+         btnNext.setOnClickListener(new View.OnClickListener() {
+           @Override
+@@ -759,30 +1307,27 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+           }
+         });
+       }
+-      View btnClose = scriptBrowser.getFindCloseButton();
++      View btnClose = sb.getFindCloseButton();
+       if (btnClose != null) {
+         btnClose.setOnClickListener(new View.OnClickListener() {
+           @Override
+           public void onClick(View v) {
+-            hideFindBar();
++            hideFindBar(tab);
+           }
+         });
+       }
+     } catch (Throwable ignored) {}
+   }
+ 
+-  /** 按关键词在当前页查找并高亮；空关键词清高亮、计数归零。 */
+-  private void runFind(String keyword) {
++  /** 按关键词在该标签页面查找并高亮；空关键词清高亮、计数归零。 */
++  private void runFind(BrowserTab tab, String keyword) {
+     try {
+-      if (scriptBrowser == null) return;
+-      WebViewGm webView = scriptBrowser.getWebView();
+-      if (webView == null) return;
+       if (keyword == null || keyword.length() == 0) {
+-        webView.clearMatches();
+-        TextView findCount = (TextView) scriptBrowser.getFindCount();
++        tab.webView.clearMatches();
++        TextView findCount = (TextView) tab.scriptBrowser.getFindCount();
+         if (findCount != null) findCount.setText("0/0");
+       } else {
+-        webView.findAllAsync(keyword);
++        tab.webView.findAllAsync(keyword);
+       }
+     } catch (Throwable ignored) {}
+   }
+@@ -790,11 +1335,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   /** 打开页内查找栏：显示、聚焦输入框（已有词全选）、弹键盘、重查。 */
+   private void showFindBar() {
+     try {
+-      if (scriptBrowser == null) return;
+-      final View findBar = scriptBrowser.getFindBar();
+-      final EditText findField = scriptBrowser.getFindField();
++      final BrowserTab tab = currentTab();
++      if (tab == null) return;
++      final View findBar = tab.scriptBrowser.getFindBar();
++      final EditText findField = tab.scriptBrowser.getFindField();
+       if (findBar == null || findField == null) return;
+-      findBarOpen = true;
++      tab.findBarOpen = true;
+       findBar.setVisibility(View.VISIBLE);
+       findField.requestFocus();
+       findField.selectAll();
+@@ -813,22 +1359,20 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       });
+       String keyword = findField.getText() == null
+               ? "" : findField.getText().toString();
+-      if (keyword.length() > 0) runFind(keyword);
++      if (keyword.length() > 0) runFind(tab, keyword);
+     } catch (Throwable ignored) {}
+   }
+ 
+   /** 关闭页内查找栏：清高亮、计数归零、收起、收键盘。 */
+-  private void hideFindBar() {
++  private void hideFindBar(BrowserTab tab) {
+     try {
+-      findBarOpen = false;
+-      if (scriptBrowser == null) return;
+-      WebViewGm webView = scriptBrowser.getWebView();
+-      if (webView != null) webView.clearMatches();
+-      TextView findCount = (TextView) scriptBrowser.getFindCount();
++      tab.findBarOpen = false;
++      tab.webView.clearMatches();
++      TextView findCount = (TextView) tab.scriptBrowser.getFindCount();
+       if (findCount != null) findCount.setText("0/0");
+-      View findBar = scriptBrowser.getFindBar();
++      View findBar = tab.scriptBrowser.getFindBar();
+       if (findBar != null) findBar.setVisibility(View.GONE);
+-      EditText findField = scriptBrowser.getFindField();
++      EditText findField = tab.scriptBrowser.getFindField();
+       if (findField != null) {
+         InputMethodManager imm = (InputMethodManager)
+                 getSystemService(Context.INPUT_METHOD_SERVICE);
+@@ -897,14 +1441,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    * 长按菜单：长按链接/图片弹菜单（打开/复制/分享、保存图片），
+    * 纯文本/输入框/空白放行（返回 false），系统选字等默认行为不受
+    * 影响。现有代码没给这个 WebView 设过长按监听（GM 脚本走 JS
+-   * 事件，不占这个），直接设，不用合并。在 onCreate 里
+-   * setupNavBar() 之后调。
++   * 事件，不占这个），直接设，不用合并。每标签接线时调
++   *（wireTab）；长按只可能发生在可见标签，菜单动作读当前标签。
+    */
+-  private void setupLongPressMenu() {
++  private void setupLongPressMenu(BrowserTab tab) {
+     try {
+-      if (scriptBrowser == null) return;
+-      final WebViewGm webView = scriptBrowser.getWebView();
+-      if (webView == null) return;
++      final WebViewGm webView = tab.webView;
+       webView.setOnLongClickListener(new View.OnLongClickListener() {
+         @Override
+         public boolean onLongClick(View v) {
+@@ -1131,7 +1673,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   }
+ 
+   private void playCurrentVideoWithMedia3() {
+-    String mediaUrl = Media3Sniffer.recent();
++    // 只读当前标签的嗅探记录，不会播错标签的视频。
++    BrowserTab current = currentTab();
++    String mediaUrl = Media3Sniffer.recent(current == null ? null : current.webView);
+     if (mediaUrl == null) {
+       android.widget.Toast.makeText(this, R.string.menu_media3_play_nothing, android.widget.Toast.LENGTH_SHORT).show();
+       return;
+@@ -1166,7 +1710,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   private void showSniffList() {
+     final java.util.ArrayList<String> urls;
+     try {
+-      urls = Media3Sniffer.list();
++      BrowserTab current = currentTab();
++      urls = Media3Sniffer.list(current == null ? null : current.webView);
+     } catch (Throwable ignored) {
+       return;
+     }
+@@ -1248,7 +1793,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   // WebView:
+   // ---------------------------------------------------------------------------------------------
+ 
+-  private void initWebView(WebViewGm webView) {
++  private void initWebView(BrowserTab tab) {
++    WebViewGm webView = tab.webView;
++
+     WmDownloadListener downloadListener = new WmDownloadListener(/* Activity */ this, /* WebView */ webView);
+     webView.setDownloadListener(downloadListener);
+ 
+@@ -1256,10 +1803,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     webView.addJavascriptInterface(new Media3Bridge(this, webView), Media3Bridge.JS_NAME);
+ 
+     WmWebChromeClient webChromeClient = new WmWebChromeClient(/* Activity */ this, /* WebView */ webView);
++    tab.chromeClient = webChromeClient;
+     webView.setWebChromeClient(webChromeClient);
+ 
++    // 注册进设置管理器（桌面版/字号/UA 应用到全部标签）并给这个
++    // 标签应用设置；清缓存等进程级初始化只在第一个标签时做。
+     WebViewSettingsMgr.initStaticResources(/* Context */ this, /* WebView */ webView);
+-    WebViewSettingsMgr.initWebView();
++    WebViewSettingsMgr.initWebView(webView);
+   }
+ 
+   // ---------------------------------------------------------------------------------------------
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTab.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTab.java
+new file mode 100644
+index 0000000..a43d30b
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTab.java
+@@ -0,0 +1,44 @@
++package com.github.warren_bank.webmonkey;
++
++import at.pardus.android.webview.gm.run.WebViewClientGm;
++import at.pardus.android.webview.gm.run.WebViewGm;
++import at.pardus.android.webview.gm.store.ui.ScriptBrowser;
++
++/**
++ * 一个浏览器标签：整套 ScriptBrowser（工具栏+地址栏+查找栏+WebViewGm）
++ * 加上接线时建的 Client 和每标签的 UI 状态（加载中/进度/查找栏开合）。
++ *
++ * 多标签方案：每标签一个完整的 ScriptBrowser 实例，切换就是把整套视图
++ * 换进容器；父类字段 scriptBrowser 始终指向当前标签，既有代码读它即
++ * 操作当前标签。GM 注入/secret/桥随 WebViewGm 实例天生隔离；嗅探列表、
++ * 加载进度、文件选择回调、WebView 设置另行按标签隔离（见各处注释）。
++ */
++public class BrowserTab {
++
++  public final long id;
++  public final ScriptBrowser scriptBrowser;
++  public final WebViewGm webView;
++
++  // 接线时填：关标签时注销偏好监听（webViewClient.dispose）、
++  // 文件选择回调路由到当前标签（chromeClient.onFileUri）。
++  public WebViewClientGm webViewClient;
++  public WmWebChromeClient chromeClient;
++
++  // 加载状态：进度回调维护，切回标签时恢复进度条和 ✕/↻ 字形。
++  public boolean loading;
++  public int progress;
++
++  // 页内查找栏是否开着（进小窗藏、出小窗按这个恢复；返回键先关它）。
++  public boolean findBarOpen;
++
++  public final long createdAt;
++  public long lastActiveAt;
++
++  public BrowserTab(long id, ScriptBrowser scriptBrowser) {
++    this.id = id;
++    this.scriptBrowser = scriptBrowser;
++    this.webView = scriptBrowser.getWebView();
++    this.createdAt = System.currentTimeMillis();
++    this.lastActiveAt = this.createdAt;
++  }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index a9dabff..ecdc682 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -1,96 +1,135 @@
+ package com.github.warren_bank.webmonkey;
+ 
++import android.webkit.WebView;
++
++import java.util.ArrayList;
++import java.util.WeakHashMap;
++
+ /**
+- * Remembers the most recent media request seen by the WebView.
++ * Remembers the most recent media request seen by each browser tab's WebView.
+  *
+  * This is the native-side fallback for players the injected script cannot reach:
+  * a <video> inside a cross-origin iframe, or a player that builds a blob: URL.
+  * Manifest URLs (m3u8 / mpd) are preferred over progressive files.
++ *
++ * 多标签隔离：状态按 WebView 分键存（WeakHashMap，标签关掉 WebView 被回收
++ * 后条目自动消失）。后台标签进新页 clear() 只清自己的列表，不会清掉当前
++ * 标签的；“Play with Media3”/嗅探列表只读当前标签的，不会播错标签的视频。
+  */
+ public final class Media3Sniffer {
+ 
+   private static final long MAX_AGE_MS = 30000L;
+ 
+-  // 浏览器嗅探列表：本页抓到的媒体地址（去重、最新在前、上限 20 条）。
+-  // note() 从 shouldInterceptRequest（IO 线程）调，list()/clear() 从 UI 线程调，
+-  // 用 synchronized 护着，避免遍历时被改。recent()/hasRecentManifest() 不动，
+-  // 菜单“Play with Media3”和全屏交接还走它们。
++  // 每标签一份状态：嗅探列表（去重、最新在前、上限 20 条）+
++  // 最近的 manifest/文件地址（30 秒有效期）。
+   private static final int MAX_LIST = 20;
+-  private static final java.util.ArrayList<String> recentList = new java.util.ArrayList<String>();
+ 
+-  private static volatile String lastManifestUrl;
+-  private static volatile long lastManifestTs;
++  private static final class State {
++    final ArrayList<String> list = new ArrayList<String>();
++    String lastManifestUrl;
++    long lastManifestTs;
++    String lastFileUrl;
++    long lastFileTs;
++  }
+ 
+-  private static volatile String lastFileUrl;
+-  private static volatile long lastFileTs;
++  // note() 从 shouldInterceptRequest（IO 线程）调，list()/clear()/recent()
++  // 从 UI 线程调，全部 synchronized(states) 护着，避免遍历时被改。
++  private static final WeakHashMap<WebView, State> states =
++          new WeakHashMap<WebView, State>();
+ 
+   private Media3Sniffer() {}
+ 
+-  /** 本页嗅到的媒体地址（最新在前，返回副本，外面随便改）。 */
+-  public static java.util.ArrayList<String> list() {
+-    synchronized (recentList) {
+-      return new java.util.ArrayList<String>(recentList);
++  private static State stateFor(WebView view, boolean create) {
++    if (view == null) return null;
++    State state = states.get(view);
++    if ((state == null) && create) {
++      state = new State();
++      states.put(view, state);
+     }
++    return state;
+   }
+ 
+-  /** 进新页时清空（浏览器 onPageStarted 调），免得旧页的地址混进来。 */
+-  public static void clear() {
+-    synchronized (recentList) {
+-      recentList.clear();
++  /** 本标签本页嗅到的媒体地址（最新在前，返回副本，外面随便改）。 */
++  public static ArrayList<String> list(WebView view) {
++    synchronized (states) {
++      State state = stateFor(view, false);
++      return (state == null)
++              ? new ArrayList<String>()
++              : new ArrayList<String>(state.list);
+     }
+-    lastManifestUrl = null;
+-    lastFileUrl = null;
+   }
+ 
+-  /** 记一条媒体地址进列表（去重、最新在前、超 20 条丢最旧的）。 */
+-  private static void noteList(String url) {
+-    synchronized (recentList) {
+-      recentList.remove(url);
+-      recentList.add(0, url);
+-      while (recentList.size() > MAX_LIST) recentList.remove(recentList.size() - 1);
++  /** 进新页时清空本标签的记录（浏览器 onPageStarted 调），免得旧页的地址混进来。 */
++  public static void clear(WebView view) {
++    synchronized (states) {
++      State state = stateFor(view, false);
++      if (state == null) return;
++      state.list.clear();
++      state.lastManifestUrl = null;
++      state.lastFileUrl = null;
+     }
+   }
+ 
+-  public static void note(String url) {
+-    if (url == null || url.isEmpty()) return;
++  /** 记一条媒体地址进本标签列表（去重、最新在前、超 20 条丢最旧的）。 */
++  private static void noteList(State state, String url) {
++    state.list.remove(url);
++    state.list.add(0, url);
++    while (state.list.size() > MAX_LIST) state.list.remove(state.list.size() - 1);
++  }
++
++  public static void note(WebView view, String url) {
++    if ((view == null) || (url == null) || url.isEmpty()) return;
+ 
+     String lower = url.toLowerCase();
+     int cut = lower.indexOf('?');
+     if (cut < 0) cut = lower.indexOf('#');
+     String path = (cut < 0) ? lower : lower.substring(0, cut);
+ 
+-    long now = System.currentTimeMillis();
++    boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
++    boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
++      || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
++    if (!manifest && !file) return;
+ 
+-    if (path.endsWith(".m3u8") || path.endsWith(".mpd")) {
+-      lastManifestUrl = url;
+-      lastManifestTs = now;
+-      noteList(url);
+-      return;
+-    }
++    long now = System.currentTimeMillis();
+ 
+-    if (path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
+-      || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov")) {
+-      lastFileUrl = url;
+-      lastFileTs = now;
+-      noteList(url);
++    synchronized (states) {
++      State state = stateFor(view, true);
++      if (manifest) {
++        state.lastManifestUrl = url;
++        state.lastManifestTs = now;
++      } else {
++        state.lastFileUrl = url;
++        state.lastFileTs = now;
++      }
++      noteList(state, url);
+     }
+   }
+ 
+-  /** newest usable media URL, manifests first */
+-  public static String recent() {
+-    long now = System.currentTimeMillis();
+-
+-    if (lastManifestUrl != null && (now - lastManifestTs) <= MAX_AGE_MS) {
+-      return lastManifestUrl;
+-    }
+-    if (lastFileUrl != null && (now - lastFileTs) <= MAX_AGE_MS) {
+-      return lastFileUrl;
++  /** newest usable media URL for this tab, manifests first */
++  public static String recent(WebView view) {
++    synchronized (states) {
++      State state = stateFor(view, false);
++      if (state == null) return null;
++
++      long now = System.currentTimeMillis();
++
++      if (state.lastManifestUrl != null && (now - state.lastManifestTs) <= MAX_AGE_MS) {
++        return state.lastManifestUrl;
++      }
++      if (state.lastFileUrl != null && (now - state.lastFileTs) <= MAX_AGE_MS) {
++        return state.lastFileUrl;
++      }
++      return null;
+     }
+-    return null;
+   }
+ 
+-  /** true when a stream manifest was seen recently (used to decide on full-screen hand-off) */
+-  public static boolean hasRecentManifest() {
+-    return lastManifestUrl != null && (System.currentTimeMillis() - lastManifestTs) <= MAX_AGE_MS;
++  /** true when a stream manifest was seen recently in this tab (used to decide on full-screen hand-off) */
++  public static boolean hasRecentManifest(WebView view) {
++    synchronized (states) {
++      State state = stateFor(view, false);
++      return (state != null)
++        && (state.lastManifestUrl != null)
++        && ((System.currentTimeMillis() - state.lastManifestTs) <= MAX_AGE_MS);
++    }
+   }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 66e7b2e..3e37b20 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -71,16 +71,17 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+   @Override
+   public void onPageStarted(WebView view, String url, Bitmap favicon) {
+     super.onPageStarted(view, url, favicon);
+-    // 浏览器嗅探列表：进新页就清空，列表里只留当前页抓到的地址。
++    // 浏览器嗅探列表：进新页就清空本标签的，列表里只留当前页抓到的
++    // 地址（按 WebView 分键，后台标签进新页不会清掉当前标签的列表）。
+     try {
+-      Media3Sniffer.clear();
++      Media3Sniffer.clear(view);
+     } catch (Throwable ignored) {
+     }
+     injectAntiWebdriver(view);
+     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
+     Media3Injector.inject(view);
+-    // 导航栏：新页开始加载，刷后退/前进置灰和锁图标。
+-    notifyNavBar();
++    // 导航栏：新页开始加载，刷后退/前进置灰和锁图标（只刷当前标签）。
++    notifyNavBar(view);
+   }
+ 
+   @Override
+@@ -89,8 +90,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     injectAntiWebdriver(view);
+     // Media3：DOM 就绪后再注一次（幂等），单页应用跳转也覆盖。
+     Media3Injector.inject(view, 150);
+-    // 导航栏：页面加载完，刷后退/前进置灰和锁图标。
+-    notifyNavBar();
++    // 导航栏：页面加载完，刷后退/前进置灰和锁图标（只刷当前标签）。
++    notifyNavBar(view);
+     // 历史记录：页面加载完记一条，标题这时一般已经到了。
+     recordHistory(view, url, true);
+   }
+@@ -98,8 +99,9 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+   @Override
+   public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+     super.doUpdateVisitedHistory(view, url, isReload);
+-    // 导航栏：历史栈变化（前进/后退可用性、当前 URL）就刷状态。
+-    notifyNavBar();
++    // 导航栏：历史栈变化（前进/后退可用性、当前 URL）就刷状态
++    //（只刷当前标签，后台标签导航不碰前台工具栏）。
++    notifyNavBar(view);
+     // 历史记录：网址一变先记网址（单页应用跳转不走 onPageFinished，
+     // 只靠它会漏记）；标题还没到，不带标题记，加载完 onPageFinished
+     // 会把标题补上，已有标题不会被覆盖。
+@@ -116,16 +118,34 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     }
+   }
+ 
+-  /** 通知浏览器 Activity 刷导航栏状态（后退/前进置灰、锁图标、✕/↻）。 */
+-  private void notifyNavBar() {
++  /**
++   * 通知浏览器 Activity 刷导航栏状态（后退/前进置灰、锁图标、✕/↻）。
++   * 只在事件来自当前标签时刷，后台标签的页面事件不碰前台工具栏。
++   */
++  private void notifyNavBar(WebView view) {
+     try {
+       if (context instanceof BrowserActivity_Base) {
+-        ((BrowserActivity_Base) context).refreshNavBar();
++        BrowserActivity_Base activity = (BrowserActivity_Base) context;
++        if (activity.isCurrentTabWebView(view)) {
++          activity.refreshNavBar();
++        }
+       }
+     } catch (Throwable ignored) {
+     }
+   }
+ 
++  /**
++   * 关标签时调：注销构造时注册的偏好监听，免得旧 Client 泄漏、
++   * 还响应设置变化。AdBlock 子类覆盖它再注销自己那份。
++   */
++  public void dispose() {
++    try {
++      SettingsUtils.getPrefs(context)
++              .unregisterOnSharedPreferenceChangeListener(this);
++    } catch (Throwable ignored) {
++    }
++  }
++
+   private void injectAntiWebdriver(WebView view) {
+     try {
+       if (view == null) return;
+@@ -152,9 +172,10 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+   @Override
+   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+     // Media3：先记下这个地址，嗅探视频地址（子资源也要记，视频一般都是子资源）。
++    // 按 WebView 分键记，后台标签的地址不会混进当前标签的嗅探列表。
+     try {
+       if (request != null && request.getUrl() != null) {
+-        Media3Sniffer.note(request.getUrl().toString());
++        Media3Sniffer.note(view, request.getUrl().toString());
+       }
+     } catch (Throwable ignored) {
+     }
+@@ -286,7 +307,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+ 
+   @Override
+   public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+-    Media3Sniffer.note(url);
++    Media3Sniffer.note(view, url);
+     return super.shouldInterceptRequest(view, url);
+   }
+ 
+@@ -315,6 +336,12 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     try {
+       if (!(context instanceof android.app.Activity)) return false;
+       if (!SettingsUtils.isMedia3Enabled(context)) return false;
++      // 多标签：后台标签跳到媒体直链不抢前台播放器，让它自己加载；
++      // 切过去后用户可从嗅探列表播。
++      if ((context instanceof BrowserActivity_Base)
++              && !((BrowserActivity_Base) context).isCurrentTabWebView(view)) {
++        return false;
++      }
+     } catch (Exception e) {
+       return false;
+     }
+@@ -343,6 +370,14 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+ 
+   @Override
+   public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
++    // 多标签：后台标签的证书错误直接取消，不在前台弹窗——免得用户
++    // 对着别的标签的证书误点“继续”。切过去刷新会再按设置弹询问。
++    if ((context instanceof BrowserActivity_Base)
++            && !((BrowserActivity_Base) context).isCurrentTabWebView(view)) {
++      handler.cancel();
++      return;
++    }
++
+     String behavior = SettingsUtils.getBadSslPageloadBehavior(context);
+ 
+     if (behavior.equals(context.getString(R.string.pref_pageloadbehavior_array_value_ask)))
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+index 681d444..6ccc20b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+@@ -34,18 +34,21 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
+     this.activity = activity;
+     this.webView = webView;
+ 
+-    CaptureImageFileHelper.setFileUriListener(this);
+-    InputFileHelper.setFileUriListener(this);
++    // 多标签：不再把自己注册成文件选择的静态监听——每标签一个本类
++    // 实例，后建的标签会顶掉先建的，上传回调就投递错标签。静态监听
++    // 改由 BrowserActivity_Base 注册一个路由器，转发给当前标签的
++    // 本类实例（onFileUri）。
+   }
+ 
+-  // 加载进度转发给浏览器导航栏（进度条 + 停止/刷新字形）。
++  // 加载进度转发给浏览器导航栏（进度条 + 停止/刷新字形），带上来源
++  // WebView：后台标签的进度只记在它自己标签上，不翻前台的 ✕/进度条。
+   // 库 ScriptBrowser 的 onProgressChanged 已被本类替换失效，
+   // 进度只能从这里走。
+   @Override
+   public void onProgressChanged(WebView view, int newProgress) {
+     super.onProgressChanged(view, newProgress);
+     if (activity instanceof BrowserActivity_Base) {
+-      ((BrowserActivity_Base) activity).onBrowserProgress(newProgress);
++      ((BrowserActivity_Base) activity).onBrowserProgress(view, newProgress);
+     }
+   }
+ 
+@@ -82,6 +85,16 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
+ 
+   @Override
+   public void onShowCustomView(View view, CustomViewCallback callback) {
++    // 多标签：后台标签请求全屏不抢前台（切走时已 webView.onPause，
++    // 这里再兜一层），直接告诉它全屏已隐藏。
++    if ((activity instanceof BrowserActivity_Base)
++            && !((BrowserActivity_Base) activity).isCurrentTabWebView(webView)) {
++      try {
++        callback.onCustomViewHidden();
++      } catch (Exception ignored) {}
++      return;
++    }
++
+     if (tryHandOffToMedia3()) {
+       try {
+         callback.onCustomViewHidden();
+@@ -145,7 +158,13 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
+       return false;
+     }
+ 
+-    String mediaUrl = Media3Sniffer.recent();
++    // 多标签：只交接当前标签的视频，嗅探记录也只读本标签的。
++    if ((activity instanceof BrowserActivity_Base)
++            && !((BrowserActivity_Base) activity).isCurrentTabWebView(webView)) {
++      return false;
++    }
++
++    String mediaUrl = Media3Sniffer.recent(webView);
+     if (mediaUrl == null) return false;
+ 
+     String pageUrl = null;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+index ddb9ea4..869a34c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+@@ -50,19 +50,82 @@ public class WebViewSettingsMgr {
+   }
+ 
+   private static Context context = null;
++
++  // 当前标签的 WebView（切标签时由 setCurrentWebView 更新）。
++  // 旧调用（getDefaultUserAgent 等）读它；桌面版/字号/UA 的应用
++  // 不再只作用于它，而是遍历下面注册表里的全部标签。
+   private static WebView webView = null;
+ 
++  // 多标签注册表：所有活着的标签 WebView（WeakHashMap 集合，标签
++  // 关掉注销、或 WebView 被回收后条目自动消失）。桌面版/字号/设置页
++  // 改 UA 都遍历它应用，免得只改一个标签、其余还是旧设置。
++  private static final java.util.Set<WebView> webViews =
++          java.util.Collections.newSetFromMap(
++                  new java.util.WeakHashMap<WebView, Boolean>());
++
++  // 进程级只做一次的初始化（清缓存、远程调试开关）做过没有。
++  private static boolean processInitialized = false;
++
+   public static void initStaticResources(Context context, WebView webView) {
+     WebViewSettingsMgr.context = context;
+     WebViewSettingsMgr.webView = webView;
++    if (webView != null) {
++      synchronized (webViews) {
++        webViews.add(webView);
++      }
++    }
++  }
++
++  /** 切标签时更新“当前标签”指针（注册表不变）。 */
++  public static void setCurrentWebView(WebView webView) {
++    WebViewSettingsMgr.webView = webView;
++    if (webView != null) {
++      synchronized (webViews) {
++        webViews.add(webView);
++      }
++    }
++  }
++
++  /** 关标签时从注册表摘掉，之后设置变更不再碰它。 */
++  public static void unregisterWebView(WebView webView) {
++    if (webView == null) return;
++    synchronized (webViews) {
++      webViews.remove(webView);
++    }
++    if (WebViewSettingsMgr.webView == webView) {
++      WebViewSettingsMgr.webView = null;
++    }
++  }
++
++  /** 注册表快照（遍历应用设置时用，免得边遍历边改）。 */
++  private static java.util.List<WebView> registeredWebViews() {
++    synchronized (webViews) {
++      return new java.util.ArrayList<WebView>(webViews);
++    }
+   }
+ 
+   public static void initWebView() {
+-    if ((webView == null) || (context == null)) return;
++    initWebView(webView);
++  }
+ 
+-    updateRemoteDebugger();
++  /**
++   * 给一个标签的 WebView 应用全部设置（新建标签时调，新标签继承
++   * 当前桌面版/字号/UA）。清缓存和远程调试是进程级的，只在第一个
++   * 标签时做一次——每开一个标签 clearCache(true) 会把所有标签的
++   * 缓存冲掉、页面全要重下。
++   */
++  public static void initWebView(WebView target) {
++    if ((target == null) || (context == null)) return;
++
++    if (!processInitialized) {
++      processInitialized = true;
++      updateRemoteDebugger();
++      // 启动只清缓存，不清历史：clearHistory() 会把后退栈一起清掉，
++      // 历史记录功能（BrowserHistory）也要靠浏览记录留着。
++      target.clearCache(true);
++    }
+ 
+-    WebSettings webSettings = webView.getSettings();
++    WebSettings webSettings = target.getSettings();
+     webSettings.setLoadWithOverviewMode(true);
+     webSettings.setSupportZoom(true);
+     webSettings.setBuiltInZoomControls(true);
+@@ -88,12 +151,11 @@ public class WebViewSettingsMgr {
+     }
+     updateUserAgent(webSettings);
+ 
+-    webView.setInitialScale(0);
+-    webView.setHorizontalScrollBarEnabled(false);
+-    webView.setVerticalScrollBarEnabled(false);
+-    webView.clearCache(true);
+-    // 不清历史：clearHistory() 会把后退栈一起清掉，历史记录功能
+-    // （BrowserHistory）也要靠浏览记录留着。启动只清缓存。
++    target.setInitialScale(0);
++    target.setHorizontalScrollBarEnabled(false);
++    target.setVerticalScrollBarEnabled(false);
++    // 清缓存只在进程级初始化时做一次（见上面 processInitialized），
++    // 每开一个标签都清会把所有标签的缓存冲掉。
+   }
+ 
+   public static String getDefaultUserAgent() {
+@@ -105,15 +167,20 @@ public class WebViewSettingsMgr {
+     return UA_MOBILE;
+   }
+ 
++  /** 设置页改了 UA 后应用到全部标签（不只是当前标签）。 */
+   public static void updateUserAgent() {
+-    if ((webView == null) || (context == null)) return;
++    if (context == null) return;
+ 
+-    WebSettings webSettings = webView.getSettings();
+-    updateUserAgent(webSettings);
++    for (WebView target : registeredWebViews()) {
++      try {
++        updateUserAgent(target.getSettings());
++      } catch (Throwable ignored) {
++      }
++    }
+   }
+ 
+   private static void updateUserAgent(WebSettings webSettings) {
+-    if ((webView == null) || (context == null) || (webSettings == null)) return;
++    if ((context == null) || (webSettings == null)) return;
+ 
+     // 桌面版开关（⋮ 菜单）开着时盖一层桌面 UA，不管设置页选的
+     // 是哪个；关掉走下面原逻辑，设置页的选择原样恢复、不被冲掉。
+@@ -131,29 +198,41 @@ public class WebViewSettingsMgr {
+   }
+ 
+   /**
+-   * 桌面版开关切换后应用到当前 WebView：UA（开=桌面 UA、关=设置页
++   * 桌面版开关切换后应用到全部标签：UA（开=桌面 UA、关=设置页
+    * 选的那个）+ 视口（开=宽视口+概览缩放、关=不用宽视口）。
+-   * 调用方随后 reload 当前页才看得到排版变化。
++   * 调用方随后 reload 当前页才看得到排版变化；后台标签切过去
++   * 刷新后同样是新排版。
+    */
+   public static void applyDesktopMode() {
+-    if ((webView == null) || (context == null)) return;
++    if (context == null) return;
+ 
+-    WebSettings webSettings = webView.getSettings();
+     boolean desktop = SettingsUtils.isDesktopMode(context);
+-    webSettings.setUseWideViewPort(desktop);
+-    webSettings.setLoadWithOverviewMode(true);
+-    updateUserAgent(webSettings);
++    for (WebView target : registeredWebViews()) {
++      try {
++        WebSettings webSettings = target.getSettings();
++        webSettings.setUseWideViewPort(desktop);
++        webSettings.setLoadWithOverviewMode(true);
++        updateUserAgent(webSettings);
++      } catch (Throwable ignored) {
++      }
++    }
+   }
+ 
+-  /** 字号档位改完立即应用（不用刷新页面就生效）。 */
++  /** 字号档位改完立即应用到全部标签（不用刷新页面就生效）。 */
+   public static void applyTextZoom() {
+-    if ((webView == null) || (context == null)) return;
+-
+-    webView.getSettings().setTextZoom(SettingsUtils.getTextZoom(context));
++    if (context == null) return;
++
++    int zoom = SettingsUtils.getTextZoom(context);
++    for (WebView target : registeredWebViews()) {
++      try {
++        target.getSettings().setTextZoom(zoom);
++      } catch (Throwable ignored) {
++      }
++    }
+   }
+ 
+   public static void updateRemoteDebugger() {
+-    if ((webView == null) || (context == null)) return;
++    if (context == null) return;
+ 
+     boolean enabled = (Build.VERSION.SDK_INT >= 19)
+       ? SettingsUtils.getEnableRemoteDebuggerPreference(/* Context */ context)
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 3279a45..404516c 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -25,6 +25,10 @@
+         android:id="@+id/menu_downloads"
+         android:title="@string/menu_downloads">
+     </item>
++    <item
++        android:id="@+id/menu_new_tab"
++        android:title="@string/menu_new_tab">
++    </item>
+     <item
+         android:id="@+id/menu_find"
+         android:title="@string/menu_find">
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 396b412..dd62422 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -9,6 +9,7 @@
+   <string name="menu_bookmarks">收藏管理</string>
+   <string name="menu_history">历史记录</string>
+   <string name="menu_downloads">下载管理</string>
++  <string name="menu_new_tab">新建标签</string>
+   <string name="menu_find">页内查找</string>
+   <string name="menu_desktop">桌面版</string>
+   <string name="menu_textzoom">字号</string>
+diff --git a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java
+index 6e8ea35..3ec0c7e 100644
+--- a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java
++++ b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java
+@@ -60,17 +60,31 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
+ 
+   @Override
+   public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+-    Media3Sniffer.note(url);
++    Media3Sniffer.note(view, url);
+     return shouldBlockRequest(url);
+   }
+ 
+   @Override
+   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+     String url = request.getUrl().toString();
+-    Media3Sniffer.note(url);
++    Media3Sniffer.note(view, url);
+     return shouldBlockRequest(url);
+   }
+ 
++  /** 关标签时调：注销自己的偏好监听，再走父类的注销。 */
++  @Override
++  public void dispose() {
++    try {
++      if (prefsChangeListener != null) {
++        SettingsUtils.getPrefs(context)
++                .unregisterOnSharedPreferenceChangeListener(prefsChangeListener);
++        prefsChangeListener = null;
++      }
++    } catch (Throwable ignored) {
++    }
++    super.dispose();
++  }
++
+   private void updateIsEnabled(Context context) {
+     isEnabled = AdBlockSettingsUtils.getEnableAdBlockPreference(context);
+   }
+diff --git a/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java b/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
+index 4831d39..31427ff 100644
+--- a/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
++++ b/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
+@@ -355,6 +355,27 @@ public class ScriptBrowser {
+     return browser == null ? null : browser.findViewById(R.id.btnMenu);
+   }
+ 
++  // 标签计数按钮（多标签）：跟上面同款，App 侧
++  // BrowserActivity_Base.setupTabsButton() 接点击（开标签列表）、
++  // updateTabCountButtons() 刷数字。
++  public View getTabsButton() {
++    return browser == null ? null : browser.findViewById(R.id.btnTabs);
++  }
++
++  /**
++   * 关标签时调：清掉 loadUrl 防抖定时器的待执行回调，免得关标签后
++   * 定时器对已销毁的 WebView 调 loadUrl；并停掉当前加载。
++   * WebView 本身的 destroy 由 App 侧在摘完 JS 接口后调。
++   */
++  public void dispose() {
++    unsetLoadUrlTimer();
++    pendingLoadingUrl = null;
++    pendingLoadingUrlWithHash = null;
++    if (webView != null) {
++      webView.stopLoading();
++    }
++  }
++
+   // 导航栏补齐（后退/前进/主页/锁图标/进度条）：跟上面同款，
+   // App 侧 BrowserActivity_Base.setupNavBar() 接点击、refreshNavBar()
+   // 刷状态、onBrowserProgress() 驱动进度条。
+diff --git a/android-studio-project/libs/webview-gm-ui/src/main/res/drawable/tab_count_bg.xml b/android-studio-project/libs/webview-gm-ui/src/main/res/drawable/tab_count_bg.xml
+new file mode 100644
+index 0000000..7f61469
+--- /dev/null
++++ b/android-studio-project/libs/webview-gm-ui/src/main/res/drawable/tab_count_bg.xml
+@@ -0,0 +1,17 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- 标签计数按钮的描边圆角底（Chrome 同款方框数字）：inset 让描边
++     跟相邻按钮留出空隙，按钮占位仍是 38dp，不挤地址栏。
++     运行时 BrowserActivity_Base 按 SpiderTheme 给数字着色。 -->
++<inset xmlns:android="http://schemas.android.com/apk/res/android"
++    android:insetLeft="5dp"
++    android:insetTop="5dp"
++    android:insetRight="5dp"
++    android:insetBottom="5dp" >
++    <shape android:shape="rectangle" >
++        <solid android:color="@android:color/transparent" />
++        <stroke
++            android:width="1.5dp"
++            android:color="#8A8A8A" />
++        <corners android:radius="6dp" />
++    </shape>
++</inset>
+diff --git a/android-studio-project/libs/webview-gm-ui/src/main/res/layout/script_browser.xml b/android-studio-project/libs/webview-gm-ui/src/main/res/layout/script_browser.xml
+index 1d2e622..33f5a9e 100644
+--- a/android-studio-project/libs/webview-gm-ui/src/main/res/layout/script_browser.xml
++++ b/android-studio-project/libs/webview-gm-ui/src/main/res/layout/script_browser.xml
+@@ -13,16 +13,16 @@
+         android:orientation="horizontal"
+         android:background="#1A1A1A"
+         android:gravity="center_vertical"
+-        android:paddingLeft="12dp"
+-        android:paddingRight="12dp"
++        android:paddingLeft="8dp"
++        android:paddingRight="8dp"
+         android:paddingTop="8dp"
+         android:paddingBottom="8dp" >
+ 
+         <!-- 后退 -->
+         <TextView
+             android:id="@+id/btnBack"
+-            android:layout_width="40dp"
+-            android:layout_height="40dp"
++            android:layout_width="38dp"
++            android:layout_height="38dp"
+             android:background="?android:attr/selectableItemBackgroundBorderless"
+             android:gravity="center"
+             android:text="‹"
+@@ -32,8 +32,8 @@
+         <!-- 前进 -->
+         <TextView
+             android:id="@+id/btnForward"
+-            android:layout_width="40dp"
+-            android:layout_height="40dp"
++            android:layout_width="38dp"
++            android:layout_height="38dp"
+             android:background="?android:attr/selectableItemBackgroundBorderless"
+             android:gravity="center"
+             android:text="›"
+@@ -43,8 +43,8 @@
+         <!-- 主页 -->
+         <TextView
+             android:id="@+id/btnHome"
+-            android:layout_width="40dp"
+-            android:layout_height="40dp"
++            android:layout_width="38dp"
++            android:layout_height="38dp"
+             android:background="?android:attr/selectableItemBackgroundBorderless"
+             android:gravity="center"
+             android:text="⌂"
+@@ -93,19 +93,33 @@
+         <!-- 刷新 -->
+         <TextView
+             android:id="@+id/btnReload"
+-            android:layout_width="40dp"
+-            android:layout_height="40dp"
++            android:layout_width="38dp"
++            android:layout_height="38dp"
+             android:background="?android:attr/selectableItemBackgroundBorderless"
+             android:gravity="center"
+             android:text="↻"
+             android:textSize="22sp"
+             android:textColor="#B0B0B0" />
+ 
++        <!-- 标签计数（多标签）：文字=标签个数，点开标签列表
++             （新建/切换/关闭），长按直接新建。App 侧
++             BrowserActivity_Base.setupTabsButton() 接线、
++             updateTabCountButtons() 刷数字。 -->
++        <TextView
++            android:id="@+id/btnTabs"
++            android:layout_width="38dp"
++            android:layout_height="38dp"
++            android:background="@drawable/tab_count_bg"
++            android:gravity="center"
++            android:text="1"
++            android:textSize="14sp"
++            android:textColor="#B0B0B0" />
++
+         <!-- 菜单（⋮）：标题栏藏了之后，浏览器设置菜单就靠它了 -->
+         <TextView
+             android:id="@+id/btnMenu"
+-            android:layout_width="40dp"
+-            android:layout_height="40dp"
++            android:layout_width="38dp"
++            android:layout_height="38dp"
+             android:background="?android:attr/selectableItemBackgroundBorderless"
+             android:gravity="center"
+             android:text="⋮"

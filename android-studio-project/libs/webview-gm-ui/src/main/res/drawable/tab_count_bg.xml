@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 标签计数按钮的描边圆角底（Chrome 同款方框数字）：inset 让描边
+     跟相邻按钮留出空隙，按钮占位仍是 38dp，不挤地址栏。
+     运行时 BrowserActivity_Base 按 SpiderTheme 给数字着色。 -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="5dp"
+    android:insetTop="5dp"
+    android:insetRight="5dp"
+    android:insetBottom="5dp" >
+    <shape android:shape="rectangle" >
+        <solid android:color="@android:color/transparent" />
+        <stroke
+            android:width="1.5dp"
+            android:color="#8A8A8A" />
+        <corners android:radius="6dp" />
+    </shape>
+</inset>

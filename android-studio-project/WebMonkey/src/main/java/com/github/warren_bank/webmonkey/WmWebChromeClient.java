@@ -34,18 +34,21 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
     this.activity = activity;
     this.webView = webView;
 
-    CaptureImageFileHelper.setFileUriListener(this);
-    InputFileHelper.setFileUriListener(this);
+    // 多标签：不再把自己注册成文件选择的静态监听——每标签一个本类
+    // 实例，后建的标签会顶掉先建的，上传回调就投递错标签。静态监听
+    // 改由 BrowserActivity_Base 注册一个路由器，转发给当前标签的
+    // 本类实例（onFileUri）。
   }
 
-  // 加载进度转发给浏览器导航栏（进度条 + 停止/刷新字形）。
+  // 加载进度转发给浏览器导航栏（进度条 + 停止/刷新字形），带上来源
+  // WebView：后台标签的进度只记在它自己标签上，不翻前台的 ✕/进度条。
   // 库 ScriptBrowser 的 onProgressChanged 已被本类替换失效，
   // 进度只能从这里走。
   @Override
   public void onProgressChanged(WebView view, int newProgress) {
     super.onProgressChanged(view, newProgress);
     if (activity instanceof BrowserActivity_Base) {
-      ((BrowserActivity_Base) activity).onBrowserProgress(newProgress);
+      ((BrowserActivity_Base) activity).onBrowserProgress(view, newProgress);
     }
   }
 
@@ -82,6 +85,16 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
 
   @Override
   public void onShowCustomView(View view, CustomViewCallback callback) {
+    // 多标签：后台标签请求全屏不抢前台（切走时已 webView.onPause，
+    // 这里再兜一层），直接告诉它全屏已隐藏。
+    if ((activity instanceof BrowserActivity_Base)
+            && !((BrowserActivity_Base) activity).isCurrentTabWebView(webView)) {
+      try {
+        callback.onCustomViewHidden();
+      } catch (Exception ignored) {}
+      return;
+    }
+
     if (tryHandOffToMedia3()) {
       try {
         callback.onCustomViewHidden();
@@ -145,7 +158,13 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
       return false;
     }
 
-    String mediaUrl = Media3Sniffer.recent();
+    // 多标签：只交接当前标签的视频，嗅探记录也只读本标签的。
+    if ((activity instanceof BrowserActivity_Base)
+            && !((BrowserActivity_Base) activity).isCurrentTabWebView(webView)) {
+      return false;
+    }
+
+    String mediaUrl = Media3Sniffer.recent(webView);
     if (mediaUrl == null) return false;
 
     String pageUrl = null;

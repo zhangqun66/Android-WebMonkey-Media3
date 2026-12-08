@@ -50,19 +50,82 @@ public class WebViewSettingsMgr {
   }
 
   private static Context context = null;
+
+  // 当前标签的 WebView（切标签时由 setCurrentWebView 更新）。
+  // 旧调用（getDefaultUserAgent 等）读它；桌面版/字号/UA 的应用
+  // 不再只作用于它，而是遍历下面注册表里的全部标签。
   private static WebView webView = null;
+
+  // 多标签注册表：所有活着的标签 WebView（WeakHashMap 集合，标签
+  // 关掉注销、或 WebView 被回收后条目自动消失）。桌面版/字号/设置页
+  // 改 UA 都遍历它应用，免得只改一个标签、其余还是旧设置。
+  private static final java.util.Set<WebView> webViews =
+          java.util.Collections.newSetFromMap(
+                  new java.util.WeakHashMap<WebView, Boolean>());
+
+  // 进程级只做一次的初始化（清缓存、远程调试开关）做过没有。
+  private static boolean processInitialized = false;
 
   public static void initStaticResources(Context context, WebView webView) {
     WebViewSettingsMgr.context = context;
     WebViewSettingsMgr.webView = webView;
+    if (webView != null) {
+      synchronized (webViews) {
+        webViews.add(webView);
+      }
+    }
+  }
+
+  /** 切标签时更新“当前标签”指针（注册表不变）。 */
+  public static void setCurrentWebView(WebView webView) {
+    WebViewSettingsMgr.webView = webView;
+    if (webView != null) {
+      synchronized (webViews) {
+        webViews.add(webView);
+      }
+    }
+  }
+
+  /** 关标签时从注册表摘掉，之后设置变更不再碰它。 */
+  public static void unregisterWebView(WebView webView) {
+    if (webView == null) return;
+    synchronized (webViews) {
+      webViews.remove(webView);
+    }
+    if (WebViewSettingsMgr.webView == webView) {
+      WebViewSettingsMgr.webView = null;
+    }
+  }
+
+  /** 注册表快照（遍历应用设置时用，免得边遍历边改）。 */
+  private static java.util.List<WebView> registeredWebViews() {
+    synchronized (webViews) {
+      return new java.util.ArrayList<WebView>(webViews);
+    }
   }
 
   public static void initWebView() {
-    if ((webView == null) || (context == null)) return;
+    initWebView(webView);
+  }
 
-    updateRemoteDebugger();
+  /**
+   * 给一个标签的 WebView 应用全部设置（新建标签时调，新标签继承
+   * 当前桌面版/字号/UA）。清缓存和远程调试是进程级的，只在第一个
+   * 标签时做一次——每开一个标签 clearCache(true) 会把所有标签的
+   * 缓存冲掉、页面全要重下。
+   */
+  public static void initWebView(WebView target) {
+    if ((target == null) || (context == null)) return;
 
-    WebSettings webSettings = webView.getSettings();
+    if (!processInitialized) {
+      processInitialized = true;
+      updateRemoteDebugger();
+      // 启动只清缓存，不清历史：clearHistory() 会把后退栈一起清掉，
+      // 历史记录功能（BrowserHistory）也要靠浏览记录留着。
+      target.clearCache(true);
+    }
+
+    WebSettings webSettings = target.getSettings();
     webSettings.setLoadWithOverviewMode(true);
     webSettings.setSupportZoom(true);
     webSettings.setBuiltInZoomControls(true);
@@ -88,12 +151,11 @@ public class WebViewSettingsMgr {
     }
     updateUserAgent(webSettings);
 
-    webView.setInitialScale(0);
-    webView.setHorizontalScrollBarEnabled(false);
-    webView.setVerticalScrollBarEnabled(false);
-    webView.clearCache(true);
-    // 不清历史：clearHistory() 会把后退栈一起清掉，历史记录功能
-    // （BrowserHistory）也要靠浏览记录留着。启动只清缓存。
+    target.setInitialScale(0);
+    target.setHorizontalScrollBarEnabled(false);
+    target.setVerticalScrollBarEnabled(false);
+    // 清缓存只在进程级初始化时做一次（见上面 processInitialized），
+    // 每开一个标签都清会把所有标签的缓存冲掉。
   }
 
   public static String getDefaultUserAgent() {
@@ -105,15 +167,20 @@ public class WebViewSettingsMgr {
     return UA_MOBILE;
   }
 
+  /** 设置页改了 UA 后应用到全部标签（不只是当前标签）。 */
   public static void updateUserAgent() {
-    if ((webView == null) || (context == null)) return;
+    if (context == null) return;
 
-    WebSettings webSettings = webView.getSettings();
-    updateUserAgent(webSettings);
+    for (WebView target : registeredWebViews()) {
+      try {
+        updateUserAgent(target.getSettings());
+      } catch (Throwable ignored) {
+      }
+    }
   }
 
   private static void updateUserAgent(WebSettings webSettings) {
-    if ((webView == null) || (context == null) || (webSettings == null)) return;
+    if ((context == null) || (webSettings == null)) return;
 
     // 桌面版开关（⋮ 菜单）开着时盖一层桌面 UA，不管设置页选的
     // 是哪个；关掉走下面原逻辑，设置页的选择原样恢复、不被冲掉。
@@ -131,29 +198,41 @@ public class WebViewSettingsMgr {
   }
 
   /**
-   * 桌面版开关切换后应用到当前 WebView：UA（开=桌面 UA、关=设置页
+   * 桌面版开关切换后应用到全部标签：UA（开=桌面 UA、关=设置页
    * 选的那个）+ 视口（开=宽视口+概览缩放、关=不用宽视口）。
-   * 调用方随后 reload 当前页才看得到排版变化。
+   * 调用方随后 reload 当前页才看得到排版变化；后台标签切过去
+   * 刷新后同样是新排版。
    */
   public static void applyDesktopMode() {
-    if ((webView == null) || (context == null)) return;
+    if (context == null) return;
 
-    WebSettings webSettings = webView.getSettings();
     boolean desktop = SettingsUtils.isDesktopMode(context);
-    webSettings.setUseWideViewPort(desktop);
-    webSettings.setLoadWithOverviewMode(true);
-    updateUserAgent(webSettings);
+    for (WebView target : registeredWebViews()) {
+      try {
+        WebSettings webSettings = target.getSettings();
+        webSettings.setUseWideViewPort(desktop);
+        webSettings.setLoadWithOverviewMode(true);
+        updateUserAgent(webSettings);
+      } catch (Throwable ignored) {
+      }
+    }
   }
 
-  /** 字号档位改完立即应用（不用刷新页面就生效）。 */
+  /** 字号档位改完立即应用到全部标签（不用刷新页面就生效）。 */
   public static void applyTextZoom() {
-    if ((webView == null) || (context == null)) return;
+    if (context == null) return;
 
-    webView.getSettings().setTextZoom(SettingsUtils.getTextZoom(context));
+    int zoom = SettingsUtils.getTextZoom(context);
+    for (WebView target : registeredWebViews()) {
+      try {
+        target.getSettings().setTextZoom(zoom);
+      } catch (Throwable ignored) {
+      }
+    }
   }
 
   public static void updateRemoteDebugger() {
-    if ((webView == null) || (context == null)) return;
+    if (context == null) return;
 
     boolean enabled = (Build.VERSION.SDK_INT >= 19)
       ? SettingsUtils.getEnableRemoteDebuggerPreference(/* Context */ context)

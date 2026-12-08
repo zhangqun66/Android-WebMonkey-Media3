@@ -26,6 +26,10 @@
         android:title="@string/menu_downloads">
     </item>
     <item
+        android:id="@+id/menu_new_tab"
+        android:title="@string/menu_new_tab">
+    </item>
+    <item
         android:id="@+id/menu_find"
         android:title="@string/menu_find">
     </item>

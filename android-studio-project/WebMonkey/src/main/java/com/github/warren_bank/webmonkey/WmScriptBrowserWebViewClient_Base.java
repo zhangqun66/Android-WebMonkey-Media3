@@ -71,16 +71,17 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   @Override
   public void onPageStarted(WebView view, String url, Bitmap favicon) {
     super.onPageStarted(view, url, favicon);
-    // 浏览器嗅探列表：进新页就清空，列表里只留当前页抓到的地址。
+    // 浏览器嗅探列表：进新页就清空本标签的，列表里只留当前页抓到的
+    // 地址（按 WebView 分键，后台标签进新页不会清掉当前标签的列表）。
     try {
-      Media3Sniffer.clear();
+      Media3Sniffer.clear(view);
     } catch (Throwable ignored) {
     }
     injectAntiWebdriver(view);
     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
     Media3Injector.inject(view);
-    // 导航栏：新页开始加载，刷后退/前进置灰和锁图标。
-    notifyNavBar();
+    // 导航栏：新页开始加载，刷后退/前进置灰和锁图标（只刷当前标签）。
+    notifyNavBar(view);
   }
 
   @Override
@@ -89,8 +90,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     injectAntiWebdriver(view);
     // Media3：DOM 就绪后再注一次（幂等），单页应用跳转也覆盖。
     Media3Injector.inject(view, 150);
-    // 导航栏：页面加载完，刷后退/前进置灰和锁图标。
-    notifyNavBar();
+    // 导航栏：页面加载完，刷后退/前进置灰和锁图标（只刷当前标签）。
+    notifyNavBar(view);
     // 历史记录：页面加载完记一条，标题这时一般已经到了。
     recordHistory(view, url, true);
   }
@@ -98,8 +99,9 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   @Override
   public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
     super.doUpdateVisitedHistory(view, url, isReload);
-    // 导航栏：历史栈变化（前进/后退可用性、当前 URL）就刷状态。
-    notifyNavBar();
+    // 导航栏：历史栈变化（前进/后退可用性、当前 URL）就刷状态
+    //（只刷当前标签，后台标签导航不碰前台工具栏）。
+    notifyNavBar(view);
     // 历史记录：网址一变先记网址（单页应用跳转不走 onPageFinished，
     // 只靠它会漏记）；标题还没到，不带标题记，加载完 onPageFinished
     // 会把标题补上，已有标题不会被覆盖。
@@ -116,12 +118,30 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     }
   }
 
-  /** 通知浏览器 Activity 刷导航栏状态（后退/前进置灰、锁图标、✕/↻）。 */
-  private void notifyNavBar() {
+  /**
+   * 通知浏览器 Activity 刷导航栏状态（后退/前进置灰、锁图标、✕/↻）。
+   * 只在事件来自当前标签时刷，后台标签的页面事件不碰前台工具栏。
+   */
+  private void notifyNavBar(WebView view) {
     try {
       if (context instanceof BrowserActivity_Base) {
-        ((BrowserActivity_Base) context).refreshNavBar();
+        BrowserActivity_Base activity = (BrowserActivity_Base) context;
+        if (activity.isCurrentTabWebView(view)) {
+          activity.refreshNavBar();
+        }
       }
+    } catch (Throwable ignored) {
+    }
+  }
+
+  /**
+   * 关标签时调：注销构造时注册的偏好监听，免得旧 Client 泄漏、
+   * 还响应设置变化。AdBlock 子类覆盖它再注销自己那份。
+   */
+  public void dispose() {
+    try {
+      SettingsUtils.getPrefs(context)
+              .unregisterOnSharedPreferenceChangeListener(this);
     } catch (Throwable ignored) {
     }
   }
@@ -152,9 +172,10 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   @Override
   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
     // Media3：先记下这个地址，嗅探视频地址（子资源也要记，视频一般都是子资源）。
+    // 按 WebView 分键记，后台标签的地址不会混进当前标签的嗅探列表。
     try {
       if (request != null && request.getUrl() != null) {
-        Media3Sniffer.note(request.getUrl().toString());
+        Media3Sniffer.note(view, request.getUrl().toString());
       }
     } catch (Throwable ignored) {
     }
@@ -286,7 +307,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
 
   @Override
   public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-    Media3Sniffer.note(url);
+    Media3Sniffer.note(view, url);
     return super.shouldInterceptRequest(view, url);
   }
 
@@ -315,6 +336,12 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     try {
       if (!(context instanceof android.app.Activity)) return false;
       if (!SettingsUtils.isMedia3Enabled(context)) return false;
+      // 多标签：后台标签跳到媒体直链不抢前台播放器，让它自己加载；
+      // 切过去后用户可从嗅探列表播。
+      if ((context instanceof BrowserActivity_Base)
+              && !((BrowserActivity_Base) context).isCurrentTabWebView(view)) {
+        return false;
+      }
     } catch (Exception e) {
       return false;
     }
@@ -343,6 +370,14 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
 
   @Override
   public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+    // 多标签：后台标签的证书错误直接取消，不在前台弹窗——免得用户
+    // 对着别的标签的证书误点“继续”。切过去刷新会再按设置弹询问。
+    if ((context instanceof BrowserActivity_Base)
+            && !((BrowserActivity_Base) context).isCurrentTabWebView(view)) {
+      handler.cancel();
+      return;
+    }
+
     String behavior = SettingsUtils.getBadSslPageloadBehavior(context);
 
     if (behavior.equals(context.getString(R.string.pref_pageloadbehavior_array_value_ask)))

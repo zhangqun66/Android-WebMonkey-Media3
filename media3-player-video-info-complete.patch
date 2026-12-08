@@ -1,0 +1,359 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index d725d20..12cc9df 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -98,6 +98,7 @@ import dev.jdtech.mpv.MPVLib;
+ import androidx.media3.common.AudioAttributes;
+ import androidx.media3.common.C;
+ import androidx.media3.common.audio.AudioProcessor;
++import androidx.media3.common.Format;
+ import androidx.media3.common.MediaItem;
+ import androidx.media3.common.MimeTypes;
+ import androidx.media3.common.PlaybackException;
+@@ -111,6 +112,7 @@ import androidx.media3.datasource.DefaultDataSource;
+ import androidx.media3.datasource.DefaultHttpDataSource;
+ import androidx.media3.exoplayer.DefaultRenderersFactory;
+ import androidx.media3.exoplayer.ExoPlayer;
++import androidx.media3.exoplayer.analytics.AnalyticsListener;
+ import androidx.media3.exoplayer.audio.AudioSink;
+ import androidx.media3.exoplayer.audio.DefaultAudioSink;
+ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+@@ -173,6 +175,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private ExoPlayer exoPlayer;
+     private PlayerView exoPlayerView;
+     private boolean exoErrorHandled = false;
++    // playinfo-fix1：Media3 实际解码器名（AnalyticsListener 回调记下，
++    // 视频信息框判硬解/软解用；重建播放器时清掉）。
++    private String exoVideoDecoder = "";
++    private String exoAudioDecoder = "";
+     // bili-dash-fix1：Media3 失败自动兜底 mpv 只试一次（按 url 记，换集/换址重置）。
+     private String exoFallbackUrl = "";
+     // bili-dash-fix2：当前集 playerContent 的 format 字段（TVBox 合同，
+@@ -1145,6 +1151,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     /** 播新一集前重建 ExoPlayer：用当前 playHeaders 建数据源（头每集可能变）。 */
+     @UnstableApi
+     private void recreateExoPlayer() {
++        exoVideoDecoder = "";
++        exoAudioDecoder = "";
+         releaseExoPlayer();
+         ensureExoPlayer();
+     }
+@@ -1227,6 +1235,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 .build();
+         exoPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true);
+         if (exoPlayerView != null) exoPlayerView.setPlayer(exoPlayer);
++        // playinfo-fix1：记实际解码器名，信息框判硬解/软解。
++        exoPlayer.addAnalyticsListener(new AnalyticsListener() {
++            @Override
++            public void onVideoDecoderInitialized(EventTime eventTime, String decoderName,
++                    long initializedTimestampMs, long initializationDurationMs) {
++                exoVideoDecoder = decoderName == null ? "" : decoderName;
++            }
++
++            @Override
++            public void onAudioDecoderInitialized(EventTime eventTime, String decoderName,
++                    long initializedTimestampMs, long initializationDurationMs) {
++                exoAudioDecoder = decoderName == null ? "" : decoderName;
++            }
++        });
+         exoPlayer.addListener(new Player.Listener() {
+             @Override
+             public void onPlaybackStateChanged(int state) {
+@@ -5624,58 +5646,142 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private void showVideoInfoDialog() {
+         if (infoDialogShown || destroyed || isFinishing()) return;
+         infoDialogShown = true;
+-        String w = prop("video-params/w");
+-        String h = prop("video-params/h");
+-        String res = ("?".equals(w) || "?".equals(h)) ? "?" : w + " × " + h;
+-        // Media3 时 mpv 读不到，用 ExoPlayer 记下的实际宽高。
+-        if ("?".equals(res) && videoW > 0 && videoH > 0) {
+-            res = videoW + " × " + videoH;
+-        }
+-        double fps = propDouble("container-fps");
+-        if (fps < 0) fps = propDouble("estimated-vf-fps");
+-        String fpsStr = fps < 0 ? "?"
+-                : String.valueOf(Math.round(fps * 100.0) / 100.0);
+-        double dur = propDouble("duration");
++        // playinfo-fix1：字段按当前引擎现取。以前全读 mpv 属性，Media3
++        // 播放时 mpv 没加载，编码/格式/帧率/硬解/码率全是问号；现在
++        // Media3 读 ExoPlayer 选中轨道的 Format，mpv 读 mpv 属性，
++        // 取不到显示 — 不留问号。弹窗每次打开现取，切清晰度后自动更新。
++        boolean exo = isExoActive();
++        Format vFmt = exo ? selectedTrackFormat(C.TRACK_TYPE_VIDEO) : null;
++        Format aFmt = exo ? selectedTrackFormat(C.TRACK_TYPE_AUDIO) : null;
++        String res = "\u2014";
++        String vCodec = "\u2014";
++        String container = "\u2014";
++        String fpsStr = "\u2014";
++        String hwdec = "\u2014";
++        String aCodec = "\u2014";
++        String channels = "\u2014";
++        String sampleRate = "\u2014";
++        String vBitrate = "\u2014";
++        String aBitrate = "\u2014";
++        String vBitrateSrc = "none";
++        double dur = -1;
++        if (exo) {
++            if (vFmt != null) {
++                if (vFmt.width > 0 && vFmt.height > 0) {
++                    res = vFmt.width + " \u00d7 " + vFmt.height;
++                }
++                vCodec = friendlyCodec(vFmt.codecs, vFmt.sampleMimeType);
++                container = friendlyContainer(vFmt.containerMimeType);
++                if (vFmt.frameRate > 0) {
++                    fpsStr = String.valueOf(Math.round(vFmt.frameRate * 100.0) / 100.0);
++                }
++                int br = formatBitrate(vFmt);
++                if (br > 0) {
++                    vBitrate = fmtBitrate(br);
++                    vBitrateSrc = "format";
++                }
++            }
++            if ("\u2014".equals(res) && videoW > 0 && videoH > 0) {
++                res = videoW + " \u00d7 " + videoH;
++            }
++            if ("\u2014".equals(container)) {
++                container = friendlyContainer(currentPlayFormat);
++            }
++            if ("\u2014".equals(container)) {
++                container = friendlyContainer(manifestMimeType(
++                        currentLoadUrl == null ? currentPlayUrl : currentLoadUrl));
++            }
++            hwdec = decoderKind(exoVideoDecoder);
++            if (aFmt != null) {
++                aCodec = friendlyCodec(aFmt.codecs, aFmt.sampleMimeType);
++                if (aFmt.channelCount > 0) channels = String.valueOf(aFmt.channelCount);
++                if (aFmt.sampleRate > 0) sampleRate = aFmt.sampleRate + " Hz";
++                int br = formatBitrate(aFmt);
++                if (br > 0) aBitrate = fmtBitrate(br);
++            }
++            try {
++                long dms = exoPlayer.getDuration();
++                if (dms > 0) dur = dms / 1000.0;
++            } catch (Throwable ignored) {
++            }
++        } else {
++            String w = prop("video-params/w");
++            String h = prop("video-params/h");
++            if (!"?".equals(w) && !"?".equals(h)) res = w + " \u00d7 " + h;
++            if ("\u2014".equals(res) && videoW > 0 && videoH > 0) {
++                res = videoW + " \u00d7 " + videoH;
++            }
++            vCodec = dashIfUnknown(friendlyCodec(prop("video-codec"), null));
++            String fileFmt = prop("file-format");
++            String pixFmt = prop("video-format");
++            container = dashIfUnknown("?".equals(fileFmt) ? pixFmt
++                    : ("?".equals(pixFmt) ? fileFmt : fileFmt + " (" + pixFmt + ")"));
++            double fps = propDouble("container-fps");
++            if (fps < 0) fps = propDouble("estimated-vf-fps");
++            if (fps >= 0) fpsStr = String.valueOf(Math.round(fps * 100.0) / 100.0);
++            String hw = prop("hwdec-current");
++            if (!"?".equals(hw)) {
++                hwdec = ("no".equals(hw) || hw.length() == 0)
++                        ? "\u8f6f\u89e3" : "\u786c\u89e3 (" + hw + ")";
++            }
++            aCodec = dashIfUnknown(friendlyCodec(prop("audio-codec"), null));
++            channels = dashIfUnknown(prop("audio-params/channel-count"));
++            String sr = prop("audio-params/samplerate");
++            if (!"?".equals(sr)) sampleRate = sr + " Hz";
++            double vbr = propDouble("video-bitrate");
++            if (vbr >= 0) {
++                vBitrate = fmtBitrate(vbr);
++                vBitrateSrc = "mpv";
++            }
++            double abr = propDouble("audio-bitrate");
++            if (abr >= 0) aBitrate = fmtBitrate(abr);
++            dur = propDouble("duration");
++        }
+         if (dur < 0 && lastDuration > 0) dur = lastDuration;
+-        String durStr = dur < 0 ? "?" : (dur == 0 ? "直播" : fmtTime(dur));
++        String durStr = dur < 0 ? "\u2014" : (dur == 0 ? "\u76f4\u64ad" : fmtTime(dur));
++        SpiderLog.log("playinfo-fix1 engine=" + (exo ? "media3" : "mpv")
++                + " vCodec=" + vCodec + " container=" + container
++                + " vBitrate=" + vBitrate + " src=" + vBitrateSrc
++                + " hwdec=" + hwdec);
+         final String fullUrl = currentPlayUrl == null ? "" : currentPlayUrl;
+         String url = fullUrl;
+-        if (url.length() > 300) url = url.substring(0, 300) + "…";
++        if (url.length() > 300) url = url.substring(0, 300) + "\u2026";
+         StringBuilder sb = new StringBuilder();
+-        sb.append("标题：").append(title.length() > 0 ? title : "?").append("\n");
+-        sb.append("剧集：").append(epName.length() > 0 ? epName : "?").append("\n");
+-        sb.append("站点：").append(siteKey.length() > 0 ? siteKey : "?").append("\n");
+-        sb.append("线路：").append(flag.length() > 0 ? flag : "?").append("\n");
+-        sb.append("播放方式：").append(sniffed ? "嗅探" : "直链").append("\n");
+-        sb.append("播放器：").append(SpiderPlayerPrefs.isMedia3(this) ? "Media3" : "mpv").append("\n");
+-        sb.append("分辨率：").append(res).append("\n");
+-        sb.append("视频编码：").append(prop("video-codec")).append("\n");
+-        sb.append("视频格式：").append(prop("video-format")).append("\n");
+-        sb.append("帧率：").append(fpsStr).append("\n");
+-        sb.append("硬解：").append(prop("hwdec-current")).append("\n");
+-        sb.append("音频编码：").append(prop("audio-codec")).append("\n");
+-        sb.append("声道：").append(prop("audio-params/channel-count")).append("\n");
+-        sb.append("采样率：").append(prop("audio-params/samplerate")).append("\n");
+-        sb.append("视频码率：").append(fmtBitrate(propDouble("video-bitrate"))).append("\n");
+-        sb.append("音频码率：").append(fmtBitrate(propDouble("audio-bitrate"))).append("\n");
+-        sb.append("时长：").append(durStr).append("\n");
+-        // 播放头：直链和嗅探都走 playHeaders；嗅探时浏览器实际发的头（Referer、
+-        // User-Agent）已在回调里合并进来，抓到的优先。
+-        sb.append("播放头：");
++        sb.append("\u6807\u9898\uff1a").append(title.length() > 0 ? title : "\u2014").append("\n");
++        sb.append("\u5267\u96c6\uff1a").append(epName.length() > 0 ? epName : "\u2014").append("\n");
++        sb.append("\u7ad9\u70b9\uff1a").append(siteKey.length() > 0 ? siteKey : "\u2014").append("\n");
++        sb.append("\u7ebf\u8def\uff1a").append(flag.length() > 0 ? flag : "\u2014").append("\n");
++        sb.append("\u64ad\u653e\u65b9\u5f0f\uff1a").append(sniffed ? "\u55c5\u63a2" : "\u76f4\u94fe").append("\n");
++        sb.append("\u64ad\u653e\u5668\uff1a").append(exo ? "Media3" : "mpv").append("\n");
++        sb.append("\u5206\u8fa8\u7387\uff1a").append(res).append("\n");
++        sb.append("\u89c6\u9891\u7f16\u7801\uff1a").append(vCodec).append("\n");
++        sb.append("\u89c6\u9891\u683c\u5f0f\uff1a").append(container).append("\n");
++        sb.append("\u5e27\u7387\uff1a").append(fpsStr).append("\n");
++        sb.append("\u786c\u89e3\uff1a").append(hwdec).append("\n");
++        sb.append("\u97f3\u9891\u7f16\u7801\uff1a").append(aCodec).append("\n");
++        sb.append("\u58f0\u9053\uff1a").append(channels).append("\n");
++        sb.append("\u91c7\u6837\u7387\uff1a").append(sampleRate).append("\n");
++        sb.append("\u89c6\u9891\u7801\u7387\uff1a").append(vBitrate).append("\n");
++        sb.append("\u97f3\u9891\u7801\u7387\uff1a").append(aBitrate).append("\n");
++        sb.append("\u65f6\u957f\uff1a").append(durStr).append("\n");
++        // 播放头：直链和嗅探都走 playHeaders；敏感头（Cookie 等）打码
++        // 显示，只露键名和长度，复制全部同样打码。
++        sb.append("\u64ad\u653e\u5934\uff1a");
+         if (playHeaders == null || playHeaders.isEmpty()) {
+-            sb.append("无\n");
++            sb.append("\u65e0\n");
+         } else {
+             sb.append("\n");
+             for (Map.Entry<String, String> e : playHeaders.entrySet()) {
+-                sb.append("  ").append(e.getKey()).append(": ").append(e.getValue()).append("\n");
++                sb.append("  ").append(e.getKey()).append(": ")
++                        .append(maskHeaderValue(e.getKey(), e.getValue())).append("\n");
+             }
+         }
+         // 中继时实际交给播放器的地址跟源地址不一样，单独列出来。
+         if (relayActive && currentLoadUrl != null && currentLoadUrl.length() > 0
+                 && !currentLoadUrl.equals(fullUrl)) {
+-            sb.append("加载地址：").append(currentLoadUrl).append("\n");
++            sb.append("\u52a0\u8f7d\u5730\u5740\uff1a").append(currentLoadUrl).append("\n");
+         }
+-        sb.append("链接：").append(url.length() == 0 ? "?" : url);
++        sb.append("\u94fe\u63a5\uff1a").append(url.length() == 0 ? "\u2014" : url);
+         final String infoText = sb.toString();
+         SpiderLog.log("native mpvplayer info dialog");
+         AlertDialog.Builder b = new AlertDialog.Builder(this);
+@@ -5715,6 +5821,98 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+     }
+ 
++
++    /** playinfo-fix1：ExoPlayer 当前选中轨道的 Format，取不到 null。 */
++    private Format selectedTrackFormat(int type) {
++        try {
++            if (exoPlayer == null) return null;
++            for (Tracks.Group g : exoPlayer.getCurrentTracks().getGroups()) {
++                if (g.getType() != type || !g.isSelected()) continue;
++                for (int i = 0; i < g.length; i++) {
++                    if (g.isTrackSelected(i)) return g.getTrackFormat(i);
++                }
++            }
++        } catch (Throwable ignored) {
++        }
++        return null;
++    }
++
++    /** playinfo-fix1：Format 码率，bitrate/average/peak 依次取，都没有 -1。 */
++    private static int formatBitrate(Format f) {
++        if (f == null) return -1;
++        if (f.bitrate > 0) return f.bitrate;
++        if (f.averageBitrate > 0) return f.averageBitrate;
++        if (f.peakBitrate > 0) return f.peakBitrate;
++        return -1;
++    }
++
++    /** playinfo-fix1：编码友好名（avc1→H.264 等），认不出回原值，空回 —。 */
++    private static String friendlyCodec(String codecs, String sampleMimeType) {
++        String c = codecs == null ? "" : codecs.trim().toLowerCase(Locale.US);
++        if (c.length() == 0 || "?".equals(c)) {
++            c = sampleMimeType == null ? "" : sampleMimeType.trim().toLowerCase(Locale.US);
++        }
++        if (c.length() == 0 || "?".equals(c)) return "\u2014";
++        if (c.startsWith("avc") || c.contains("/avc")) return "H.264";
++        if (c.startsWith("hev") || c.startsWith("hvc") || c.contains("hevc")) return "H.265/HEVC";
++        if (c.startsWith("av01") || c.contains("av01")) return "AV1";
++        if (c.startsWith("vp09") || c.contains("vp9")) return "VP9";
++        if (c.startsWith("vp8")) return "VP8";
++        if (c.startsWith("mp4a") || c.contains("/mp4a") || c.contains("aac")) return "AAC";
++        if (c.contains("opus")) return "Opus";
++        if (c.contains("flac")) return "FLAC";
++        if (c.contains("mpeg") && c.contains("audio")) return "MP3";
++        if (c.startsWith("ac-3") || c.contains("/ac3")) return "AC-3";
++        if (c.startsWith("ec-3") || c.contains("/eac3")) return "E-AC-3";
++        if (c.contains("vorbis")) return "Vorbis";
++        String orig = codecs == null || codecs.trim().length() == 0
++                ? sampleMimeType : codecs;
++        return orig == null ? "\u2014" : orig.trim();
++    }
++
++    /** playinfo-fix1：容器友好名（dash→DASH、mpegurl→HLS 等），空回 —。 */
++    private static String friendlyContainer(String mime) {
++        if (mime == null) return "\u2014";
++        String m = mime.trim().toLowerCase(Locale.US);
++        if (m.length() == 0 || "?".equals(m)) return "\u2014";
++        if (m.contains("dash")) return "DASH";
++        if (m.contains("mpegurl") || m.contains("m3u8")) return "HLS";
++        if (m.contains("matroska")) return "MKV";
++        if (m.contains("webm")) return "WebM";
++        if (m.contains("flv")) return "FLV";
++        if (m.contains("mp4")) return "MP4";
++        if (m.contains("mpeg")) return "MPEG";
++        return mime.trim();
++    }
++
++    /** playinfo-fix1：解码器名判硬解/软解，空回 —。 */
++    private static String decoderKind(String decoder) {
++        if (decoder == null || decoder.trim().length() == 0) return "\u2014";
++        String d = decoder.trim();
++        String low = d.toLowerCase(Locale.US);
++        boolean soft = low.contains("google") || low.contains("ffmpeg")
++                || low.contains("software") || low.startsWith("omx.google")
++                || low.contains("c2.android");
++        return (soft ? "\u8f6f\u89e3 (" : "\u786c\u89e3 (") + d + ")";
++    }
++
++    /** playinfo-fix1：mpv prop 的 "?" 转 —。 */
++    private static String dashIfUnknown(String v) {
++        return v == null || "?".equals(v) || v.trim().length() == 0 ? "\u2014" : v;
++    }
++
++    /** playinfo-fix1：敏感播放头打码，只露键名和长度。 */
++    private static String maskHeaderValue(String key, String value) {
++        if (value == null) return "";
++        String k = key == null ? "" : key.toLowerCase(Locale.US);
++        if (k.contains("cookie") || k.contains("authorization")
++                || k.contains("token") || k.contains("auth")) {
++            return "\u2022\u2022\u2022\u2022 (\u5df2\u6253\u7801, \u957f\u5ea6 "
++                    + value.length() + ")";
++        }
++        return value;
++    }
++
+     /** 复制文本到剪贴板（链接/整份信息共用），复制完 Toast 提示。 */
+     private void copyTextToClipboard(String label, String text) {
+         try {
+@@ -5731,11 +5929,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+     }
+ 
+-    /** 码率（bps）→ "1234 kbps"，读不到显示 "?"。 */
++    /** 码率（bps）→ kbps/Mbps 友好显示，读不到显示 —。 */
+     private static String fmtBitrate(double bps) {
+-        if (bps < 0 || Double.isNaN(bps)) return "?";
+-        long kbps = Math.round(bps / 1000.0);
+-        return kbps + " kbps";
++        if (bps < 0 || Double.isNaN(bps) || bps == 0) return "\u2014";
++        if (bps >= 1000000) {
++            return (Math.round(bps / 10000.0) / 100.0) + " Mbps";
++        }
++        return Math.round(bps / 1000.0) + " kbps";
+     }
+ 
+     // ---------------------------------------------------------------------------------------------

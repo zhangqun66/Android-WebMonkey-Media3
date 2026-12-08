@@ -267,8 +267,8 @@ Recommendation rec = new Recommendation();
 rec.title = r.optString("title", "");
 if (rec.title.length() == 0) rec.title = r.optString("name", "");
 rec.posterUrl = imageUrl(r.optString("poster_path", ""), "w342");
-double vote = r.optDouble("vote_average", 0);
-rec.rating = vote > 0 ? vote : -1;
+double recVote = r.optDouble("vote_average", 0);
+rec.rating = recVote > 0 ? recVote : -1;
 if (rec.title.length() > 0) info.recommendations.add(rec);
 }
 }

@@ -1,0 +1,27 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index b5b237f..39303f3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -22,6 +22,7 @@ import android.view.ViewGroup;
+ import android.view.Window;
+ import android.view.WindowManager;
+ import android.widget.Button;
++import android.widget.FrameLayout;
+ import android.widget.HorizontalScrollView;
+ import android.widget.ImageButton;
+ import android.widget.ImageView;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java
+index ac7ae40..0c2dcc5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java
+@@ -267,8 +267,8 @@ Recommendation rec = new Recommendation();
+ rec.title = r.optString("title", "");
+ if (rec.title.length() == 0) rec.title = r.optString("name", "");
+ rec.posterUrl = imageUrl(r.optString("poster_path", ""), "w342");
+-double vote = r.optDouble("vote_average", 0);
+-rec.rating = vote > 0 ? vote : -1;
++double recVote = r.optDouble("vote_average", 0);
++rec.rating = recVote > 0 ? recVote : -1;
+ if (rec.title.length() > 0) info.recommendations.add(rec);
+ }
+ }

@@ -1,0 +1,129 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index 29aaa3c..36129b8 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -9,8 +9,15 @@ import com.github.catvod.crawler.Spider;
+ import org.json.JSONArray;
+ import org.json.JSONObject;
+ 
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
+ import java.util.ArrayList;
+ import java.util.HashMap;
++import java.util.Iterator;
+ import java.util.List;
+ import java.util.Map;
+ 
+@@ -185,6 +192,14 @@ public class SiteApi {
+         SpiderLog.log("bili-quality-fix1 getSpider site=" + site.getKey()
+                 + " extLen=" + ext.length()
+                 + " extHasCookie=" + ext.toLowerCase(java.util.Locale.US).contains("cookie"));
++        // bili-ext-fix1：ext 对象完整传递本就没问题（Site.getExt 对象型
++        // 紧凑序列化、JarLoader init(context, ext) 原样）。真问题是哔哩
++        // 这类源 ext 只有 {"json":"...bilibili.json"}，cookie 写在
++        // bilibili.json 文件里；蜘蛛 init 时只读 ext.cookie 判登录，
++        // homeContent 才读 json 文件拿 class/filters，cookie 永远进不了
++        // 登录判定，高清 qn 全被过滤。这里在 init 前把 json 文件里的
++        // cookie 合并进 ext（只补缺失，不覆盖配置已有 cookie）。
++        ext = enrichExtCookie(site, ext);
+         spider = jarLoader.getSpider(site.getKey(), api, ext);
+         spiders.put(site.getKey(), spider);
+         SpiderLog.log("SiteApi getSpider " + site.getKey() + ": loaded api=" + site.getApi());
+@@ -217,6 +232,93 @@ public class SiteApi {
+         }
+     }
+ 
++    /**
++     * bili-ext-fix1：ext 是 JSON 对象时打键名判别日志（绝不打值）；
++     * ext 缺 cookie 而带 json 指针时，读 json 文件（本地路径按配置
++     * 目录解析、http(s) 拉取），文件顶层有 cookie 就合并进 ext 再
++     * 交给蜘蛛 init。任何失败原样返回 ext，不比原来更差。
++     * getSpider 只在后台线程调，拉取带超时不会卡主线程。
++     */
++    private String enrichExtCookie(Site site, String ext) {
++        try {
++            if (ext == null || !ext.trim().startsWith("{")) return ext;
++            JSONObject obj = new JSONObject(ext);
++            StringBuilder keys = new StringBuilder();
++            Iterator<String> it = obj.keys();
++            while (it.hasNext()) {
++                if (keys.length() > 0) keys.append(",");
++                keys.append(it.next());
++            }
++            String cookie = obj.optString("cookie", "");
++            SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++                    + " extKeys=[" + keys + "] extLen=" + ext.length()
++                    + " hasCookieKey=" + obj.has("cookie")
++                    + " cookieLen=" + cookie.length());
++            if (cookie.length() > 0) return ext;
++            String jsonRef = obj.optString("json", "");
++            if (jsonRef.length() == 0) {
++                SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++                        + " no cookie in ext and no json ref, config must supply cookie");
++                return ext;
++            }
++            String text = readExtJsonRef(jsonRef);
++            if (text == null || text.length() == 0) {
++                SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++                        + " json ref unreadable, cookie not merged");
++                return ext;
++            }
++            JSONObject fileObj = new JSONObject(text);
++            StringBuilder fileKeys = new StringBuilder();
++            Iterator<String> fit = fileObj.keys();
++            while (fit.hasNext()) {
++                if (fileKeys.length() > 0) fileKeys.append(",");
++                fileKeys.append(fit.next());
++            }
++            String fileCookie = fileObj.optString("cookie", "");
++            SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++                    + " jsonFileKeys=[" + fileKeys + "]"
++                    + " jsonCookieLen=" + fileCookie.length());
++            if (fileCookie.length() == 0) return ext;
++            obj.put("cookie", fileCookie);
++            SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++                    + " cookie merged into ext cookieLen=" + fileCookie.length());
++            return obj.toString();
++        } catch (Throwable e) {
++            SpiderLog.log("bili-ext-fix1 enrich fail site=" + site.getKey() + " err=" + e);
++            return ext;
++        }
++    }
++
++    /** 读 ext.json 指向的文件：http(s) 拉取（8 秒超时、上限 1MB），本地按配置目录解析。 */
++    private String readExtJsonRef(String ref) {
++        try {
++            InputStream is;
++            if (ref.startsWith("http://") || ref.startsWith("https://")) {
++                HttpURLConnection conn = (HttpURLConnection) new URL(ref).openConnection();
++                conn.setConnectTimeout(8000);
++                conn.setReadTimeout(8000);
++                conn.setRequestProperty("User-Agent", "Mozilla/5.0");
++                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
++                is = conn.getInputStream();
++            } else {
++                File f = new File(config.resolveApiPath(ref));
++                if (!f.isFile()) return null;
++                is = new FileInputStream(f);
++            }
++            ByteArrayOutputStream out = new ByteArrayOutputStream();
++            byte[] buf = new byte[8192];
++            int n;
++            while ((n = is.read(buf)) != -1) {
++                out.write(buf, 0, n);
++                if (out.size() > 1024 * 1024) break;
++            }
++            is.close();
++            return new String(out.toByteArray(), "UTF-8");
++        } catch (Throwable e) {
++            return null;
++        }
++    }
++
+     /** 调指定站点的 homeContent，返回 JSON 字符串；失败时返回 "{}"，原因记在 lastError 里，不抛异常。 */
+     public String homeContent(String siteKey) {
+         lastError = "";

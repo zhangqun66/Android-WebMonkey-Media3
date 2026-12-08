@@ -1,0 +1,278 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
+index c680582..1ea5c27 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
+@@ -72,7 +72,11 @@ public class NovelUiManager {
+     // 原生阅读区：ScrollView + TextView，替代 WebView（内容本来就是纯文本）
+     private ScrollView readerScroll;
+     private TextView readerText;
+-    private SpannableStringBuilder readerSpannable;
++    // 必须用 Spannable 接口类型：setText(sb, SPANNABLE) 显示的是复制出的
++    // SpannableString，不是 SpannableStringBuilder。用 Builder 类型接会
++    // instanceof 判定失败、退回 sb 原件，高亮加在原件上永远不上屏（fix3 根因）。
++    private Spannable readerSpannable;
++    // 朗读段在显示文本里的字符区间，与 ttsSegments 一一对应（renderText 时算）。
+     private List<int[]> segmentRanges = new ArrayList<>();
+     private Object currentHighlightSpan;
+     private Object currentHighlightTextSpan;
+@@ -167,11 +171,16 @@ public class NovelUiManager {
+     private int currentScrollY = 0;
+     private int pendingScrollY = 0;
+ 
++    // 显示段：源内容按换行切的自然段，渲染/翻译用它。
+     private List<String> currentSegments = new ArrayList<>();
++    // 朗读段：显示段再按句细分（上限约 280 字）。源内容一行常有约 2000 字，
++    // 只按换行切会一段跨好几屏：滚动重启永远同段从段首读、跟随把页面拽回
++    // 段首，就是用户说的“回到原始开读页面”（fix3）。currentSegmentIndex 指它。
++    private List<String> ttsSegments = new ArrayList<>();
+     private int currentSegmentIndex = 0;
+ 
+     // TTS 跟读：滚动后从页面起始（顶部第一可见段）开始读，停稳 100ms 内
+-    // 立即重起（tts-follow-fix2）；没在播只改下标，等点播放时从页面起始读。
++    // 立即重起（tts-follow-fix3）；没在播只改下标，等点播放时从页面起始读。
+     private Runnable ttsSyncRunnable = null;
+     private boolean pendingStartTTS = false;
+     private boolean pendingStartSyncToScreen = true;
+@@ -179,6 +188,8 @@ public class NovelUiManager {
+     private boolean ttsFollowScrolling = false;
+     private int ttsFollowTargetY = -1;
+     private boolean ttsManualScrollActive = false;
++    // 人工滚动/点朗读重起后，第一下高亮不要跟随滚动拽页面（用户刚滚到的位置为准）。
++    private int ttsSuppressFollowSeg = -1;
+     private int ttsTouchStartScrollY = 0;
+ 
+     // 预读下一章：切章时秒出。只缓存一章，章变了就失效。
+@@ -942,11 +953,14 @@ public class NovelUiManager {
+         sb.setSpan(new ForegroundColorSpan(0xFF888888), titleStart, titleStart + title.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+         sb.setSpan(new AbsoluteSizeSpan(Math.round(fontSize * 1.1f), true), titleStart, titleStart + title.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+         for (int i = 0; i < currentSegments.size(); i++) {
+-            int segStart = sb.length();
+             for (int k = 0; k < indentChars; k++) sb.append((char) 0x3000);
++            int textStart = sb.length();
+             sb.append(currentSegments.get(i));
+-            int segEnd = sb.length();
+-            segmentRanges.add(new int[]{segStart, segEnd});
++            // 朗读区间按细分段记：与 processSegments 里 ttsSegments 的切分
++            // 用同一个 splitTtsOffsets，保证下标和区间一一对应。
++            for (int[] off : splitTtsOffsets(currentSegments.get(i))) {
++                segmentRanges.add(new int[]{textStart + off[0], textStart + off[1]});
++            }
+             if (isBilingual && translatedSegments.size() == currentSegments.size()) {
+                 int trStart = sb.length();
+                 sb.append("\n").append(translatedSegments.get(i));
+@@ -957,14 +971,14 @@ public class NovelUiManager {
+             sb.append("\n");
+             for (int k = 0; k < paragraphSpacing; k++) sb.append("\n");
+         }
+-        // 关键：readerText 开了 setTextIsSelectable(true)，BufferType 是 SPANNABLE，
+-        // setText(sb) 会把 sb 复制成一份新的 Spannable 显示。readerSpannable 若还指
+-        // 向 sb 原件，后面朗读高亮 span 加在原件上、屏幕上那份没有，永远看不见
+-        // （旧版 20% 红底和上批反色都栽在这里）。必须绑回实际显示的那份文本。
++        // 关键：setText(sb, SPANNABLE) 显示的是复制出的 SpannableString，
++        // 不是 SpannableStringBuilder。readerSpannable 必须绑回实际显示的
++        // 那份（用 Spannable 接口接）；用 Builder 类型 instanceof 判定会
++        // 失败退回 sb 原件，高亮加在原件上永远不上屏（fix2 栽在这里，
++        // 日志 highlight range 都对、就是看不见）。
+         readerText.setText(sb, TextView.BufferType.SPANNABLE);
+         CharSequence shown = readerText.getText();
+-        readerSpannable = (shown instanceof SpannableStringBuilder)
+-                ? (SpannableStringBuilder) shown : sb;
++        readerSpannable = (shown instanceof Spannable) ? (Spannable) shown : sb;
+         // 朗读中重渲染（双语切换/换章渲染）会换掉整份文本，高亮 span 随之消失，
+         // 渲染完立刻按当前段重加，别等下一段才亮。
+         if (isAutoReading) highlightCurrentSegment(false);
+@@ -1160,6 +1174,10 @@ public class NovelUiManager {
+     }
+ 
+     private void clearHighlight() {
++        // 先绑回实际显示的那份文本再摘 span，避免摘到原件上、白摘。
++        if (readerText != null && readerText.getText() instanceof Spannable) {
++            readerSpannable = (Spannable) readerText.getText();
++        }
+         if (readerSpannable != null) {
+             if (currentHighlightSpan != null) readerSpannable.removeSpan(currentHighlightSpan);
+             if (currentHighlightTextSpan != null) readerSpannable.removeSpan(currentHighlightTextSpan);
+@@ -1171,17 +1189,68 @@ public class NovelUiManager {
+     private void processSegments(String text) {
+         currentSegments.clear();
+         translatedSegments.clear();
++        ttsSegments.clear();
+ 
+         String[] lines = text.split("\n");
+         for (String line : lines) {
+             line = line.replaceAll("^[\\s\\u3000]+|[\\s\\u3000]+$", "");
+             if (!line.isEmpty()) {
+                 currentSegments.add(line);
++                // 朗读段细分：源内容一行常约 2000 字，只按换行切一段跨几屏，
++                // 滚动重启永远同段、跟随拽回段首。按句切到约 280 字一段。
++                for (int[] off : splitTtsOffsets(line)) {
++                    ttsSegments.add(line.substring(off[0], off[1]));
++                }
+             }
+         }
+         currentSegmentIndex = 0;
+     }
+ 
++    /**
++     * 把一段显示文本切成朗读小段的字符区间 [start, end)：上限约 280 字，
++     * 优先在句末标点（。！？；…）处断，其次逗号，实在没有就硬切。
++     * processSegments（切朗读文本）和 renderText（算高亮区间）共用，
++     * 保证 ttsSegments 与 segmentRanges 下标一一对应。
++     */
++    private List<int[]> splitTtsOffsets(String s) {
++        List<int[]> out = new ArrayList<>();
++        if (s == null) return out;
++        final int MAX = 280;
++        final int MIN = 120;
++        int n = s.length();
++        int start = 0;
++        while (start < n) {
++            while (start < n && (s.charAt(start) == ' ' || s.charAt(start) == '　')) start++;
++            if (start >= n) break;
++            int end;
++            if (n - start <= MAX) {
++                end = n;
++            } else {
++                int limit = start + MAX;
++                int cut = -1;
++                // 句末标点：取窗口内最后一个，带上紧跟的收尾引号/括号
++                for (int i = start + MIN; i < limit; i++) {
++                    char c = s.charAt(i);
++                    if ("。！？!?；;…".indexOf(c) >= 0) cut = i + 1;
++                }
++                if (cut < 0) {
++                    for (int i = start + MIN; i < limit; i++) {
++                        char c = s.charAt(i);
++                        if ("，、,".indexOf(c) >= 0) cut = i + 1;
++                    }
++                }
++                end = (cut > start) ? cut : limit;
++                while (end < n && "”’」』）)".indexOf(s.charAt(end)) >= 0) end++;
++            }
++            int e = end;
++            while (e > start && (s.charAt(e - 1) == ' ' || s.charAt(e - 1) == '　')) e--;
++            if (e > start) out.add(new int[]{start, e});
++            start = end;
++        }
++        if (out.isEmpty() && n > 0) out.add(new int[]{0, n});
++        return out;
++    }
++
+     private void prevChapter() {
+         if (isChapterLoading) return; // 换章进行中，忽略重复触发
+         if (currentChapterIndex > 0) {
+@@ -1480,7 +1549,7 @@ public class NovelUiManager {
+     private void startTTS() { startTTS(true); }
+ 
+     private void startTTS(boolean syncToScreen) {
+-        if (currentSegments.isEmpty()) return;
++        if (ttsSegments.isEmpty()) return;
+         if (!ttsInitialized) {
+             // 首次点朗读时引擎还没初始化完：记下待启动，onInit 成功后自动开读，
+             // 不能让用户再点一次。
+@@ -1500,8 +1569,8 @@ public class NovelUiManager {
+         hideMenus(); updateTTSUI();
+         // 手动点播放：从当前页面起始（顶部第一可见段）起读，与滚动后重起一致。
+         // 自动跨章续读传 false，从新章第一段读。
+-        if (syncToScreen) syncTTSPositionToPageTop();
+-        SpiderLog.log("tts-follow-fix2 start seg=" + currentSegmentIndex
++        if (syncToScreen) { syncTTSPositionToPageTop(); ttsSuppressFollowSeg = currentSegmentIndex; }
++        SpiderLog.log("tts-follow-fix3 start seg=" + currentSegmentIndex
+                 + " syncToScreen=" + syncToScreen);
+         readNextSegment();
+     }
+@@ -1514,7 +1583,7 @@ public class NovelUiManager {
+      */
+     private boolean syncTTSPositionToPageTop() {
+         if (readerText == null || readerScroll == null) return false;
+-        if (currentSegments.isEmpty() || segmentRanges.isEmpty()) return false;
++        if (ttsSegments.isEmpty() || segmentRanges.isEmpty()) return false;
+         try {
+             Layout layout = readerText.getLayout();
+             if (layout == null) return false;
+@@ -1523,7 +1592,7 @@ public class NovelUiManager {
+             int line = layout.getLineForVertical(topY);
+             int offset = layout.getLineStart(line);
+             int idx = -1;
+-            int count = Math.min(segmentRanges.size(), currentSegments.size());
++            int count = Math.min(segmentRanges.size(), ttsSegments.size());
+             for (int i = 0; i < count; i++) {
+                 int[] r = segmentRanges.get(i);
+                 if (r == null) continue;
+@@ -1553,10 +1622,11 @@ public class NovelUiManager {
+                 ttsManualScrollActive = false;
+                 if (!isAutoReading || tts == null) return;
+                 syncTTSPositionToPageTop();
++                ttsSuppressFollowSeg = currentSegmentIndex;
+                 // 先作废旧 utterance 的回调，避免旧 onError/onDone
+                 // 把新段下标又往后推一段。QUEUE_FLUSH 抢占，不等旧段读完。
+                 ttsGeneration++;
+-                SpiderLog.log("tts-follow-fix2 scroll restart seg=" + currentSegmentIndex);
++                SpiderLog.log("tts-follow-fix3 scroll restart seg=" + currentSegmentIndex);
+                 readNextSegment();
+             }
+         };
+@@ -1588,7 +1658,7 @@ public class NovelUiManager {
+ 
+     private void readNextSegment() {
+         if (!isAutoReading || tts == null) return;
+-        if (currentSegmentIndex >= currentSegments.size()) {
++        if (currentSegmentIndex >= ttsSegments.size()) {
+             if (isAutoLoadNextChapter && currentChapterIndex < chapterList.size() - 1) {
+                 ttsGeneration++;
+                 try { tts.stop(); } catch (Throwable ignored) {}
+@@ -1616,13 +1686,13 @@ public class NovelUiManager {
+             @Override public void onError(String s) { advanceAfterUtterance(utteranceId, generation); }
+         });
+         try {
+-            String seg = currentSegments.get(segmentIndex);
++            String seg = ttsSegments.get(segmentIndex);
+             if (seg.matches(".*[\\u4e00-\\u9fa5]+.*")) tts.setLanguage(Locale.CHINA);
+             else tts.setLanguage(Locale.US);
+         } catch (Throwable ignored) {}
+         // 不等引擎 onStart，先反色并跟随；部分引擎 onStart 迟到/不回调时也看得见。
+         highlightCurrentSegment();
+-        int result = tts.speak(currentSegments.get(segmentIndex), TextToSpeech.QUEUE_FLUSH, params);
++        int result = tts.speak(ttsSegments.get(segmentIndex), TextToSpeech.QUEUE_FLUSH, params);
+         if (result == TextToSpeech.ERROR) advanceAfterUtterance(utteranceId, generation);
+     }
+ 
+@@ -1644,8 +1714,8 @@ public class NovelUiManager {
+         if (readerText == null || !isAutoReading) return;
+         // 保险：高亮必须加在屏幕上实际显示的那份文本上（见 renderText 注释）。
+         CharSequence shown = readerText.getText();
+-        if (shown instanceof SpannableStringBuilder) {
+-            readerSpannable = (SpannableStringBuilder) shown;
++        if (shown instanceof Spannable) {
++            readerSpannable = (Spannable) shown;
+         }
+         if (readerSpannable == null) return;
+         clearHighlight();
+@@ -1665,8 +1735,17 @@ public class NovelUiManager {
+         readerSpannable.setSpan(currentHighlightSpan, r[0], r[1], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+         readerSpannable.setSpan(currentHighlightTextSpan, r[0], r[1], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+         readerText.invalidate();
+-        SpiderLog.log("tts-follow-fix2 highlight seg=" + currentSegmentIndex
+-                + " range=" + r[0] + "-" + r[1] + " darkBg=" + darkBg);
++        int spanCount = 0;
++        try {
++            spanCount = readerSpannable.getSpans(r[0], r[1], BackgroundColorSpan.class).length;
++        } catch (Throwable ignored) {
++        }
++        SpiderLog.log("tts-follow-fix3 highlight seg=" + currentSegmentIndex
++                + "/" + ttsSegments.size()
++                + " range=" + r[0] + "-" + r[1] + " darkBg=" + darkBg
++                + " spans=" + spanCount
++                + " shown=" + readerSpannable.getClass().getSimpleName());
++        if (currentSegmentIndex == ttsSuppressFollowSeg) followScroll = false;
+         if (!followScroll) return;
+         final int start = r[0];
+         readerText.post(new Runnable() {
+@@ -1758,6 +1837,7 @@ public class NovelUiManager {
+         }
+         readerSpannable = null;
+         segmentRanges.clear();
++        ttsSegments.clear();
+         currentHighlightSpan = null;
+         currentHighlightTextSpan = null;
+ 

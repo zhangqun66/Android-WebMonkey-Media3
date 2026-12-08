@@ -37,6 +37,7 @@ import android.webkit.DownloadListener;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -413,6 +414,26 @@ public class ScriptBrowser {
 
   public View getProgressBar() {
     return browser == null ? null : browser.findViewById(R.id.browserProgress);
+  }
+
+  // 工具栏图标切换（第十三批界面美化）：刷新/停止、锁/警告是向量
+  // 图标，drawable 只在库的 R 里（App 侧非传递 R 拿不到），所以
+  // 切换方法放库里，App 侧 refreshNavBar() 调。着色仍归 App 侧
+  // applyBrowserToolbarTheme() 按主题 setColorFilter，换图不丢色。
+  public void setReloadIcon(boolean loading) {
+    if (browser == null) return;
+    View v = browser.findViewById(R.id.btnReload);
+    if (v instanceof ImageView) {
+      ((ImageView) v).setImageResource(loading ? R.drawable.ic_stop : R.drawable.ic_refresh);
+    }
+  }
+
+  public void setLockIcon(boolean https) {
+    if (browser == null) return;
+    View v = browser.findViewById(R.id.lockIcon);
+    if (v instanceof ImageView) {
+      ((ImageView) v).setImageResource(https ? R.drawable.ic_lock : R.drawable.ic_warning);
+    }
   }
 
   // 页内查找栏（输入框/计数/上一个/下一个/关闭）：跟上面同款，

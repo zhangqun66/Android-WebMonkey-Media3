@@ -19,37 +19,34 @@
         android:paddingBottom="8dp" >
 
         <!-- 后退 -->
-        <TextView
+        <ImageView
             android:id="@+id/btnBack"
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:text="‹"
-            android:textSize="22sp"
-            android:textColor="#B0B0B0" />
+            android:contentDescription="后退"
+            android:scaleType="center"
+            android:src="@drawable/ic_back" />
 
         <!-- 前进 -->
-        <TextView
+        <ImageView
             android:id="@+id/btnForward"
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:text="›"
-            android:textSize="22sp"
-            android:textColor="#B0B0B0" />
+            android:contentDescription="前进"
+            android:scaleType="center"
+            android:src="@drawable/ic_forward" />
 
         <!-- 主页 -->
-        <TextView
+        <ImageView
             android:id="@+id/btnHome"
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:text="⌂"
-            android:textSize="22sp"
-            android:textColor="#B0B0B0" />
+            android:contentDescription="主页"
+            android:scaleType="center"
+            android:src="@drawable/ic_home" />
 
         <!-- 圆角地址栏 -->
         <LinearLayout
@@ -63,16 +60,16 @@
             android:paddingLeft="16dp"
             android:paddingRight="12dp" >
 
-            <!-- 安全指示：https 显示 🔒，http/其他显示 ⚠，
-                 由 App 侧 BrowserActivity_Base.refreshNavBar() 切换 -->
-            <TextView
+            <!-- 安全指示：https 显示锁、http/其他显示警告三角，
+                 由 App 侧 BrowserActivity_Base.refreshNavBar() 切换图标 -->
+            <ImageView
                 android:id="@+id/lockIcon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingRight="6dp"
-                android:text="🔒"
-                android:textSize="13sp"
-                android:textColor="#B0B0B0" />
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginRight="6dp"
+                android:contentDescription="安全指示"
+                android:scaleType="center"
+                android:src="@drawable/ic_lock" />
 
             <EditText
                 android:id="@+id/addressField"
@@ -91,15 +88,14 @@
         </LinearLayout>
 
         <!-- 刷新 -->
-        <TextView
+        <ImageView
             android:id="@+id/btnReload"
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:text="↻"
-            android:textSize="22sp"
-            android:textColor="#B0B0B0" />
+            android:contentDescription="刷新"
+            android:scaleType="center"
+            android:src="@drawable/ic_refresh" />
 
         <!-- 标签计数（多标签）：文字=标签个数，点开标签列表
              （新建/切换/关闭），长按直接新建。App 侧
@@ -112,19 +108,19 @@
             android:background="@drawable/tab_count_bg"
             android:gravity="center"
             android:text="1"
-            android:textSize="14sp"
+            android:textSize="13sp"
+            android:textStyle="bold"
             android:textColor="#B0B0B0" />
 
         <!-- 菜单（⋮）：标题栏藏了之后，浏览器设置菜单就靠它了 -->
-        <TextView
+        <ImageView
             android:id="@+id/btnMenu"
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:text="⋮"
-            android:textSize="22sp"
-            android:textColor="#B0B0B0" />
+            android:contentDescription="菜单"
+            android:scaleType="center"
+            android:src="@drawable/ic_more_vert" />
     </LinearLayout>
 
     <!-- 加载进度条：细横条，默认隐藏，加载中由 App 侧
@@ -133,7 +129,7 @@
         android:id="@+id/browserProgress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="2dp"
+        android:layout_height="3dp"
         android:max="100"
         android:progress="0"
         android:visibility="gone" />
@@ -159,12 +155,13 @@
             android:layout_width="0dp"
             android:layout_height="40dp"
             android:layout_weight="1"
-            android:background="@android:color/transparent"
+            android:background="@drawable/address_pill"
             android:hint="页内查找"
             android:textColor="#E0E0E0"
             android:textColorHint="#8A8A8A"
             android:textSize="15sp"
-            android:padding="0dp"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
             android:singleLine="true"
             android:imeOptions="actionSearch"
             android:inputType="text" />
@@ -181,37 +178,34 @@
             android:textColor="#B0B0B0" />
 
         <!-- 上一个 -->
-        <TextView
+        <ImageView
             android:id="@+id/btnFindPrev"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:text="‹"
-            android:textSize="22sp"
-            android:textColor="#B0B0B0" />
+            android:contentDescription="上一个"
+            android:scaleType="center"
+            android:src="@drawable/ic_chevron_up" />
 
         <!-- 下一个 -->
-        <TextView
+        <ImageView
             android:id="@+id/btnFindNext"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:text="›"
-            android:textSize="22sp"
-            android:textColor="#B0B0B0" />
+            android:contentDescription="下一个"
+            android:scaleType="center"
+            android:src="@drawable/ic_chevron_down" />
 
         <!-- 关闭查找 -->
-        <TextView
+        <ImageView
             android:id="@+id/btnFindClose"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:text="✕"
-            android:textSize="18sp"
-            android:textColor="#B0B0B0" />
+            android:contentDescription="关闭查找"
+            android:scaleType="center"
+            android:src="@drawable/ic_close" />
     </LinearLayout>
 
     <View

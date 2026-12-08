@@ -39,20 +39,29 @@ public class MainTabs {
         String[] names = new String[]{"浏览", "影视", "阅读"};
         for (int i = 0; i < 3; i++) {
             final int tab = i;
+            // 每格竖向：文字 + 2dp accent 指示条（第十三批美化，
+            // 当前标签才亮；文字上下 padding 12/10 + 指示条 2，
+            // 总高跟原来 12/12 一致）。
+            LinearLayout cell = new LinearLayout(act);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             TextView tv = new TextView(act);
             tv.setText(names[i]);
             tv.setTextSize(15);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(act, 12), 0, dp(act, 12));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            tv.setLayoutParams(lp);
-            tv.setOnClickListener(new View.OnClickListener() {
+            tv.setPadding(0, dp(act, 12), 0, dp(act, 10));
+            cell.addView(tv);
+            View indicator = new View(act);
+            indicator.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(act, 2)));
+            cell.addView(indicator);
+            cell.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     switchTab(act, tab);
                 }
             });
-            row.addView(tv);
+            row.addView(cell);
         }
         bar.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         View div = new View(act);
@@ -74,11 +83,17 @@ public class MainTabs {
         LinearLayout row = (LinearLayout) rowV;
         for (int i = 0; i < row.getChildCount(); i++) {
             View c = row.getChildAt(i);
-            if (!(c instanceof TextView)) continue;
-            TextView tv = (TextView) c;
+            if (!(c instanceof LinearLayout)) continue;
+            LinearLayout cell = (LinearLayout) c;
+            if (cell.getChildCount() < 2) continue;
+            View tvV = cell.getChildAt(0);
+            if (!(tvV instanceof TextView)) continue;
+            TextView tv = (TextView) tvV;
             boolean cur = (i == currentTab);
             tv.setTextColor(cur ? accent : textSub);
             tv.getPaint().setFakeBoldText(cur);
+            // 当前标签下 2dp accent 指示条，非当前透明。
+            cell.getChildAt(1).setBackgroundColor(cur ? accent : 0);
         }
         View div = bar.getChildAt(1);
         if (div != null) div.setBackgroundColor(border);

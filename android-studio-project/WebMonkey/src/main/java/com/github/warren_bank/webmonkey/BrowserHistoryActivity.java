@@ -9,6 +9,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -83,7 +84,8 @@ public class BrowserHistoryActivity extends Activity {
         tvBack.setText("‹ 返回");
         tvBack.setTextSize(16);
         tvBack.setTextColor(theme.accent);
-        tvBack.setPadding(0, dp(this, 4), dp(this, 12), dp(this, 4));
+        tvBack.setPadding(0, dp(this, 8), dp(this, 12), dp(this, 8));
+        tvBack.setForeground(SpiderTheme.ripple(this, true));
         tvBack.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
@@ -104,7 +106,8 @@ public class BrowserHistoryActivity extends Activity {
         tvClear.setText("清空");
         tvClear.setTextSize(14);
         tvClear.setTextColor(theme.accent);
-        tvClear.setPadding(dp(this, 16), dp(this, 4), 0, dp(this, 4));
+        tvClear.setPadding(dp(this, 16), dp(this, 8), 0, dp(this, 8));
+        tvClear.setForeground(SpiderTheme.ripple(this, true));
         tvClear.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { confirmClear(); }
         });
@@ -118,9 +121,9 @@ public class BrowserHistoryActivity extends Activity {
         etSearch.setTextSize(15);
         etSearch.setTextColor(theme.text);
         etSearch.setHintTextColor(theme.textSub);
-        etSearch.setBackgroundColor(theme.card);
-        int sp = dp(this, 12);
-        etSearch.setPadding(sp, sp, sp, sp);
+        etSearch.setBackground(SpiderTheme.roundedStroke(
+                this, theme.inputBg, theme.border, 20));
+        etSearch.setPadding(dp(this, 16), dp(this, 12), dp(this, 16), dp(this, 12));
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         searchLp.setMargins(0, dp(this, 12), 0, 0);
@@ -152,8 +155,8 @@ public class BrowserHistoryActivity extends Activity {
         root.addView(tvEmpty);
 
         listView = new ListView(this);
-        listView.setDivider(null);
-        listView.setDividerHeight(0);
+        listView.setDivider(new ColorDrawable(0));
+        listView.setDividerHeight(dp(this, 8));
         listView.setSelector(android.R.color.transparent);
         LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT);
@@ -274,8 +277,11 @@ public class BrowserHistoryActivity extends Activity {
             } else {
                 row = new LinearLayout(BrowserHistoryActivity.this);
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setBackgroundColor(theme.card);
-                int p = dp(BrowserHistoryActivity.this, 12);
+                row.setBackground(SpiderTheme.card(
+                        BrowserHistoryActivity.this, theme, 12));
+                row.setForeground(SpiderTheme.ripple(
+                        BrowserHistoryActivity.this, true));
+                int p = dp(BrowserHistoryActivity.this, 14);
                 row.setPadding(p, p, p, p);
                 tvTitle = new TextView(BrowserHistoryActivity.this);
                 tvTitle.setTextSize(16);

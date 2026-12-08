@@ -9,6 +9,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -95,7 +96,8 @@ public class BrowserBookmarkActivity extends Activity {
         tvBack.setText("‹ 返回");
         tvBack.setTextSize(16);
         tvBack.setTextColor(theme.accent);
-        tvBack.setPadding(0, dp(this, 4), dp(this, 12), dp(this, 4));
+        tvBack.setPadding(0, dp(this, 8), dp(this, 12), dp(this, 8));
+        tvBack.setForeground(SpiderTheme.ripple(this, true));
         tvBack.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
@@ -152,8 +154,8 @@ public class BrowserBookmarkActivity extends Activity {
         root.addView(tvEmpty);
 
         listView = new ListView(this);
-        listView.setDivider(null);
-        listView.setDividerHeight(0);
+        listView.setDivider(new ColorDrawable(0));
+        listView.setDividerHeight(dp(this, 8));
         listView.setSelector(android.R.color.transparent);
         LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT);
@@ -212,7 +214,8 @@ public class BrowserBookmarkActivity extends Activity {
         tv.setText(text);
         tv.setTextSize(15);
         tv.setTextColor(theme.accent);
-        tv.setPadding(dp(this, 12), dp(this, 4), 0, dp(this, 4));
+        tv.setPadding(dp(this, 12), dp(this, 8), 0, dp(this, 8));
+        tv.setForeground(SpiderTheme.ripple(this, true));
         tv.setOnClickListener(listener);
         return tv;
     }
@@ -257,10 +260,11 @@ public class BrowserBookmarkActivity extends Activity {
         chip.setTextSize(14);
         boolean selected = (value == null && filterFolder == null)
                 || (value != null && value.equals(filterFolder));
-        chip.setTextColor(selected ? 0xFFFFFFFF : theme.text);
+        chip.setTextColor(selected ? theme.accentText : theme.text);
         chip.setBackground(SpiderTheme.rounded(this,
                 selected ? theme.accent : theme.card, 16));
-        chip.setPadding(dp(this, 14), dp(this, 6), dp(this, 14), dp(this, 6));
+        chip.setForeground(SpiderTheme.ripple(this, true));
+        chip.setPadding(dp(this, 14), dp(this, 8), dp(this, 14), dp(this, 8));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, dp(this, 8), 0);
@@ -624,8 +628,11 @@ public class BrowserBookmarkActivity extends Activity {
             } else {
                 row = new LinearLayout(BrowserBookmarkActivity.this);
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setBackgroundColor(theme.card);
-                int p = dp(BrowserBookmarkActivity.this, 12);
+                row.setBackground(SpiderTheme.card(
+                        BrowserBookmarkActivity.this, theme, 12));
+                row.setForeground(SpiderTheme.ripple(
+                        BrowserBookmarkActivity.this, true));
+                int p = dp(BrowserBookmarkActivity.this, 14);
                 row.setPadding(p, p, p, p);
                 tvTitle = new TextView(BrowserBookmarkActivity.this);
                 tvTitle.setTextSize(16);
@@ -657,7 +664,7 @@ public class BrowserBookmarkActivity extends Activity {
             tvTitle.setText(b.title);
             tvUrl.setText(b.url);
             if (b.folder.length() > 0) {
-                tvFolder.setText("📁 " + b.folder);
+                tvFolder.setText(b.folder);
                 tvFolder.setVisibility(View.VISIBLE);
             } else {
                 tvFolder.setVisibility(View.GONE);

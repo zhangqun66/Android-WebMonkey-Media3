@@ -35,7 +35,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
+import android.graphics.drawable.InsetDrawable;
 import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -43,6 +45,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
@@ -75,6 +78,7 @@ import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -742,7 +746,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       tvNew.setText("+ 新建");
       tvNew.setTextSize(15);
       tvNew.setTextColor(theme.accent);
-      tvNew.setPadding(dp(12), dp(4), 0, dp(4));
+      // 触控区加高 + 按下涟漪（第十三批美化，顶栏文字按钮同款）。
+      tvNew.setPadding(dp(12), dp(8), 0, dp(8));
+      tvNew.setForeground(SpiderTheme.ripple(this, true));
       head.addView(tvNew);
       root.addView(head);
 
@@ -808,6 +814,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     card.setBackground(isCurrent
             ? SpiderTheme.roundedStroke(this, theme.card, theme.accent, 12)
             : SpiderTheme.card(this, theme, 12));
+    // 按下涟漪（圆形扩散，不溢出圆角四角）。
+    card.setForeground(SpiderTheme.ripple(this, true));
     int p = dp(12);
     card.setPadding(p, p, dp(4), p);
     LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
@@ -845,11 +853,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
     titleRow.addView(tvTitle);
     if (tab.incognito) {
-      // 无痕徽标：accent 底白字，跟“当前”的 accent 字区分开。
+      // 无痕徽标：accent 底 + accentText 字（白字压 amber 的
+      // accent 对比只有约 2:1，accentText 是主题备好的深色字），
+      // 跟“当前”的 accent 字区分开。
       TextView tvIncognito = new TextView(this);
       tvIncognito.setText("无痕");
       tvIncognito.setTextSize(12);
-      tvIncognito.setTextColor(android.graphics.Color.WHITE);
+      tvIncognito.setTextColor(theme.accentText);
       tvIncognito.setBackground(SpiderTheme.rounded(this, theme.accent, 8));
       tvIncognito.setPadding(dp(6), dp(1), dp(6), dp(1));
       LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
@@ -884,6 +894,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     btnClose.setTextSize(18);
     btnClose.setTextColor(theme.textSub);
     btnClose.setGravity(Gravity.CENTER);
+    btnClose.setForeground(SpiderTheme.ripple(this, true));
     btnClose.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
     btnClose.setOnClickListener(new View.OnClickListener() {
       @Override
@@ -988,6 +999,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     return scriptBrowser;
   }
 
+  /** 工具栏/查找栏向量图标按主题色着色（第十三批美化）。 */
+  private void tintIcon(View v, int color) {
+    if (v instanceof ImageView) ((ImageView) v).setColorFilter(color);
+  }
+
   // 浏览器工具栏（地址栏那一行）按 SpiderTheme 着色：工具栏底=顶栏底、
   // 地址 pill=输入框底、字=主字、提示=次字、分割线=边框色、刷新=次字。
   // 工具栏的视图从 ScriptBrowser 拿（库里才能用 R.id，App 侧的 R 里
@@ -998,8 +1014,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       if (sb == null) return;
       View toolbar = sb.getToolbar();
       if (toolbar != null) toolbar.setBackgroundColor(theme.topBg);
+      // 地址 pill 加 border 描边（第十三批美化）：purewhite 下
+      // inputBg 只有 5% 黑、无描边时几乎看不见边界。
       View pill = sb.getAddressPill();
-      if (pill != null) pill.setBackground(SpiderTheme.rounded(this, theme.inputBg, 20));
+      if (pill != null) {
+        pill.setBackground(SpiderTheme.roundedStroke(this, theme.inputBg, theme.border, 20));
+      }
       EditText addressField = sb.getAddressField();
       if (addressField != null) {
         addressField.setTextColor(theme.text);
@@ -1007,37 +1027,53 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       }
       View divider = sb.getToolbarDivider();
       if (divider != null) divider.setBackgroundColor(theme.border);
-      TextView btnReload = (TextView) sb.getReloadButton();
-      if (btnReload != null) btnReload.setTextColor(theme.textSub);
-      TextView btnMenu = (TextView) sb.getMenuButton();
-      if (btnMenu != null) btnMenu.setTextColor(theme.textSub);
-      // 导航栏补齐的新按钮/锁图标同款着色（次字色）。
-      TextView btnBack = (TextView) sb.getBackButton();
-      if (btnBack != null) btnBack.setTextColor(theme.textSub);
-      TextView btnForward = (TextView) sb.getForwardButton();
-      if (btnForward != null) btnForward.setTextColor(theme.textSub);
-      TextView btnHome = (TextView) sb.getHomeButton();
-      if (btnHome != null) btnHome.setTextColor(theme.textSub);
-      TextView lockIcon = (TextView) sb.getLockIcon();
-      if (lockIcon != null) lockIcon.setTextColor(theme.textSub);
+      // 工具栏/查找栏按钮已是线性向量图标（第十三批美化），统一
+      // 按主题 textSub 着色；锁图标同色，警告态 refreshNavBar 里
+      // 改 accent 提醒。
+      tintIcon(sb.getReloadButton(), theme.textSub);
+      tintIcon(sb.getMenuButton(), theme.textSub);
+      tintIcon(sb.getBackButton(), theme.textSub);
+      tintIcon(sb.getForwardButton(), theme.textSub);
+      tintIcon(sb.getHomeButton(), theme.textSub);
+      tintIcon(sb.getLockIcon(), theme.textSub);
+      // 标签计数：数字 textSub，描边框跟主题走（原来静态图写死
+      // #8A8A8A）：透明底 + 1.5dp textSub 描边 + 圆角 6dp，
+      // inset 5dp 与原 tab_count_bg 一致，占位仍 38dp。
       TextView btnTabs = (TextView) sb.getTabsButton();
-      if (btnTabs != null) btnTabs.setTextColor(theme.textSub);
-      // 页内查找栏同款着色：底=顶栏底、输入字=主字、提示/计数/按钮=次字。
+      if (btnTabs != null) {
+        btnTabs.setTextColor(theme.textSub);
+        GradientDrawable countBox = new GradientDrawable();
+        countBox.setShape(GradientDrawable.RECTANGLE);
+        countBox.setColor(Color.TRANSPARENT);
+        countBox.setStroke(Math.round(1.5f * getResources().getDisplayMetrics().density),
+                theme.textSub);
+        countBox.setCornerRadius(dp(6));
+        int inset = dp(5);
+        btnTabs.setBackground(new InsetDrawable(countBox, inset, inset, inset, inset));
+      }
+      // 加载进度条跟主题 accent（原来没设 tint，11 款主题全是
+      // 平台默认色）。
+      View progress = sb.getProgressBar();
+      if (progress instanceof ProgressBar) {
+        ((ProgressBar) progress).setProgressTintList(
+                ColorStateList.valueOf(theme.accent));
+      }
+      // 页内查找栏同款着色：底=顶栏底、输入框套同款描边 pill
+      //（跟地址栏一个语言）、输入字=主字、提示/计数=次字。
       View findBar = sb.getFindBar();
       if (findBar != null) findBar.setBackgroundColor(theme.topBg);
       EditText findField = sb.getFindField();
       if (findField != null) {
+        findField.setBackground(
+                SpiderTheme.roundedStroke(this, theme.inputBg, theme.border, 20));
         findField.setTextColor(theme.text);
         findField.setHintTextColor(theme.textSub);
       }
       TextView findCount = (TextView) sb.getFindCount();
       if (findCount != null) findCount.setTextColor(theme.textSub);
-      TextView btnFindPrev = (TextView) sb.getFindPrevButton();
-      if (btnFindPrev != null) btnFindPrev.setTextColor(theme.textSub);
-      TextView btnFindNext = (TextView) sb.getFindNextButton();
-      if (btnFindNext != null) btnFindNext.setTextColor(theme.textSub);
-      TextView btnFindClose = (TextView) sb.getFindCloseButton();
-      if (btnFindClose != null) btnFindClose.setTextColor(theme.textSub);
+      tintIcon(sb.getFindPrevButton(), theme.textSub);
+      tintIcon(sb.getFindNextButton(), theme.textSub);
+      tintIcon(sb.getFindCloseButton(), theme.textSub);
       // 下拉刷新指示行 + 地址栏联想容器同款着色（联想行是动态建的，
       // 建的时候按当前主题取色，见 updateSuggestions）。
       TextView pullIndicator = (TextView) sb.getPullIndicator();
@@ -1530,7 +1566,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
    * 导航栏按钮接线（后退/前进/主页/停止-刷新合一）。按钮视图从
    * ScriptBrowser 拿（库布局 id，App 侧 R 里没有）。刷新按钮库里
    * 原本接的是 reload()，这里重设监听覆盖成停止/刷新合一：
-   * 加载中显示 ✕、点了 stopLoading()；加载完显示 ↻、点了 reload()。
+   * 加载中显示停止图标、点了 stopLoading()；加载完显示刷新图标、点了 reload()。
    * 每标签接线时调（wireTab），监听闭包捕获这个标签实例。
    */
   private void setupNavBar(final BrowserTab tab) {
@@ -1580,7 +1616,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
               if (tab.loading) {
                 tab.webView.stopLoading();
                 // 停了之后进度回调不一定再来，手动收尾：
-                // 进度条隐藏、按钮变回 ↻。
+                // 进度条隐藏、按钮变回刷新图标。
                 onBrowserProgress(tab.webView, 100);
               } else {
                 tab.webView.reload();
@@ -1595,9 +1631,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
 
   /**
    * 刷导航栏状态：后退/前进按 canGoBack/canGoForward 置灰（alpha）、
-   * 锁图标按当前 URL scheme 切（https 🔒，http/其他 ⚠）、刷新按钮
-   * 按加载状态切字形（加载中 ✕，否则 ↻）。页面开始/完成/历史变化
-   * 时由 WmScriptBrowserWebViewClient_Base 通知调用。
+   * 锁图标按当前 URL scheme 切（https 锁、http/其他警告三角）、
+   * 刷新按钮按加载状态切图标（加载中停止，否则刷新）。页面开始/
+   * 完成/历史变化时由 WmScriptBrowserWebViewClient_Base 通知调用。
    */
   public void refreshNavBar() {
     BrowserTab current = currentTab();
@@ -1616,16 +1652,14 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       if (btnForward != null) {
         btnForward.setAlpha(tab.webView.canGoForward() ? 1f : 0.3f);
       }
-      TextView lockIcon = (TextView) sb.getLockIcon();
-      if (lockIcon != null) {
-        String url = tab.webView.getUrl();
-        boolean https = url != null && url.toLowerCase().startsWith("https:");
-        lockIcon.setText(https ? "🔒" : "⚠");
-      }
-      TextView btnReload = (TextView) sb.getReloadButton();
-      if (btnReload != null) {
-        btnReload.setText(tab.loading ? "✕" : "↻");
-      }
+      String url = tab.webView.getUrl();
+      boolean https = url != null && url.toLowerCase().startsWith("https:");
+      sb.setLockIcon(https);
+      // 警告态用 accent 提醒，https 锁保持 textSub（第十三批美化；
+      // applyBrowserToolbarTheme 先刷 textSub，这里再按状态覆盖）。
+      SpiderTheme theme = SpiderTheme.load(this);
+      tintIcon(sb.getLockIcon(), https ? theme.textSub : theme.accent);
+      sb.setReloadIcon(tab.loading);
     } catch (Throwable ignored) {}
   }
 
@@ -1633,7 +1667,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
    * 加载进度（WmWebChromeClient.onProgressChanged 转发进来，带来源
    * WebView；库的 onProgressChanged 已被 App 的 WmWebChromeClient
    * 替换失效，所以进度必须从这里走）。记到来源标签上；是当前标签
-   * 才驱动进度条显隐/数值，加载状态翻转时刷一次导航栏（✕/↻）。
+   * 才驱动进度条显隐/数值，加载状态翻转时刷一次导航栏（停止/刷新图标）。
    */
   public void onBrowserProgress(WebView source, int progress) {
     try {
@@ -1644,7 +1678,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       boolean flipped = tab.loading != loading;
       tab.loading = loading;
       // 只有当前标签的进度刷前台 UI；后台标签只记状态，
-      // 切回来时 switchToTab 按记录恢复进度条和 ✕/↻。
+      // 切回来时 switchToTab 按记录恢复进度条和停止/刷新图标。
       if (tab == currentTab()) {
         ProgressBar bar = (ProgressBar) tab.scriptBrowser.getProgressBar();
         if (bar != null) {

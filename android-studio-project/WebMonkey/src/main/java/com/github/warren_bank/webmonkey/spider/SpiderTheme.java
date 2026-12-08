@@ -2,7 +2,9 @@ package com.github.warren_bank.webmonkey.spider;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
 
 /**
  * SpiderTheme：第 6 期主题表（第 11 期按 builtin 模板 PRESET_THEMES 对齐）。
@@ -306,5 +308,22 @@ public class SpiderTheme {
     /** 卡片底：card 色圆角 + border 边框。 */
     public static GradientDrawable card(Context ctx, SpiderTheme t, int radiusDp) {
         return roundedStroke(ctx, t.card, t.border, radiusDp);
+    }
+
+    /**
+     * 按下涟漪（第十三批界面美化）：卡片/chip/顶栏文字按钮的
+     * foreground 用。borderless=true 是圆形扩散涟漪，不溢出圆角
+     * 卡片四角；false 是方角涟漪。拿不到返回 null（调用方直接
+     * setForeground(null) 无副作用）。minSdk 26，foreground 可用。
+     */
+    public static Drawable ripple(Context ctx, boolean borderless) {
+        try {
+            TypedValue tv = new TypedValue();
+            ctx.getTheme().resolveAttribute(borderless
+                    ? android.R.attr.selectableItemBackgroundBorderless
+                    : android.R.attr.selectableItemBackground, tv, true);
+            if (tv.resourceId != 0) return ctx.getDrawable(tv.resourceId);
+        } catch (Throwable ignored) {}
+        return null;
     }
 }

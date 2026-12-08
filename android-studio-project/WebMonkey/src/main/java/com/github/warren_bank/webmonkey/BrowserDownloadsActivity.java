@@ -12,6 +12,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -106,7 +107,8 @@ public class BrowserDownloadsActivity extends Activity {
         tvBack.setText("‹ 返回");
         tvBack.setTextSize(16);
         tvBack.setTextColor(theme.accent);
-        tvBack.setPadding(0, dp(this, 4), dp(this, 12), dp(this, 4));
+        tvBack.setPadding(0, dp(this, 8), dp(this, 12), dp(this, 8));
+        tvBack.setForeground(SpiderTheme.ripple(this, true));
         tvBack.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
@@ -127,7 +129,8 @@ public class BrowserDownloadsActivity extends Activity {
         tvClear.setText("清空");
         tvClear.setTextSize(14);
         tvClear.setTextColor(theme.accent);
-        tvClear.setPadding(dp(this, 16), dp(this, 4), 0, dp(this, 4));
+        tvClear.setPadding(dp(this, 16), dp(this, 8), 0, dp(this, 8));
+        tvClear.setForeground(SpiderTheme.ripple(this, true));
         tvClear.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { confirmClear(); }
         });
@@ -154,8 +157,8 @@ public class BrowserDownloadsActivity extends Activity {
         root.addView(tvEmpty);
 
         listView = new ListView(this);
-        listView.setDivider(null);
-        listView.setDividerHeight(0);
+        listView.setDivider(new ColorDrawable(0));
+        listView.setDividerHeight(dp(this, 8));
         listView.setSelector(android.R.color.transparent);
         LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT);
@@ -423,8 +426,11 @@ public class BrowserDownloadsActivity extends Activity {
             } else {
                 row = new LinearLayout(BrowserDownloadsActivity.this);
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setBackgroundColor(theme.card);
-                int p = dp(BrowserDownloadsActivity.this, 12);
+                row.setBackground(SpiderTheme.card(
+                        BrowserDownloadsActivity.this, theme, 12));
+                row.setForeground(SpiderTheme.ripple(
+                        BrowserDownloadsActivity.this, true));
+                int p = dp(BrowserDownloadsActivity.this, 14);
                 row.setPadding(p, p, p, p);
                 tvName = new TextView(BrowserDownloadsActivity.this);
                 tvName.setTextSize(16);

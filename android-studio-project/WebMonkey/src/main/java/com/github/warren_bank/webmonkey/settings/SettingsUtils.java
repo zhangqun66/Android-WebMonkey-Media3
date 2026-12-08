@@ -490,4 +490,123 @@ public class SettingsUtils {
     }
   }
 
+  // --------------------
+
+  // 广告拦截开关（P2-1，⋮ 菜单“广告拦截”）：读写的是 withAdBlock
+  // flavor 里 AdBlockSettingsUtils 用的同一个偏好键
+  //（pref_adblock_enable，键字符串在 main 的 strings.xml 里也定义
+  // 了一份、值一致），所以 main 代码不用引用 flavor 类，两个变体
+  // 都能编译；noAdBlock 变体里这个开关写了也没人读（无拦截代码）。
+  // 默认开，跟 flavor 里 pref_adblock_enable_default=true 一致，
+  // 保持装机包现有行为。各标签的 AdBlock Client 都监听这个键，
+  // 改完自动生效（重新填充拦截列表），调用方再刷新当前页即可。
+  public static boolean isAdBlockEnabled(Context context) {
+    String pref_key = context.getString(R.string.pref_adblock_enable_key);
+
+    return getPrefs(context).getBoolean(pref_key, true);
+  }
+
+  public static void setAdBlockEnabled(Context context, boolean enabled) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_adblock_enable_key);
+
+    editor.putBoolean(pref_key, enabled);
+    editor.commit();
+  }
+
+  // 广告拦截白名单（P2-1，⋮ 菜单“本站不拦截广告”）：存主机名
+  // JSON 数组。页面主机在白名单里时，该页所有资源都不拦（AdBlock
+  // Client 查这里）；判定走主机名逐级父域（白名单存 example.com，
+  // www.example.com 也算），跟拦截列表的匹配方式一致。
+  /** 白名单主机集合快照（AdBlock Client 缓存它逐请求判定，
+   * 免得每个子资源都读偏好解析 JSON）。 */
+  public static java.util.Set<String> getAdBlockWhitelist(Context context) {
+    java.util.Set<String> hosts = new java.util.HashSet<String>();
+    try {
+      String pref_key = context.getString(R.string.pref_adblock_whitelist_key);
+      String json = getPrefs(context).getString(pref_key, "");
+      if (json == null || json.length() == 0) return hosts;
+      org.json.JSONArray list = new org.json.JSONArray(json);
+      for (int i = 0; i < list.length(); i++) {
+        String entry = list.optString(i, "");
+        if (entry.length() > 0) hosts.add(entry);
+      }
+    } catch (Throwable ignored) {
+    }
+    return hosts;
+  }
+
+  public static boolean isAdBlockWhitelisted(Context context, String host) {
+    if (host == null || host.length() == 0) return false;
+    String h = host.toLowerCase(java.util.Locale.US).trim();
+    for (String entry : getAdBlockWhitelist(context)) {
+      if (h.equals(entry) || h.endsWith("." + entry)) return true;
+    }
+    return false;
+  }
+
+  public static void setAdBlockWhitelisted(Context context, String host,
+                                            boolean whitelisted) {
+    if (host == null || host.length() == 0) return;
+    try {
+      String h = host.toLowerCase(java.util.Locale.US).trim();
+      String pref_key = context.getString(R.string.pref_adblock_whitelist_key);
+      String json = getPrefs(context).getString(pref_key, "");
+      org.json.JSONArray old = (json == null || json.length() == 0)
+              ? new org.json.JSONArray()
+              : new org.json.JSONArray(json);
+      org.json.JSONArray list = new org.json.JSONArray();
+      for (int i = 0; i < old.length(); i++) {
+        String entry = old.optString(i, "");
+        if (entry.length() == 0 || entry.equals(h)) continue;
+        list.put(entry);
+      }
+      if (whitelisted) list.put(h);
+      SharedPreferences.Editor editor = getPrefsEditor(context);
+      editor.putString(pref_key, list.toString());
+      editor.commit();
+    } catch (Throwable ignored) {
+    }
+  }
+
+  // --------------------
+
+  // 边缘手势（P2-5，⋮ 菜单“边缘手势”）：左右边缘滑动前进/后退。
+  // 跟系统返回手势同区容易打架，默认关，老张自己开。
+  public static boolean isEdgeGestureEnabled(Context context) {
+    String pref_key = context.getString(R.string.pref_edgegesture_key);
+
+    return getPrefs(context).getBoolean(pref_key, false);
+  }
+
+  public static void setEdgeGestureEnabled(Context context, boolean enabled) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_edgegesture_key);
+
+    editor.putBoolean(pref_key, enabled);
+    editor.commit();
+  }
+
+  // --------------------
+
+  // 夜间模式独立开关（P2-6，⋮ 菜单“夜间模式”）：存三态整数——
+  // -1 没动过（跟影视主题走，保持旧行为）、0 强制浅色、1 强制
+  // 深色。菜单勾选显示的是当前实际生效状态（见
+  // WebViewSettingsMgr.isNightModeEffective），点一次就落成显式
+  // 0/1，之后不再跟主题。应用走平台 setForceDark（API 29-32
+  // 有效，33+ 基本无操作，项目无 androidx.webkit 依赖不新加）。
+  public static int getNightMode(Context context) {
+    String pref_key = context.getString(R.string.pref_nightmode_key);
+
+    return getPrefs(context).getInt(pref_key, -1);
+  }
+
+  public static void setNightMode(Context context, int mode) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_nightmode_key);
+
+    editor.putInt(pref_key, mode);
+    editor.commit();
+  }
+
 }

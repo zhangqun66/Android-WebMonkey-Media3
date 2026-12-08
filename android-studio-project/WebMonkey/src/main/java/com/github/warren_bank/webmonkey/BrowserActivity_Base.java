@@ -1193,6 +1193,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_desktop) {
       toggleDesktopMode();
       return true;
+    } else if (item.getItemId() == R.id.menu_night_mode) {
+      toggleNightMode();
+      return true;
     } else if (item.getItemId() == R.id.menu_textzoom) {
       showTextZoomDialog();
       return true;
@@ -1201,6 +1204,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       return true;
     } else if (item.getItemId() == R.id.menu_clear_data) {
       showClearDataDialog();
+      return true;
+    } else if (item.getItemId() == R.id.menu_adblock) {
+      toggleAdBlock();
+      return true;
+    } else if (item.getItemId() == R.id.menu_adblock_whitelist) {
+      toggleAdBlockWhitelist();
+      return true;
+    } else if (item.getItemId() == R.id.menu_edge_gesture) {
+      toggleEdgeGesture();
       return true;
     } else if (item.getItemId() == R.id.menu_add_home) {
       addToHomeScreen();
@@ -1481,6 +1493,25 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             MenuItem restoreItem = popup.getMenu().findItem(R.id.menu_restore_session);
             if (restoreItem != null) {
               restoreItem.setChecked(SettingsUtils.isRestoreSession(BrowserActivity_Base.this));
+            }
+            MenuItem nightItem = popup.getMenu().findItem(R.id.menu_night_mode);
+            if (nightItem != null) {
+              nightItem.setChecked(WebViewSettingsMgr.isNightModeEffective(BrowserActivity_Base.this));
+            }
+            MenuItem adblockItem = popup.getMenu().findItem(R.id.menu_adblock);
+            if (adblockItem != null) {
+              adblockItem.setChecked(SettingsUtils.isAdBlockEnabled(BrowserActivity_Base.this));
+            }
+            MenuItem whitelistItem = popup.getMenu().findItem(R.id.menu_adblock_whitelist);
+            if (whitelistItem != null) {
+              String host = currentHost();
+              whitelistItem.setEnabled(host != null);
+              whitelistItem.setChecked(host != null
+                      && SettingsUtils.isAdBlockWhitelisted(BrowserActivity_Base.this, host));
+            }
+            MenuItem gestureItem = popup.getMenu().findItem(R.id.menu_edge_gesture);
+            if (gestureItem != null) {
+              gestureItem.setChecked(SettingsUtils.isEdgeGestureEnabled(BrowserActivity_Base.this));
             }
           } catch (Throwable ignored) {}
           popup.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
@@ -1788,6 +1819,105 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
               Toast.LENGTH_SHORT).show();
     } catch (Throwable e) {
       Toast.makeText(this, "桌面版切换失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  /**
+   * 夜间模式独立开关（P2-6，⋮ 菜单，带勾选）：没动过时跟影视
+   * 主题，点一次落成显式深/浅、之后不再跟主题。应用到全部标签
+   * 并刷新当前页。平台 setForceDark 在 API 33+ 基本无操作，新
+   * 系统上效果有限（站点自己的深色模式不受这个开关控制）。
+   */
+  private void toggleNightMode() {
+    try {
+      boolean night = !WebViewSettingsMgr.isNightModeEffective(this);
+      SettingsUtils.setNightMode(this, night ? 1 : 0);
+      WebViewSettingsMgr.applyNightMode();
+      if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
+        scriptBrowser.getWebView().reload();
+      }
+      Toast.makeText(this, night ? "已开夜间模式" : "已关夜间模式",
+              Toast.LENGTH_SHORT).show();
+    } catch (Throwable e) {
+      Toast.makeText(this, "夜间模式切换失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  /** 当前标签页面主机名（白名单开关用），拿不到返回 null。 */
+  private String currentHost() {
+    try {
+      String url = currentUrl();
+      if (url == null || url.length() == 0) return null;
+      String host = Uri.parse(url).getHost();
+      if (host == null || host.length() == 0) return null;
+      return host.toLowerCase(Locale.US).trim();
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  /**
+   * 广告拦截开关（P2-1，⋮ 菜单，带勾选，默认开）：写的是
+   * withAdBlock flavor 的 AdBlock Client 监听的同一个偏好键，
+   * 各标签 Client 自动更新拦截状态，这里刷新当前页看效果。
+   * noAdBlock 变体没有拦截代码，这个开关写了也不生效（装机包
+   * 是 withAdBlock 变体，正常生效）。
+   */
+  private void toggleAdBlock() {
+    try {
+      boolean enabled = !SettingsUtils.isAdBlockEnabled(this);
+      SettingsUtils.setAdBlockEnabled(this, enabled);
+      if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
+        scriptBrowser.getWebView().reload();
+      }
+      Toast.makeText(this, enabled ? "已开广告拦截" : "已关广告拦截",
+              Toast.LENGTH_SHORT).show();
+    } catch (Throwable e) {
+      Toast.makeText(this, "广告拦截切换失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  /**
+   * 本站不拦截广告（P2-1，⋮ 菜单，带勾选）：把当前站主机加入/
+   * 移出白名单，白名单站整页资源都不拦（AdBlock Client 查
+   * SettingsUtils 白名单快照）。切换后刷新当前页生效。
+   */
+  private void toggleAdBlockWhitelist() {
+    try {
+      String host = currentHost();
+      if (host == null) {
+        Toast.makeText(this, "当前页没有网址", Toast.LENGTH_SHORT).show();
+        return;
+      }
+      boolean whitelisted = !SettingsUtils.isAdBlockWhitelisted(this, host);
+      SettingsUtils.setAdBlockWhitelisted(this, host, whitelisted);
+      if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
+        scriptBrowser.getWebView().reload();
+      }
+      Toast.makeText(this, whitelisted
+                      ? host + " 已加入白名单，不拦截广告"
+                      : host + " 已移出白名单，恢复拦截",
+              Toast.LENGTH_SHORT).show();
+    } catch (Throwable e) {
+      Toast.makeText(this, "白名单切换失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  /**
+   * 边缘手势开关（P2-5，⋮ 菜单，带勾选，默认关）：左边缘右滑
+   * 后退、右边缘左滑前进。跟系统返回手势同区，默认关免得打架，
+   * 需要时自己开（接线在 setupPullRefresh 的触摸监听里合并处理）。
+   */
+  private void toggleEdgeGesture() {
+    try {
+      boolean enabled = !SettingsUtils.isEdgeGestureEnabled(this);
+      SettingsUtils.setEdgeGestureEnabled(this, enabled);
+      Toast.makeText(this, enabled
+                      ? "已开边缘手势：左边缘右滑后退，右边缘左滑前进"
+                      : "已关边缘手势",
+              Toast.LENGTH_SHORT).show();
+    } catch (Throwable e) {
+      Toast.makeText(this, "边缘手势切换失败", Toast.LENGTH_SHORT).show();
     }
   }
 
@@ -2685,7 +2815,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } catch (Throwable ignored) {}
   }
 
-  // ---- 下拉刷新（每标签接线，wireTab）----
+  // ---- 下拉刷新 + 边缘手势（每标签接线，wireTab）----
 
   /**
    * 下拉刷新：页面在最顶部（scrollY==0）时下拉，指示行按距离
@@ -2694,6 +2824,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
    * 其余全部放行：页面滚动、长按菜单（按住不动先触发，移动
    * 接管有时间窗保护）、选字、视频控件都不受影响。加载中、
    * 查找栏开着时不接管（不重复触发、不跟查找打架）。
+   *
+   * 边缘手势（P2-5，⋮ 菜单开关，默认关）：同一个触摸监听里
+   * 合并判定——一个 WebView 只能挂一个 OnTouchListener。左
+   * 边缘窄带起手右滑=后退、右边缘左滑=前进；横向主导才接管，
+   * 竖向主导让给下拉刷新/页面滚动，页面中间起手的横滑（轮播
+   * 图）不碰。接管后指示行显示方向，滑够距离松手才导航，
+   * 不够取消。长按时间窗保护同下拉刷新（按住不动是长按菜单/
+   * 选字，不抢）；小窗模式不触发；全屏视频时触摸在全屏视图
+   * 上、到不了这里。只作用当前标签（后台标签摸不到）。
    */
   private void setupPullRefresh(final BrowserTab tab) {
     try {
@@ -2702,11 +2841,17 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
       final int triggerPx = (int) (56 * density + 0.5f);
       final int maxPullPx = (int) (96 * density + 0.5f);
+      final int edgePx = (int) (24 * density + 0.5f);
+      final int edgeTriggerPx = (int) (64 * density + 0.5f);
       // 手势状态（闭包持有，每标签一份）。
       final float[] downXY = new float[2];
       final long[] downTime = new long[1];
       final boolean[] tracking = new boolean[1];
       final boolean[] pulling = new boolean[1];
+      // 边缘手势：0 无候选、1 左边缘（后退）、2 右边缘（前进）；
+      // edgeActive=已接管（横向主导确认，指示行已显示）。
+      final int[] edge = new int[1];
+      final boolean[] edgeActive = new boolean[1];
 
       webView.setOnTouchListener(new View.OnTouchListener() {
         @Override
@@ -2720,8 +2865,51 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                 pulling[0] = false;
                 tracking[0] = webView.getScrollY() <= 0
                         && !tab.loading && !tab.findBarOpen;
+                edge[0] = 0;
+                edgeActive[0] = false;
+                if (SettingsUtils.isEdgeGestureEnabled(BrowserActivity_Base.this)
+                        && !isInPictureInPictureMode()) {
+                  if (downXY[0] <= edgePx) {
+                    edge[0] = 1;
+                  } else if (downXY[0] >= webView.getWidth() - edgePx) {
+                    edge[0] = 2;
+                  }
+                }
                 return false;
               case MotionEvent.ACTION_MOVE: {
+                float dx = event.getX() - downXY[0];
+                float dy = event.getY() - downXY[1];
+                // 边缘手势判定（下拉接管后不再判，方向已定）。
+                if (edge[0] != 0 && !pulling[0]) {
+                  if (event.getPointerCount() > 1) {
+                    edge[0] = 0;
+                    if (edgeActive[0]) {
+                      edgeActive[0] = false;
+                      collapsePullIndicator(tab);
+                    }
+                  } else {
+                    float inward = (edge[0] == 1) ? dx : -dx;
+                    if (!edgeActive[0]) {
+                      if (inward > touchSlop
+                              && inward > Math.abs(dy) * 1.5f
+                              && event.getEventTime() - downTime[0] < 400) {
+                        edgeActive[0] = true;
+                        tracking[0] = false;
+                      } else if (Math.abs(dy) > touchSlop
+                              || inward < -touchSlop
+                              || event.getEventTime() - downTime[0] >= 400) {
+                        // 竖向主导/向外滑/按住太久：放弃边缘候选，
+                        // 交给下拉刷新、滚动或长按。
+                        edge[0] = 0;
+                      }
+                    }
+                    if (edgeActive[0]) {
+                      setEdgeIndicator(tab, edge[0],
+                              inward >= edgeTriggerPx);
+                      return true;
+                    }
+                  }
+                }
                 if (!tracking[0]) return false;
                 if (event.getPointerCount() > 1) {
                   // 双指缩放：放弃接管，收起指示行。
@@ -2732,8 +2920,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                   }
                   return false;
                 }
-                float dx = event.getX() - downXY[0];
-                float dy = event.getY() - downXY[1];
                 if (!pulling[0]) {
                   // 接管条件：下拉超 slop、方向明显向下、还在顶部、
                   // 且手势刚开始就移动（按住超过 400ms 才移动多半
@@ -2742,6 +2928,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                           && webView.getScrollY() <= 0
                           && event.getEventTime() - downTime[0] < 400) {
                     pulling[0] = true;
+                    edge[0] = 0;
                   } else if (dy < -touchSlop
                           || Math.abs(dx) > touchSlop) {
                     tracking[0] = false;
@@ -2761,6 +2948,35 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                 boolean wasPulling = pulling[0];
                 pulling[0] = false;
                 tracking[0] = false;
+                if (edgeActive[0]) {
+                  int dir = edge[0];
+                  edge[0] = 0;
+                  edgeActive[0] = false;
+                  collapsePullIndicator(tab);
+                  float inward = (dir == 1)
+                          ? event.getX() - downXY[0]
+                          : downXY[0] - event.getX();
+                  if (event.getActionMasked() == MotionEvent.ACTION_UP
+                          && inward >= edgeTriggerPx) {
+                    if (dir == 1) {
+                      if (webView.canGoBack()) {
+                        webView.goBack();
+                      } else {
+                        Toast.makeText(BrowserActivity_Base.this,
+                                "已经是第一页", Toast.LENGTH_SHORT).show();
+                      }
+                    } else {
+                      if (webView.canGoForward()) {
+                        webView.goForward();
+                      } else {
+                        Toast.makeText(BrowserActivity_Base.this,
+                                "已经是最后一页", Toast.LENGTH_SHORT).show();
+                      }
+                    }
+                  }
+                  return true;
+                }
+                edge[0] = 0;
                 if (!wasPulling) return false;
                 float dy = event.getY() - downXY[1];
                 int height = (int) Math.min((dy - touchSlop) * 0.5f,
@@ -2780,6 +2996,26 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           }
         }
       });
+    } catch (Throwable ignored) {}
+  }
+
+  /** 边缘手势指示：复用下拉刷新指示行，固定高度显示方向文字。 */
+  private void setEdgeIndicator(BrowserTab tab, int dir, boolean ready) {
+    try {
+      TextView indicator = (TextView) tab.scriptBrowser.getPullIndicator();
+      if (indicator == null) return;
+      float density = getResources().getDisplayMetrics().density;
+      int heightPx = (int) (40 * density + 0.5f);
+      ViewGroup.LayoutParams lp = indicator.getLayoutParams();
+      if (lp != null && lp.height != heightPx) {
+        lp.height = heightPx;
+        indicator.setLayoutParams(lp);
+      }
+      if (dir == 1) {
+        indicator.setText(ready ? "← 松手后退" : "← 后退");
+      } else {
+        indicator.setText(ready ? "松手前进 →" : "前进 →");
+      }
     } catch (Throwable ignored) {}
   }
 

@@ -13,9 +13,13 @@
   <string name="menu_new_incognito_tab">新建无痕标签</string>
   <string name="menu_find">页内查找</string>
   <string name="menu_desktop">桌面版</string>
+  <string name="menu_night_mode">夜间模式</string>
   <string name="menu_textzoom">字号</string>
   <string name="menu_search_engine">搜索引擎</string>
   <string name="menu_clear_data">清除数据</string>
+  <string name="menu_adblock">广告拦截</string>
+  <string name="menu_adblock_whitelist">本站不拦截广告</string>
+  <string name="menu_edge_gesture">边缘手势</string>
   <string name="menu_restore_session">恢复上次标签</string>
   <string name="menu_add_home">添加到主屏幕</string>
   <string name="menu_print">打印/存 PDF</string>
@@ -45,6 +49,14 @@
   <string translatable="false" name="pref_restoresession_key">pref_restoresession</string>
   <string translatable="false" name="pref_tabsession_key">pref_tabsession</string>
   <string translatable="false" name="pref_sitepermissions_key">pref_sitepermissions</string>
+  <!-- 广告拦截开关的键和 withAdBlock flavor 里 adblock_strings.xml
+       定义的是同一个（值必须一致）：main 这份保证 noAdBlock 变体
+       也能编译、菜单开关照常读写同一个偏好；withAdBlock 变体里
+       flavor 那份覆盖这份，值相同不冲突。 -->
+  <string translatable="false" name="pref_adblock_enable_key">pref_adblock_enable</string>
+  <string translatable="false" name="pref_adblock_whitelist_key">pref_adblock_whitelist</string>
+  <string translatable="false" name="pref_edgegesture_key">pref_edgegesture</string>
+  <string translatable="false" name="pref_nightmode_key">pref_nightmode</string>
 
   <!-- Settings -->
   <string translatable="false" name="pref_settings_key">settings_key</string>

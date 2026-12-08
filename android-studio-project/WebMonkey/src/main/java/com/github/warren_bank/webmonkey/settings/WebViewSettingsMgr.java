@@ -170,12 +170,12 @@ public class WebViewSettingsMgr {
     if (Build.VERSION.SDK_INT >= 21) {
       webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
     }
-    // 主题统一：影视侧是深色主题时，WebView 内容也强制深色（平台 API 29-32
-    // 有效，33+ 无操作；项目无 androidx.webkit 依赖，用平台 setForceDark）。
-    if (Build.VERSION.SDK_INT >= 29) {
-      boolean dark = SpiderTheme.load(context).isDark();
-      webSettings.setForceDark(dark ? WebSettings.FORCE_DARK_ON : WebSettings.FORCE_DARK_OFF);
-    }
+    // 夜间模式（P2-6）：没动过菜单开关时跟影视主题走（旧行为，
+    // 影视侧深色主题则网页强制深色）；动过就按显式选择强制深/浅，
+    // 不再跟主题。平台 setForceDark API 29-32 有效，33+ 基本无
+    // 操作（项目无 androidx.webkit 依赖，不为此新加）——新系统上
+    // 网页深色主要靠站点自己的 prefers-color-scheme。
+    applyNightMode(webSettings);
     updateUserAgent(webSettings);
 
     target.setInitialScale(0);
@@ -240,6 +240,48 @@ public class WebViewSettingsMgr {
         webSettings.setUseWideViewPort(desktop);
         webSettings.setLoadWithOverviewMode(true);
         updateUserAgent(webSettings);
+      } catch (Throwable ignored) {
+      }
+    }
+  }
+
+  /**
+   * 夜间模式当前实际是否生效：菜单开关没动过（-1）跟影视主题，
+   * 动过按显式选择（1 深 / 0 浅）。菜单勾选显示的就是这个值。
+   */
+  public static boolean isNightModeEffective(Context context) {
+    if (context == null) return false;
+    int mode = SettingsUtils.getNightMode(context);
+    if (mode >= 0) return mode == 1;
+    try {
+      return SpiderTheme.load(context).isDark();
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  private static void applyNightMode(WebSettings webSettings) {
+    if (Build.VERSION.SDK_INT < 29) return;
+    try {
+      boolean dark = isNightModeEffective(context);
+      webSettings.setForceDark(dark
+              ? WebSettings.FORCE_DARK_ON
+              : WebSettings.FORCE_DARK_OFF);
+    } catch (Throwable ignored) {
+    }
+  }
+
+  /**
+   * 夜间模式开关切换后应用到全部标签。setForceDark 对已加载页面
+   * 不一定立刻重排，调用方随后 reload 当前页；后台标签切过去
+   * 刷新后同样生效，新标签创建时 initWebView 继承。
+   */
+  public static void applyNightMode() {
+    if (context == null) return;
+
+    for (WebView target : registeredWebViews()) {
+      try {
+        applyNightMode(target.getSettings());
       } catch (Throwable ignored) {
       }
     }

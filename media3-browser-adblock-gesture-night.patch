@@ -1,0 +1,794 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index e8ef20b..603097d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1193,6 +1193,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_desktop) {
+       toggleDesktopMode();
+       return true;
++    } else if (item.getItemId() == R.id.menu_night_mode) {
++      toggleNightMode();
++      return true;
+     } else if (item.getItemId() == R.id.menu_textzoom) {
+       showTextZoomDialog();
+       return true;
+@@ -1202,6 +1205,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_clear_data) {
+       showClearDataDialog();
+       return true;
++    } else if (item.getItemId() == R.id.menu_adblock) {
++      toggleAdBlock();
++      return true;
++    } else if (item.getItemId() == R.id.menu_adblock_whitelist) {
++      toggleAdBlockWhitelist();
++      return true;
++    } else if (item.getItemId() == R.id.menu_edge_gesture) {
++      toggleEdgeGesture();
++      return true;
+     } else if (item.getItemId() == R.id.menu_add_home) {
+       addToHomeScreen();
+       return true;
+@@ -1482,6 +1494,25 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+             if (restoreItem != null) {
+               restoreItem.setChecked(SettingsUtils.isRestoreSession(BrowserActivity_Base.this));
+             }
++            MenuItem nightItem = popup.getMenu().findItem(R.id.menu_night_mode);
++            if (nightItem != null) {
++              nightItem.setChecked(WebViewSettingsMgr.isNightModeEffective(BrowserActivity_Base.this));
++            }
++            MenuItem adblockItem = popup.getMenu().findItem(R.id.menu_adblock);
++            if (adblockItem != null) {
++              adblockItem.setChecked(SettingsUtils.isAdBlockEnabled(BrowserActivity_Base.this));
++            }
++            MenuItem whitelistItem = popup.getMenu().findItem(R.id.menu_adblock_whitelist);
++            if (whitelistItem != null) {
++              String host = currentHost();
++              whitelistItem.setEnabled(host != null);
++              whitelistItem.setChecked(host != null
++                      && SettingsUtils.isAdBlockWhitelisted(BrowserActivity_Base.this, host));
++            }
++            MenuItem gestureItem = popup.getMenu().findItem(R.id.menu_edge_gesture);
++            if (gestureItem != null) {
++              gestureItem.setChecked(SettingsUtils.isEdgeGestureEnabled(BrowserActivity_Base.this));
++            }
+           } catch (Throwable ignored) {}
+           popup.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
+             @Override
+@@ -1791,6 +1822,105 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     }
+   }
+ 
++  /**
++   * 夜间模式独立开关（P2-6，⋮ 菜单，带勾选）：没动过时跟影视
++   * 主题，点一次落成显式深/浅、之后不再跟主题。应用到全部标签
++   * 并刷新当前页。平台 setForceDark 在 API 33+ 基本无操作，新
++   * 系统上效果有限（站点自己的深色模式不受这个开关控制）。
++   */
++  private void toggleNightMode() {
++    try {
++      boolean night = !WebViewSettingsMgr.isNightModeEffective(this);
++      SettingsUtils.setNightMode(this, night ? 1 : 0);
++      WebViewSettingsMgr.applyNightMode();
++      if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
++        scriptBrowser.getWebView().reload();
++      }
++      Toast.makeText(this, night ? "已开夜间模式" : "已关夜间模式",
++              Toast.LENGTH_SHORT).show();
++    } catch (Throwable e) {
++      Toast.makeText(this, "夜间模式切换失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  /** 当前标签页面主机名（白名单开关用），拿不到返回 null。 */
++  private String currentHost() {
++    try {
++      String url = currentUrl();
++      if (url == null || url.length() == 0) return null;
++      String host = Uri.parse(url).getHost();
++      if (host == null || host.length() == 0) return null;
++      return host.toLowerCase(Locale.US).trim();
++    } catch (Throwable ignored) {
++      return null;
++    }
++  }
++
++  /**
++   * 广告拦截开关（P2-1，⋮ 菜单，带勾选，默认开）：写的是
++   * withAdBlock flavor 的 AdBlock Client 监听的同一个偏好键，
++   * 各标签 Client 自动更新拦截状态，这里刷新当前页看效果。
++   * noAdBlock 变体没有拦截代码，这个开关写了也不生效（装机包
++   * 是 withAdBlock 变体，正常生效）。
++   */
++  private void toggleAdBlock() {
++    try {
++      boolean enabled = !SettingsUtils.isAdBlockEnabled(this);
++      SettingsUtils.setAdBlockEnabled(this, enabled);
++      if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
++        scriptBrowser.getWebView().reload();
++      }
++      Toast.makeText(this, enabled ? "已开广告拦截" : "已关广告拦截",
++              Toast.LENGTH_SHORT).show();
++    } catch (Throwable e) {
++      Toast.makeText(this, "广告拦截切换失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  /**
++   * 本站不拦截广告（P2-1，⋮ 菜单，带勾选）：把当前站主机加入/
++   * 移出白名单，白名单站整页资源都不拦（AdBlock Client 查
++   * SettingsUtils 白名单快照）。切换后刷新当前页生效。
++   */
++  private void toggleAdBlockWhitelist() {
++    try {
++      String host = currentHost();
++      if (host == null) {
++        Toast.makeText(this, "当前页没有网址", Toast.LENGTH_SHORT).show();
++        return;
++      }
++      boolean whitelisted = !SettingsUtils.isAdBlockWhitelisted(this, host);
++      SettingsUtils.setAdBlockWhitelisted(this, host, whitelisted);
++      if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
++        scriptBrowser.getWebView().reload();
++      }
++      Toast.makeText(this, whitelisted
++                      ? host + " 已加入白名单，不拦截广告"
++                      : host + " 已移出白名单，恢复拦截",
++              Toast.LENGTH_SHORT).show();
++    } catch (Throwable e) {
++      Toast.makeText(this, "白名单切换失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  /**
++   * 边缘手势开关（P2-5，⋮ 菜单，带勾选，默认关）：左边缘右滑
++   * 后退、右边缘左滑前进。跟系统返回手势同区，默认关免得打架，
++   * 需要时自己开（接线在 setupPullRefresh 的触摸监听里合并处理）。
++   */
++  private void toggleEdgeGesture() {
++    try {
++      boolean enabled = !SettingsUtils.isEdgeGestureEnabled(this);
++      SettingsUtils.setEdgeGestureEnabled(this, enabled);
++      Toast.makeText(this, enabled
++                      ? "已开边缘手势：左边缘右滑后退，右边缘左滑前进"
++                      : "已关边缘手势",
++              Toast.LENGTH_SHORT).show();
++    } catch (Throwable e) {
++      Toast.makeText(this, "边缘手势切换失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
+   /**
+    * 字号档位（⋮ 菜单）：小/标准/大/特大/超大，选了立即生效
+    * （setTextZoom 不用刷新），记住选择、重启保持，当前档位打勾。
+@@ -2685,7 +2815,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } catch (Throwable ignored) {}
+   }
+ 
+-  // ---- 下拉刷新（每标签接线，wireTab）----
++  // ---- 下拉刷新 + 边缘手势（每标签接线，wireTab）----
+ 
+   /**
+    * 下拉刷新：页面在最顶部（scrollY==0）时下拉，指示行按距离
+@@ -2694,6 +2824,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    * 其余全部放行：页面滚动、长按菜单（按住不动先触发，移动
+    * 接管有时间窗保护）、选字、视频控件都不受影响。加载中、
+    * 查找栏开着时不接管（不重复触发、不跟查找打架）。
++   *
++   * 边缘手势（P2-5，⋮ 菜单开关，默认关）：同一个触摸监听里
++   * 合并判定——一个 WebView 只能挂一个 OnTouchListener。左
++   * 边缘窄带起手右滑=后退、右边缘左滑=前进；横向主导才接管，
++   * 竖向主导让给下拉刷新/页面滚动，页面中间起手的横滑（轮播
++   * 图）不碰。接管后指示行显示方向，滑够距离松手才导航，
++   * 不够取消。长按时间窗保护同下拉刷新（按住不动是长按菜单/
++   * 选字，不抢）；小窗模式不触发；全屏视频时触摸在全屏视图
++   * 上、到不了这里。只作用当前标签（后台标签摸不到）。
+    */
+   private void setupPullRefresh(final BrowserTab tab) {
+     try {
+@@ -2702,11 +2841,17 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+       final int triggerPx = (int) (56 * density + 0.5f);
+       final int maxPullPx = (int) (96 * density + 0.5f);
++      final int edgePx = (int) (24 * density + 0.5f);
++      final int edgeTriggerPx = (int) (64 * density + 0.5f);
+       // 手势状态（闭包持有，每标签一份）。
+       final float[] downXY = new float[2];
+       final long[] downTime = new long[1];
+       final boolean[] tracking = new boolean[1];
+       final boolean[] pulling = new boolean[1];
++      // 边缘手势：0 无候选、1 左边缘（后退）、2 右边缘（前进）；
++      // edgeActive=已接管（横向主导确认，指示行已显示）。
++      final int[] edge = new int[1];
++      final boolean[] edgeActive = new boolean[1];
+ 
+       webView.setOnTouchListener(new View.OnTouchListener() {
+         @Override
+@@ -2720,8 +2865,51 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+                 pulling[0] = false;
+                 tracking[0] = webView.getScrollY() <= 0
+                         && !tab.loading && !tab.findBarOpen;
++                edge[0] = 0;
++                edgeActive[0] = false;
++                if (SettingsUtils.isEdgeGestureEnabled(BrowserActivity_Base.this)
++                        && !isInPictureInPictureMode()) {
++                  if (downXY[0] <= edgePx) {
++                    edge[0] = 1;
++                  } else if (downXY[0] >= webView.getWidth() - edgePx) {
++                    edge[0] = 2;
++                  }
++                }
+                 return false;
+               case MotionEvent.ACTION_MOVE: {
++                float dx = event.getX() - downXY[0];
++                float dy = event.getY() - downXY[1];
++                // 边缘手势判定（下拉接管后不再判，方向已定）。
++                if (edge[0] != 0 && !pulling[0]) {
++                  if (event.getPointerCount() > 1) {
++                    edge[0] = 0;
++                    if (edgeActive[0]) {
++                      edgeActive[0] = false;
++                      collapsePullIndicator(tab);
++                    }
++                  } else {
++                    float inward = (edge[0] == 1) ? dx : -dx;
++                    if (!edgeActive[0]) {
++                      if (inward > touchSlop
++                              && inward > Math.abs(dy) * 1.5f
++                              && event.getEventTime() - downTime[0] < 400) {
++                        edgeActive[0] = true;
++                        tracking[0] = false;
++                      } else if (Math.abs(dy) > touchSlop
++                              || inward < -touchSlop
++                              || event.getEventTime() - downTime[0] >= 400) {
++                        // 竖向主导/向外滑/按住太久：放弃边缘候选，
++                        // 交给下拉刷新、滚动或长按。
++                        edge[0] = 0;
++                      }
++                    }
++                    if (edgeActive[0]) {
++                      setEdgeIndicator(tab, edge[0],
++                              inward >= edgeTriggerPx);
++                      return true;
++                    }
++                  }
++                }
+                 if (!tracking[0]) return false;
+                 if (event.getPointerCount() > 1) {
+                   // 双指缩放：放弃接管，收起指示行。
+@@ -2732,8 +2920,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+                   }
+                   return false;
+                 }
+-                float dx = event.getX() - downXY[0];
+-                float dy = event.getY() - downXY[1];
+                 if (!pulling[0]) {
+                   // 接管条件：下拉超 slop、方向明显向下、还在顶部、
+                   // 且手势刚开始就移动（按住超过 400ms 才移动多半
+@@ -2742,6 +2928,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+                           && webView.getScrollY() <= 0
+                           && event.getEventTime() - downTime[0] < 400) {
+                     pulling[0] = true;
++                    edge[0] = 0;
+                   } else if (dy < -touchSlop
+                           || Math.abs(dx) > touchSlop) {
+                     tracking[0] = false;
+@@ -2761,6 +2948,35 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+                 boolean wasPulling = pulling[0];
+                 pulling[0] = false;
+                 tracking[0] = false;
++                if (edgeActive[0]) {
++                  int dir = edge[0];
++                  edge[0] = 0;
++                  edgeActive[0] = false;
++                  collapsePullIndicator(tab);
++                  float inward = (dir == 1)
++                          ? event.getX() - downXY[0]
++                          : downXY[0] - event.getX();
++                  if (event.getActionMasked() == MotionEvent.ACTION_UP
++                          && inward >= edgeTriggerPx) {
++                    if (dir == 1) {
++                      if (webView.canGoBack()) {
++                        webView.goBack();
++                      } else {
++                        Toast.makeText(BrowserActivity_Base.this,
++                                "已经是第一页", Toast.LENGTH_SHORT).show();
++                      }
++                    } else {
++                      if (webView.canGoForward()) {
++                        webView.goForward();
++                      } else {
++                        Toast.makeText(BrowserActivity_Base.this,
++                                "已经是最后一页", Toast.LENGTH_SHORT).show();
++                      }
++                    }
++                  }
++                  return true;
++                }
++                edge[0] = 0;
+                 if (!wasPulling) return false;
+                 float dy = event.getY() - downXY[1];
+                 int height = (int) Math.min((dy - touchSlop) * 0.5f,
+@@ -2783,6 +2999,26 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } catch (Throwable ignored) {}
+   }
+ 
++  /** 边缘手势指示：复用下拉刷新指示行，固定高度显示方向文字。 */
++  private void setEdgeIndicator(BrowserTab tab, int dir, boolean ready) {
++    try {
++      TextView indicator = (TextView) tab.scriptBrowser.getPullIndicator();
++      if (indicator == null) return;
++      float density = getResources().getDisplayMetrics().density;
++      int heightPx = (int) (40 * density + 0.5f);
++      ViewGroup.LayoutParams lp = indicator.getLayoutParams();
++      if (lp != null && lp.height != heightPx) {
++        lp.height = heightPx;
++        indicator.setLayoutParams(lp);
++      }
++      if (dir == 1) {
++        indicator.setText(ready ? "← 松手后退" : "← 后退");
++      } else {
++        indicator.setText(ready ? "松手前进 →" : "前进 →");
++      }
++    } catch (Throwable ignored) {}
++  }
++
+   private void setPullIndicator(BrowserTab tab, int heightPx,
+                                 boolean ready) {
+     try {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+index afe0e3a..ce2ff15 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+@@ -490,4 +490,123 @@ public class SettingsUtils {
+     }
+   }
+ 
++  // --------------------
++
++  // 广告拦截开关（P2-1，⋮ 菜单“广告拦截”）：读写的是 withAdBlock
++  // flavor 里 AdBlockSettingsUtils 用的同一个偏好键
++  //（pref_adblock_enable，键字符串在 main 的 strings.xml 里也定义
++  // 了一份、值一致），所以 main 代码不用引用 flavor 类，两个变体
++  // 都能编译；noAdBlock 变体里这个开关写了也没人读（无拦截代码）。
++  // 默认开，跟 flavor 里 pref_adblock_enable_default=true 一致，
++  // 保持装机包现有行为。各标签的 AdBlock Client 都监听这个键，
++  // 改完自动生效（重新填充拦截列表），调用方再刷新当前页即可。
++  public static boolean isAdBlockEnabled(Context context) {
++    String pref_key = context.getString(R.string.pref_adblock_enable_key);
++
++    return getPrefs(context).getBoolean(pref_key, true);
++  }
++
++  public static void setAdBlockEnabled(Context context, boolean enabled) {
++    SharedPreferences.Editor editor = getPrefsEditor(context);
++    String pref_key = context.getString(R.string.pref_adblock_enable_key);
++
++    editor.putBoolean(pref_key, enabled);
++    editor.commit();
++  }
++
++  // 广告拦截白名单（P2-1，⋮ 菜单“本站不拦截广告”）：存主机名
++  // JSON 数组。页面主机在白名单里时，该页所有资源都不拦（AdBlock
++  // Client 查这里）；判定走主机名逐级父域（白名单存 example.com，
++  // www.example.com 也算），跟拦截列表的匹配方式一致。
++  /** 白名单主机集合快照（AdBlock Client 缓存它逐请求判定，
++   * 免得每个子资源都读偏好解析 JSON）。 */
++  public static java.util.Set<String> getAdBlockWhitelist(Context context) {
++    java.util.Set<String> hosts = new java.util.HashSet<String>();
++    try {
++      String pref_key = context.getString(R.string.pref_adblock_whitelist_key);
++      String json = getPrefs(context).getString(pref_key, "");
++      if (json == null || json.length() == 0) return hosts;
++      org.json.JSONArray list = new org.json.JSONArray(json);
++      for (int i = 0; i < list.length(); i++) {
++        String entry = list.optString(i, "");
++        if (entry.length() > 0) hosts.add(entry);
++      }
++    } catch (Throwable ignored) {
++    }
++    return hosts;
++  }
++
++  public static boolean isAdBlockWhitelisted(Context context, String host) {
++    if (host == null || host.length() == 0) return false;
++    String h = host.toLowerCase(java.util.Locale.US).trim();
++    for (String entry : getAdBlockWhitelist(context)) {
++      if (h.equals(entry) || h.endsWith("." + entry)) return true;
++    }
++    return false;
++  }
++
++  public static void setAdBlockWhitelisted(Context context, String host,
++                                            boolean whitelisted) {
++    if (host == null || host.length() == 0) return;
++    try {
++      String h = host.toLowerCase(java.util.Locale.US).trim();
++      String pref_key = context.getString(R.string.pref_adblock_whitelist_key);
++      String json = getPrefs(context).getString(pref_key, "");
++      org.json.JSONArray old = (json == null || json.length() == 0)
++              ? new org.json.JSONArray()
++              : new org.json.JSONArray(json);
++      org.json.JSONArray list = new org.json.JSONArray();
++      for (int i = 0; i < old.length(); i++) {
++        String entry = old.optString(i, "");
++        if (entry.length() == 0 || entry.equals(h)) continue;
++        list.put(entry);
++      }
++      if (whitelisted) list.put(h);
++      SharedPreferences.Editor editor = getPrefsEditor(context);
++      editor.putString(pref_key, list.toString());
++      editor.commit();
++    } catch (Throwable ignored) {
++    }
++  }
++
++  // --------------------
++
++  // 边缘手势（P2-5，⋮ 菜单“边缘手势”）：左右边缘滑动前进/后退。
++  // 跟系统返回手势同区容易打架，默认关，老张自己开。
++  public static boolean isEdgeGestureEnabled(Context context) {
++    String pref_key = context.getString(R.string.pref_edgegesture_key);
++
++    return getPrefs(context).getBoolean(pref_key, false);
++  }
++
++  public static void setEdgeGestureEnabled(Context context, boolean enabled) {
++    SharedPreferences.Editor editor = getPrefsEditor(context);
++    String pref_key = context.getString(R.string.pref_edgegesture_key);
++
++    editor.putBoolean(pref_key, enabled);
++    editor.commit();
++  }
++
++  // --------------------
++
++  // 夜间模式独立开关（P2-6，⋮ 菜单“夜间模式”）：存三态整数——
++  // -1 没动过（跟影视主题走，保持旧行为）、0 强制浅色、1 强制
++  // 深色。菜单勾选显示的是当前实际生效状态（见
++  // WebViewSettingsMgr.isNightModeEffective），点一次就落成显式
++  // 0/1，之后不再跟主题。应用走平台 setForceDark（API 29-32
++  // 有效，33+ 基本无操作，项目无 androidx.webkit 依赖不新加）。
++  public static int getNightMode(Context context) {
++    String pref_key = context.getString(R.string.pref_nightmode_key);
++
++    return getPrefs(context).getInt(pref_key, -1);
++  }
++
++  public static void setNightMode(Context context, int mode) {
++    SharedPreferences.Editor editor = getPrefsEditor(context);
++    String pref_key = context.getString(R.string.pref_nightmode_key);
++
++    editor.putInt(pref_key, mode);
++    editor.commit();
++  }
++
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+index c40f9a7..3c09dee 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+@@ -170,12 +170,12 @@ public class WebViewSettingsMgr {
+     if (Build.VERSION.SDK_INT >= 21) {
+       webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+     }
+-    // 主题统一：影视侧是深色主题时，WebView 内容也强制深色（平台 API 29-32
+-    // 有效，33+ 无操作；项目无 androidx.webkit 依赖，用平台 setForceDark）。
+-    if (Build.VERSION.SDK_INT >= 29) {
+-      boolean dark = SpiderTheme.load(context).isDark();
+-      webSettings.setForceDark(dark ? WebSettings.FORCE_DARK_ON : WebSettings.FORCE_DARK_OFF);
+-    }
++    // 夜间模式（P2-6）：没动过菜单开关时跟影视主题走（旧行为，
++    // 影视侧深色主题则网页强制深色）；动过就按显式选择强制深/浅，
++    // 不再跟主题。平台 setForceDark API 29-32 有效，33+ 基本无
++    // 操作（项目无 androidx.webkit 依赖，不为此新加）——新系统上
++    // 网页深色主要靠站点自己的 prefers-color-scheme。
++    applyNightMode(webSettings);
+     updateUserAgent(webSettings);
+ 
+     target.setInitialScale(0);
+@@ -245,6 +245,48 @@ public class WebViewSettingsMgr {
+     }
+   }
+ 
++  /**
++   * 夜间模式当前实际是否生效：菜单开关没动过（-1）跟影视主题，
++   * 动过按显式选择（1 深 / 0 浅）。菜单勾选显示的就是这个值。
++   */
++  public static boolean isNightModeEffective(Context context) {
++    if (context == null) return false;
++    int mode = SettingsUtils.getNightMode(context);
++    if (mode >= 0) return mode == 1;
++    try {
++      return SpiderTheme.load(context).isDark();
++    } catch (Throwable ignored) {
++      return false;
++    }
++  }
++
++  private static void applyNightMode(WebSettings webSettings) {
++    if (Build.VERSION.SDK_INT < 29) return;
++    try {
++      boolean dark = isNightModeEffective(context);
++      webSettings.setForceDark(dark
++              ? WebSettings.FORCE_DARK_ON
++              : WebSettings.FORCE_DARK_OFF);
++    } catch (Throwable ignored) {
++    }
++  }
++
++  /**
++   * 夜间模式开关切换后应用到全部标签。setForceDark 对已加载页面
++   * 不一定立刻重排，调用方随后 reload 当前页；后台标签切过去
++   * 刷新后同样生效，新标签创建时 initWebView 继承。
++   */
++  public static void applyNightMode() {
++    if (context == null) return;
++
++    for (WebView target : registeredWebViews()) {
++      try {
++        applyNightMode(target.getSettings());
++      } catch (Throwable ignored) {
++      }
++    }
++  }
++
+   /** 字号档位改完立即应用到全部标签（不用刷新页面就生效）。 */
+   public static void applyTextZoom() {
+     if (context == null) return;
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index bad3da6..50d3a24 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -42,6 +42,11 @@
+         android:title="@string/menu_desktop"
+         android:checkable="true">
+     </item>
++    <item
++        android:id="@+id/menu_night_mode"
++        android:title="@string/menu_night_mode"
++        android:checkable="true">
++    </item>
+     <item
+         android:id="@+id/menu_textzoom"
+         android:title="@string/menu_textzoom">
+@@ -98,6 +103,21 @@
+         android:id="@+id/menu_clear_data"
+         android:title="@string/menu_clear_data">
+     </item>
++    <item
++        android:id="@+id/menu_adblock"
++        android:title="@string/menu_adblock"
++        android:checkable="true">
++    </item>
++    <item
++        android:id="@+id/menu_adblock_whitelist"
++        android:title="@string/menu_adblock_whitelist"
++        android:checkable="true">
++    </item>
++    <item
++        android:id="@+id/menu_edge_gesture"
++        android:title="@string/menu_edge_gesture"
++        android:checkable="true">
++    </item>
+     <item
+         android:id="@+id/menu_restore_session"
+         android:title="@string/menu_restore_session"
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 38a6a9f..9d7803b 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -13,9 +13,13 @@
+   <string name="menu_new_incognito_tab">新建无痕标签</string>
+   <string name="menu_find">页内查找</string>
+   <string name="menu_desktop">桌面版</string>
++  <string name="menu_night_mode">夜间模式</string>
+   <string name="menu_textzoom">字号</string>
+   <string name="menu_search_engine">搜索引擎</string>
+   <string name="menu_clear_data">清除数据</string>
++  <string name="menu_adblock">广告拦截</string>
++  <string name="menu_adblock_whitelist">本站不拦截广告</string>
++  <string name="menu_edge_gesture">边缘手势</string>
+   <string name="menu_restore_session">恢复上次标签</string>
+   <string name="menu_add_home">添加到主屏幕</string>
+   <string name="menu_print">打印/存 PDF</string>
+@@ -45,6 +49,14 @@
+   <string translatable="false" name="pref_restoresession_key">pref_restoresession</string>
+   <string translatable="false" name="pref_tabsession_key">pref_tabsession</string>
+   <string translatable="false" name="pref_sitepermissions_key">pref_sitepermissions</string>
++  <!-- 广告拦截开关的键和 withAdBlock flavor 里 adblock_strings.xml
++       定义的是同一个（值必须一致）：main 这份保证 noAdBlock 变体
++       也能编译、菜单开关照常读写同一个偏好；withAdBlock 变体里
++       flavor 那份覆盖这份，值相同不冲突。 -->
++  <string translatable="false" name="pref_adblock_enable_key">pref_adblock_enable</string>
++  <string translatable="false" name="pref_adblock_whitelist_key">pref_adblock_whitelist</string>
++  <string translatable="false" name="pref_edgegesture_key">pref_edgegesture</string>
++  <string translatable="false" name="pref_nightmode_key">pref_nightmode</string>
+ 
+   <!-- Settings -->
+   <string translatable="false" name="pref_settings_key">settings_key</string>
+diff --git a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java
+index 3ec0c7e..fa0a17c 100644
+--- a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java
++++ b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java
+@@ -31,6 +31,12 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
+   private boolean isPopulatingHosts;
+   private boolean shouldRepopulateHosts;
+   private TreeMap<String, Object> blockedHosts;
++  // 白名单快照（P2-1）：逐请求判定只查内存集合，偏好变了由
++  // 下面的监听刷新，免得每个子资源都读偏好解析 JSON。
++  private volatile java.util.Set<String> whitelistHosts;
++  // 当前页面主机（onPageStarted 在主线程记，拦截判定在后台线程
++  // 读；不在后台线程调 view.getUrl()，WebView 方法要求主线程）。
++  private volatile String pageHost;
+   private SharedPreferences.OnSharedPreferenceChangeListener prefsChangeListener;
+ 
+   public WmScriptBrowserWebViewClient_AdBlock(Context context, WebViewGm webView) throws Exception {
+@@ -55,20 +61,55 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
+ 
+     updateIsEnabled(context);
+     updateBlockedHosts(context);
++    whitelistHosts = SettingsUtils.getAdBlockWhitelist(context);
+     addPreferenceChangeListener(context);
+   }
+ 
++  @Override
++  public void onPageStarted(WebView view, String url,
++                            android.graphics.Bitmap favicon) {
++    try {
++      String host = (url == null) ? null : Uri.parse(url).getHost();
++      pageHost = (host == null) ? null
++              : host.toLowerCase(java.util.Locale.US).trim();
++    } catch (Throwable ignored) {
++      pageHost = null;
++    }
++    super.onPageStarted(view, url, favicon);
++  }
++
++  // P2-1 修 fix42 绕过：以前这里只嗅探 + 拦截、从不调 super，
++  // 基类主文档去 X-Requested-With 重发（fix42）在带广告拦截的包
++  // 里整条被绕过。现在顺序是：先判拦截（带放行保护，见
++  // shouldBlockRequest），拦下的返回空响应；没拦的全部走 super
++  // ——嗅探 note 和主文档重发都在基类里，一次不漏、不重复记。
++  // 主文档永远不拦：那是用户主动打开的页面（视频站播放页域名
++  // 也可能在拦截列表里），拦了整页空白；且主文档要走 fix42
++  // 重发链。广告/追踪都是子资源，拦子资源足够。
+   @Override
+   public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+-    Media3Sniffer.note(view, url);
+-    return shouldBlockRequest(url);
++    // 老签名没有 isForMainFrame 信息（minSdk 26 实际走下面的新
++    // 签名，这里是兜底）：照样判拦截，放行保护在判定里。
++    WebResourceResponse blocked = shouldBlockRequest(view, url);
++    if (blocked != null) {
++      Media3Sniffer.note(view, url);
++      return blocked;
++    }
++    return super.shouldInterceptRequest(view, url);
+   }
+ 
+   @Override
+   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+-    String url = request.getUrl().toString();
+-    Media3Sniffer.note(view, url);
+-    return shouldBlockRequest(url);
++    if (request != null && !request.isForMainFrame()
++            && request.getUrl() != null) {
++      String url = request.getUrl().toString();
++      WebResourceResponse blocked = shouldBlockRequest(view, url);
++      if (blocked != null) {
++        Media3Sniffer.note(view, url);
++        return blocked;
++      }
++    }
++    return super.shouldInterceptRequest(view, request);
+   }
+ 
+   /** 关标签时调：注销自己的偏好监听，再走父类的注销。 */
+@@ -163,6 +204,11 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
+           updateBlockedHosts(context);
+           return;
+         }
++        if (key.equals(context.getString(
++                com.github.warren_bank.webmonkey.R.string.pref_adblock_whitelist_key))) {
++          whitelistHosts = SettingsUtils.getAdBlockWhitelist(context);
++          return;
++        }
+       }
+     };
+ 
+@@ -170,13 +216,11 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
+     prefs.registerOnSharedPreferenceChangeListener(prefsChangeListener);
+   }
+ 
+-  private boolean isHostBlocked(String url) {
++  private boolean isHostBlocked(String host) {
+     if (!isEnabled || isPopulatingHosts || (blockedHosts == null)) return false;
++    if (host == null || host.length() == 0) return false;
+ 
+     try {
+-      Uri uri = Uri.parse(url);
+-      String host = uri.getHost().toLowerCase().trim();
+-
+       List<String> domains = Arrays.asList(host.split("\\."));
+       String domain;
+ 
+@@ -192,13 +236,73 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
+     return false;
+   }
+ 
+-  private WebResourceResponse shouldBlockRequest(String url) {
+-    if (isHostBlocked(url)) {
+-      ByteArrayInputStream EMPTY = new ByteArrayInputStream("".getBytes());
+-      return new WebResourceResponse("text/plain", "utf-8", EMPTY);
++  // 媒体文件后缀：播放链路绝不误拦。视频站 CDN 域名偶尔会进
++  // 广告列表，m3u8/mp4 等一旦被拦就是播不了（播放是头等问题），
++  // 这类地址无条件放行，嗅探照常记。
++  private static final String[] MEDIA_EXTENSIONS = {
++          ".m3u8", ".mpd", ".mp4", ".webm", ".mkv", ".flv", ".m4v",
++          ".mov", ".mp3", ".m4a", ".aac", ".ts"
++  };
++
++  private static boolean isMediaUrl(String url) {
++    if (url == null) return false;
++    String lower = url.toLowerCase(java.util.Locale.US);
++    int cut = lower.indexOf('?');
++    if (cut < 0) cut = lower.indexOf('#');
++    String path = (cut < 0) ? lower : lower.substring(0, cut);
++    for (String ext : MEDIA_EXTENSIONS) {
++      if (path.endsWith(ext)) return true;
+     }
+-    else {
+-      return null;
++    return false;
++  }
++
++  /**
++   * 判一个子资源要不要拦。放行保护（拿不准就放行）：
++   * ① 媒体文件不拦（保播放）；② 页面自身主机（含子域）的资源
++   * 不拦——站自己域名在列表里时不把整站打残，第三方广告/追踪
++   * 照拦；③ 白名单站（菜单“本站不拦截广告”）整页不拦，
++   * 资源主机本身在白名单也不拦。其余主机在拦截列表里才拦。
++   */
++  private WebResourceResponse shouldBlockRequest(WebView view, String url) {
++    try {
++      if (!isEnabled || isPopulatingHosts || (blockedHosts == null)) return null;
++      if (url == null || isMediaUrl(url)) return null;
++
++      Uri uri = Uri.parse(url);
++      String host = uri.getHost();
++      if (host == null || host.length() == 0) return null;
++      host = host.toLowerCase(java.util.Locale.US).trim();
++
++      String page = pageHost;
++      if (page != null && page.length() > 0) {
++        if (host.equals(page) || host.endsWith("." + page)) {
++          return null;
++        }
++        if (isWhitelisted(page)) {
++          return null;
++        }
++      }
++      if (isWhitelisted(host)) {
++        return null;
++      }
++
++      if (isHostBlocked(host)) {
++        ByteArrayInputStream EMPTY = new ByteArrayInputStream("".getBytes());
++        return new WebResourceResponse("text/plain", "utf-8", EMPTY);
++      }
++    } catch (Throwable ignored) {
+     }
++    return null;
++  }
++
++  /** 主机在白名单快照里（逐级父域匹配，同 SettingsUtils 判定）。 */
++  private boolean isWhitelisted(String host) {
++    java.util.Set<String> hosts = whitelistHosts;
++    if (hosts == null || hosts.isEmpty()
++            || host == null || host.length() == 0) return false;
++    for (String entry : hosts) {
++      if (host.equals(entry) || host.endsWith("." + entry)) return true;
++    }
++    return false;
+   }
+ }

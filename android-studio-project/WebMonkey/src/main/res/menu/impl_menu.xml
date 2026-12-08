@@ -43,6 +43,11 @@
         android:checkable="true">
     </item>
     <item
+        android:id="@+id/menu_night_mode"
+        android:title="@string/menu_night_mode"
+        android:checkable="true">
+    </item>
+    <item
         android:id="@+id/menu_textzoom"
         android:title="@string/menu_textzoom">
     </item>
@@ -97,6 +102,21 @@
     <item
         android:id="@+id/menu_clear_data"
         android:title="@string/menu_clear_data">
+    </item>
+    <item
+        android:id="@+id/menu_adblock"
+        android:title="@string/menu_adblock"
+        android:checkable="true">
+    </item>
+    <item
+        android:id="@+id/menu_adblock_whitelist"
+        android:title="@string/menu_adblock_whitelist"
+        android:checkable="true">
+    </item>
+    <item
+        android:id="@+id/menu_edge_gesture"
+        android:title="@string/menu_edge_gesture"
+        android:checkable="true">
     </item>
     <item
         android:id="@+id/menu_restore_session"

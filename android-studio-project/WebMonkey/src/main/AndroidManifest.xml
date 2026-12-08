@@ -132,6 +132,7 @@
       android:name=".spider.SpiderHomeActivity"
       android:label="影视"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+      android:enableOnBackInvokedCallback="true"
       android:exported="false" />
 
     <activity

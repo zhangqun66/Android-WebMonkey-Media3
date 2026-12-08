@@ -95,12 +95,23 @@ public class PosterLoader {
      * 线程直接回调，未命中在下载线程池里回调。调用方自己切主线程碰 View。
      */
     public static void loadBitmap(final String url, final BitmapCallback cb) {
+        loadBitmap(url, TARGET_WIDTH, cb);
+    }
+
+    /**
+     * 指定降采样目标宽度的版本（TMDB 高清剧照背景用，360px 拉满屏会糊，
+     * 传 1080）。缓存键带宽度后缀，跟小图版互不串。
+     */
+    public static void loadBitmap(final String url, final int targetWidth,
+                                  final BitmapCallback cb) {
         if (cb == null) return;
         if (url == null || url.length() == 0) {
             cb.onBitmap(null);
             return;
         }
-        Bitmap hit = getCache().get(url);
+        final String cacheKey = targetWidth == TARGET_WIDTH
+                ? url : url + "@" + targetWidth;
+        Bitmap hit = getCache().get(cacheKey);
         if (hit != null && !hit.isRecycled()) {
             cb.onBitmap(hit);
             return;
@@ -108,29 +119,33 @@ public class PosterLoader {
         getPool().execute(new Runnable() {
             @Override
             public void run() {
-                Bitmap bmp = download(url);
-                if (bmp != null) getCache().put(url, bmp);
+                Bitmap bmp = download(url, targetWidth);
+                if (bmp != null) getCache().put(cacheKey, bmp);
                 cb.onBitmap(bmp);
             }
         });
     }
 
     private static Bitmap download(String urlStr) {
+        return download(urlStr, TARGET_WIDTH);
+    }
+
+    private static Bitmap download(String urlStr, int targetWidth) {
         // 先按原来方式下一遍（不带 Referer）；很多源的图这样就能下。
-        Bitmap bmp = downloadOnce(urlStr, null);
+        Bitmap bmp = downloadOnce(urlStr, null, targetWidth);
         if (bmp != null) return bmp;
         // 404 再试一次，带上同源 Referer：部分图床做防盗链，没 Referer
         // 直接回 404（不是图真的没了）。Referer 用图自己的源站，最通用。
         try {
             URL u = new URL(urlStr);
             String referer = u.getProtocol() + "://" + u.getHost() + "/";
-            return downloadOnce(urlStr, referer);
+            return downloadOnce(urlStr, referer, targetWidth);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static Bitmap downloadOnce(String urlStr, String referer) {
+    private static Bitmap downloadOnce(String urlStr, String referer, int targetWidth) {
         HttpURLConnection conn = null;
         InputStream is = null;
         try {
@@ -166,7 +181,7 @@ public class PosterLoader {
             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
             BitmapFactory.Options opts = new BitmapFactory.Options();
             int sample = 1;
-            while (bounds.outWidth / sample > TARGET_WIDTH) sample *= 2;
+            while (bounds.outWidth / sample > targetWidth) sample *= 2;
             opts.inSampleSize = sample;
             Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
             if (bmp == null) {

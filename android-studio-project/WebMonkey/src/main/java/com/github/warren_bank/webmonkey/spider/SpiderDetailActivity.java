@@ -32,7 +32,8 @@ import java.util.List;
 /**
  * SpiderDetailActivity：影视详情页（2026-12-08 B2 版式定稿）。
  *
- * 海报模糊全背景顶部约 55% + 渐变遮罩溶入下半页（下半页背景是海报主色调
+ * 头部大图直显（TMDB 命中用高清剧照、没命中用分类列表海报图直显，
+ * 不虚化——用户 2026-12-08 纠正）+ 渐变遮罩溶入下半页（下半页背景是海报主色调
  * 算出的渐变，AmbientColor；浅色主题不整页染色、保持主题底），左下清晰
  * 小海报卡 + 标题 + meta chip（备注/年份/地区）+ 导演/演员，整宽「播放」
  * 按钮播当前线路第一集，顺序信息 → 线路 → 选集 → 简介。选集单行横滑
@@ -64,10 +65,20 @@ public class SpiderDetailActivity extends Activity {
     private boolean ambientOn = false;
     private String posterUrlShown = "";
 
+    // TMDB 增强（原生复刻第一批）：命中后头部背景换高清剧照、meta 加
+    // 评分/类型 chip、简介空时用 TMDB overview 兜底；没命中/无 key/
+    // 无网时头部大图直接用分类列表传来的海报图直显（不虚化，整宽
+    // 铺图+渐变遮罩羽化，TMDB 中间页方式，不高清也直接用——用户
+    // 2026-12-08 纠正），小卡保留，不空白、不用占位图。
+    private TmdbClient.Info tmdbInfo;
+    private boolean tmdbBackdropShown = false;
+    private boolean vodDescEmpty = true;
+
     private View rootLayout;
     private GlowBackgroundView glowBg;
     private View ambientBg;
     private ImageView ivBgPoster;
+    private ImageView ivBgBackdrop;
     private View bgScrim;
     private ImageButton btnBack;
     private View posterCard;
@@ -151,6 +162,7 @@ public class SpiderDetailActivity extends Activity {
         glowBg = (GlowBackgroundView) findViewById(R.id.glow_bg);
         ambientBg = findViewById(R.id.ambient_bg);
         ivBgPoster = (ImageView) findViewById(R.id.iv_bg_poster);
+        ivBgBackdrop = (ImageView) findViewById(R.id.iv_bg_backdrop);
         bgScrim = findViewById(R.id.bg_scrim);
         btnBack = (ImageButton) findViewById(R.id.btn_back);
         posterCard = findViewById(R.id.poster_card);
@@ -301,7 +313,8 @@ public class SpiderDetailActivity extends Activity {
         }
         GradientDrawable scrim = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] { theme.isDark() ? 0x59000000 : 0x00000000,
+                // 直显大图可能很亮，顶部压暗保返回键可读（浅色主题也压一点）
+                new int[] { theme.isDark() ? 0x66000000 : 0x33000000,
                         0x00000000, AmbientColor.withAlpha(end, 0xCC), end });
         scrim.setGradientCenter(0.5f, 0.5f);
         bgScrim.setBackground(scrim);
@@ -328,10 +341,11 @@ public class SpiderDetailActivity extends Activity {
     }
 
     /**
-     * 海报加载：小卡清晰图 + 头部模糊背景 + 主色计算一次到位。
-     * 虚化走 AmbientColor.blurredBackground 强虚化（fix2：28px 缩图放大
-     * 海报标题字形还在、成巨型像素块；现缩 14px + 3 遍盒式模糊 +
-     * 压暗降饱和，字形彻底融成氛围色块）。
+     * 海报加载：小卡清晰图 + 头部大图直显 + 主色计算一次到位。
+     * 头部不虚化（用户 2026-12-08 纠正）：列表海报图直接整宽铺头部
+     * （centerCrop + 渐变遮罩羽化溶入下半页，TMDB 中间页方式），
+     * 不高清也直接用；TMDB 命中后高清剧照在上层淡入替换。
+     * 按 720px 宽解码（默认 360 拉满头部太糊，源图有就多拿一点）。
      */
     private void loadPoster(final String url) {
         if (url == null || url.length() == 0) return;
@@ -339,16 +353,14 @@ public class SpiderDetailActivity extends Activity {
         posterUrlShown = url;
         int[] cached = AmbientColor.getCached(url);
         if (cached != null) applyAmbient(cached, false);
-        final boolean dark = theme.isDark();
-        PosterLoader.loadBitmap(url, new PosterLoader.BitmapCallback() {
+        PosterLoader.loadBitmap(url, 720, new PosterLoader.BitmapCallback() {
             @Override
             public void onBitmap(final Bitmap bmp) {
                 if (bmp == null) return;
-                // 主色和虚化都在回调线程（下载线程池/调用线程）算，不堵主线程
+                // 主色在回调线程（下载线程池/调用线程）算，不堵主线程
                 final int[] colors = AmbientColor.getCached(url) != null
                         ? null : AmbientColor.compute(bmp);
                 if (colors != null) AmbientColor.putCached(url, colors);
-                final Bitmap blur = AmbientColor.blurredBackground(bmp, dark);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -357,8 +369,11 @@ public class SpiderDetailActivity extends Activity {
                         try {
                             ivPoster.setImageBitmap(bmp);
                             ivPoster.setVisibility(View.VISIBLE);
-                            if (blur != null) {
-                                ivBgPoster.setImageBitmap(blur);
+                            // 头部大图直显列表海报（不虚化）。TMDB 剧照
+                            // 在独立上层 ivBgBackdrop，列表图晚到也只在
+                            // 下层，不会盖掉已上的剧照。
+                            if (!tmdbBackdropShown) {
+                                ivBgPoster.setImageBitmap(bmp);
                                 ivBgPoster.setVisibility(View.VISIBLE);
                             }
                         } catch (Throwable ignored) {
@@ -531,6 +546,7 @@ public class SpiderDetailActivity extends Activity {
         renderMeta(v);
 
         if (v.vod_content != null && v.vod_content.length() > 0) {
+            vodDescEmpty = false;
             descSection.setVisibility(View.VISIBLE);
             // 第 11 期 fix11：简介先去 HTML 标签再显示（有些站给的是
             // "<p>&nbsp;一个虔诚的…</p>"，直接显示会把标签原样露出来）。
@@ -539,6 +555,7 @@ public class SpiderDetailActivity extends Activity {
             descExpanded = false;
             btnDescToggle.setText("展开简介");
         } else {
+            vodDescEmpty = true;
             descSection.setVisibility(View.GONE);
         }
 
@@ -546,16 +563,103 @@ public class SpiderDetailActivity extends Activity {
         srcIdx = 0;
         renderSrcTabs();
         renderEps(0);
+
+        // TMDB 增强：后台查，命中才动背景/meta/简介；无 key/无网/没
+        // 匹配回调 null，头部保持列表海报直显+小卡（不虚化）。
+        // 音乐模式不查（歌名查 TMDB 没意义）。
+        if (!isMusicMode) {
+            TmdbClient.fetch(this, v.vod_name, v.vod_year,
+                    new TmdbClient.Callback() {
+                @Override
+                public void onInfo(TmdbClient.Info info) {
+                    if (destroyed || isFinishing() || info == null) return;
+                    applyTmdb(info);
+                }
+            });
+        }
+    }
+
+    /**
+     * TMDB 命中：头部背景换高清剧照直显（独立上层淡入盖住列表图，
+     * 轻遮罩沿用 updateScrim 的渐变）、meta 重刷带评分/类型、
+     * 简介空时用 overview 兜底。
+     * 主色渐变沿用列表海报算出的（不重算，免得下半页颜色跳变；
+     * 海报没算出主色时才用剧照补算）。线路/选集/播放全不动。
+     */
+    private void applyTmdb(final TmdbClient.Info info) {
+        tmdbInfo = info;
+        if (vod != null) renderMeta(vod);
+        if (vodDescEmpty && info.overview != null && info.overview.length() > 0) {
+            descSection.setVisibility(View.VISIBLE);
+            tvDesc.setText(info.overview);
+            tvDesc.setMaxLines(3);
+            descExpanded = false;
+            btnDescToggle.setText("展开简介");
+        }
+        // 列表海报为空时小卡用 TMDB 海报兜底（有列表图就保持列表图）
+        if ((posterUrlShown == null || posterUrlShown.length() == 0)
+                && info.posterUrl.length() > 0) {
+            loadPoster(info.posterUrl);
+        }
+        if (info.backdropUrl.length() == 0) return;
+        // 剧照按 1080px 宽解码（默认 360 拉满屏会糊，高清就白拿了）
+        PosterLoader.loadBitmap(info.backdropUrl, 1080, new PosterLoader.BitmapCallback() {
+            @Override
+            public void onBitmap(final Bitmap bmp) {
+                if (bmp == null) return;
+                // 海报主色没算出来时用剧照补算（回调线程算，不堵主线程）
+                final int[] colors = ambientColors == null
+                        ? AmbientColor.compute(bmp) : null;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (destroyed || isFinishing()) return;
+                        try {
+                            // 上层淡入替换下层列表图，不闪空白
+                            ivBgBackdrop.setImageBitmap(bmp);
+                            ivBgBackdrop.setVisibility(View.VISIBLE);
+                            ivBgBackdrop.setAlpha(0f);
+                            ivBgBackdrop.animate().alpha(1f)
+                                    .setDuration(250).start();
+                            tmdbBackdropShown = true;
+                        } catch (Throwable ignored) {
+                        }
+                        if (colors != null) applyAmbient(colors, true);
+                    }
+                });
+            }
+        });
     }
 
     /** meta chip 化：备注 accent 高亮（更到哪了最该醒目），年份/地区普通 chip；
-     * 导演/演员两行降噪（标签弱、人名亮）。 */
+     * 导演/演员两行降噪（标签弱、人名亮）。TMDB 命中时最前面加 ★ 评分
+     * 高亮 chip，年份优先 TMDB 的（源站年份常缺/乱），后面跟类型 chip
+     * （前两个类型拼一个 chip，免得一行堆太满；整行可横滑）。 */
     private void renderMeta(SpiderHelper.Vod v) {
         metaRow.removeAllViews();
+        if (tmdbInfo != null && tmdbInfo.rating > 0) {
+            addMetaChip("★ " + String.format(java.util.Locale.US, "%.1f",
+                    tmdbInfo.rating), true);
+        }
         addMetaChip(v.vod_remarks, true);
-        addMetaChip(v.vod_year, false);
+        String year = tmdbInfo != null && tmdbInfo.year.length() > 0
+                ? tmdbInfo.year : v.vod_year;
+        addMetaChip(year, false);
         addMetaChip(v.vod_area, false);
-        metaRow.setVisibility(metaRow.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        if (tmdbInfo != null && !tmdbInfo.genres.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < tmdbInfo.genres.size() && i < 2; i++) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(tmdbInfo.genres.get(i));
+            }
+            addMetaChip(sb.toString(), false);
+        }
+        int metaVis = metaRow.getChildCount() > 0 ? View.VISIBLE : View.GONE;
+        metaRow.setVisibility(metaVis);
+        // meta_row 外层是横滑容器，一起显隐，免得没 chip 时留一条空距
+        if (metaRow.getParent() instanceof View) {
+            ((View) metaRow.getParent()).setVisibility(metaVis);
+        }
         setPeopleLine(tvDirector, "导演", v.vod_director);
         setPeopleLine(tvActor, "演员", v.vod_actor);
     }

@@ -226,8 +226,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private int ambientChipBg = 0;
     private int ambientChipStroke = 0;
     private final java.util.List<View> ambientDividers = new java.util.ArrayList<View>();
-    // 上下滑切集指示浮层（视频区中央）。
-    private TextView swipeIndicator;
     // 歌词浮层：纯音频且有 lrc 时，把 videoBox 空出来的画面区利用起来——
     // 照音乐播放器的样子：全部歌词行排成一列滚动，当前行居中、放大 1.14 倍、
     // 加粗、粉紫光晕，上下行稍亮稍大，其余行暗灰；切行时列表平滑滚动，
@@ -635,17 +633,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         } catch (Throwable ignored) {
         }
         videoBox.addView(spinner, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-        // 上下滑切集指示浮层：视频区中央，滑的时候显示目标集，松手消失。
-        swipeIndicator = new TextView(this);
-        swipeIndicator.setTextSize(15);
-        swipeIndicator.setTextColor(0xFFFFFFFF);
-        swipeIndicator.setGravity(Gravity.CENTER);
-        swipeIndicator.setPadding(dp(18), dp(12), dp(18), dp(12));
-        swipeIndicator.setBackground(SpiderTheme.rounded(this, 0xAA000000, 12));
-        swipeIndicator.setVisibility(View.GONE);
-        videoBox.addView(swipeIndicator, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         root.addView(videoBox, new LinearLayout.LayoutParams(
@@ -2242,9 +2229,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * 审计结论：本页此前没有任何音量/亮度/横滑进度/双击/长按手势，
      * 只有单击显隐和底部 SeekBar，所以竖滑整片区域可用、不跟谁打架；
      * 判定上竖向主导（|dy|>24dp 且 |dy|>1.5|dx|）才算切集滑动，
-     * 滑够 72dp 松手切换、不够取消；横滑不动作也不误触控制栏；
+     * 滑够 72dp 松手直接切换、不够取消；横滑不动作也不误触控制栏；
      * 顶部条/底部条是 videoBox 的子控件，触摸到不了这里，按钮照常。
      * 全屏/非全屏都挂在视频面上，PiP 小窗不触发。
+     * 不显示提示文字（用户 2026-12-08 要求：直接切换就好，
+     * 下方选集已标记当前第几集）；边界/单集滑动静默无动作。
      */
     private void installSwipeGesture(View view) {
         view.setOnTouchListener(new View.OnTouchListener() {
@@ -2269,13 +2258,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                                 && Math.abs(dy) > Math.abs(dx) * 1.5f) {
                             swiping = true;
                         }
-                        if (swiping) updateSwipeIndicator(dy);
                         return true;
                     }
                     case MotionEvent.ACTION_UP: {
                         float dx = ev.getX() - downX;
                         float dy = ev.getY() - downY;
-                        hideSwipeIndicator();
                         if (swiping) {
                             swiping = false;
                             if (Math.abs(dy) >= dp(72)) {
@@ -2294,7 +2281,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     case MotionEvent.ACTION_CANCEL:
                     case MotionEvent.ACTION_POINTER_DOWN:
                         swiping = false;
-                        hideSwipeIndicator();
                         return true;
                     default:
                         return true;
@@ -2303,47 +2289,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         });
     }
 
-    /** 滑动中指示：目标集名 + 是否已滑够；边界/单集直接写明。 */
-    private void updateSwipeIndicator(float dy) {
-        if (swipeIndicator == null || isPipNow()) return;
-        String text;
-        if (eps == null || eps.size() <= 1) {
-            text = "只有一集";
-        } else {
-            int target = swipeTargetIndex(dy);
-            if (target < 0) {
-                text = "已经是第一集";
-            } else if (target >= eps.size()) {
-                text = "已经是最后一集";
-            } else {
-                SpiderHelper.Episode ep = eps.get(target);
-                String name = ep == null || ep.name == null ? "" : ep.name;
-                text = (dy < 0 ? "下一集" : "上一集")
-                        + (name.length() > 0 ? " · " + name : "")
-                        + (Math.abs(dy) >= dp(72) ? "\n松手切换" : "\n继续滑");
-            }
-        }
-        swipeIndicator.setText(text);
-        swipeIndicator.setVisibility(View.VISIBLE);
-    }
-
-    private void hideSwipeIndicator() {
-        if (swipeIndicator != null) swipeIndicator.setVisibility(View.GONE);
-    }
-
-    /** 松手切集：复用 playEpisode（线路不变、选集标记同步都在里面）。 */
+    /** 松手切集：复用 playEpisode（线路不变、选集标记同步都在里面）。
+     * 边界/单集静默无动作，不弹提示（用户要求不要提示文字）。 */
     private void commitSwipeEpisode(float dy) {
         if (isPipNow()) return;
         if (eps == null || eps.size() <= 1) return;
         int target = swipeTargetIndex(dy);
-        if (target < 0) {
-            Toast.makeText(this, "已经是第一集", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (target >= eps.size()) {
-            Toast.makeText(this, "已经是最后一集", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (target < 0 || target >= eps.size()) return;
         playEpisode(target);
     }
 

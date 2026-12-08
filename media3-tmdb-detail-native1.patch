@@ -1,0 +1,1087 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+index 439b704..82dc543 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+@@ -2,7 +2,9 @@ package com.github.warren_bank.webmonkey.settings;
+ 
+ import com.github.warren_bank.webmonkey.R;
+ 
++import android.app.AlertDialog;
+ import android.content.Context;
++import android.content.DialogInterface;
+ import android.content.SharedPreferences;
+ import android.os.Build;
+ import android.os.Bundle;
+@@ -12,6 +14,7 @@ import android.preference.PreferenceFragment;
+ import android.view.LayoutInflater;
+ import android.view.View;
+ import android.view.ViewGroup;
++import android.widget.EditText;
+ 
+ public class SettingsFragment_Base extends PreferenceFragment implements SharedPreferences.OnSharedPreferenceChangeListener {
+ 
+@@ -37,10 +40,119 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
+     isVisible_customUserAgentPref = true;
+ 
+     initCustomPrefs();
++    initAiPrefs();
+ 
+     getPrefs().registerOnSharedPreferenceChangeListener(this);
+   }
+ 
++  // -------------------------------------------------------
++  // “影视与 AI”分类的 AI 三项：值存 spider_ui 的 stt_ai_* 原键，
++  // 与播放页 ⚙ 播放设置里同一份（那边只在纯音频时显示，这边随时
++  // 可改）。默认值与 SpiderMpvPlayerActivity.loadSttAiPrefs 一致。
++  // -------------------------------------------------------
++
++  private static final String AI_PREFS = "spider_ui";
++  private static final String AI_DEFAULT_BASE_URL = "https://apihub.agnes-ai.com/v1";
++  private static final String AI_DEFAULT_MODEL = "agnes-3.0-flash";
++
++  private Preference aiBaseUrlPref;
++  private Preference aiKeyPref;
++  private Preference aiModelPref;
++
++  private SharedPreferences getAiPrefs() {
++    return getActivity().getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE);
++  }
++
++  private void initAiPrefs() {
++    aiBaseUrlPref = findPreference(getString(R.string.pref_ai_base_url_key));
++    aiKeyPref     = findPreference(getString(R.string.pref_ai_key_key));
++    aiModelPref   = findPreference(getString(R.string.pref_ai_model_key));
++
++    bindAiPref(aiBaseUrlPref, 0);
++    bindAiPref(aiKeyPref, 1);
++    bindAiPref(aiModelPref, 2);
++    refreshAiSummaries();
++  }
++
++  private void bindAiPref(Preference pref, final int kind) {
++    if (pref == null) return;
++    pref.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
++      @Override
++      public boolean onPreferenceClick(Preference preference) {
++        showAiInput(kind);
++        return true;
++      }
++    });
++  }
++
++  /** 摘要：地址只留 host、Key 只显示已设置/未设置（不回显）、模型显示全名。 */
++  private void refreshAiSummaries() {
++    try {
++      SharedPreferences p = getAiPrefs();
++      String baseUrl = p.getString("stt_ai_base_url", AI_DEFAULT_BASE_URL);
++      if (baseUrl == null || baseUrl.length() == 0) baseUrl = AI_DEFAULT_BASE_URL;
++      String shortUrl = baseUrl.replace("https://", "").replace("http://", "");
++      if (shortUrl.length() > 32) shortUrl = shortUrl.substring(0, 32) + "...";
++      if (aiBaseUrlPref != null) aiBaseUrlPref.setSummary(shortUrl);
++
++      String key = p.getString("stt_ai_key", "");
++      if (aiKeyPref != null)
++        aiKeyPref.setSummary(key != null && key.length() > 0 ? "已设置" : "未设置");
++
++      String model = p.getString("stt_ai_model", AI_DEFAULT_MODEL);
++      if (model == null || model.length() == 0) model = AI_DEFAULT_MODEL;
++      if (aiModelPref != null) aiModelPref.setSummary(model);
++    } catch (Throwable ignored) {
++    }
++  }
++
++  /** AI 设置输入框：0=地址，1=Key，2=模型（同播放页 showSttAiInput）。 */
++  private void showAiInput(final int kind) {
++    final String prefKey;
++    String title;
++    String cur;
++    SharedPreferences p = getAiPrefs();
++    if (kind == 0) {
++      prefKey = "stt_ai_base_url";
++      title = getString(R.string.pref_ai_base_url_title);
++      cur = p.getString(prefKey, AI_DEFAULT_BASE_URL);
++    } else if (kind == 1) {
++      prefKey = "stt_ai_key";
++      title = getString(R.string.pref_ai_key_title);
++      cur = p.getString(prefKey, "");
++    } else {
++      prefKey = "stt_ai_model";
++      title = getString(R.string.pref_ai_model_title);
++      cur = p.getString(prefKey, AI_DEFAULT_MODEL);
++    }
++
++    final EditText et = new EditText(getActivity());
++    et.setText(cur == null ? "" : cur);
++    et.setSingleLine(true);
++    et.setTextSize(14);
++    int pad = Math.round(16 * getResources().getDisplayMetrics().density);
++    et.setPadding(pad, pad, pad, pad);
++
++    AlertDialog.Builder b = new AlertDialog.Builder(getActivity());
++    b.setTitle(title);
++    b.setView(et);
++    b.setPositiveButton("保存", new DialogInterface.OnClickListener() {
++      @Override
++      public void onClick(DialogInterface dialog, int which) {
++        String v = et.getText() == null ? "" : et.getText().toString().trim();
++        if (kind == 0 && v.length() == 0) v = AI_DEFAULT_BASE_URL;
++        if (kind == 2 && v.length() == 0) v = AI_DEFAULT_MODEL;
++        try {
++          getAiPrefs().edit().putString(prefKey, v).apply();
++        } catch (Throwable ignored) {
++        }
++        refreshAiSummaries();
++      }
++    });
++    b.setNegativeButton("取消", null);
++    try { b.show(); } catch (Throwable ignored) { }
++  }
++
+   @Override
+   public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
+     View view = super.onCreateView(inflater, container, savedInstanceState);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+index ce2ff15..ff97c75 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+@@ -609,4 +609,16 @@ public class SettingsUtils {
+     editor.commit();
+   }
+ 
++  // --------------------
++
++  // TMDB Key（设置页“影视与 AI”分类填，存默认 prefs）：影视详情页
++  // 拿它查 TMDB 高清剧照/评分/类型（TmdbClient）。留空或太短 =
++  // 不启用，详情页保持原样。key 只存手机本地，不写进代码/日志。
++  public static String getTmdbKey(Context context) {
++    String pref_key = context.getString(R.string.pref_tmdb_key_key);
++    String pref_value = getPrefs(context).getString(pref_key, "");
++
++    return pref_value == null ? "" : pref_value.trim();
++  }
++
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PosterLoader.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PosterLoader.java
+index e7ebb11..68788ba 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PosterLoader.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PosterLoader.java
+@@ -95,12 +95,23 @@ public class PosterLoader {
+      * 线程直接回调，未命中在下载线程池里回调。调用方自己切主线程碰 View。
+      */
+     public static void loadBitmap(final String url, final BitmapCallback cb) {
++        loadBitmap(url, TARGET_WIDTH, cb);
++    }
++
++    /**
++     * 指定降采样目标宽度的版本（TMDB 高清剧照背景用，360px 拉满屏会糊，
++     * 传 1080）。缓存键带宽度后缀，跟小图版互不串。
++     */
++    public static void loadBitmap(final String url, final int targetWidth,
++                                  final BitmapCallback cb) {
+         if (cb == null) return;
+         if (url == null || url.length() == 0) {
+             cb.onBitmap(null);
+             return;
+         }
+-        Bitmap hit = getCache().get(url);
++        final String cacheKey = targetWidth == TARGET_WIDTH
++                ? url : url + "@" + targetWidth;
++        Bitmap hit = getCache().get(cacheKey);
+         if (hit != null && !hit.isRecycled()) {
+             cb.onBitmap(hit);
+             return;
+@@ -108,29 +119,33 @@ public class PosterLoader {
+         getPool().execute(new Runnable() {
+             @Override
+             public void run() {
+-                Bitmap bmp = download(url);
+-                if (bmp != null) getCache().put(url, bmp);
++                Bitmap bmp = download(url, targetWidth);
++                if (bmp != null) getCache().put(cacheKey, bmp);
+                 cb.onBitmap(bmp);
+             }
+         });
+     }
+ 
+     private static Bitmap download(String urlStr) {
++        return download(urlStr, TARGET_WIDTH);
++    }
++
++    private static Bitmap download(String urlStr, int targetWidth) {
+         // 先按原来方式下一遍（不带 Referer）；很多源的图这样就能下。
+-        Bitmap bmp = downloadOnce(urlStr, null);
++        Bitmap bmp = downloadOnce(urlStr, null, targetWidth);
+         if (bmp != null) return bmp;
+         // 404 再试一次，带上同源 Referer：部分图床做防盗链，没 Referer
+         // 直接回 404（不是图真的没了）。Referer 用图自己的源站，最通用。
+         try {
+             URL u = new URL(urlStr);
+             String referer = u.getProtocol() + "://" + u.getHost() + "/";
+-            return downloadOnce(urlStr, referer);
++            return downloadOnce(urlStr, referer, targetWidth);
+         } catch (Throwable ignored) {
+             return null;
+         }
+     }
+ 
+-    private static Bitmap downloadOnce(String urlStr, String referer) {
++    private static Bitmap downloadOnce(String urlStr, String referer, int targetWidth) {
+         HttpURLConnection conn = null;
+         InputStream is = null;
+         try {
+@@ -166,7 +181,7 @@ public class PosterLoader {
+             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+             BitmapFactory.Options opts = new BitmapFactory.Options();
+             int sample = 1;
+-            while (bounds.outWidth / sample > TARGET_WIDTH) sample *= 2;
++            while (bounds.outWidth / sample > targetWidth) sample *= 2;
+             opts.inSampleSize = sample;
+             Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+             if (bmp == null) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index be40016..0727a02 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -32,7 +32,8 @@ import java.util.List;
+ /**
+  * SpiderDetailActivity：影视详情页（2026-12-08 B2 版式定稿）。
+  *
+- * 海报模糊全背景顶部约 55% + 渐变遮罩溶入下半页（下半页背景是海报主色调
++ * 头部大图直显（TMDB 命中用高清剧照、没命中用分类列表海报图直显，
++ * 不虚化——用户 2026-12-08 纠正）+ 渐变遮罩溶入下半页（下半页背景是海报主色调
+  * 算出的渐变，AmbientColor；浅色主题不整页染色、保持主题底），左下清晰
+  * 小海报卡 + 标题 + meta chip（备注/年份/地区）+ 导演/演员，整宽「播放」
+  * 按钮播当前线路第一集，顺序信息 → 线路 → 选集 → 简介。选集单行横滑
+@@ -64,10 +65,20 @@ public class SpiderDetailActivity extends Activity {
+     private boolean ambientOn = false;
+     private String posterUrlShown = "";
+ 
++    // TMDB 增强（原生复刻第一批）：命中后头部背景换高清剧照、meta 加
++    // 评分/类型 chip、简介空时用 TMDB overview 兜底；没命中/无 key/
++    // 无网时头部大图直接用分类列表传来的海报图直显（不虚化，整宽
++    // 铺图+渐变遮罩羽化，TMDB 中间页方式，不高清也直接用——用户
++    // 2026-12-08 纠正），小卡保留，不空白、不用占位图。
++    private TmdbClient.Info tmdbInfo;
++    private boolean tmdbBackdropShown = false;
++    private boolean vodDescEmpty = true;
++
+     private View rootLayout;
+     private GlowBackgroundView glowBg;
+     private View ambientBg;
+     private ImageView ivBgPoster;
++    private ImageView ivBgBackdrop;
+     private View bgScrim;
+     private ImageButton btnBack;
+     private View posterCard;
+@@ -151,6 +162,7 @@ public class SpiderDetailActivity extends Activity {
+         glowBg = (GlowBackgroundView) findViewById(R.id.glow_bg);
+         ambientBg = findViewById(R.id.ambient_bg);
+         ivBgPoster = (ImageView) findViewById(R.id.iv_bg_poster);
++        ivBgBackdrop = (ImageView) findViewById(R.id.iv_bg_backdrop);
+         bgScrim = findViewById(R.id.bg_scrim);
+         btnBack = (ImageButton) findViewById(R.id.btn_back);
+         posterCard = findViewById(R.id.poster_card);
+@@ -301,7 +313,8 @@ public class SpiderDetailActivity extends Activity {
+         }
+         GradientDrawable scrim = new GradientDrawable(
+                 GradientDrawable.Orientation.TOP_BOTTOM,
+-                new int[] { theme.isDark() ? 0x59000000 : 0x00000000,
++                // 直显大图可能很亮，顶部压暗保返回键可读（浅色主题也压一点）
++                new int[] { theme.isDark() ? 0x66000000 : 0x33000000,
+                         0x00000000, AmbientColor.withAlpha(end, 0xCC), end });
+         scrim.setGradientCenter(0.5f, 0.5f);
+         bgScrim.setBackground(scrim);
+@@ -328,10 +341,11 @@ public class SpiderDetailActivity extends Activity {
+     }
+ 
+     /**
+-     * 海报加载：小卡清晰图 + 头部模糊背景 + 主色计算一次到位。
+-     * 虚化走 AmbientColor.blurredBackground 强虚化（fix2：28px 缩图放大
+-     * 海报标题字形还在、成巨型像素块；现缩 14px + 3 遍盒式模糊 +
+-     * 压暗降饱和，字形彻底融成氛围色块）。
++     * 海报加载：小卡清晰图 + 头部大图直显 + 主色计算一次到位。
++     * 头部不虚化（用户 2026-12-08 纠正）：列表海报图直接整宽铺头部
++     * （centerCrop + 渐变遮罩羽化溶入下半页，TMDB 中间页方式），
++     * 不高清也直接用；TMDB 命中后高清剧照在上层淡入替换。
++     * 按 720px 宽解码（默认 360 拉满头部太糊，源图有就多拿一点）。
+      */
+     private void loadPoster(final String url) {
+         if (url == null || url.length() == 0) return;
+@@ -339,16 +353,14 @@ public class SpiderDetailActivity extends Activity {
+         posterUrlShown = url;
+         int[] cached = AmbientColor.getCached(url);
+         if (cached != null) applyAmbient(cached, false);
+-        final boolean dark = theme.isDark();
+-        PosterLoader.loadBitmap(url, new PosterLoader.BitmapCallback() {
++        PosterLoader.loadBitmap(url, 720, new PosterLoader.BitmapCallback() {
+             @Override
+             public void onBitmap(final Bitmap bmp) {
+                 if (bmp == null) return;
+-                // 主色和虚化都在回调线程（下载线程池/调用线程）算，不堵主线程
++                // 主色在回调线程（下载线程池/调用线程）算，不堵主线程
+                 final int[] colors = AmbientColor.getCached(url) != null
+                         ? null : AmbientColor.compute(bmp);
+                 if (colors != null) AmbientColor.putCached(url, colors);
+-                final Bitmap blur = AmbientColor.blurredBackground(bmp, dark);
+                 runOnUiThread(new Runnable() {
+                     @Override
+                     public void run() {
+@@ -357,8 +369,11 @@ public class SpiderDetailActivity extends Activity {
+                         try {
+                             ivPoster.setImageBitmap(bmp);
+                             ivPoster.setVisibility(View.VISIBLE);
+-                            if (blur != null) {
+-                                ivBgPoster.setImageBitmap(blur);
++                            // 头部大图直显列表海报（不虚化）。TMDB 剧照
++                            // 在独立上层 ivBgBackdrop，列表图晚到也只在
++                            // 下层，不会盖掉已上的剧照。
++                            if (!tmdbBackdropShown) {
++                                ivBgPoster.setImageBitmap(bmp);
+                                 ivBgPoster.setVisibility(View.VISIBLE);
+                             }
+                         } catch (Throwable ignored) {
+@@ -531,6 +546,7 @@ public class SpiderDetailActivity extends Activity {
+         renderMeta(v);
+ 
+         if (v.vod_content != null && v.vod_content.length() > 0) {
++            vodDescEmpty = false;
+             descSection.setVisibility(View.VISIBLE);
+             // 第 11 期 fix11：简介先去 HTML 标签再显示（有些站给的是
+             // "<p>&nbsp;一个虔诚的…</p>"，直接显示会把标签原样露出来）。
+@@ -539,6 +555,7 @@ public class SpiderDetailActivity extends Activity {
+             descExpanded = false;
+             btnDescToggle.setText("展开简介");
+         } else {
++            vodDescEmpty = true;
+             descSection.setVisibility(View.GONE);
+         }
+ 
+@@ -546,16 +563,103 @@ public class SpiderDetailActivity extends Activity {
+         srcIdx = 0;
+         renderSrcTabs();
+         renderEps(0);
++
++        // TMDB 增强：后台查，命中才动背景/meta/简介；无 key/无网/没
++        // 匹配回调 null，头部保持列表海报直显+小卡（不虚化）。
++        // 音乐模式不查（歌名查 TMDB 没意义）。
++        if (!isMusicMode) {
++            TmdbClient.fetch(this, v.vod_name, v.vod_year,
++                    new TmdbClient.Callback() {
++                @Override
++                public void onInfo(TmdbClient.Info info) {
++                    if (destroyed || isFinishing() || info == null) return;
++                    applyTmdb(info);
++                }
++            });
++        }
++    }
++
++    /**
++     * TMDB 命中：头部背景换高清剧照直显（独立上层淡入盖住列表图，
++     * 轻遮罩沿用 updateScrim 的渐变）、meta 重刷带评分/类型、
++     * 简介空时用 overview 兜底。
++     * 主色渐变沿用列表海报算出的（不重算，免得下半页颜色跳变；
++     * 海报没算出主色时才用剧照补算）。线路/选集/播放全不动。
++     */
++    private void applyTmdb(final TmdbClient.Info info) {
++        tmdbInfo = info;
++        if (vod != null) renderMeta(vod);
++        if (vodDescEmpty && info.overview != null && info.overview.length() > 0) {
++            descSection.setVisibility(View.VISIBLE);
++            tvDesc.setText(info.overview);
++            tvDesc.setMaxLines(3);
++            descExpanded = false;
++            btnDescToggle.setText("展开简介");
++        }
++        // 列表海报为空时小卡用 TMDB 海报兜底（有列表图就保持列表图）
++        if ((posterUrlShown == null || posterUrlShown.length() == 0)
++                && info.posterUrl.length() > 0) {
++            loadPoster(info.posterUrl);
++        }
++        if (info.backdropUrl.length() == 0) return;
++        // 剧照按 1080px 宽解码（默认 360 拉满屏会糊，高清就白拿了）
++        PosterLoader.loadBitmap(info.backdropUrl, 1080, new PosterLoader.BitmapCallback() {
++            @Override
++            public void onBitmap(final Bitmap bmp) {
++                if (bmp == null) return;
++                // 海报主色没算出来时用剧照补算（回调线程算，不堵主线程）
++                final int[] colors = ambientColors == null
++                        ? AmbientColor.compute(bmp) : null;
++                runOnUiThread(new Runnable() {
++                    @Override
++                    public void run() {
++                        if (destroyed || isFinishing()) return;
++                        try {
++                            // 上层淡入替换下层列表图，不闪空白
++                            ivBgBackdrop.setImageBitmap(bmp);
++                            ivBgBackdrop.setVisibility(View.VISIBLE);
++                            ivBgBackdrop.setAlpha(0f);
++                            ivBgBackdrop.animate().alpha(1f)
++                                    .setDuration(250).start();
++                            tmdbBackdropShown = true;
++                        } catch (Throwable ignored) {
++                        }
++                        if (colors != null) applyAmbient(colors, true);
++                    }
++                });
++            }
++        });
+     }
+ 
+     /** meta chip 化：备注 accent 高亮（更到哪了最该醒目），年份/地区普通 chip；
+-     * 导演/演员两行降噪（标签弱、人名亮）。 */
++     * 导演/演员两行降噪（标签弱、人名亮）。TMDB 命中时最前面加 ★ 评分
++     * 高亮 chip，年份优先 TMDB 的（源站年份常缺/乱），后面跟类型 chip
++     * （前两个类型拼一个 chip，免得一行堆太满；整行可横滑）。 */
+     private void renderMeta(SpiderHelper.Vod v) {
+         metaRow.removeAllViews();
++        if (tmdbInfo != null && tmdbInfo.rating > 0) {
++            addMetaChip("★ " + String.format(java.util.Locale.US, "%.1f",
++                    tmdbInfo.rating), true);
++        }
+         addMetaChip(v.vod_remarks, true);
+-        addMetaChip(v.vod_year, false);
++        String year = tmdbInfo != null && tmdbInfo.year.length() > 0
++                ? tmdbInfo.year : v.vod_year;
++        addMetaChip(year, false);
+         addMetaChip(v.vod_area, false);
+-        metaRow.setVisibility(metaRow.getChildCount() > 0 ? View.VISIBLE : View.GONE);
++        if (tmdbInfo != null && !tmdbInfo.genres.isEmpty()) {
++            StringBuilder sb = new StringBuilder();
++            for (int i = 0; i < tmdbInfo.genres.size() && i < 2; i++) {
++                if (sb.length() > 0) sb.append(" · ");
++                sb.append(tmdbInfo.genres.get(i));
++            }
++            addMetaChip(sb.toString(), false);
++        }
++        int metaVis = metaRow.getChildCount() > 0 ? View.VISIBLE : View.GONE;
++        metaRow.setVisibility(metaVis);
++        // meta_row 外层是横滑容器，一起显隐，免得没 chip 时留一条空距
++        if (metaRow.getParent() instanceof View) {
++            ((View) metaRow.getParent()).setVisibility(metaVis);
++        }
+         setPeopleLine(tvDirector, "导演", v.vod_director);
+         setPeopleLine(tvActor, "演员", v.vod_actor);
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 7d4a4a8..bb92592 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -226,8 +226,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private int ambientChipBg = 0;
+     private int ambientChipStroke = 0;
+     private final java.util.List<View> ambientDividers = new java.util.ArrayList<View>();
+-    // 上下滑切集指示浮层（视频区中央）。
+-    private TextView swipeIndicator;
+     // 歌词浮层：纯音频且有 lrc 时，把 videoBox 空出来的画面区利用起来——
+     // 照音乐播放器的样子：全部歌词行排成一列滚动，当前行居中、放大 1.14 倍、
+     // 加粗、粉紫光晕，上下行稍亮稍大，其余行暗灰；切行时列表平滑滚动，
+@@ -637,17 +635,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         videoBox.addView(spinner, new FrameLayout.LayoutParams(
+                 ViewGroup.LayoutParams.WRAP_CONTENT,
+                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+-        // 上下滑切集指示浮层：视频区中央，滑的时候显示目标集，松手消失。
+-        swipeIndicator = new TextView(this);
+-        swipeIndicator.setTextSize(15);
+-        swipeIndicator.setTextColor(0xFFFFFFFF);
+-        swipeIndicator.setGravity(Gravity.CENTER);
+-        swipeIndicator.setPadding(dp(18), dp(12), dp(18), dp(12));
+-        swipeIndicator.setBackground(SpiderTheme.rounded(this, 0xAA000000, 12));
+-        swipeIndicator.setVisibility(View.GONE);
+-        videoBox.addView(swipeIndicator, new FrameLayout.LayoutParams(
+-                ViewGroup.LayoutParams.WRAP_CONTENT,
+-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+         root.addView(videoBox, new LinearLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT, defaultVideoHeight()));
+         setContentView(root);
+@@ -2242,9 +2229,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+      * 审计结论：本页此前没有任何音量/亮度/横滑进度/双击/长按手势，
+      * 只有单击显隐和底部 SeekBar，所以竖滑整片区域可用、不跟谁打架；
+      * 判定上竖向主导（|dy|>24dp 且 |dy|>1.5|dx|）才算切集滑动，
+-     * 滑够 72dp 松手切换、不够取消；横滑不动作也不误触控制栏；
++     * 滑够 72dp 松手直接切换、不够取消；横滑不动作也不误触控制栏；
+      * 顶部条/底部条是 videoBox 的子控件，触摸到不了这里，按钮照常。
+      * 全屏/非全屏都挂在视频面上，PiP 小窗不触发。
++     * 不显示提示文字（用户 2026-12-08 要求：直接切换就好，
++     * 下方选集已标记当前第几集）；边界/单集滑动静默无动作。
+      */
+     private void installSwipeGesture(View view) {
+         view.setOnTouchListener(new View.OnTouchListener() {
+@@ -2269,13 +2258,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                                 && Math.abs(dy) > Math.abs(dx) * 1.5f) {
+                             swiping = true;
+                         }
+-                        if (swiping) updateSwipeIndicator(dy);
+                         return true;
+                     }
+                     case MotionEvent.ACTION_UP: {
+                         float dx = ev.getX() - downX;
+                         float dy = ev.getY() - downY;
+-                        hideSwipeIndicator();
+                         if (swiping) {
+                             swiping = false;
+                             if (Math.abs(dy) >= dp(72)) {
+@@ -2294,7 +2281,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     case MotionEvent.ACTION_CANCEL:
+                     case MotionEvent.ACTION_POINTER_DOWN:
+                         swiping = false;
+-                        hideSwipeIndicator();
+                         return true;
+                     default:
+                         return true;
+@@ -2303,47 +2289,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         });
+     }
+ 
+-    /** 滑动中指示：目标集名 + 是否已滑够；边界/单集直接写明。 */
+-    private void updateSwipeIndicator(float dy) {
+-        if (swipeIndicator == null || isPipNow()) return;
+-        String text;
+-        if (eps == null || eps.size() <= 1) {
+-            text = "只有一集";
+-        } else {
+-            int target = swipeTargetIndex(dy);
+-            if (target < 0) {
+-                text = "已经是第一集";
+-            } else if (target >= eps.size()) {
+-                text = "已经是最后一集";
+-            } else {
+-                SpiderHelper.Episode ep = eps.get(target);
+-                String name = ep == null || ep.name == null ? "" : ep.name;
+-                text = (dy < 0 ? "下一集" : "上一集")
+-                        + (name.length() > 0 ? " · " + name : "")
+-                        + (Math.abs(dy) >= dp(72) ? "\n松手切换" : "\n继续滑");
+-            }
+-        }
+-        swipeIndicator.setText(text);
+-        swipeIndicator.setVisibility(View.VISIBLE);
+-    }
+-
+-    private void hideSwipeIndicator() {
+-        if (swipeIndicator != null) swipeIndicator.setVisibility(View.GONE);
+-    }
+-
+-    /** 松手切集：复用 playEpisode（线路不变、选集标记同步都在里面）。 */
++    /** 松手切集：复用 playEpisode（线路不变、选集标记同步都在里面）。
++     * 边界/单集静默无动作，不弹提示（用户要求不要提示文字）。 */
+     private void commitSwipeEpisode(float dy) {
+         if (isPipNow()) return;
+         if (eps == null || eps.size() <= 1) return;
+         int target = swipeTargetIndex(dy);
+-        if (target < 0) {
+-            Toast.makeText(this, "已经是第一集", Toast.LENGTH_SHORT).show();
+-            return;
+-        }
+-        if (target >= eps.size()) {
+-            Toast.makeText(this, "已经是最后一集", Toast.LENGTH_SHORT).show();
+-            return;
+-        }
++        if (target < 0 || target >= eps.size()) return;
+         playEpisode(target);
+     }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java
+new file mode 100644
+index 0000000..0e67e05
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java
+@@ -0,0 +1,360 @@
++package com.github.warren_bank.webmonkey.spider;
++
++import com.github.warren_bank.webmonkey.settings.SettingsUtils;
++
++import android.content.Context;
++import android.os.Handler;
++import android.os.Looper;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++
++import java.io.ByteArrayOutputStream;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.net.URLEncoder;
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++
++/**
++* TmdbClient：TMDB 数据层（详情页原生复刻，2026-12-08 第一批）。
++*
++* 参考 spider.zip 里 ExperimentUiTmdbTemplate 的接口用法（search/multi
++* 按片名搜 → detail append credits/recommendations/images 一次取全），
++* 但原生 Java 实现、不用 WebView。两处比模板原版稳：
++* 1. 匹配带年份校验：Vod 有年份时优先年份吻合（±1 年次之）的条目，
++* 模板原版不校验年份直接取第一条，容易串片；
++* 2. 无 key/无网/无匹配/解析失败全部静默回落（回调 null），
++* 绝不弹错、绝不挡播放——详情页保持现有 B2 页面。
++*
++* key 从设置页“影视与 AI”分类读（SettingsUtils.getTmdbKey，存默认
++* prefs），留空或太短直接回落、不发请求。key 只拼进请求 URL，
++* 不写日志（日志只记 host 和状态码）。
++*
++* 结果按“清洗后片名|年份”内存缓存（含未命中，避免反复请求）；
++* 回调统一切回主线程。图片档位：剧照 backdrop w780、海报 poster
++* w342、头像 profile w185、推荐海报 w342。
++* 演职员/相关推荐这批先取全存进 Info，下一批渲染。
++*/
++public class TmdbClient {
++
++public static class Cast {
++public String name = "";
++public String character = "";
++public String profileUrl = "";
++}
++
++public static class Recommendation {
++public String title = "";
++public String posterUrl = "";
++}
++
++public static class Info {
++public String title = "";
++public String originalTitle = "";
++public String overview = "";
++/** 评分 0~10；-1 表示没有（不显示评分 chip）。 */
++public double rating = -1;
++public String year = "";
++public List<String> genres = new ArrayList<String>();
++public String backdropUrl = "";
++public String posterUrl = "";
++public List<String> backdrops = new ArrayList<String>();
++public List<Cast> cast = new ArrayList<Cast>();
++public List<Recommendation> recommendations = new ArrayList<Recommendation>();
++}
++
++/** info 为 null = 回落（无 key/无网/无匹配），调用方保持原页面。 */
++public interface Callback {
++void onInfo(Info info);
++}
++
++private static final String[] HOSTS = new String[] {
++"https://api.themoviedb.org/3",
++"https://api.tmdb.org/3",
++"https://tmdb.api.raw.moe/3"
++};
++private static final String IMG = "https://image.tmdb.org/t/p/";
++private static final int CONNECT_TIMEOUT = 5000;
++private static final int READ_TIMEOUT = 8000;
++
++private static final Map<String, Info> CACHE = new HashMap<String, Info>();
++private static final Handler MAIN = new Handler(Looper.getMainLooper());
++
++/**
++* 按片名（+年份）查 TMDB。任何失败都回调 null，调用方不用处理异常。
++* 回调在主线程。
++*/
++public static void fetch(Context context, final String vodName,
++final String vodYear, final Callback cb) {
++if (cb == null) return;
++final String key;
++try {
++key = context == null? "": SettingsUtils.getTmdbKey(context);
++} catch (Throwable ignored) {
++post(cb, null);
++return;
++}
++final String query = cleanTitle(vodName);
++if (key.length() < 10 || query.length() == 0) {
++post(cb, null);
++return;
++}
++final int year = parseYear(vodYear);
++final String cacheKey = query + "|" + year;
++synchronized (CACHE) {
++if (CACHE.containsKey(cacheKey)) {
++post(cb, CACHE.get(cacheKey));
++return;
++}
++}
++new Thread(new Runnable() {
++@Override
++public void run() {
++Info info = null;
++try {
++info = fetchSync(key, query, year);
++} catch (Throwable ignored) {
++info = null;
++}
++synchronized (CACHE) {
++if (CACHE.size() > 64) CACHE.clear();
++CACHE.put(cacheKey, info);
++}
++post(cb, info);
++}
++}).start();
++}
++
++private static void post(final Callback cb, final Info info) {
++MAIN.post(new Runnable() {
++@Override
++public void run() {
++try {
++cb.onInfo(info);
++} catch (Throwable ignored) {
++}
++}
++});
++}
++
++/** 后台线程跑：搜索 → 匹配 → detail。任一步失败返回 null。 */
++private static Info fetchSync(String key, String query, int year) {
++String searchPath = "/search/multi?language=zh-CN&query="
+++ urlEncode(query);
++JSONObject search = getJson(key, searchPath);
++if (search == null) return null;
++JSONArray results = search.optJSONArray("results");
++if (results == null || results.length() == 0) return null;
++
++JSONObject match = pickMatch(results, year);
++if (match == null) return null;
++String mediaType = match.optString("media_type", "");
++long id = match.optLong("id", 0);
++if (id <= 0) return null;
++if (!"movie".equals(mediaType) &&!"tv".equals(mediaType)) return null;
++
++String detailPath = "/" + mediaType + "/" + id
+++ "?language=zh-CN"
+++ "&append_to_response=credits,recommendations,images"
+++ "&include_image_language=en,null";
++JSONObject detail = getJson(key, detailPath);
++if (detail == null) return null;
++return parseDetail(detail, mediaType);
++}
++
++/**
++* 匹配策略：只看 movie/tv；有年份时先找年份完全吻合的，
++* 没有再找 ±1 年的，还没有才取第一条（防串片，模板原版缺陷）。
++*/
++private static JSONObject pickMatch(JSONArray results, int year) {
++JSONObject first = null;
++JSONObject nearYear = null;
++for (int i = 0; i < results.length(); i++) {
++JSONObject item = results.optJSONObject(i);
++if (item == null) continue;
++String type = item.optString("media_type", "");
++if (!"movie".equals(type) &&!"tv".equals(type)) continue;
++if (first == null) first = item;
++if (year > 0) {
++int itemYear = parseYear(item.optString(
++"movie".equals(type)? "release_date": "first_air_date", ""));
++if (itemYear == year) return item;
++if (nearYear == null && itemYear > 0
++&& Math.abs(itemYear - year) == 1) {
++nearYear = item;
++}
++}
++}
++return nearYear!= null? nearYear: first;
++}
++
++private static Info parseDetail(JSONObject d, String mediaType) {
++Info info = new Info();
++boolean tv = "tv".equals(mediaType);
++info.title = d.optString(tv? "name": "title", "");
++info.originalTitle = d.optString(tv? "original_name": "original_title", "");
++info.overview = d.optString("overview", "");
++double vote = d.optDouble("vote_average", 0);
++info.rating = vote > 0? vote: -1;
++int year = parseYear(d.optString(tv? "first_air_date": "release_date", ""));
++info.year = year > 0? String.valueOf(year): "";
++
++JSONArray genres = d.optJSONArray("genres");
++if (genres!= null) {
++for (int i = 0; i < genres.length() && info.genres.size() < 3; i++) {
++JSONObject g = genres.optJSONObject(i);
++if (g == null) continue;
++String name = g.optString("name", "");
++if (name.length() > 0) info.genres.add(name);
++}
++}
++
++info.backdropUrl = imageUrl(d.optString("backdrop_path", ""), "w780");
++info.posterUrl = imageUrl(d.optString("poster_path", ""), "w342");
++
++JSONObject images = d.optJSONObject("images");
++if (images!= null) {
++JSONArray backdrops = images.optJSONArray("backdrops");
++if (backdrops!= null) {
++for (int i = 0; i < backdrops.length() && info.backdrops.size() < 10; i++) {
++JSONObject b = backdrops.optJSONObject(i);
++if (b == null) continue;
++String url = imageUrl(b.optString("file_path", ""), "w780");
++if (url.length() > 0 &&!info.backdrops.contains(url)) {
++info.backdrops.add(url);
++}
++}
++}
++}
++if (info.backdropUrl.length() > 0
++&&!info.backdrops.contains(info.backdropUrl)) {
++info.backdrops.add(0, info.backdropUrl);
++}
++if (info.backdropUrl.length() == 0 &&!info.backdrops.isEmpty()) {
++info.backdropUrl = info.backdrops.get(0);
++}
++
++JSONObject credits = d.optJSONObject("credits");
++if (credits!= null) {
++JSONArray cast = credits.optJSONArray("cast");
++if (cast!= null) {
++for (int i = 0; i < cast.length() && info.cast.size() < 10; i++) {
++JSONObject c = cast.optJSONObject(i);
++if (c == null) continue;
++Cast entry = new Cast();
++entry.name = c.optString("name", "");
++entry.character = c.optString("character", "");
++entry.profileUrl = imageUrl(c.optString("profile_path", ""), "w185");
++if (entry.name.length() > 0) info.cast.add(entry);
++}
++}
++}
++
++JSONObject recs = d.optJSONObject("recommendations");
++if (recs!= null) {
++JSONArray list = recs.optJSONArray("results");
++if (list!= null) {
++for (int i = 0; i < list.length() && info.recommendations.size() < 6; i++) {
++JSONObject r = list.optJSONObject(i);
++if (r == null) continue;
++Recommendation rec = new Recommendation();
++rec.title = r.optString("title", "");
++if (rec.title.length() == 0) rec.title = r.optString("name", "");
++rec.posterUrl = imageUrl(r.optString("poster_path", ""), "w342");
++if (rec.title.length() > 0) info.recommendations.add(rec);
++}
++}
++}
++return info;
++}
++
++private static String imageUrl(String path, String size) {
++if (path == null || path.length() == 0) return "";
++return IMG + size + path;
++}
++
++/** 三个 host 依次试（模板同款兜底）；全失败返回 null。日志不带 key。 */
++private static JSONObject getJson(String key, String path) {
++for (int i = 0; i < HOSTS.length; i++) {
++HttpURLConnection conn = null;
++InputStream is = null;
++try {
++URL url = new URL(HOSTS[i] + path + "&api_key=" + key);
++conn = (HttpURLConnection) url.openConnection();
++conn.setConnectTimeout(CONNECT_TIMEOUT);
++conn.setReadTimeout(READ_TIMEOUT);
++conn.setInstanceFollowRedirects(true);
++conn.setRequestProperty("User-Agent",
++"Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36");
++conn.setRequestProperty("Accept", "application/json");
++int code = conn.getResponseCode();
++if (code / 100!= 2) {
++SpiderLog.log("tmdb fail http=" + code + " host=" + HOSTS[i]);
++continue;
++}
++ByteArrayOutputStream out = new ByteArrayOutputStream();
++is = conn.getInputStream();
++byte[] buf = new byte[8192];
++int n;
++while ((n = is.read(buf))!= -1) out.write(buf, 0, n);
++String body = out.toString("UTF-8");
++if (body.length() == 0) continue;
++return new JSONObject(body);
++} catch (Throwable e) {
++SpiderLog.log("tmdb fail " + e.getClass().getSimpleName()
+++ " host=" + HOSTS[i]);
++} finally {
++try { if (is!= null) is.close();} catch (Exception ignored) {}
++if (conn!= null) conn.disconnect();
++}
++}
++return null;
++}
++
++/**
++* 片名清洗（参考模板 cleanTitle）：去括号备注、第x集/季/期、
++* 更新至/全x集、清晰度/语言等噪音，只留片名本体去搜。
++*/
++static String cleanTitle(String title) {
++if (title == null) return "";
++String t = title;
++t = t.replaceAll("]*】|\\[[^\\]]*\\]|\\([^)]*\\)|（[^）]*）", "");
++t = t.replaceAll("第[0-9一二三四五六七八九十百]+[集季期话]", "");
++t = t.replaceAll("(更新至|全|共)[0-9一二三四五六七八九十百]+[集季期话]", "");
++t = t.replaceAll("(?i)(4K|1080P|720P|480P|HD|BD|TC|TS|超清|高清|无删减|国语|粤语|英语|中字|双字|完结|蓝光|抢先版|剧场版)", "");
++t = t.replace("《", "").replace("》", "");
++t = t.replaceAll("\\s+", " ").trim();
++return t;
++}
++
++/** 从 "2024" / "2024-05-01" / "2024年" 里抽四位年份；抽不到返回 0。 */
++static int parseYear(String text) {
++if (text == null) return 0;
++for (int i = 0; i + 4 <= text.length(); i++) {
++char a = text.charAt(i);
++if (a!= '1' && a!= '2') continue;
++boolean digits = true;
++for (int j = 1; j < 4; j++) {
++char c = text.charAt(i + j);
++if (c < '0' || c > '9') { digits = false; break;}
++}
++if (digits) {
++int year = Integer.parseInt(text.substring(i, i + 4));
++if (year >= 1900 && year <= 2100) return year;
++}
++}
++return 0;
++}
++
++private static String urlEncode(String text) {
++try {
++return URLEncoder.encode(text, "UTF-8");
++} catch (Throwable ignored) {
++return text;
++}
++}
++}
+diff --git a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
+index cb62b61..be85274 100644
+--- a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
++++ b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
+@@ -1,5 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<!-- 影视详情页 B2 版式（2026-12-08 定稿）：海报模糊全背景顶部约 55% + 渐变遮罩
++<!-- 影视详情页 B2 版式（2026-12-08 定稿）：头部大图直显不虚化（TMDB 剧照
++     或列表海报图）顶部约 55% + 渐变遮罩
+      溶入下半页主色渐变，左下清晰小海报卡 + 标题/meta chip，整宽「播放」按钮，
+      顺序信息 → 线路 → 选集 → 简介。颜色全在代码里按主题/主色刷，这里只定结构。
+      安全区：根布局 fitsSystemWindows。 -->
+@@ -34,12 +35,14 @@
+             android:layout_height="wrap_content"
+             android:orientation="vertical">
+ 
+-            <!-- 头部：模糊海报背景 + 遮罩 + 返回 + 信息行 + 播放按钮 -->
++            <!-- 头部：大图直显背景 + 遮罩 + 返回 + 信息行 + 播放按钮 -->
+             <FrameLayout
+                 android:id="@+id/header"
+                 android:layout_width="match_parent"
+                 android:layout_height="464dp">
+ 
++                <!-- 下层：分类列表海报图直显（TMDB 没命中时就它当头部大图，
++                     不虚化）；上层：TMDB 高清剧照，到了淡入盖住下层 -->
+                 <ImageView
+                     android:id="@+id/iv_bg_poster"
+                     android:layout_width="match_parent"
+@@ -47,6 +50,13 @@
+                     android:scaleType="centerCrop"
+                     android:visibility="gone" />
+ 
++                <ImageView
++                    android:id="@+id/iv_bg_backdrop"
++                    android:layout_width="match_parent"
++                    android:layout_height="match_parent"
++                    android:scaleType="centerCrop"
++                    android:visibility="gone" />
++
+                 <View
+                     android:id="@+id/bg_scrim"
+                     android:layout_width="match_parent"
+@@ -120,13 +130,20 @@
+                                 android:ellipsize="end"
+                                 android:lineSpacingMultiplier="1.25" />
+ 
+-                            <!-- meta chip 行：备注/年份/地区，代码拼 -->
+-                            <LinearLayout
+-                                android:id="@+id/meta_row"
++                            <!-- meta chip 行：评分/备注/年份/地区/类型，代码拼；
++                                 TMDB 命中后 chip 变多，整行横滑防溢出裁切 -->
++                            <HorizontalScrollView
+                                 android:layout_width="match_parent"
+                                 android:layout_height="wrap_content"
+                                 android:layout_marginTop="10dp"
+-                                android:orientation="horizontal" />
++                                android:scrollbars="none">
++
++                                <LinearLayout
++                                    android:id="@+id/meta_row"
++                                    android:layout_width="wrap_content"
++                                    android:layout_height="wrap_content"
++                                    android:orientation="horizontal" />
++                            </HorizontalScrollView>
+ 
+                             <TextView
+                                 android:id="@+id/tv_director"
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 9d7803b..ce26632 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -57,11 +57,27 @@
+   <string translatable="false" name="pref_adblock_whitelist_key">pref_adblock_whitelist</string>
+   <string translatable="false" name="pref_edgegesture_key">pref_edgegesture</string>
+   <string translatable="false" name="pref_nightmode_key">pref_nightmode</string>
++  <!-- 影视与 AI（设置页分类）：TMDB key 存默认 prefs；AI 三项只是
++       设置页入口，值仍存 spider_ui 的 stt_ai_* 原键（播放页 ⚙ 同一份），
++       所以这三个键只用来 findPreference，不落默认 prefs。 -->
++  <string translatable="false" name="pref_tmdb_key_key">pref_tmdb_key</string>
++  <string translatable="false" name="pref_ai_base_url_key">pref_ai_base_url_entry</string>
++  <string translatable="false" name="pref_ai_key_key">pref_ai_key_entry</string>
++  <string translatable="false" name="pref_ai_model_key">pref_ai_model_entry</string>
+ 
+   <!-- Settings -->
+   <string translatable="false" name="pref_settings_key">settings_key</string>
+   <string name="pref_settings_title">WebMonkey Settings</string>
+ 
++  <!-- Settings: 影视与 AI -->
++  <string translatable="false" name="pref_media_ai_key">media_ai_key</string>
++  <string name="pref_media_ai_title">影视与 AI</string>
++  <string name="pref_tmdb_key_title">TMDB Key</string>
++  <string name="pref_tmdb_key_summary">填写后影视详情页显示 TMDB 高清剧照、评分和类型；留空不启用。免费申请：themoviedb.org 注册后在设置里创建 API Key</string>
++  <string name="pref_ai_base_url_title">AI地址</string>
++  <string name="pref_ai_key_title">AI Key</string>
++  <string name="pref_ai_model_title">AI模型</string>
++
+   <!-- Settings: Home Page -->
+   <string name="pref_homepage_array_names_1">Continue where you left off</string>
+   <string name="pref_homepage_array_names_2">Blank page</string>
+diff --git a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+index f575f46..ff0ab0a 100644
+--- a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
++++ b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+@@ -87,4 +87,35 @@
+       android:defaultValue="@string/pref_enableremotedebugger_default" />
+ 
+   </PreferenceCategory>
++
++  <!-- 影视与 AI：TMDB key 存默认 prefs（详情页 SettingsUtils.getTmdbKey 读）；
++       AI 三项是入口，值仍存 spider_ui 的 stt_ai_* 原键、与播放页 ⚙ 同一份，
++       persistent=false 不往默认 prefs 写，点开弹框改（SettingsFragment_Base）。 -->
++  <PreferenceCategory
++    android:key="@string/pref_media_ai_key"
++    android:title="@string/pref_media_ai_title">
++
++    <EditTextPreference
++      android:key="@string/pref_tmdb_key_key"
++      android:title="@string/pref_tmdb_key_title"
++      android:summary="@string/pref_tmdb_key_summary"
++      android:inputType="text"
++      android:defaultValue="" />
++
++    <Preference
++      android:key="@string/pref_ai_base_url_key"
++      android:title="@string/pref_ai_base_url_title"
++      android:persistent="false" />
++
++    <Preference
++      android:key="@string/pref_ai_key_key"
++      android:title="@string/pref_ai_key_title"
++      android:persistent="false" />
++
++    <Preference
++      android:key="@string/pref_ai_model_key"
++      android:title="@string/pref_ai_model_title"
++      android:persistent="false" />
++
++  </PreferenceCategory>
+ </PreferenceScreen>

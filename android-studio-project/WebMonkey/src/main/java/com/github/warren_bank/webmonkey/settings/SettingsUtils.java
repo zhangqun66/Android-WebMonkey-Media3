@@ -609,4 +609,16 @@ public class SettingsUtils {
     editor.commit();
   }
 
+  // --------------------
+
+  // TMDB Key（设置页“影视与 AI”分类填，存默认 prefs）：影视详情页
+  // 拿它查 TMDB 高清剧照/评分/类型（TmdbClient）。留空或太短 =
+  // 不启用，详情页保持原样。key 只存手机本地，不写进代码/日志。
+  public static String getTmdbKey(Context context) {
+    String pref_key = context.getString(R.string.pref_tmdb_key_key);
+    String pref_value = getPrefs(context).getString(pref_key, "");
+
+    return pref_value == null ? "" : pref_value.trim();
+  }
+
 }

@@ -57,10 +57,26 @@
   <string translatable="false" name="pref_adblock_whitelist_key">pref_adblock_whitelist</string>
   <string translatable="false" name="pref_edgegesture_key">pref_edgegesture</string>
   <string translatable="false" name="pref_nightmode_key">pref_nightmode</string>
+  <!-- 影视与 AI（设置页分类）：TMDB key 存默认 prefs；AI 三项只是
+       设置页入口，值仍存 spider_ui 的 stt_ai_* 原键（播放页 ⚙ 同一份），
+       所以这三个键只用来 findPreference，不落默认 prefs。 -->
+  <string translatable="false" name="pref_tmdb_key_key">pref_tmdb_key</string>
+  <string translatable="false" name="pref_ai_base_url_key">pref_ai_base_url_entry</string>
+  <string translatable="false" name="pref_ai_key_key">pref_ai_key_entry</string>
+  <string translatable="false" name="pref_ai_model_key">pref_ai_model_entry</string>
 
   <!-- Settings -->
   <string translatable="false" name="pref_settings_key">settings_key</string>
   <string name="pref_settings_title">WebMonkey Settings</string>
+
+  <!-- Settings: 影视与 AI -->
+  <string translatable="false" name="pref_media_ai_key">media_ai_key</string>
+  <string name="pref_media_ai_title">影视与 AI</string>
+  <string name="pref_tmdb_key_title">TMDB Key</string>
+  <string name="pref_tmdb_key_summary">填写后影视详情页显示 TMDB 高清剧照、评分和类型；留空不启用。免费申请：themoviedb.org 注册后在设置里创建 API Key</string>
+  <string name="pref_ai_base_url_title">AI地址</string>
+  <string name="pref_ai_key_title">AI Key</string>
+  <string name="pref_ai_model_title">AI模型</string>
 
   <!-- Settings: Home Page -->
   <string name="pref_homepage_array_names_1">Continue where you left off</string>

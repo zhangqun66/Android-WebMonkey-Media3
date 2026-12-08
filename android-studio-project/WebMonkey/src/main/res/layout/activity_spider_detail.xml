@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 影视详情页 B2 版式（2026-12-08 定稿）：海报模糊全背景顶部约 55% + 渐变遮罩
+<!-- 影视详情页 B2 版式（2026-12-08 定稿）：头部大图直显不虚化（TMDB 剧照
+     或列表海报图）顶部约 55% + 渐变遮罩
      溶入下半页主色渐变，左下清晰小海报卡 + 标题/meta chip，整宽「播放」按钮，
      顺序信息 → 线路 → 选集 → 简介。颜色全在代码里按主题/主色刷，这里只定结构。
      安全区：根布局 fitsSystemWindows。 -->
@@ -34,14 +35,23 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- 头部：模糊海报背景 + 遮罩 + 返回 + 信息行 + 播放按钮 -->
+            <!-- 头部：大图直显背景 + 遮罩 + 返回 + 信息行 + 播放按钮 -->
             <FrameLayout
                 android:id="@+id/header"
                 android:layout_width="match_parent"
                 android:layout_height="464dp">
 
+                <!-- 下层：分类列表海报图直显（TMDB 没命中时就它当头部大图，
+                     不虚化）；上层：TMDB 高清剧照，到了淡入盖住下层 -->
                 <ImageView
                     android:id="@+id/iv_bg_poster"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="centerCrop"
+                    android:visibility="gone" />
+
+                <ImageView
+                    android:id="@+id/iv_bg_backdrop"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:scaleType="centerCrop"
@@ -120,13 +130,20 @@
                                 android:ellipsize="end"
                                 android:lineSpacingMultiplier="1.25" />
 
-                            <!-- meta chip 行：备注/年份/地区，代码拼 -->
-                            <LinearLayout
-                                android:id="@+id/meta_row"
+                            <!-- meta chip 行：评分/备注/年份/地区/类型，代码拼；
+                                 TMDB 命中后 chip 变多，整行横滑防溢出裁切 -->
+                            <HorizontalScrollView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="10dp"
-                                android:orientation="horizontal" />
+                                android:scrollbars="none">
+
+                                <LinearLayout
+                                    android:id="@+id/meta_row"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="horizontal" />
+                            </HorizontalScrollView>
 
                             <TextView
                                 android:id="@+id/tv_director"

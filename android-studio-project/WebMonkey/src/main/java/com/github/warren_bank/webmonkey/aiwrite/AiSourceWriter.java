@@ -443,7 +443,7 @@ public class AiSourceWriter {
                 "  }" +
                 "  for(var i=0; i<links.length; i++){" +
                 "    var a = links[i];" +
-                "    var box = a.closest('li, [class*=\"item\"], [class*=\"col\"], [class*=\"vod\"], div');" +
+                "    var box = a.closest('li, tr, article, [data-id], [class*=\"item\"], [class*=\"col\"], [class*=\"card\"], [class*=\"vod\"], div');" +
                 "    if(box && box !== document.body && box !== document.documentElement){" +
                 "      return { card: box, linkEl: a };" +
                 "    }" +
@@ -451,6 +451,39 @@ public class AiSourceWriter {
                 "  return null;" +
                 "}" +
 
+                "function trunc(x,n){ x=String(x||''); return x.length>n ? x.substring(0,n)+'...[略]' : x; }" +
+                "function pageFingerprint(){" +
+                "  var f='【页面格式指纹】:\\n';" +
+                "  f += '  - URL: ' + location.href + ' | title: ' + trunc(document.title,80) + ' | charset: ' + (document.characterSet||'') + ' | lang: ' + (document.documentElement.lang||'') + '\\n';" +
+                "  var all=document.querySelectorAll('*');" +
+                "  var shadow=0; for(var i=0;i<all.length && i<3000;i++){ if(all[i].shadowRoot) shadow++; }" +
+                "  f += '  - DOM统计: elements=' + all.length + ' links=' + document.querySelectorAll('a[href]').length + ' images=' + document.querySelectorAll('img').length + ' videos=' + document.querySelectorAll('video').length + ' iframes=' + document.querySelectorAll('iframe').length + ' tables=' + document.querySelectorAll('table').length + ' shadowHosts=' + shadow + ' bodyTextLen=' + ((document.body&&document.body.innerText)||'').length + '\\n';" +
+                "  var marks=[];" +
+                "  if(document.querySelector('#__next,[data-reactroot]')) marks.push('React/Next'); " +
+                "  if(document.querySelector('#__nuxt,#app,[data-v-app]') || window.__NUXT__) marks.push('Vue/Nuxt'); " +
+                "  if(document.querySelector('[ng-version]')) marks.push('Angular'); " +
+                "  if(window.__INITIAL_STATE__||window.__PRELOADED_STATE__) marks.push('INITIAL_STATE'); " +
+                "  if(document.querySelector('script#__NEXT_DATA__')) marks.push('__NEXT_DATA__'); " +
+                "  if(document.querySelector('script#__NUXT_DATA__')) marks.push('__NUXT_DATA__'); " +
+                "  if(document.querySelector('script[type=\"application/ld+json\"]')) marks.push('JSON-LD'); " +
+                "  f += '  - 框架/内嵌数据标记: ' + (marks.length?marks.join(', '):'无明显标记(可能SSR)') + '\\n';" +
+                "  var emb=document.querySelector('script#__NEXT_DATA__, script#__NUXT_DATA__, script[type=\"application/ld+json\"]');" +
+                "  if(emb) f += '  - 内嵌JSON片段: ' + trunc((emb.textContent||'').replace(/\\s+/g,' '),1200) + '\\n';" +
+                "  try{ var gk=Object.keys(window).filter(function(k){ return /INITIAL|NUXT|NEXT|player|config|__data/i.test(k); }).slice(0,20); if(gk.length) f += '  - window数据全局变量: ' + gk.join(', ') + '\\n'; }catch(e){}" +
+                "  try{ var res=performance.getEntriesByType('resource').filter(function(r){ return r.initiatorType==='fetch'||r.initiatorType==='xmlhttprequest'||/api|\\.json|\\.m3u8|\\.mp4/i.test(r.name); }); var seen={}, urls=[]; for(var j=0;j<res.length && urls.length<20;j++){ var u=trunc(res[j].name,220); if(!seen[u]){seen[u]=1; urls.push('    '+res[j].initiatorType+' '+u);} } if(urls.length) f += '  - 页面已发出的API/媒体请求(performance):\\n' + urls.join('\\n') + '\\n'; }catch(e){}" +
+                "  var media=[]; document.querySelectorAll('video,video source,iframe').forEach(function(el){ var u=el.currentSrc||el.src||el.getAttribute('src')||el.getAttribute('data-src')||''; if(u) media.push(el.tagName.toLowerCase()+': '+trunc(u,220)); });" +
+                "  if(media.length) f += '  - video/iframe地址:\\n    ' + media.slice(0,10).join('\\n    ') + '\\n';" +
+                "  var imgAttrs=['src','srcset','data-src','data-srcset','data-original','data-cover','data-lazy-src']; var imgStat=imgAttrs.map(function(a){ return a+'='+document.querySelectorAll('img['+a+']').length; }).join(' ');" +
+                "  f += '  - 图片属性统计: ' + imgStat + '\\n';" +
+                "  var txt=((document.body&&document.body.innerText)||'').slice(0,3000); var anti=[];" +
+                "  if(/cloudflare|just a moment|attention required/i.test(document.title+' '+txt)) anti.push('Cloudflare'); " +
+                "  if(/验证码|captcha|人机验证|滑块/i.test(txt)) anti.push('验证码'); " +
+                "  if(document.querySelector('input[type=\"password\"]')) anti.push('登录表单'); " +
+                "  if(/403|访问受限|地区限制|not available in your/i.test(txt)) anti.push('访问/地区限制'); " +
+                "  f += '  - 反爬/登录标记: ' + (anti.length?anti.join(', '):'无') + ' | UA: ' + navigator.userAgent + '\\n';" +
+                "  return f + '\\n';" +
+                "}" +
+                "out += pageFingerprint();" +
                 "var isHome = rawStage.indexOf('home') !== -1 || rawStage.indexOf('index') !== -1;" +
                 "var isCat = rawStage.indexOf('cat') !== -1 || rawStage.indexOf('list') !== -1 || rawStage.indexOf('show') !== -1;" +
                 "var isDet = rawStage.indexOf('detail') !== -1 || rawStage.indexOf('playlist') !== -1 || rawStage.indexOf('info') !== -1 || rawStage.indexOf('item') !== -1;" +
@@ -610,6 +643,15 @@ public class AiSourceWriter {
             sb.append("4. **播放解析（playerContent）终极防盗链闭环**：\n");
             sb.append("   - **核心死因**：不带 Referer 请求流媒体，CDN 会返回 403 导致 TVBox 提示“解析失败”！\n");
             sb.append("   - 必须请求播放页，用正则提取 `var player_aaaa = ({.*?});`，解密出 `url`，并附带包含 `Referer: self.siteUrl + '/'` 的 Headers，走直链播放！\n\n");
+
+            sb.append("5. **先按【页面格式指纹】判型，再选写源策略（不要默认所有站都是 MacCMS 服务端渲染）**：\n");
+            sb.append("   - SSR HTML（无框架标记、卡片切片有真实标题/图片/链接）：requests + BeautifulSoup 解析，结构选择器优先，随机 class 名不要写死，用 a[href]/img/文本特征定位；表格布局按 tr/td 取。\n");
+            sb.append("   - SPA/前端渲染（React/Vue/Next/Nuxt 标记、初始 HTML 空壳）：优先找指纹里的 API/媒体请求记录和内嵌 JSON（__NEXT_DATA__/__NUXT_DATA__/__INITIAL_STATE__/JSON-LD），在 py 里直接请求 JSON 接口或解析内嵌 JSON，不要对空壳 HTML 写 soup 选择器。\n");
+            sb.append("   - JSON 接口型：照指纹给出的真实 API 地址构造请求，带 Referer/UA，分页参数按接口字段（page/pn/offset/cursor）处理，响应字段以指纹片段为准，不要臆造。\n");
+            sb.append("   - 播放地址形态：video/source 直链、script 变量（player_aaaa 等）、iframe 解析页、m3u8/mp4 在接口 JSON 里，逐一对应 parse=0 直链或 parse=1 嗅探；加密/混淆/eval/WASM 解不出时用 parse=1 把播放页交给宿主嗅探，不要硬写解密。\n");
+            sb.append("   - 图片：srcset/data-srcset 取第一档，data-src/data-original 等懒加载属性和背景图都试，协议相对地址补 https。\n");
+            sb.append("   - 编码与 UA：响应乱码时设 resp.encoding 为页面 charset（如 GBK）；移动版/桌面版 DOM 不同时按指纹 UA 写死对应 UA 请求，不要混用。\n");
+            sb.append("   - 反爬/登录墙（Cloudflare/验证码/登录表单标记）：py 里用 self.dialog 让用户输入验证码/账号或粘贴 cookie，cookie 存 self.local 复用；不要写死任何人的 cookie。Shadow DOM 内容 soup 抓不到时改走接口或 parse=1。\n\n");
 
             if (!TextUtils.isEmpty(templateContent)) sb.append("【参考工程模板】:\n").append(templateContent).append("\n\n");
             sb.append("【真实抓取数据与完整特征对照表】:\n");

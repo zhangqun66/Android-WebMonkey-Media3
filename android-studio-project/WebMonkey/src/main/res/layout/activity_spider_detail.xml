@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 影视详情页 B2 版式（2026-12-08 定稿）：头部大图直显不虚化（TMDB 剧照
-     或列表海报图）顶部约 55% + 渐变遮罩
-     溶入下半页主色渐变，左下清晰小海报卡 + 标题/meta chip，整宽「播放」按钮，
-     顺序信息 → 线路 → 选集 → 简介。颜色全在代码里按主题/主色刷，这里只定结构。
+<!-- 影视详情页（2026-12-08 第二批）：按 spider.zip 里 TMDB 中间页
+     (ExperimentUiTmdbTemplate) 的版式逐项翻译成原生 XML——剧照轮播大图
+     (52vh 羽化) + 内容上移 50dp + 居中大标题 29sp + 原名副标题 + pill 居中
+     + 整宽播放按钮 48dp/圆角24 + 分区标题 16sp 左竖条 + 简介毛玻璃卡
+     + 演职员横滑 (70dp 卡/54dp 圆头像) + 相关推荐 3 列网格。
+     原页没有线路/选集，插入播放按钮之后、简介之前（不破坏原页层级，
+     顺序仍是信息 → 线路 → 选集 → 简介 → 演职员 → 推荐）。
+     小海报卡已去掉（用户 2026-12-08 定）。颜色全在代码里按主题/主色刷。
      安全区：根布局 fitsSystemWindows。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root_layout"
@@ -35,14 +39,13 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- 头部：大图直显背景 + 遮罩 + 返回 + 信息行 + 播放按钮 -->
+            <!-- 头部大图：原页 52vh（min 340px），这里 430dp；
+                 双层 ImageView 交叉淡入做剧照轮播，未命中时下层单图直显 -->
             <FrameLayout
                 android:id="@+id/header"
                 android:layout_width="match_parent"
-                android:layout_height="464dp">
+                android:layout_height="430dp">
 
-                <!-- 下层：分类列表海报图直显（TMDB 没命中时就它当头部大图，
-                     不虚化）；上层：TMDB 高清剧照，到了淡入盖住下层 -->
                 <ImageView
                     android:id="@+id/iv_bg_poster"
                     android:layout_width="match_parent"
@@ -57,157 +60,159 @@
                     android:scaleType="centerCrop"
                     android:visibility="gone" />
 
+                <!-- 羽化遮罩：顶部轻压保导航可读，下部溶入下半页背景色
+                     （原页双层 mask 羽化的原生近似） -->
                 <View
                     android:id="@+id/bg_scrim"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent" />
 
-                <ImageButton
-                    android:id="@+id/btn_back"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_gravity="top|left"
-                    android:layout_marginLeft="16dp"
-                    android:layout_marginTop="12dp"
-                    android:src="@drawable/ic_detail_back"
-                    android:contentDescription="返回" />
-
+                <!-- 顶部导航条（原页 sticky-nav 50px：返回 + 标题） -->
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="bottom"
-                    android:orientation="vertical"
-                    android:paddingLeft="16dp"
-                    android:paddingRight="16dp"
-                    android:paddingBottom="4dp">
+                    android:layout_height="50dp"
+                    android:layout_gravity="top"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingLeft="8dp"
+                    android:paddingRight="16dp">
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
+                    <ImageButton
+                        android:id="@+id/btn_back"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:src="@drawable/ic_detail_back"
+                        android:contentDescription="返回" />
+
+                    <TextView
+                        android:id="@+id/tv_nav_title"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="bottom">
-
-                        <!-- 清晰小海报卡 -->
-                        <FrameLayout
-                            android:id="@+id/poster_card"
-                            android:layout_width="104dp"
-                            android:layout_height="139dp"
-                            android:elevation="8dp">
-
-                            <TextView
-                                android:id="@+id/tv_initial"
-                                android:layout_width="match_parent"
-                                android:layout_height="match_parent"
-                                android:gravity="center"
-                                android:textSize="34sp"
-                                android:textStyle="bold"
-                                android:textColor="#8A93A6" />
-
-                            <ImageView
-                                android:id="@+id/iv_poster"
-                                android:layout_width="match_parent"
-                                android:layout_height="match_parent"
-                                android:scaleType="centerCrop"
-                                android:visibility="invisible" />
-                        </FrameLayout>
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical"
-                            android:paddingLeft="14dp"
-                            android:paddingBottom="2dp">
-
-                            <TextView
-                                android:id="@+id/tv_title"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:textColor="#ffffff"
-                                android:textSize="22sp"
-                                android:textStyle="bold"
-                                android:maxLines="2"
-                                android:ellipsize="end"
-                                android:lineSpacingMultiplier="1.25" />
-
-                            <!-- meta chip 行：评分/备注/年份/地区/类型，代码拼；
-                                 TMDB 命中后 chip 变多，整行横滑防溢出裁切 -->
-                            <HorizontalScrollView
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="10dp"
-                                android:scrollbars="none">
-
-                                <LinearLayout
-                                    android:id="@+id/meta_row"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:orientation="horizontal" />
-                            </HorizontalScrollView>
-
-                            <TextView
-                                android:id="@+id/tv_director"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="10dp"
-                                android:textSize="12sp"
-                                android:maxLines="1"
-                                android:ellipsize="end"
-                                android:visibility="gone" />
-
-                            <TextView
-                                android:id="@+id/tv_actor"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="3dp"
-                                android:textSize="12sp"
-                                android:maxLines="2"
-                                android:ellipsize="end"
-                                android:visibility="gone" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- 主播放按钮：图标+「播放」横排整体居中（fix2，原 compound
-                         drawable 贴左边缘、文字单独居中，看着散） -->
-                    <LinearLayout
-                        android:id="@+id/btn_play"
-                        android:layout_width="match_parent"
-                        android:layout_height="52dp"
-                        android:layout_marginTop="16dp"
-                        android:orientation="horizontal"
-                        android:gravity="center"
-                        android:clickable="true"
-                        android:focusable="true">
-
-                        <ImageView
-                            android:id="@+id/iv_play_icon"
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:src="@drawable/ic_detail_play"
-                            android:contentDescription="播放" />
-
-                        <TextView
-                            android:id="@+id/tv_play_text"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginLeft="6dp"
-                            android:text="播放"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                        android:layout_weight="1"
+                        android:layout_marginLeft="4dp"
+                        android:textSize="18sp"
+                        android:textStyle="bold"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
+
+                <!-- 轮播指示点（多图时才显示，代码拼） -->
+                <LinearLayout
+                    android:id="@+id/dots_row"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="58dp"
+                    android:orientation="horizontal"
+                    android:visibility="gone" />
             </FrameLayout>
 
-            <!-- 下半页：线路 → 选集 → 简介 -->
+            <!-- 内容区：原页 padding 10/16/50 + margin-top -50，
+                 标题从大图羽化区飘出 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="-50dp"
                 android:orientation="vertical"
                 android:paddingLeft="16dp"
                 android:paddingRight="16dp"
-                android:paddingBottom="40dp">
+                android:paddingBottom="50dp">
 
-                <!-- 线路 -->
+                <!-- 居中大标题（原页 29px/800） -->
+                <TextView
+                    android:id="@+id/tv_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:textColor="#ffffff"
+                    android:textSize="29sp"
+                    android:textStyle="bold"
+                    android:maxLines="2"
+                    android:ellipsize="end"
+                    android:lineSpacingMultiplier="1.2" />
+
+                <!-- 原名副标题（原页 13px，TMDB 命中才有） -->
+                <TextView
+                    android:id="@+id/tv_sub_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center"
+                    android:textSize="13sp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:visibility="gone" />
+
+                <!-- pill 行居中（原页 gap 8 / margin-bottom 18；
+                     窄屏放不下时可横滑，fillViewport 保证少时居中） -->
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:fillViewport="true"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/meta_row"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center" />
+                </HorizontalScrollView>
+
+                <!-- 导演/演员（源站字段，原页没有；居中弱化保留，
+                     TMDB 演职员区在简介后） -->
+                <TextView
+                    android:id="@+id/tv_director"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center"
+                    android:textSize="12sp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/tv_actor"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:gravity="center"
+                    android:textSize="12sp"
+                    android:maxLines="2"
+                    android:ellipsize="end"
+                    android:visibility="gone" />
+
+                <!-- 播放按钮（原页 h48/圆角24/渐变，文案就「播放」） -->
+                <LinearLayout
+                    android:id="@+id/btn_play"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="18dp"
+                    android:orientation="horizontal"
+                    android:gravity="center"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:id="@+id/iv_play_icon"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_detail_play"
+                        android:contentDescription="播放" />
+
+                    <TextView
+                        android:id="@+id/tv_play_text"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="8dp"
+                        android:text="播放"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- 线路（原页没有，插入播放之后、简介之前） -->
                 <LinearLayout
                     android:id="@+id/src_section"
                     android:layout_width="match_parent"
@@ -218,7 +223,7 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
+                        android:layout_marginTop="18dp"
                         android:orientation="horizontal"
                         android:gravity="center_vertical">
 
@@ -233,7 +238,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginLeft="8dp"
                             android:text="线路"
-                            android:textSize="17sp"
+                            android:textSize="16sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -251,7 +256,7 @@
                         android:scrollbars="none"
                         android:requiresFadingEdge="horizontal"
                         android:fadingEdgeLength="28dp"
-                        android:paddingTop="12dp"
+                        android:paddingTop="10dp"
                         android:paddingBottom="2dp">
 
                         <LinearLayout
@@ -262,7 +267,7 @@
                     </HorizontalScrollView>
                 </LinearLayout>
 
-                <!-- 选集：单行横滑等宽格 + 右侧固定虚线「更多」 -->
+                <!-- 选集（同上插入；单行横滑等宽格 + 右侧固定虚线「更多」） -->
                 <LinearLayout
                     android:id="@+id/eps_section"
                     android:layout_width="match_parent"
@@ -273,7 +278,7 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
+                        android:layout_marginTop="18dp"
                         android:orientation="horizontal"
                         android:gravity="center_vertical">
 
@@ -288,7 +293,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginLeft="8dp"
                             android:text="选集"
-                            android:textSize="17sp"
+                            android:textSize="16sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -303,12 +308,10 @@
                         android:id="@+id/eps_bar"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:orientation="horizontal"
                         android:gravity="center_vertical">
 
-                        <!-- fix2：右边缘渐隐，被裁的格子淡出而不是硬贴「更多」，
-                             看着像被盖住的半格消失 -->
                         <HorizontalScrollView
                             android:id="@+id/eps_scroll"
                             android:layout_width="0dp"
@@ -340,12 +343,12 @@
                         android:id="@+id/eps_list"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:orientation="vertical"
                         android:visibility="gone" />
                 </LinearLayout>
 
-                <!-- 简介 -->
+                <!-- 剧情简介（原页毛玻璃卡 padding14/圆角12/13.5px/行高1.75） -->
                 <LinearLayout
                     android:id="@+id/desc_section"
                     android:layout_width="match_parent"
@@ -356,7 +359,7 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
+                        android:layout_marginTop="18dp"
                         android:orientation="horizontal"
                         android:gravity="center_vertical">
 
@@ -370,33 +373,124 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginLeft="8dp"
-                            android:text="简介"
-                            android:textSize="17sp"
+                            android:text="剧情简介"
+                            android:textSize="16sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/tv_desc"
+                    <LinearLayout
+                        android:id="@+id/desc_card"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:textSize="14sp"
-                        android:lineSpacingMultiplier="1.75"
-                        android:maxLines="3"
-                        android:ellipsize="end" />
+                        android:orientation="vertical"
+                        android:padding="14dp">
 
-                    <Button
-                        android:id="@+id/btn_desc_toggle"
-                        android:layout_width="wrap_content"
+                        <TextView
+                            android:id="@+id/tv_desc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textSize="13.5sp"
+                            android:lineSpacingMultiplier="1.75"
+                            android:maxLines="3"
+                            android:ellipsize="end" />
+
+                        <Button
+                            android:id="@+id/btn_desc_toggle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="right"
+                            android:background="@android:color/transparent"
+                            android:text="展开简介"
+                            android:textSize="13sp"
+                            android:paddingLeft="8dp"
+                            android:paddingTop="4dp"
+                            android:paddingBottom="4dp"
+                            android:minWidth="0dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 演职人员（原页横滑，70dp 卡/54dp 圆头像，代码拼） -->
+                <LinearLayout
+                    android:id="@+id/cast_section"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_gravity="right"
-                        android:background="@android:color/transparent"
-                        android:text="展开简介"
-                        android:textSize="13sp"
-                        android:paddingLeft="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingBottom="4dp"
-                        android:minWidth="0dp" />
+                        android:layout_marginTop="18dp"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+
+                        <View
+                            android:id="@+id/bar_cast"
+                            android:layout_width="3dp"
+                            android:layout_height="16dp" />
+
+                        <TextView
+                            android:id="@+id/tv_cast_title"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginLeft="8dp"
+                            android:text="演职人员"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:scrollbars="none"
+                        android:paddingTop="10dp"
+                        android:paddingBottom="8dp">
+
+                        <LinearLayout
+                            android:id="@+id/cast_row"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
+                </LinearLayout>
+
+                <!-- 相关推荐（原页 3 列网格 gap12，海报 2:3 圆角8，代码拼行） -->
+                <LinearLayout
+                    android:id="@+id/rec_section"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+
+                        <View
+                            android:id="@+id/bar_rec"
+                            android:layout_width="3dp"
+                            android:layout_height="16dp" />
+
+                        <TextView
+                            android:id="@+id/tv_rec_title"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginLeft="8dp"
+                            android:text="相关推荐"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/rec_grid"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

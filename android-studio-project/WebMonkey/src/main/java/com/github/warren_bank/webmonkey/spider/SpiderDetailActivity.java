@@ -8,12 +8,15 @@ import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -74,6 +77,22 @@ public class SpiderDetailActivity extends Activity {
     private boolean tmdbBackdropShown = false;
     private boolean vodDescEmpty = true;
 
+    // 剧照轮播（原页 Swiper loop+autoplay 4000 的原生实现）：双层
+    // ImageView 交叉淡入，手指横滑切换 + 指示点，触摸暂停自动轮播。
+    private final List<String> backdropUrls = new ArrayList<String>();
+    private int backdropIdx = 0;
+    private int backdropToken = 0;
+    private boolean resumed = false;
+    private final Handler carouselHandler = new Handler(Looper.getMainLooper());
+    private final Runnable carouselRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || !resumed || backdropUrls.size() <= 1) return;
+            showBackdrop((backdropIdx + 1) % backdropUrls.size(), true);
+            scheduleCarousel();
+        }
+    };
+
     private View rootLayout;
     private GlowBackgroundView glowBg;
     private View ambientBg;
@@ -81,10 +100,11 @@ public class SpiderDetailActivity extends Activity {
     private ImageView ivBgBackdrop;
     private View bgScrim;
     private ImageButton btnBack;
-    private View posterCard;
-    private ImageView ivPoster;
-    private TextView tvInitial;
+    private View header;
+    private TextView tvNavTitle;
     private TextView tvTitle;
+    private TextView tvSubTitle;
+    private LinearLayout dotsRow;
     private LinearLayout metaRow;
     private TextView tvDirector;
     private TextView tvActor;
@@ -107,8 +127,17 @@ public class SpiderDetailActivity extends Activity {
     private LinearLayout descSection;
     private View barDesc;
     private TextView tvDescTitle;
+    private LinearLayout descCard;
     private TextView tvDesc;
     private Button btnDescToggle;
+    private LinearLayout castSection;
+    private View barCast;
+    private TextView tvCastTitle;
+    private LinearLayout castRow;
+    private LinearLayout recSection;
+    private View barRec;
+    private TextView tvRecTitle;
+    private LinearLayout recGrid;
     private ProgressBar progress;
     private LinearLayout errorBox;
     private TextView tvError;
@@ -164,11 +193,12 @@ public class SpiderDetailActivity extends Activity {
         ivBgPoster = (ImageView) findViewById(R.id.iv_bg_poster);
         ivBgBackdrop = (ImageView) findViewById(R.id.iv_bg_backdrop);
         bgScrim = findViewById(R.id.bg_scrim);
+        header = findViewById(R.id.header);
         btnBack = (ImageButton) findViewById(R.id.btn_back);
-        posterCard = findViewById(R.id.poster_card);
-        ivPoster = (ImageView) findViewById(R.id.iv_poster);
-        tvInitial = (TextView) findViewById(R.id.tv_initial);
+        tvNavTitle = (TextView) findViewById(R.id.tv_nav_title);
         tvTitle = (TextView) findViewById(R.id.tv_title);
+        tvSubTitle = (TextView) findViewById(R.id.tv_sub_title);
+        dotsRow = (LinearLayout) findViewById(R.id.dots_row);
         metaRow = (LinearLayout) findViewById(R.id.meta_row);
         tvDirector = (TextView) findViewById(R.id.tv_director);
         tvActor = (TextView) findViewById(R.id.tv_actor);
@@ -191,8 +221,17 @@ public class SpiderDetailActivity extends Activity {
         descSection = (LinearLayout) findViewById(R.id.desc_section);
         barDesc = findViewById(R.id.bar_desc);
         tvDescTitle = (TextView) findViewById(R.id.tv_desc_title);
+        descCard = (LinearLayout) findViewById(R.id.desc_card);
         tvDesc = (TextView) findViewById(R.id.tv_desc);
         btnDescToggle = (Button) findViewById(R.id.btn_desc_toggle);
+        castSection = (LinearLayout) findViewById(R.id.cast_section);
+        barCast = findViewById(R.id.bar_cast);
+        tvCastTitle = (TextView) findViewById(R.id.tv_cast_title);
+        castRow = (LinearLayout) findViewById(R.id.cast_row);
+        recSection = (LinearLayout) findViewById(R.id.rec_section);
+        barRec = findViewById(R.id.bar_rec);
+        tvRecTitle = (TextView) findViewById(R.id.tv_rec_title);
+        recGrid = (LinearLayout) findViewById(R.id.rec_grid);
         progress = (ProgressBar) findViewById(R.id.progress);
         errorBox = (LinearLayout) findViewById(R.id.error_box);
         tvError = (TextView) findViewById(R.id.tv_error);
@@ -202,8 +241,9 @@ public class SpiderDetailActivity extends Activity {
 
         // 先把列表页带来的名字和海报画出来，详情到了再补全
         tvTitle.setText(vodName);
-        tvInitial.setText(vodName.length() > 0 ? String.valueOf(vodName.charAt(0)) : "?");
+        tvNavTitle.setText(vodName);
         loadPoster(vodPic);
+        installCarouselTouch();
 
         btnBack.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -255,8 +295,23 @@ public class SpiderDetailActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        scheduleCarousel();
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        carouselHandler.removeCallbacks(carouselRunnable);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         destroyed = true;
+        carouselHandler.removeCallbacks(carouselRunnable);
         super.onDestroy();
     }
 
@@ -271,24 +326,36 @@ public class SpiderDetailActivity extends Activity {
         btnBack.setBackground(backBg);
         btnBack.setColorFilter(theme.isDark() ? 0xFFFFFFFF : theme.text);
         btnBack.setForeground(SpiderTheme.ripple(this, true));
-        // 小海报卡：圆角描边，图片按背景轮廓裁圆角
-        posterCard.setBackground(SpiderTheme.roundedStroke(this, theme.card,
-                theme.isDark() ? 0x66FFFFFF : theme.border, 12));
-        posterCard.setClipToOutline(true);
-        ivPoster.setClipToOutline(true);
+        tvNavTitle.setTextColor(theme.isDark() ? 0xFFFFFFFF : theme.text);
         tvTitle.setTextColor(theme.isDark() ? 0xFFFFFFFF : theme.text);
+        tvSubTitle.setTextColor(theme.isDark() ? 0xCCFFFFFF : theme.textSub);
         // 主播放按钮：整宽 accent 胶囊，图标+「播放」横排整体居中
         // （fix2：原 compound drawable 贴按钮左边缘、文字单独居中，看着散）
-        btnPlay.setBackground(SpiderTheme.rounded(this, theme.accent, 26));
+        // 原页播放按钮是横向渐变（#00a884→#00d2f0）；这里用主题 accent
+        // 深一档 → accent 的渐变，跟 11 主题走
+        GradientDrawable playBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[] { AmbientColor.blend(theme.accent, 0xFF000000, 0.25f),
+                        theme.accent });
+        playBg.setCornerRadius(dp(24));
+        btnPlay.setBackground(playBg);
         btnPlay.setForeground(SpiderTheme.ripple(this, false));
         ivPlayIcon.setColorFilter(theme.accentText);
         tvPlayText.setTextColor(theme.accentText);
         barSrc.setBackgroundColor(theme.accent);
         barEps.setBackgroundColor(theme.accent);
         barDesc.setBackgroundColor(theme.accent);
+        barCast.setBackgroundColor(theme.accent);
+        barRec.setBackgroundColor(theme.accent);
         tvSrcTitle.setTextColor(theme.text);
         tvEpsTitle.setTextColor(theme.text);
         tvDescTitle.setTextColor(theme.text);
+        tvCastTitle.setTextColor(theme.text);
+        tvRecTitle.setTextColor(theme.text);
+        // 简介毛玻璃卡（原页 rgba(0,0,0,0.32)+描边+圆角12）
+        descCard.setBackground(SpiderTheme.roundedStroke(this,
+                theme.isDark() ? 0x52000000 : theme.card,
+                theme.isDark() ? 0x14FFFFFF : theme.border, 12));
         tvSrcCount.setTextColor(theme.textSub);
         tvEpsCount.setTextColor(theme.textSub);
         tvDesc.setTextColor(theme.textSub);
@@ -367,11 +434,8 @@ public class SpiderDetailActivity extends Activity {
                         if (destroyed || isFinishing()) return;
                         if (!url.equals(posterUrlShown)) return;
                         try {
-                            ivPoster.setImageBitmap(bmp);
-                            ivPoster.setVisibility(View.VISIBLE);
                             // 头部大图直显列表海报（不虚化）。TMDB 剧照
-                            // 在独立上层 ivBgBackdrop，列表图晚到也只在
-                            // 下层，不会盖掉已上的剧照。
+                            // 轮播已上时列表图不盖回去。
                             if (!tmdbBackdropShown) {
                                 ivBgPoster.setImageBitmap(bmp);
                                 ivBgPoster.setVisibility(View.VISIBLE);
@@ -441,6 +505,9 @@ public class SpiderDetailActivity extends Activity {
         progress.setVisibility(View.GONE);
         errorBox.setVisibility(View.GONE);
         descSection.setVisibility(View.GONE);
+        castSection.setVisibility(View.GONE);
+        recSection.setVisibility(View.GONE);
+        tvSubTitle.setVisibility(View.GONE);
         metaRow.removeAllViews();
         tvDirector.setVisibility(View.GONE);
         tvActor.setVisibility(View.GONE);
@@ -533,8 +600,7 @@ public class SpiderDetailActivity extends Activity {
     private void render(SpiderHelper.Vod v) {
         vod = v;
         tvTitle.setText(v.vod_name);
-        tvInitial.setText(v.vod_name != null && v.vod_name.length() > 0
-                ? String.valueOf(v.vod_name.charAt(0)) : "?");
+        tvNavTitle.setText(v.vod_name);
         // 有些源的 detailContent 取图取空了（4KVM 播放页海报是懒加载，
         // 源读 src 先拿到 data: 占位，vod_pic 就是空的），这时别拿空去盖掉
         // 列表带来的海报，留着列表那张；播放页的封面也跟着用这张。
@@ -588,7 +654,16 @@ public class SpiderDetailActivity extends Activity {
      */
     private void applyTmdb(final TmdbClient.Info info) {
         tmdbInfo = info;
+        // 原名副标题（原页 hero-sub-title；与标题相同就不重复显示）
+        if (info.originalTitle != null && info.originalTitle.length() > 0
+                && !info.originalTitle.equals(info.title)
+                && (vod == null || !info.originalTitle.equals(vod.vod_name))) {
+            tvSubTitle.setText(info.originalTitle);
+            tvSubTitle.setVisibility(View.VISIBLE);
+        }
         if (vod != null) renderMeta(vod);
+        renderCast(info);
+        renderRecommendations(info);
         if (vodDescEmpty && info.overview != null && info.overview.length() > 0) {
             descSection.setVisibility(View.VISIBLE);
             tvDesc.setText(info.overview);
@@ -596,14 +671,47 @@ public class SpiderDetailActivity extends Activity {
             descExpanded = false;
             btnDescToggle.setText("展开简介");
         }
-        // 列表海报为空时小卡用 TMDB 海报兜底（有列表图就保持列表图）
+        // 列表海报为空时头部大图用 TMDB 海报兜底（有列表图先直显列表图，
+        // 剧照轮播到了再淡入替换）
         if ((posterUrlShown == null || posterUrlShown.length() == 0)
                 && info.posterUrl.length() > 0) {
             loadPoster(info.posterUrl);
         }
-        if (info.backdropUrl.length() == 0) return;
+        // 剧照轮播：backdrops 多图（原页 Swiper），一张也没有就保持列表图
+        List<String> urls = new ArrayList<String>();
+        if (info.backdrops != null) urls.addAll(info.backdrops);
+        if (urls.isEmpty() && info.backdropUrl.length() > 0) urls.add(info.backdropUrl);
+        if (!urls.isEmpty()) setupCarousel(urls);
+    }
+
+    // ---------- 剧照轮播（原页 Swiper loop + autoplay 4000 原生实现） ----------
+
+    private void setupCarousel(List<String> urls) {
+        backdropUrls.clear();
+        backdropUrls.addAll(urls);
+        backdropIdx = 0;
+        buildDots();
+        showBackdrop(0, true);
+        scheduleCarousel();
+    }
+
+    private void scheduleCarousel() {
+        carouselHandler.removeCallbacks(carouselRunnable);
+        if (resumed && !destroyed && backdropUrls.size() > 1) {
+            carouselHandler.postDelayed(carouselRunnable, 4000);
+        }
+    }
+
+    /** 显示第 idx 张剧照：上层淡入盖住下层，淡入完把图落到下层，
+     * 上层收起等下一张；相邻张预加载进缓存。token 防乱序回调盖图。 */
+    private void showBackdrop(final int idx, final boolean animate) {
+        if (idx < 0 || idx >= backdropUrls.size()) return;
+        backdropIdx = idx;
+        updateDots();
+        final int token = ++backdropToken;
+        final String url = backdropUrls.get(idx);
         // 剧照按 1080px 宽解码（默认 360 拉满屏会糊，高清就白拿了）
-        PosterLoader.loadBitmap(info.backdropUrl, 1080, new PosterLoader.BitmapCallback() {
+        PosterLoader.loadBitmap(url, 1080, new PosterLoader.BitmapCallback() {
             @Override
             public void onBitmap(final Bitmap bmp) {
                 if (bmp == null) return;
@@ -614,14 +722,31 @@ public class SpiderDetailActivity extends Activity {
                     @Override
                     public void run() {
                         if (destroyed || isFinishing()) return;
+                        if (token != backdropToken) return;
                         try {
-                            // 上层淡入替换下层列表图，不闪空白
-                            ivBgBackdrop.setImageBitmap(bmp);
-                            ivBgBackdrop.setVisibility(View.VISIBLE);
-                            ivBgBackdrop.setAlpha(0f);
-                            ivBgBackdrop.animate().alpha(1f)
-                                    .setDuration(250).start();
                             tmdbBackdropShown = true;
+                            if (animate && ivBgPoster.getVisibility() == View.VISIBLE) {
+                                ivBgBackdrop.setImageBitmap(bmp);
+                                ivBgBackdrop.setVisibility(View.VISIBLE);
+                                ivBgBackdrop.setAlpha(0f);
+                                ivBgBackdrop.animate().alpha(1f).setDuration(350)
+                                        .withEndAction(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                try {
+                                                    ivBgPoster.setImageBitmap(bmp);
+                                                    ivBgPoster.setVisibility(View.VISIBLE);
+                                                    ivBgBackdrop.setVisibility(View.GONE);
+                                                    ivBgBackdrop.setAlpha(1f);
+                                                } catch (Throwable ignored) {
+                                                }
+                                            }
+                                        }).start();
+                            } else {
+                                ivBgPoster.setImageBitmap(bmp);
+                                ivBgPoster.setVisibility(View.VISIBLE);
+                                ivBgBackdrop.setVisibility(View.GONE);
+                            }
                         } catch (Throwable ignored) {
                         }
                         if (colors != null) applyAmbient(colors, true);
@@ -629,6 +754,270 @@ public class SpiderDetailActivity extends Activity {
                 });
             }
         });
+        // 预加载相邻张（只暖缓存，回调什么都不做）
+        if (backdropUrls.size() > 1) {
+            PosterLoader.BitmapCallback noop = new PosterLoader.BitmapCallback() {
+                @Override
+                public void onBitmap(Bitmap bmp) {
+                }
+            };
+            PosterLoader.loadBitmap(
+                    backdropUrls.get((idx + 1) % backdropUrls.size()), 1080, noop);
+            PosterLoader.loadBitmap(backdropUrls.get(
+                    (idx - 1 + backdropUrls.size()) % backdropUrls.size()), 1080, noop);
+        }
+    }
+
+    private void buildDots() {
+        dotsRow.removeAllViews();
+        if (backdropUrls.size() <= 1) {
+            dotsRow.setVisibility(View.GONE);
+            return;
+        }
+        dotsRow.setVisibility(View.VISIBLE);
+        for (int i = 0; i < backdropUrls.size(); i++) {
+            View dot = new View(this);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(0xFFFFFFFF);
+            dot.setBackground(d);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(6), dp(6));
+            if (i > 0) lp.leftMargin = dp(6);
+            dot.setLayoutParams(lp);
+            dotsRow.addView(dot);
+        }
+        updateDots();
+    }
+
+    private void updateDots() {
+        for (int i = 0; i < dotsRow.getChildCount(); i++) {
+            dotsRow.getChildAt(i).setAlpha(i == backdropIdx ? 1f : 0.35f);
+        }
+    }
+
+    /** 头部横滑切图：横向主导才接管（竖滚照常交给 ScrollView），
+     * 滑够 48dp 松手切换，触摸期间暂停自动轮播。返回键是子控件，
+     * 自己的触摸不走这里；播放按钮在头部下方，不受影响。 */
+    private void installCarouselTouch() {
+        header.setOnTouchListener(new View.OnTouchListener() {
+            private float downX = 0f;
+            private float downY = 0f;
+            private boolean swiping = false;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (backdropUrls.size() <= 1) return false;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getX();
+                        downY = event.getY();
+                        swiping = false;
+                        carouselHandler.removeCallbacks(carouselRunnable);
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = event.getX() - downX;
+                        float dy = event.getY() - downY;
+                        if (!swiping && Math.abs(dx) > dp(24)
+                                && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                            swiping = true;
+                            if (v.getParent() != null) {
+                                v.getParent().requestDisallowInterceptTouchEvent(true);
+                            }
+                        }
+                        return swiping;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        float dx = event.getX() - downX;
+                        if (swiping && Math.abs(dx) > dp(48)) {
+                            int next = dx < 0
+                                    ? (backdropIdx + 1) % backdropUrls.size()
+                                    : (backdropIdx - 1 + backdropUrls.size())
+                                            % backdropUrls.size();
+                            showBackdrop(next, true);
+                        }
+                        swiping = false;
+                        scheduleCarousel();
+                        return true;
+                    }
+                    default:
+                        return swiping;
+                }
+            }
+        });
+    }
+
+    // ---------- 演职员 / 相关推荐（原页构成，简介之后） ----------
+
+    /** 演职人员横滑：70dp 卡 + 54dp 圆头像 + 姓名 + 角色（原页数值）。
+     * 头像没图时露首字占位。无数据整区隐藏。 */
+    private void renderCast(TmdbClient.Info info) {
+        castRow.removeAllViews();
+        if (info.cast == null || info.cast.isEmpty()) {
+            castSection.setVisibility(View.GONE);
+            return;
+        }
+        castSection.setVisibility(View.VISIBLE);
+        for (int i = 0; i < info.cast.size(); i++) {
+            TmdbClient.Cast c = info.cast.get(i);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout avatarBox = new FrameLayout(this);
+            TextView tvInit = new TextView(this);
+            tvInit.setText(c.name.length() > 0 ? String.valueOf(c.name.charAt(0)) : "?");
+            tvInit.setTextSize(20);
+            tvInit.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvInit.setGravity(Gravity.CENTER);
+            tvInit.setTextColor(theme.textSub);
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(theme.isDark() ? 0x1AFFFFFF : theme.pillBg);
+            circle.setStroke(Math.max(1, dp(2)),
+                    theme.isDark() ? 0x38FFFFFF : theme.border);
+            tvInit.setBackground(circle);
+            avatarBox.addView(tvInit, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            ImageView avatar = new ImageView(this);
+            avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            avatar.setClipToOutline(true);
+            GradientDrawable avatarBg = new GradientDrawable();
+            avatarBg.setShape(GradientDrawable.OVAL);
+            avatarBg.setColor(theme.isDark() ? 0x1AFFFFFF : theme.pillBg);
+            avatar.setBackground(avatarBg);
+            avatarBox.addView(avatar, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            LinearLayout.LayoutParams avatarLp =
+                    new LinearLayout.LayoutParams(dp(54), dp(54));
+            avatarLp.bottomMargin = dp(6);
+            card.addView(avatarBox, avatarLp);
+            PosterLoader.loadInto(avatar, c.profileUrl);
+            TextView tvName = new TextView(this);
+            tvName.setText(c.name);
+            tvName.setTextSize(11.5f);
+            tvName.setTextColor(theme.text);
+            tvName.setGravity(Gravity.CENTER);
+            tvName.setSingleLine(true);
+            tvName.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(tvName, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            TextView tvRole = new TextView(this);
+            tvRole.setText(c.character.length() > 0 ? c.character : "演员");
+            tvRole.setTextSize(10);
+            tvRole.setTextColor(theme.textSub);
+            tvRole.setGravity(Gravity.CENTER);
+            tvRole.setSingleLine(true);
+            tvRole.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(tvRole, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    dp(70), LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = dp(14);
+            card.setLayoutParams(lp);
+            castRow.addView(card);
+        }
+    }
+
+    /** 相关推荐 3 列网格（原页 rec-grid-3 gap12，海报 2:3 圆角8）：
+     * 海报 + 片名 + 评分。点击用片名回影视主页在当前源搜索
+     * （SpiderHomeActivity 的 searchKeyword 入口），搜到就能进详情播；
+     * 推荐本身没有源线路，不能直接播。无数据整区隐藏。 */
+    private void renderRecommendations(TmdbClient.Info info) {
+        recGrid.removeAllViews();
+        if (info.recommendations == null || info.recommendations.isEmpty()) {
+            recSection.setVisibility(View.GONE);
+            return;
+        }
+        recSection.setVisibility(View.VISIBLE);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int cellW = (screenW - dp(32) - dp(24)) / 3;
+        int posterH = cellW * 3 / 2;
+        LinearLayout row = null;
+        for (int i = 0; i < info.recommendations.size(); i++) {
+            final TmdbClient.Recommendation rec = info.recommendations.get(i);
+            if (i % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (i > 0) rowLp.topMargin = dp(12);
+                row.setLayoutParams(rowLp);
+                recGrid.addView(row);
+            }
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            FrameLayout posterBox = new FrameLayout(this);
+            TextView tvInit = new TextView(this);
+            tvInit.setText(rec.title.length() > 0
+                    ? String.valueOf(rec.title.charAt(0)) : "?");
+            tvInit.setTextSize(28);
+            tvInit.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvInit.setGravity(Gravity.CENTER);
+            tvInit.setTextColor(theme.textSub);
+            tvInit.setBackground(SpiderTheme.roundedStroke(this,
+                    theme.isDark() ? 0x33000000 : theme.card,
+                    theme.isDark() ? 0x26FFFFFF : theme.border, 8));
+            posterBox.addView(tvInit, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            ImageView poster = new ImageView(this);
+            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            poster.setClipToOutline(true);
+            poster.setBackground(SpiderTheme.roundedStroke(this,
+                    theme.isDark() ? 0x33000000 : theme.card,
+                    theme.isDark() ? 0x26FFFFFF : theme.border, 8));
+            posterBox.addView(poster, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            LinearLayout.LayoutParams posterLp =
+                    new LinearLayout.LayoutParams(cellW, posterH);
+            posterLp.bottomMargin = dp(6);
+            card.addView(posterBox, posterLp);
+            PosterLoader.loadInto(poster, rec.posterUrl);
+            TextView tvName = new TextView(this);
+            tvName.setText(rec.title);
+            tvName.setTextSize(12);
+            tvName.setTextColor(theme.text);
+            tvName.setGravity(Gravity.CENTER);
+            tvName.setSingleLine(true);
+            tvName.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(tvName, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            if (rec.rating > 0) {
+                TextView tvRating = new TextView(this);
+                tvRating.setText("★ " + String.format(java.util.Locale.US,
+                        "%.1f", rec.rating));
+                tvRating.setTextSize(11);
+                tvRating.setTextColor(theme.accent);
+                tvRating.setGravity(Gravity.CENTER);
+                card.addView(tvRating, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+            card.setForeground(SpiderTheme.ripple(this, false));
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Intent in = new Intent(SpiderDetailActivity.this,
+                            SpiderHomeActivity.class);
+                    in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    in.putExtra("searchKeyword", rec.title);
+                    startActivity(in);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    cellW, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i % 3 > 0) lp.leftMargin = dp(12);
+            card.setLayoutParams(lp);
+            row.addView(card);
+        }
     }
 
     /** meta chip 化：备注 accent 高亮（更到哪了最该醒目），年份/地区普通 chip；
@@ -672,7 +1061,7 @@ public class SpiderDetailActivity extends Activity {
         chip.setSingleLine(true);
         chip.setEllipsize(TextUtils.TruncateAt.END);
         chip.setMaxWidth(dp(150));
-        chip.setPadding(dp(10), dp(4), dp(10), dp(4));
+        chip.setPadding(dp(12), dp(4), dp(12), dp(4));
         if (highlight) {
             chip.setBackground(SpiderTheme.roundedStroke(this,
                     AmbientColor.withAlpha(theme.accent, 0x2E), theme.accent, 12));
@@ -686,7 +1075,7 @@ public class SpiderDetailActivity extends Activity {
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        if (metaRow.getChildCount() > 0) lp.leftMargin = dp(6);
+        if (metaRow.getChildCount() > 0) lp.leftMargin = dp(8);
         chip.setLayoutParams(lp);
         metaRow.addView(chip);
     }

@@ -130,6 +130,9 @@ public class SpiderHomeActivity extends Activity {
 
     private boolean searchMode = false;
     private String searchKey = "";
+    /** 详情页相关推荐点击带来的待搜片名：主页还没加载完时先存着，
+     * loadHome 完成（api/当前源就绪）后再触发 doSearch。 */
+    private String pendingSearchKeyword = null;
 
     private int homeSeq = 0;
     private int catSeq = 0;
@@ -442,7 +445,28 @@ public class SpiderHomeActivity extends Activity {
             }
         });
 
+        // 详情页相关推荐点击进主页搜索（新实例时 api 还没就绪，先存待搜）
+        String kw = getIntent() == null ? null
+                : getIntent().getStringExtra("searchKeyword");
+        if (kw != null && kw.trim().length() > 0) pendingSearchKeyword = kw.trim();
         loadHome();
+    }
+
+    /** 详情页相关推荐点击：CLEAR_TOP|SINGLE_TOP 回到已有主页实例，
+     * 用片名在当前源搜索（api 已就绪直接搜；没就绪存待搜）。 */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String kw = intent == null ? null : intent.getStringExtra("searchKeyword");
+        if (kw == null || kw.trim().length() == 0) return;
+        kw = kw.trim();
+        if (api == null) {
+            pendingSearchKeyword = kw;
+            return;
+        }
+        etSearch.setText(kw);
+        doSearch();
     }
 
     @Override
@@ -745,7 +769,12 @@ public class SpiderHomeActivity extends Activity {
                             // 第 11 期 fix7：__search__ 是伪分类不是蜘蛛分类，loadHome 完成
                             // 时如果当前停在搜索 tab（比如同源重选），当成没分类、回到第一
                             // 个真实分类，绝不能把 __search__ 发给蜘蛛。
-                            if (currentTid == null || SEARCH_TID.equals(currentTid)) {
+                            if (pendingSearchKeyword != null) {
+                                String kw = pendingSearchKeyword;
+                                pendingSearchKeyword = null;
+                                etSearch.setText(kw);
+                                doSearch();
+                            } else if (currentTid == null || SEARCH_TID.equals(currentTid)) {
                                 loadCategory(cats.get(0).typeId, cats.get(0).typeName, true);
                             } else {
                                 loadCategory(currentTid, currentTidName, false);

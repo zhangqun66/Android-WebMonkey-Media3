@@ -1,0 +1,1341 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index 0727a02..b5b237f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -8,12 +8,15 @@ import android.graphics.Bitmap;
+ import android.graphics.drawable.Drawable;
+ import android.graphics.drawable.GradientDrawable;
+ import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
+ import android.os.Bundle;
+ import android.text.SpannableString;
+ import android.text.Spanned;
+ import android.text.TextUtils;
+ import android.text.style.ForegroundColorSpan;
+ import android.view.Gravity;
++import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.Window;
+@@ -74,6 +77,22 @@ public class SpiderDetailActivity extends Activity {
+     private boolean tmdbBackdropShown = false;
+     private boolean vodDescEmpty = true;
+ 
++    // 剧照轮播（原页 Swiper loop+autoplay 4000 的原生实现）：双层
++    // ImageView 交叉淡入，手指横滑切换 + 指示点，触摸暂停自动轮播。
++    private final List<String> backdropUrls = new ArrayList<String>();
++    private int backdropIdx = 0;
++    private int backdropToken = 0;
++    private boolean resumed = false;
++    private final Handler carouselHandler = new Handler(Looper.getMainLooper());
++    private final Runnable carouselRunnable = new Runnable() {
++        @Override
++        public void run() {
++            if (destroyed || !resumed || backdropUrls.size() <= 1) return;
++            showBackdrop((backdropIdx + 1) % backdropUrls.size(), true);
++            scheduleCarousel();
++        }
++    };
++
+     private View rootLayout;
+     private GlowBackgroundView glowBg;
+     private View ambientBg;
+@@ -81,10 +100,11 @@ public class SpiderDetailActivity extends Activity {
+     private ImageView ivBgBackdrop;
+     private View bgScrim;
+     private ImageButton btnBack;
+-    private View posterCard;
+-    private ImageView ivPoster;
+-    private TextView tvInitial;
++    private View header;
++    private TextView tvNavTitle;
+     private TextView tvTitle;
++    private TextView tvSubTitle;
++    private LinearLayout dotsRow;
+     private LinearLayout metaRow;
+     private TextView tvDirector;
+     private TextView tvActor;
+@@ -107,8 +127,17 @@ public class SpiderDetailActivity extends Activity {
+     private LinearLayout descSection;
+     private View barDesc;
+     private TextView tvDescTitle;
++    private LinearLayout descCard;
+     private TextView tvDesc;
+     private Button btnDescToggle;
++    private LinearLayout castSection;
++    private View barCast;
++    private TextView tvCastTitle;
++    private LinearLayout castRow;
++    private LinearLayout recSection;
++    private View barRec;
++    private TextView tvRecTitle;
++    private LinearLayout recGrid;
+     private ProgressBar progress;
+     private LinearLayout errorBox;
+     private TextView tvError;
+@@ -164,11 +193,12 @@ public class SpiderDetailActivity extends Activity {
+         ivBgPoster = (ImageView) findViewById(R.id.iv_bg_poster);
+         ivBgBackdrop = (ImageView) findViewById(R.id.iv_bg_backdrop);
+         bgScrim = findViewById(R.id.bg_scrim);
++        header = findViewById(R.id.header);
+         btnBack = (ImageButton) findViewById(R.id.btn_back);
+-        posterCard = findViewById(R.id.poster_card);
+-        ivPoster = (ImageView) findViewById(R.id.iv_poster);
+-        tvInitial = (TextView) findViewById(R.id.tv_initial);
++        tvNavTitle = (TextView) findViewById(R.id.tv_nav_title);
+         tvTitle = (TextView) findViewById(R.id.tv_title);
++        tvSubTitle = (TextView) findViewById(R.id.tv_sub_title);
++        dotsRow = (LinearLayout) findViewById(R.id.dots_row);
+         metaRow = (LinearLayout) findViewById(R.id.meta_row);
+         tvDirector = (TextView) findViewById(R.id.tv_director);
+         tvActor = (TextView) findViewById(R.id.tv_actor);
+@@ -191,8 +221,17 @@ public class SpiderDetailActivity extends Activity {
+         descSection = (LinearLayout) findViewById(R.id.desc_section);
+         barDesc = findViewById(R.id.bar_desc);
+         tvDescTitle = (TextView) findViewById(R.id.tv_desc_title);
++        descCard = (LinearLayout) findViewById(R.id.desc_card);
+         tvDesc = (TextView) findViewById(R.id.tv_desc);
+         btnDescToggle = (Button) findViewById(R.id.btn_desc_toggle);
++        castSection = (LinearLayout) findViewById(R.id.cast_section);
++        barCast = findViewById(R.id.bar_cast);
++        tvCastTitle = (TextView) findViewById(R.id.tv_cast_title);
++        castRow = (LinearLayout) findViewById(R.id.cast_row);
++        recSection = (LinearLayout) findViewById(R.id.rec_section);
++        barRec = findViewById(R.id.bar_rec);
++        tvRecTitle = (TextView) findViewById(R.id.tv_rec_title);
++        recGrid = (LinearLayout) findViewById(R.id.rec_grid);
+         progress = (ProgressBar) findViewById(R.id.progress);
+         errorBox = (LinearLayout) findViewById(R.id.error_box);
+         tvError = (TextView) findViewById(R.id.tv_error);
+@@ -202,8 +241,9 @@ public class SpiderDetailActivity extends Activity {
+ 
+         // 先把列表页带来的名字和海报画出来，详情到了再补全
+         tvTitle.setText(vodName);
+-        tvInitial.setText(vodName.length() > 0 ? String.valueOf(vodName.charAt(0)) : "?");
++        tvNavTitle.setText(vodName);
+         loadPoster(vodPic);
++        installCarouselTouch();
+ 
+         btnBack.setOnClickListener(new View.OnClickListener() {
+             @Override
+@@ -254,9 +294,24 @@ public class SpiderDetailActivity extends Activity {
+         if (isMusicMode) renderMusic(); else loadDetail();
+     }
+ 
++    @Override
++    protected void onResume() {
++        super.onResume();
++        resumed = true;
++        scheduleCarousel();
++    }
++
++    @Override
++    protected void onPause() {
++        resumed = false;
++        carouselHandler.removeCallbacks(carouselRunnable);
++        super.onPause();
++    }
++
+     @Override
+     protected void onDestroy() {
+         destroyed = true;
++        carouselHandler.removeCallbacks(carouselRunnable);
+         super.onDestroy();
+     }
+ 
+@@ -271,24 +326,36 @@ public class SpiderDetailActivity extends Activity {
+         btnBack.setBackground(backBg);
+         btnBack.setColorFilter(theme.isDark() ? 0xFFFFFFFF : theme.text);
+         btnBack.setForeground(SpiderTheme.ripple(this, true));
+-        // 小海报卡：圆角描边，图片按背景轮廓裁圆角
+-        posterCard.setBackground(SpiderTheme.roundedStroke(this, theme.card,
+-                theme.isDark() ? 0x66FFFFFF : theme.border, 12));
+-        posterCard.setClipToOutline(true);
+-        ivPoster.setClipToOutline(true);
++        tvNavTitle.setTextColor(theme.isDark() ? 0xFFFFFFFF : theme.text);
+         tvTitle.setTextColor(theme.isDark() ? 0xFFFFFFFF : theme.text);
++        tvSubTitle.setTextColor(theme.isDark() ? 0xCCFFFFFF : theme.textSub);
+         // 主播放按钮：整宽 accent 胶囊，图标+「播放」横排整体居中
+         // （fix2：原 compound drawable 贴按钮左边缘、文字单独居中，看着散）
+-        btnPlay.setBackground(SpiderTheme.rounded(this, theme.accent, 26));
++        // 原页播放按钮是横向渐变（#00a884→#00d2f0）；这里用主题 accent
++        // 深一档 → accent 的渐变，跟 11 主题走
++        GradientDrawable playBg = new GradientDrawable(
++                GradientDrawable.Orientation.LEFT_RIGHT,
++                new int[] { AmbientColor.blend(theme.accent, 0xFF000000, 0.25f),
++                        theme.accent });
++        playBg.setCornerRadius(dp(24));
++        btnPlay.setBackground(playBg);
+         btnPlay.setForeground(SpiderTheme.ripple(this, false));
+         ivPlayIcon.setColorFilter(theme.accentText);
+         tvPlayText.setTextColor(theme.accentText);
+         barSrc.setBackgroundColor(theme.accent);
+         barEps.setBackgroundColor(theme.accent);
+         barDesc.setBackgroundColor(theme.accent);
++        barCast.setBackgroundColor(theme.accent);
++        barRec.setBackgroundColor(theme.accent);
+         tvSrcTitle.setTextColor(theme.text);
+         tvEpsTitle.setTextColor(theme.text);
+         tvDescTitle.setTextColor(theme.text);
++        tvCastTitle.setTextColor(theme.text);
++        tvRecTitle.setTextColor(theme.text);
++        // 简介毛玻璃卡（原页 rgba(0,0,0,0.32)+描边+圆角12）
++        descCard.setBackground(SpiderTheme.roundedStroke(this,
++                theme.isDark() ? 0x52000000 : theme.card,
++                theme.isDark() ? 0x14FFFFFF : theme.border, 12));
+         tvSrcCount.setTextColor(theme.textSub);
+         tvEpsCount.setTextColor(theme.textSub);
+         tvDesc.setTextColor(theme.textSub);
+@@ -367,11 +434,8 @@ public class SpiderDetailActivity extends Activity {
+                         if (destroyed || isFinishing()) return;
+                         if (!url.equals(posterUrlShown)) return;
+                         try {
+-                            ivPoster.setImageBitmap(bmp);
+-                            ivPoster.setVisibility(View.VISIBLE);
+                             // 头部大图直显列表海报（不虚化）。TMDB 剧照
+-                            // 在独立上层 ivBgBackdrop，列表图晚到也只在
+-                            // 下层，不会盖掉已上的剧照。
++                            // 轮播已上时列表图不盖回去。
+                             if (!tmdbBackdropShown) {
+                                 ivBgPoster.setImageBitmap(bmp);
+                                 ivBgPoster.setVisibility(View.VISIBLE);
+@@ -441,6 +505,9 @@ public class SpiderDetailActivity extends Activity {
+         progress.setVisibility(View.GONE);
+         errorBox.setVisibility(View.GONE);
+         descSection.setVisibility(View.GONE);
++        castSection.setVisibility(View.GONE);
++        recSection.setVisibility(View.GONE);
++        tvSubTitle.setVisibility(View.GONE);
+         metaRow.removeAllViews();
+         tvDirector.setVisibility(View.GONE);
+         tvActor.setVisibility(View.GONE);
+@@ -533,8 +600,7 @@ public class SpiderDetailActivity extends Activity {
+     private void render(SpiderHelper.Vod v) {
+         vod = v;
+         tvTitle.setText(v.vod_name);
+-        tvInitial.setText(v.vod_name != null && v.vod_name.length() > 0
+-                ? String.valueOf(v.vod_name.charAt(0)) : "?");
++        tvNavTitle.setText(v.vod_name);
+         // 有些源的 detailContent 取图取空了（4KVM 播放页海报是懒加载，
+         // 源读 src 先拿到 data: 占位，vod_pic 就是空的），这时别拿空去盖掉
+         // 列表带来的海报，留着列表那张；播放页的封面也跟着用这张。
+@@ -588,7 +654,16 @@ public class SpiderDetailActivity extends Activity {
+      */
+     private void applyTmdb(final TmdbClient.Info info) {
+         tmdbInfo = info;
++        // 原名副标题（原页 hero-sub-title；与标题相同就不重复显示）
++        if (info.originalTitle != null && info.originalTitle.length() > 0
++                && !info.originalTitle.equals(info.title)
++                && (vod == null || !info.originalTitle.equals(vod.vod_name))) {
++            tvSubTitle.setText(info.originalTitle);
++            tvSubTitle.setVisibility(View.VISIBLE);
++        }
+         if (vod != null) renderMeta(vod);
++        renderCast(info);
++        renderRecommendations(info);
+         if (vodDescEmpty && info.overview != null && info.overview.length() > 0) {
+             descSection.setVisibility(View.VISIBLE);
+             tvDesc.setText(info.overview);
+@@ -596,14 +671,47 @@ public class SpiderDetailActivity extends Activity {
+             descExpanded = false;
+             btnDescToggle.setText("展开简介");
+         }
+-        // 列表海报为空时小卡用 TMDB 海报兜底（有列表图就保持列表图）
++        // 列表海报为空时头部大图用 TMDB 海报兜底（有列表图先直显列表图，
++        // 剧照轮播到了再淡入替换）
+         if ((posterUrlShown == null || posterUrlShown.length() == 0)
+                 && info.posterUrl.length() > 0) {
+             loadPoster(info.posterUrl);
+         }
+-        if (info.backdropUrl.length() == 0) return;
++        // 剧照轮播：backdrops 多图（原页 Swiper），一张也没有就保持列表图
++        List<String> urls = new ArrayList<String>();
++        if (info.backdrops != null) urls.addAll(info.backdrops);
++        if (urls.isEmpty() && info.backdropUrl.length() > 0) urls.add(info.backdropUrl);
++        if (!urls.isEmpty()) setupCarousel(urls);
++    }
++
++    // ---------- 剧照轮播（原页 Swiper loop + autoplay 4000 原生实现） ----------
++
++    private void setupCarousel(List<String> urls) {
++        backdropUrls.clear();
++        backdropUrls.addAll(urls);
++        backdropIdx = 0;
++        buildDots();
++        showBackdrop(0, true);
++        scheduleCarousel();
++    }
++
++    private void scheduleCarousel() {
++        carouselHandler.removeCallbacks(carouselRunnable);
++        if (resumed && !destroyed && backdropUrls.size() > 1) {
++            carouselHandler.postDelayed(carouselRunnable, 4000);
++        }
++    }
++
++    /** 显示第 idx 张剧照：上层淡入盖住下层，淡入完把图落到下层，
++     * 上层收起等下一张；相邻张预加载进缓存。token 防乱序回调盖图。 */
++    private void showBackdrop(final int idx, final boolean animate) {
++        if (idx < 0 || idx >= backdropUrls.size()) return;
++        backdropIdx = idx;
++        updateDots();
++        final int token = ++backdropToken;
++        final String url = backdropUrls.get(idx);
+         // 剧照按 1080px 宽解码（默认 360 拉满屏会糊，高清就白拿了）
+-        PosterLoader.loadBitmap(info.backdropUrl, 1080, new PosterLoader.BitmapCallback() {
++        PosterLoader.loadBitmap(url, 1080, new PosterLoader.BitmapCallback() {
+             @Override
+             public void onBitmap(final Bitmap bmp) {
+                 if (bmp == null) return;
+@@ -614,14 +722,31 @@ public class SpiderDetailActivity extends Activity {
+                     @Override
+                     public void run() {
+                         if (destroyed || isFinishing()) return;
++                        if (token != backdropToken) return;
+                         try {
+-                            // 上层淡入替换下层列表图，不闪空白
+-                            ivBgBackdrop.setImageBitmap(bmp);
+-                            ivBgBackdrop.setVisibility(View.VISIBLE);
+-                            ivBgBackdrop.setAlpha(0f);
+-                            ivBgBackdrop.animate().alpha(1f)
+-                                    .setDuration(250).start();
+                             tmdbBackdropShown = true;
++                            if (animate && ivBgPoster.getVisibility() == View.VISIBLE) {
++                                ivBgBackdrop.setImageBitmap(bmp);
++                                ivBgBackdrop.setVisibility(View.VISIBLE);
++                                ivBgBackdrop.setAlpha(0f);
++                                ivBgBackdrop.animate().alpha(1f).setDuration(350)
++                                        .withEndAction(new Runnable() {
++                                            @Override
++                                            public void run() {
++                                                try {
++                                                    ivBgPoster.setImageBitmap(bmp);
++                                                    ivBgPoster.setVisibility(View.VISIBLE);
++                                                    ivBgBackdrop.setVisibility(View.GONE);
++                                                    ivBgBackdrop.setAlpha(1f);
++                                                } catch (Throwable ignored) {
++                                                }
++                                            }
++                                        }).start();
++                            } else {
++                                ivBgPoster.setImageBitmap(bmp);
++                                ivBgPoster.setVisibility(View.VISIBLE);
++                                ivBgBackdrop.setVisibility(View.GONE);
++                            }
+                         } catch (Throwable ignored) {
+                         }
+                         if (colors != null) applyAmbient(colors, true);
+@@ -629,6 +754,270 @@ public class SpiderDetailActivity extends Activity {
+                 });
+             }
+         });
++        // 预加载相邻张（只暖缓存，回调什么都不做）
++        if (backdropUrls.size() > 1) {
++            PosterLoader.BitmapCallback noop = new PosterLoader.BitmapCallback() {
++                @Override
++                public void onBitmap(Bitmap bmp) {
++                }
++            };
++            PosterLoader.loadBitmap(
++                    backdropUrls.get((idx + 1) % backdropUrls.size()), 1080, noop);
++            PosterLoader.loadBitmap(backdropUrls.get(
++                    (idx - 1 + backdropUrls.size()) % backdropUrls.size()), 1080, noop);
++        }
++    }
++
++    private void buildDots() {
++        dotsRow.removeAllViews();
++        if (backdropUrls.size() <= 1) {
++            dotsRow.setVisibility(View.GONE);
++            return;
++        }
++        dotsRow.setVisibility(View.VISIBLE);
++        for (int i = 0; i < backdropUrls.size(); i++) {
++            View dot = new View(this);
++            GradientDrawable d = new GradientDrawable();
++            d.setShape(GradientDrawable.OVAL);
++            d.setColor(0xFFFFFFFF);
++            dot.setBackground(d);
++            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(6), dp(6));
++            if (i > 0) lp.leftMargin = dp(6);
++            dot.setLayoutParams(lp);
++            dotsRow.addView(dot);
++        }
++        updateDots();
++    }
++
++    private void updateDots() {
++        for (int i = 0; i < dotsRow.getChildCount(); i++) {
++            dotsRow.getChildAt(i).setAlpha(i == backdropIdx ? 1f : 0.35f);
++        }
++    }
++
++    /** 头部横滑切图：横向主导才接管（竖滚照常交给 ScrollView），
++     * 滑够 48dp 松手切换，触摸期间暂停自动轮播。返回键是子控件，
++     * 自己的触摸不走这里；播放按钮在头部下方，不受影响。 */
++    private void installCarouselTouch() {
++        header.setOnTouchListener(new View.OnTouchListener() {
++            private float downX = 0f;
++            private float downY = 0f;
++            private boolean swiping = false;
++
++            @Override
++            public boolean onTouch(View v, MotionEvent event) {
++                if (backdropUrls.size() <= 1) return false;
++                switch (event.getActionMasked()) {
++                    case MotionEvent.ACTION_DOWN:
++                        downX = event.getX();
++                        downY = event.getY();
++                        swiping = false;
++                        carouselHandler.removeCallbacks(carouselRunnable);
++                        return true;
++                    case MotionEvent.ACTION_MOVE: {
++                        float dx = event.getX() - downX;
++                        float dy = event.getY() - downY;
++                        if (!swiping && Math.abs(dx) > dp(24)
++                                && Math.abs(dx) > Math.abs(dy) * 1.5f) {
++                            swiping = true;
++                            if (v.getParent() != null) {
++                                v.getParent().requestDisallowInterceptTouchEvent(true);
++                            }
++                        }
++                        return swiping;
++                    }
++                    case MotionEvent.ACTION_UP:
++                    case MotionEvent.ACTION_CANCEL: {
++                        float dx = event.getX() - downX;
++                        if (swiping && Math.abs(dx) > dp(48)) {
++                            int next = dx < 0
++                                    ? (backdropIdx + 1) % backdropUrls.size()
++                                    : (backdropIdx - 1 + backdropUrls.size())
++                                            % backdropUrls.size();
++                            showBackdrop(next, true);
++                        }
++                        swiping = false;
++                        scheduleCarousel();
++                        return true;
++                    }
++                    default:
++                        return swiping;
++                }
++            }
++        });
++    }
++
++    // ---------- 演职员 / 相关推荐（原页构成，简介之后） ----------
++
++    /** 演职人员横滑：70dp 卡 + 54dp 圆头像 + 姓名 + 角色（原页数值）。
++     * 头像没图时露首字占位。无数据整区隐藏。 */
++    private void renderCast(TmdbClient.Info info) {
++        castRow.removeAllViews();
++        if (info.cast == null || info.cast.isEmpty()) {
++            castSection.setVisibility(View.GONE);
++            return;
++        }
++        castSection.setVisibility(View.VISIBLE);
++        for (int i = 0; i < info.cast.size(); i++) {
++            TmdbClient.Cast c = info.cast.get(i);
++            LinearLayout card = new LinearLayout(this);
++            card.setOrientation(LinearLayout.VERTICAL);
++            card.setGravity(Gravity.CENTER_HORIZONTAL);
++            FrameLayout avatarBox = new FrameLayout(this);
++            TextView tvInit = new TextView(this);
++            tvInit.setText(c.name.length() > 0 ? String.valueOf(c.name.charAt(0)) : "?");
++            tvInit.setTextSize(20);
++            tvInit.setTypeface(null, android.graphics.Typeface.BOLD);
++            tvInit.setGravity(Gravity.CENTER);
++            tvInit.setTextColor(theme.textSub);
++            GradientDrawable circle = new GradientDrawable();
++            circle.setShape(GradientDrawable.OVAL);
++            circle.setColor(theme.isDark() ? 0x1AFFFFFF : theme.pillBg);
++            circle.setStroke(Math.max(1, dp(2)),
++                    theme.isDark() ? 0x38FFFFFF : theme.border);
++            tvInit.setBackground(circle);
++            avatarBox.addView(tvInit, new FrameLayout.LayoutParams(
++                    FrameLayout.LayoutParams.MATCH_PARENT,
++                    FrameLayout.LayoutParams.MATCH_PARENT));
++            ImageView avatar = new ImageView(this);
++            avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
++            avatar.setClipToOutline(true);
++            GradientDrawable avatarBg = new GradientDrawable();
++            avatarBg.setShape(GradientDrawable.OVAL);
++            avatarBg.setColor(theme.isDark() ? 0x1AFFFFFF : theme.pillBg);
++            avatar.setBackground(avatarBg);
++            avatarBox.addView(avatar, new FrameLayout.LayoutParams(
++                    FrameLayout.LayoutParams.MATCH_PARENT,
++                    FrameLayout.LayoutParams.MATCH_PARENT));
++            LinearLayout.LayoutParams avatarLp =
++                    new LinearLayout.LayoutParams(dp(54), dp(54));
++            avatarLp.bottomMargin = dp(6);
++            card.addView(avatarBox, avatarLp);
++            PosterLoader.loadInto(avatar, c.profileUrl);
++            TextView tvName = new TextView(this);
++            tvName.setText(c.name);
++            tvName.setTextSize(11.5f);
++            tvName.setTextColor(theme.text);
++            tvName.setGravity(Gravity.CENTER);
++            tvName.setSingleLine(true);
++            tvName.setEllipsize(TextUtils.TruncateAt.END);
++            card.addView(tvName, new LinearLayout.LayoutParams(
++                    LinearLayout.LayoutParams.MATCH_PARENT,
++                    LinearLayout.LayoutParams.WRAP_CONTENT));
++            TextView tvRole = new TextView(this);
++            tvRole.setText(c.character.length() > 0 ? c.character : "演员");
++            tvRole.setTextSize(10);
++            tvRole.setTextColor(theme.textSub);
++            tvRole.setGravity(Gravity.CENTER);
++            tvRole.setSingleLine(true);
++            tvRole.setEllipsize(TextUtils.TruncateAt.END);
++            card.addView(tvRole, new LinearLayout.LayoutParams(
++                    LinearLayout.LayoutParams.MATCH_PARENT,
++                    LinearLayout.LayoutParams.WRAP_CONTENT));
++            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++                    dp(70), LinearLayout.LayoutParams.WRAP_CONTENT);
++            if (i > 0) lp.leftMargin = dp(14);
++            card.setLayoutParams(lp);
++            castRow.addView(card);
++        }
++    }
++
++    /** 相关推荐 3 列网格（原页 rec-grid-3 gap12，海报 2:3 圆角8）：
++     * 海报 + 片名 + 评分。点击用片名回影视主页在当前源搜索
++     * （SpiderHomeActivity 的 searchKeyword 入口），搜到就能进详情播；
++     * 推荐本身没有源线路，不能直接播。无数据整区隐藏。 */
++    private void renderRecommendations(TmdbClient.Info info) {
++        recGrid.removeAllViews();
++        if (info.recommendations == null || info.recommendations.isEmpty()) {
++            recSection.setVisibility(View.GONE);
++            return;
++        }
++        recSection.setVisibility(View.VISIBLE);
++        int screenW = getResources().getDisplayMetrics().widthPixels;
++        int cellW = (screenW - dp(32) - dp(24)) / 3;
++        int posterH = cellW * 3 / 2;
++        LinearLayout row = null;
++        for (int i = 0; i < info.recommendations.size(); i++) {
++            final TmdbClient.Recommendation rec = info.recommendations.get(i);
++            if (i % 3 == 0) {
++                row = new LinearLayout(this);
++                row.setOrientation(LinearLayout.HORIZONTAL);
++                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
++                        LinearLayout.LayoutParams.MATCH_PARENT,
++                        LinearLayout.LayoutParams.WRAP_CONTENT);
++                if (i > 0) rowLp.topMargin = dp(12);
++                row.setLayoutParams(rowLp);
++                recGrid.addView(row);
++            }
++            LinearLayout card = new LinearLayout(this);
++            card.setOrientation(LinearLayout.VERTICAL);
++            FrameLayout posterBox = new FrameLayout(this);
++            TextView tvInit = new TextView(this);
++            tvInit.setText(rec.title.length() > 0
++                    ? String.valueOf(rec.title.charAt(0)) : "?");
++            tvInit.setTextSize(28);
++            tvInit.setTypeface(null, android.graphics.Typeface.BOLD);
++            tvInit.setGravity(Gravity.CENTER);
++            tvInit.setTextColor(theme.textSub);
++            tvInit.setBackground(SpiderTheme.roundedStroke(this,
++                    theme.isDark() ? 0x33000000 : theme.card,
++                    theme.isDark() ? 0x26FFFFFF : theme.border, 8));
++            posterBox.addView(tvInit, new FrameLayout.LayoutParams(
++                    FrameLayout.LayoutParams.MATCH_PARENT,
++                    FrameLayout.LayoutParams.MATCH_PARENT));
++            ImageView poster = new ImageView(this);
++            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
++            poster.setClipToOutline(true);
++            poster.setBackground(SpiderTheme.roundedStroke(this,
++                    theme.isDark() ? 0x33000000 : theme.card,
++                    theme.isDark() ? 0x26FFFFFF : theme.border, 8));
++            posterBox.addView(poster, new FrameLayout.LayoutParams(
++                    FrameLayout.LayoutParams.MATCH_PARENT,
++                    FrameLayout.LayoutParams.MATCH_PARENT));
++            LinearLayout.LayoutParams posterLp =
++                    new LinearLayout.LayoutParams(cellW, posterH);
++            posterLp.bottomMargin = dp(6);
++            card.addView(posterBox, posterLp);
++            PosterLoader.loadInto(poster, rec.posterUrl);
++            TextView tvName = new TextView(this);
++            tvName.setText(rec.title);
++            tvName.setTextSize(12);
++            tvName.setTextColor(theme.text);
++            tvName.setGravity(Gravity.CENTER);
++            tvName.setSingleLine(true);
++            tvName.setEllipsize(TextUtils.TruncateAt.END);
++            card.addView(tvName, new LinearLayout.LayoutParams(
++                    LinearLayout.LayoutParams.MATCH_PARENT,
++                    LinearLayout.LayoutParams.WRAP_CONTENT));
++            if (rec.rating > 0) {
++                TextView tvRating = new TextView(this);
++                tvRating.setText("★ " + String.format(java.util.Locale.US,
++                        "%.1f", rec.rating));
++                tvRating.setTextSize(11);
++                tvRating.setTextColor(theme.accent);
++                tvRating.setGravity(Gravity.CENTER);
++                card.addView(tvRating, new LinearLayout.LayoutParams(
++                        LinearLayout.LayoutParams.MATCH_PARENT,
++                        LinearLayout.LayoutParams.WRAP_CONTENT));
++            }
++            card.setForeground(SpiderTheme.ripple(this, false));
++            card.setOnClickListener(new View.OnClickListener() {
++                @Override
++                public void onClick(View v) {
++                    Intent in = new Intent(SpiderDetailActivity.this,
++                            SpiderHomeActivity.class);
++                    in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
++                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
++                    in.putExtra("searchKeyword", rec.title);
++                    startActivity(in);
++                }
++            });
++            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++                    cellW, LinearLayout.LayoutParams.WRAP_CONTENT);
++            if (i % 3 > 0) lp.leftMargin = dp(12);
++            card.setLayoutParams(lp);
++            row.addView(card);
++        }
+     }
+ 
+     /** meta chip 化：备注 accent 高亮（更到哪了最该醒目），年份/地区普通 chip；
+@@ -672,7 +1061,7 @@ public class SpiderDetailActivity extends Activity {
+         chip.setSingleLine(true);
+         chip.setEllipsize(TextUtils.TruncateAt.END);
+         chip.setMaxWidth(dp(150));
+-        chip.setPadding(dp(10), dp(4), dp(10), dp(4));
++        chip.setPadding(dp(12), dp(4), dp(12), dp(4));
+         if (highlight) {
+             chip.setBackground(SpiderTheme.roundedStroke(this,
+                     AmbientColor.withAlpha(theme.accent, 0x2E), theme.accent, 12));
+@@ -686,7 +1075,7 @@ public class SpiderDetailActivity extends Activity {
+         }
+         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+-        if (metaRow.getChildCount() > 0) lp.leftMargin = dp(6);
++        if (metaRow.getChildCount() > 0) lp.leftMargin = dp(8);
+         chip.setLayoutParams(lp);
+         metaRow.addView(chip);
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index 602ea16..8904ffd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -130,6 +130,9 @@ public class SpiderHomeActivity extends Activity {
+ 
+     private boolean searchMode = false;
+     private String searchKey = "";
++    /** 详情页相关推荐点击带来的待搜片名：主页还没加载完时先存着，
++     * loadHome 完成（api/当前源就绪）后再触发 doSearch。 */
++    private String pendingSearchKeyword = null;
+ 
+     private int homeSeq = 0;
+     private int catSeq = 0;
+@@ -442,9 +445,30 @@ public class SpiderHomeActivity extends Activity {
+             }
+         });
+ 
++        // 详情页相关推荐点击进主页搜索（新实例时 api 还没就绪，先存待搜）
++        String kw = getIntent() == null ? null
++                : getIntent().getStringExtra("searchKeyword");
++        if (kw != null && kw.trim().length() > 0) pendingSearchKeyword = kw.trim();
+         loadHome();
+     }
+ 
++    /** 详情页相关推荐点击：CLEAR_TOP|SINGLE_TOP 回到已有主页实例，
++     * 用片名在当前源搜索（api 已就绪直接搜；没就绪存待搜）。 */
++    @Override
++    protected void onNewIntent(Intent intent) {
++        super.onNewIntent(intent);
++        setIntent(intent);
++        String kw = intent == null ? null : intent.getStringExtra("searchKeyword");
++        if (kw == null || kw.trim().length() == 0) return;
++        kw = kw.trim();
++        if (api == null) {
++            pendingSearchKeyword = kw;
++            return;
++        }
++        etSearch.setText(kw);
++        doSearch();
++    }
++
+     @Override
+     protected void onResume() {
+         super.onResume();
+@@ -745,7 +769,12 @@ public class SpiderHomeActivity extends Activity {
+                             // 第 11 期 fix7：__search__ 是伪分类不是蜘蛛分类，loadHome 完成
+                             // 时如果当前停在搜索 tab（比如同源重选），当成没分类、回到第一
+                             // 个真实分类，绝不能把 __search__ 发给蜘蛛。
+-                            if (currentTid == null || SEARCH_TID.equals(currentTid)) {
++                            if (pendingSearchKeyword != null) {
++                                String kw = pendingSearchKeyword;
++                                pendingSearchKeyword = null;
++                                etSearch.setText(kw);
++                                doSearch();
++                            } else if (currentTid == null || SEARCH_TID.equals(currentTid)) {
+                                 loadCategory(cats.get(0).typeId, cats.get(0).typeName, true);
+                             } else {
+                                 loadCategory(currentTid, currentTidName, false);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java
+index 0e67e05..ac7ae40 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/TmdbClient.java
+@@ -50,6 +50,8 @@ public String profileUrl = "";
+ public static class Recommendation {
+ public String title = "";
+ public String posterUrl = "";
++/** 评分 0~10；-1 表示没有。 */
++public double rating = -1;
+ }
+ 
+ public static class Info {
+@@ -265,6 +267,8 @@ Recommendation rec = new Recommendation();
+ rec.title = r.optString("title", "");
+ if (rec.title.length() == 0) rec.title = r.optString("name", "");
+ rec.posterUrl = imageUrl(r.optString("poster_path", ""), "w342");
++double vote = r.optDouble("vote_average", 0);
++rec.rating = vote > 0 ? vote : -1;
+ if (rec.title.length() > 0) info.recommendations.add(rec);
+ }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
+index be85274..9cfb95a 100644
+--- a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
++++ b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
+@@ -1,8 +1,12 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<!-- 影视详情页 B2 版式（2026-12-08 定稿）：头部大图直显不虚化（TMDB 剧照
+-     或列表海报图）顶部约 55% + 渐变遮罩
+-     溶入下半页主色渐变，左下清晰小海报卡 + 标题/meta chip，整宽「播放」按钮，
+-     顺序信息 → 线路 → 选集 → 简介。颜色全在代码里按主题/主色刷，这里只定结构。
++<!-- 影视详情页（2026-12-08 第二批）：按 spider.zip 里 TMDB 中间页
++     (ExperimentUiTmdbTemplate) 的版式逐项翻译成原生 XML——剧照轮播大图
++     (52vh 羽化) + 内容上移 50dp + 居中大标题 29sp + 原名副标题 + pill 居中
++     + 整宽播放按钮 48dp/圆角24 + 分区标题 16sp 左竖条 + 简介毛玻璃卡
++     + 演职员横滑 (70dp 卡/54dp 圆头像) + 相关推荐 3 列网格。
++     原页没有线路/选集，插入播放按钮之后、简介之前（不破坏原页层级，
++     顺序仍是信息 → 线路 → 选集 → 简介 → 演职员 → 推荐）。
++     小海报卡已去掉（用户 2026-12-08 定）。颜色全在代码里按主题/主色刷。
+      安全区：根布局 fitsSystemWindows。 -->
+ <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+     android:id="@+id/root_layout"
+@@ -35,14 +39,13 @@
+             android:layout_height="wrap_content"
+             android:orientation="vertical">
+ 
+-            <!-- 头部：大图直显背景 + 遮罩 + 返回 + 信息行 + 播放按钮 -->
++            <!-- 头部大图：原页 52vh（min 340px），这里 430dp；
++                 双层 ImageView 交叉淡入做剧照轮播，未命中时下层单图直显 -->
+             <FrameLayout
+                 android:id="@+id/header"
+                 android:layout_width="match_parent"
+-                android:layout_height="464dp">
++                android:layout_height="430dp">
+ 
+-                <!-- 下层：分类列表海报图直显（TMDB 没命中时就它当头部大图，
+-                     不虚化）；上层：TMDB 高清剧照，到了淡入盖住下层 -->
+                 <ImageView
+                     android:id="@+id/iv_bg_poster"
+                     android:layout_width="match_parent"
+@@ -57,157 +60,159 @@
+                     android:scaleType="centerCrop"
+                     android:visibility="gone" />
+ 
++                <!-- 羽化遮罩：顶部轻压保导航可读，下部溶入下半页背景色
++                     （原页双层 mask 羽化的原生近似） -->
+                 <View
+                     android:id="@+id/bg_scrim"
+                     android:layout_width="match_parent"
+                     android:layout_height="match_parent" />
+ 
+-                <ImageButton
+-                    android:id="@+id/btn_back"
+-                    android:layout_width="40dp"
+-                    android:layout_height="40dp"
+-                    android:layout_gravity="top|left"
+-                    android:layout_marginLeft="16dp"
+-                    android:layout_marginTop="12dp"
+-                    android:src="@drawable/ic_detail_back"
+-                    android:contentDescription="返回" />
+-
++                <!-- 顶部导航条（原页 sticky-nav 50px：返回 + 标题） -->
+                 <LinearLayout
+                     android:layout_width="match_parent"
+-                    android:layout_height="wrap_content"
+-                    android:layout_gravity="bottom"
+-                    android:orientation="vertical"
+-                    android:paddingLeft="16dp"
+-                    android:paddingRight="16dp"
+-                    android:paddingBottom="4dp">
++                    android:layout_height="50dp"
++                    android:layout_gravity="top"
++                    android:orientation="horizontal"
++                    android:gravity="center_vertical"
++                    android:paddingLeft="8dp"
++                    android:paddingRight="16dp">
++
++                    <ImageButton
++                        android:id="@+id/btn_back"
++                        android:layout_width="40dp"
++                        android:layout_height="40dp"
++                        android:src="@drawable/ic_detail_back"
++                        android:contentDescription="返回" />
+ 
+-                    <LinearLayout
+-                        android:layout_width="match_parent"
++                    <TextView
++                        android:id="@+id/tv_nav_title"
++                        android:layout_width="0dp"
+                         android:layout_height="wrap_content"
+-                        android:orientation="horizontal"
+-                        android:gravity="bottom">
+-
+-                        <!-- 清晰小海报卡 -->
+-                        <FrameLayout
+-                            android:id="@+id/poster_card"
+-                            android:layout_width="104dp"
+-                            android:layout_height="139dp"
+-                            android:elevation="8dp">
+-
+-                            <TextView
+-                                android:id="@+id/tv_initial"
+-                                android:layout_width="match_parent"
+-                                android:layout_height="match_parent"
+-                                android:gravity="center"
+-                                android:textSize="34sp"
+-                                android:textStyle="bold"
+-                                android:textColor="#8A93A6" />
+-
+-                            <ImageView
+-                                android:id="@+id/iv_poster"
+-                                android:layout_width="match_parent"
+-                                android:layout_height="match_parent"
+-                                android:scaleType="centerCrop"
+-                                android:visibility="invisible" />
+-                        </FrameLayout>
+-
+-                        <LinearLayout
+-                            android:layout_width="0dp"
+-                            android:layout_height="wrap_content"
+-                            android:layout_weight="1"
+-                            android:orientation="vertical"
+-                            android:paddingLeft="14dp"
+-                            android:paddingBottom="2dp">
+-
+-                            <TextView
+-                                android:id="@+id/tv_title"
+-                                android:layout_width="match_parent"
+-                                android:layout_height="wrap_content"
+-                                android:textColor="#ffffff"
+-                                android:textSize="22sp"
+-                                android:textStyle="bold"
+-                                android:maxLines="2"
+-                                android:ellipsize="end"
+-                                android:lineSpacingMultiplier="1.25" />
+-
+-                            <!-- meta chip 行：评分/备注/年份/地区/类型，代码拼；
+-                                 TMDB 命中后 chip 变多，整行横滑防溢出裁切 -->
+-                            <HorizontalScrollView
+-                                android:layout_width="match_parent"
+-                                android:layout_height="wrap_content"
+-                                android:layout_marginTop="10dp"
+-                                android:scrollbars="none">
+-
+-                                <LinearLayout
+-                                    android:id="@+id/meta_row"
+-                                    android:layout_width="wrap_content"
+-                                    android:layout_height="wrap_content"
+-                                    android:orientation="horizontal" />
+-                            </HorizontalScrollView>
+-
+-                            <TextView
+-                                android:id="@+id/tv_director"
+-                                android:layout_width="match_parent"
+-                                android:layout_height="wrap_content"
+-                                android:layout_marginTop="10dp"
+-                                android:textSize="12sp"
+-                                android:maxLines="1"
+-                                android:ellipsize="end"
+-                                android:visibility="gone" />
+-
+-                            <TextView
+-                                android:id="@+id/tv_actor"
+-                                android:layout_width="match_parent"
+-                                android:layout_height="wrap_content"
+-                                android:layout_marginTop="3dp"
+-                                android:textSize="12sp"
+-                                android:maxLines="2"
+-                                android:ellipsize="end"
+-                                android:visibility="gone" />
+-                        </LinearLayout>
+-                    </LinearLayout>
+-
+-                    <!-- 主播放按钮：图标+「播放」横排整体居中（fix2，原 compound
+-                         drawable 贴左边缘、文字单独居中，看着散） -->
+-                    <LinearLayout
+-                        android:id="@+id/btn_play"
+-                        android:layout_width="match_parent"
+-                        android:layout_height="52dp"
+-                        android:layout_marginTop="16dp"
+-                        android:orientation="horizontal"
+-                        android:gravity="center"
+-                        android:clickable="true"
+-                        android:focusable="true">
+-
+-                        <ImageView
+-                            android:id="@+id/iv_play_icon"
+-                            android:layout_width="18dp"
+-                            android:layout_height="18dp"
+-                            android:src="@drawable/ic_detail_play"
+-                            android:contentDescription="播放" />
+-
+-                        <TextView
+-                            android:id="@+id/tv_play_text"
+-                            android:layout_width="wrap_content"
+-                            android:layout_height="wrap_content"
+-                            android:layout_marginLeft="6dp"
+-                            android:text="播放"
+-                            android:textSize="16sp"
+-                            android:textStyle="bold" />
+-                    </LinearLayout>
++                        android:layout_weight="1"
++                        android:layout_marginLeft="4dp"
++                        android:textSize="18sp"
++                        android:textStyle="bold"
++                        android:maxLines="1"
++                        android:ellipsize="end" />
+                 </LinearLayout>
++
++                <!-- 轮播指示点（多图时才显示，代码拼） -->
++                <LinearLayout
++                    android:id="@+id/dots_row"
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:layout_gravity="bottom|center_horizontal"
++                    android:layout_marginBottom="58dp"
++                    android:orientation="horizontal"
++                    android:visibility="gone" />
+             </FrameLayout>
+ 
+-            <!-- 下半页：线路 → 选集 → 简介 -->
++            <!-- 内容区：原页 padding 10/16/50 + margin-top -50，
++                 标题从大图羽化区飘出 -->
+             <LinearLayout
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
++                android:layout_marginTop="-50dp"
+                 android:orientation="vertical"
+                 android:paddingLeft="16dp"
+                 android:paddingRight="16dp"
+-                android:paddingBottom="40dp">
++                android:paddingBottom="50dp">
++
++                <!-- 居中大标题（原页 29px/800） -->
++                <TextView
++                    android:id="@+id/tv_title"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:gravity="center"
++                    android:textColor="#ffffff"
++                    android:textSize="29sp"
++                    android:textStyle="bold"
++                    android:maxLines="2"
++                    android:ellipsize="end"
++                    android:lineSpacingMultiplier="1.2" />
++
++                <!-- 原名副标题（原页 13px，TMDB 命中才有） -->
++                <TextView
++                    android:id="@+id/tv_sub_title"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="4dp"
++                    android:gravity="center"
++                    android:textSize="13sp"
++                    android:maxLines="1"
++                    android:ellipsize="end"
++                    android:visibility="gone" />
+ 
+-                <!-- 线路 -->
++                <!-- pill 行居中（原页 gap 8 / margin-bottom 18；
++                     窄屏放不下时可横滑，fillViewport 保证少时居中） -->
++                <HorizontalScrollView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="12dp"
++                    android:fillViewport="true"
++                    android:scrollbars="none">
++
++                    <LinearLayout
++                        android:id="@+id/meta_row"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:orientation="horizontal"
++                        android:gravity="center" />
++                </HorizontalScrollView>
++
++                <!-- 导演/演员（源站字段，原页没有；居中弱化保留，
++                     TMDB 演职员区在简介后） -->
++                <TextView
++                    android:id="@+id/tv_director"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="10dp"
++                    android:gravity="center"
++                    android:textSize="12sp"
++                    android:maxLines="1"
++                    android:ellipsize="end"
++                    android:visibility="gone" />
++
++                <TextView
++                    android:id="@+id/tv_actor"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="3dp"
++                    android:gravity="center"
++                    android:textSize="12sp"
++                    android:maxLines="2"
++                    android:ellipsize="end"
++                    android:visibility="gone" />
++
++                <!-- 播放按钮（原页 h48/圆角24/渐变，文案就「播放」） -->
++                <LinearLayout
++                    android:id="@+id/btn_play"
++                    android:layout_width="match_parent"
++                    android:layout_height="48dp"
++                    android:layout_marginTop="18dp"
++                    android:orientation="horizontal"
++                    android:gravity="center"
++                    android:clickable="true"
++                    android:focusable="true">
++
++                    <ImageView
++                        android:id="@+id/iv_play_icon"
++                        android:layout_width="18dp"
++                        android:layout_height="18dp"
++                        android:src="@drawable/ic_detail_play"
++                        android:contentDescription="播放" />
++
++                    <TextView
++                        android:id="@+id/tv_play_text"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:layout_marginLeft="8dp"
++                        android:text="播放"
++                        android:textSize="16sp"
++                        android:textStyle="bold" />
++                </LinearLayout>
++
++                <!-- 线路（原页没有，插入播放之后、简介之前） -->
+                 <LinearLayout
+                     android:id="@+id/src_section"
+                     android:layout_width="match_parent"
+@@ -218,7 +223,7 @@
+                     <LinearLayout
+                         android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+-                        android:layout_marginTop="22dp"
++                        android:layout_marginTop="18dp"
+                         android:orientation="horizontal"
+                         android:gravity="center_vertical">
+ 
+@@ -233,7 +238,7 @@
+                             android:layout_height="wrap_content"
+                             android:layout_marginLeft="8dp"
+                             android:text="线路"
+-                            android:textSize="17sp"
++                            android:textSize="16sp"
+                             android:textStyle="bold" />
+ 
+                         <TextView
+@@ -251,7 +256,7 @@
+                         android:scrollbars="none"
+                         android:requiresFadingEdge="horizontal"
+                         android:fadingEdgeLength="28dp"
+-                        android:paddingTop="12dp"
++                        android:paddingTop="10dp"
+                         android:paddingBottom="2dp">
+ 
+                         <LinearLayout
+@@ -262,7 +267,7 @@
+                     </HorizontalScrollView>
+                 </LinearLayout>
+ 
+-                <!-- 选集：单行横滑等宽格 + 右侧固定虚线「更多」 -->
++                <!-- 选集（同上插入；单行横滑等宽格 + 右侧固定虚线「更多」） -->
+                 <LinearLayout
+                     android:id="@+id/eps_section"
+                     android:layout_width="match_parent"
+@@ -273,7 +278,7 @@
+                     <LinearLayout
+                         android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+-                        android:layout_marginTop="22dp"
++                        android:layout_marginTop="18dp"
+                         android:orientation="horizontal"
+                         android:gravity="center_vertical">
+ 
+@@ -288,7 +293,7 @@
+                             android:layout_height="wrap_content"
+                             android:layout_marginLeft="8dp"
+                             android:text="选集"
+-                            android:textSize="17sp"
++                            android:textSize="16sp"
+                             android:textStyle="bold" />
+ 
+                         <TextView
+@@ -303,12 +308,10 @@
+                         android:id="@+id/eps_bar"
+                         android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+-                        android:layout_marginTop="12dp"
++                        android:layout_marginTop="10dp"
+                         android:orientation="horizontal"
+                         android:gravity="center_vertical">
+ 
+-                        <!-- fix2：右边缘渐隐，被裁的格子淡出而不是硬贴「更多」，
+-                             看着像被盖住的半格消失 -->
+                         <HorizontalScrollView
+                             android:id="@+id/eps_scroll"
+                             android:layout_width="0dp"
+@@ -340,12 +343,12 @@
+                         android:id="@+id/eps_list"
+                         android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+-                        android:layout_marginTop="12dp"
++                        android:layout_marginTop="10dp"
+                         android:orientation="vertical"
+                         android:visibility="gone" />
+                 </LinearLayout>
+ 
+-                <!-- 简介 -->
++                <!-- 剧情简介（原页毛玻璃卡 padding14/圆角12/13.5px/行高1.75） -->
+                 <LinearLayout
+                     android:id="@+id/desc_section"
+                     android:layout_width="match_parent"
+@@ -356,7 +359,7 @@
+                     <LinearLayout
+                         android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+-                        android:layout_marginTop="22dp"
++                        android:layout_marginTop="18dp"
+                         android:orientation="horizontal"
+                         android:gravity="center_vertical">
+ 
+@@ -370,33 +373,124 @@
+                             android:layout_width="wrap_content"
+                             android:layout_height="wrap_content"
+                             android:layout_marginLeft="8dp"
+-                            android:text="简介"
+-                            android:textSize="17sp"
++                            android:text="剧情简介"
++                            android:textSize="16sp"
+                             android:textStyle="bold" />
+                     </LinearLayout>
+ 
+-                    <TextView
+-                        android:id="@+id/tv_desc"
++                    <LinearLayout
++                        android:id="@+id/desc_card"
+                         android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+                         android:layout_marginTop="10dp"
+-                        android:textSize="14sp"
+-                        android:lineSpacingMultiplier="1.75"
+-                        android:maxLines="3"
+-                        android:ellipsize="end" />
++                        android:orientation="vertical"
++                        android:padding="14dp">
+ 
+-                    <Button
+-                        android:id="@+id/btn_desc_toggle"
+-                        android:layout_width="wrap_content"
++                        <TextView
++                            android:id="@+id/tv_desc"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:textSize="13.5sp"
++                            android:lineSpacingMultiplier="1.75"
++                            android:maxLines="3"
++                            android:ellipsize="end" />
++
++                        <Button
++                            android:id="@+id/btn_desc_toggle"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_gravity="right"
++                            android:background="@android:color/transparent"
++                            android:text="展开简介"
++                            android:textSize="13sp"
++                            android:paddingLeft="8dp"
++                            android:paddingTop="4dp"
++                            android:paddingBottom="4dp"
++                            android:minWidth="0dp" />
++                    </LinearLayout>
++                </LinearLayout>
++
++                <!-- 演职人员（原页横滑，70dp 卡/54dp 圆头像，代码拼） -->
++                <LinearLayout
++                    android:id="@+id/cast_section"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:orientation="vertical"
++                    android:visibility="gone">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:layout_marginTop="18dp"
++                        android:orientation="horizontal"
++                        android:gravity="center_vertical">
++
++                        <View
++                            android:id="@+id/bar_cast"
++                            android:layout_width="3dp"
++                            android:layout_height="16dp" />
++
++                        <TextView
++                            android:id="@+id/tv_cast_title"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginLeft="8dp"
++                            android:text="演职人员"
++                            android:textSize="16sp"
++                            android:textStyle="bold" />
++                    </LinearLayout>
++
++                    <HorizontalScrollView
++                        android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+-                        android:layout_gravity="right"
+-                        android:background="@android:color/transparent"
+-                        android:text="展开简介"
+-                        android:textSize="13sp"
+-                        android:paddingLeft="8dp"
+-                        android:paddingTop="4dp"
+-                        android:paddingBottom="4dp"
+-                        android:minWidth="0dp" />
++                        android:scrollbars="none"
++                        android:paddingTop="10dp"
++                        android:paddingBottom="8dp">
++
++                        <LinearLayout
++                            android:id="@+id/cast_row"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:orientation="horizontal" />
++                    </HorizontalScrollView>
++                </LinearLayout>
++
++                <!-- 相关推荐（原页 3 列网格 gap12，海报 2:3 圆角8，代码拼行） -->
++                <LinearLayout
++                    android:id="@+id/rec_section"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:orientation="vertical"
++                    android:visibility="gone">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:layout_marginTop="18dp"
++                        android:orientation="horizontal"
++                        android:gravity="center_vertical">
++
++                        <View
++                            android:id="@+id/bar_rec"
++                            android:layout_width="3dp"
++                            android:layout_height="16dp" />
++
++                        <TextView
++                            android:id="@+id/tv_rec_title"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginLeft="8dp"
++                            android:text="相关推荐"
++                            android:textSize="16sp"
++                            android:textStyle="bold" />
++                    </LinearLayout>
++
++                    <LinearLayout
++                        android:id="@+id/rec_grid"
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:layout_marginTop="10dp"
++                        android:orientation="vertical" />
+                 </LinearLayout>
+             </LinearLayout>
+         </LinearLayout>
+diff --git a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+index ff0ab0a..e61f85d 100644
+--- a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
++++ b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+@@ -1,5 +1,36 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
++  <!-- 影视与 AI：TMDB key 存默认 prefs（详情页 SettingsUtils.getTmdbKey 读）；
++       AI 三项是入口，值仍存 spider_ui 的 stt_ai_* 原键、与播放页 ⚙ 同一份，
++       persistent=false 不往默认 prefs 写，点开弹框改（SettingsFragment_Base）。 -->
++  <PreferenceCategory
++    android:key="@string/pref_media_ai_key"
++    android:title="@string/pref_media_ai_title">
++
++    <EditTextPreference
++      android:key="@string/pref_tmdb_key_key"
++      android:title="@string/pref_tmdb_key_title"
++      android:summary="@string/pref_tmdb_key_summary"
++      android:inputType="text"
++      android:defaultValue="" />
++
++    <Preference
++      android:key="@string/pref_ai_base_url_key"
++      android:title="@string/pref_ai_base_url_title"
++      android:persistent="false" />
++
++    <Preference
++      android:key="@string/pref_ai_key_key"
++      android:title="@string/pref_ai_key_title"
++      android:persistent="false" />
++
++    <Preference
++      android:key="@string/pref_ai_model_key"
++      android:title="@string/pref_ai_model_title"
++      android:persistent="false" />
++
++  </PreferenceCategory>
++
+   <PreferenceCategory
+     android:key="@string/pref_settings_key"
+     android:title="@string/pref_settings_title">
+@@ -88,34 +119,4 @@
+ 
+   </PreferenceCategory>
+ 
+-  <!-- 影视与 AI：TMDB key 存默认 prefs（详情页 SettingsUtils.getTmdbKey 读）；
+-       AI 三项是入口，值仍存 spider_ui 的 stt_ai_* 原键、与播放页 ⚙ 同一份，
+-       persistent=false 不往默认 prefs 写，点开弹框改（SettingsFragment_Base）。 -->
+-  <PreferenceCategory
+-    android:key="@string/pref_media_ai_key"
+-    android:title="@string/pref_media_ai_title">
+-
+-    <EditTextPreference
+-      android:key="@string/pref_tmdb_key_key"
+-      android:title="@string/pref_tmdb_key_title"
+-      android:summary="@string/pref_tmdb_key_summary"
+-      android:inputType="text"
+-      android:defaultValue="" />
+-
+-    <Preference
+-      android:key="@string/pref_ai_base_url_key"
+-      android:title="@string/pref_ai_base_url_title"
+-      android:persistent="false" />
+-
+-    <Preference
+-      android:key="@string/pref_ai_key_key"
+-      android:title="@string/pref_ai_key_title"
+-      android:persistent="false" />
+-
+-    <Preference
+-      android:key="@string/pref_ai_model_key"
+-      android:title="@string/pref_ai_model_title"
+-      android:persistent="false" />
+-
+-  </PreferenceCategory>
+ </PreferenceScreen>

@@ -1,5 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- 影视与 AI：TMDB key 存默认 prefs（详情页 SettingsUtils.getTmdbKey 读）；
+       AI 三项是入口，值仍存 spider_ui 的 stt_ai_* 原键、与播放页 ⚙ 同一份，
+       persistent=false 不往默认 prefs 写，点开弹框改（SettingsFragment_Base）。 -->
+  <PreferenceCategory
+    android:key="@string/pref_media_ai_key"
+    android:title="@string/pref_media_ai_title">
+
+    <EditTextPreference
+      android:key="@string/pref_tmdb_key_key"
+      android:title="@string/pref_tmdb_key_title"
+      android:summary="@string/pref_tmdb_key_summary"
+      android:inputType="text"
+      android:defaultValue="" />
+
+    <Preference
+      android:key="@string/pref_ai_base_url_key"
+      android:title="@string/pref_ai_base_url_title"
+      android:persistent="false" />
+
+    <Preference
+      android:key="@string/pref_ai_key_key"
+      android:title="@string/pref_ai_key_title"
+      android:persistent="false" />
+
+    <Preference
+      android:key="@string/pref_ai_model_key"
+      android:title="@string/pref_ai_model_title"
+      android:persistent="false" />
+
+  </PreferenceCategory>
+
   <PreferenceCategory
     android:key="@string/pref_settings_key"
     android:title="@string/pref_settings_title">
@@ -88,34 +119,4 @@
 
   </PreferenceCategory>
 
-  <!-- 影视与 AI：TMDB key 存默认 prefs（详情页 SettingsUtils.getTmdbKey 读）；
-       AI 三项是入口，值仍存 spider_ui 的 stt_ai_* 原键、与播放页 ⚙ 同一份，
-       persistent=false 不往默认 prefs 写，点开弹框改（SettingsFragment_Base）。 -->
-  <PreferenceCategory
-    android:key="@string/pref_media_ai_key"
-    android:title="@string/pref_media_ai_title">
-
-    <EditTextPreference
-      android:key="@string/pref_tmdb_key_key"
-      android:title="@string/pref_tmdb_key_title"
-      android:summary="@string/pref_tmdb_key_summary"
-      android:inputType="text"
-      android:defaultValue="" />
-
-    <Preference
-      android:key="@string/pref_ai_base_url_key"
-      android:title="@string/pref_ai_base_url_title"
-      android:persistent="false" />
-
-    <Preference
-      android:key="@string/pref_ai_key_key"
-      android:title="@string/pref_ai_key_title"
-      android:persistent="false" />
-
-    <Preference
-      android:key="@string/pref_ai_model_key"
-      android:title="@string/pref_ai_model_title"
-      android:persistent="false" />
-
-  </PreferenceCategory>
 </PreferenceScreen>

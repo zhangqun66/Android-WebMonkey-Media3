@@ -50,6 +50,8 @@ public String profileUrl = "";
 public static class Recommendation {
 public String title = "";
 public String posterUrl = "";
+/** 评分 0~10；-1 表示没有。 */
+public double rating = -1;
 }
 
 public static class Info {
@@ -265,6 +267,8 @@ Recommendation rec = new Recommendation();
 rec.title = r.optString("title", "");
 if (rec.title.length() == 0) rec.title = r.optString("name", "");
 rec.posterUrl = imageUrl(r.optString("poster_path", ""), "w342");
+double vote = r.optDouble("vote_average", 0);
+rec.rating = vote > 0 ? vote : -1;
 if (rec.title.length() > 0) info.recommendations.add(rec);
 }
 }

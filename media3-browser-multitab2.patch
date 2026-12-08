@@ -1,0 +1,310 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 4db07c6..a31e282 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -84,6 +84,14 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   private int currentTabIndex = -1;
+   private long nextTabId = 1;
+ 
++  // 激活栈（多标签第二轮）：按最近使用顺序排的标签，最后一个是
++  // 当前标签。关当前标签时切回栈顶剩下的那个（最近用过的），
++  // 而不是按列表位置切邻居。后台开的标签（长按新标签打开、
++  // 非手势 window.open）没被切到过之前不进栈，免得关当前时
++  // 跳到一个从没看过的后台标签。
++  private final java.util.List<BrowserTab> activationOrder =
++          new java.util.ArrayList<BrowserTab>();
++
+   // 浏览器外壳：顶部标签栏 + 容器，只建一次；切标签只换容器里的
+   // 子视图（整套 ScriptBrowser 视图），不重建外壳，防
+   // child-already-has-parent 崩溃（换子视图前摘 parent）。
+@@ -111,6 +119,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     // tab[0] 并接线，跟单标签时同一套接线、同一时机。
+     BrowserTab firstTab = new BrowserTab(nextTabId++, scriptBrowser);
+     tabs.add(firstTab);
++    activationOrder.add(firstTab);
+     currentTabIndex = 0;
+     wireTab(firstTab);
+ 
+@@ -264,19 +273,21 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+ 
+   /**
+    * 新建标签：url 为 null/空开主页。满 10 个提示先关几个。
+-   * switchTo=false 时后台开（第二轮长按“新标签打开”用），
+-   * 开完即 onPause，不出声、不抢前台。
++   * switchTo=false 时后台开（长按“新标签打开”、非手势
++   * window.open 用），开完即 onPause，不出声、不抢前台，
++   * 也不进激活栈（没被看过，关当前时不该跳到它）。
++   * 返回开没开成（满了/失败时已 Toast，调用方不用再提示）。
+    */
+-  public void openNewTab(String url, boolean switchTo) {
++  public boolean openNewTab(String url, boolean switchTo) {
+     try {
+       if (tabs.size() >= MAX_TABS) {
+         Toast.makeText(this, "标签已满（最多 " + MAX_TABS + " 个），先关几个",
+                 Toast.LENGTH_SHORT).show();
+-        return;
++        return false;
+       }
+       if (scriptStore == null) {
+         Toast.makeText(this, "浏览器还没准备好", Toast.LENGTH_SHORT).show();
+-        return;
++        return false;
+       }
+       String startUrl = (url != null && url.length() > 0)
+               ? url : SettingsUtils.getHomePage(this);
+@@ -290,8 +301,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+         try { tab.webView.onPause(); } catch (Throwable ignored) {}
+         updateTabCountButtons();
+       }
++      return true;
+     } catch (Throwable e) {
+       Toast.makeText(this, "新建标签失败", Toast.LENGTH_SHORT).show();
++      return false;
+     }
+   }
+ 
+@@ -306,6 +319,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     BrowserTab target = tabs.get(index);
+     BrowserTab current = currentTab();
+     target.lastActiveAt = System.currentTimeMillis();
++    // 激活栈：目标挪到栈顶（最近用过的）。关当前标签时按这个
++    // 顺序回退，见 closeTab。
++    activationOrder.remove(target);
++    activationOrder.add(target);
+     if (target == current) return;
+ 
+     if (current != null) {
+@@ -331,8 +348,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   }
+ 
+   /**
+-   * 关闭一个标签：关当前切邻居（优先前一个）；关到只剩一个再关，
+-   * 变成主页新标签（保持浏览器可用）。销毁走 destroyTab 的释放顺序。
++   * 关闭一个标签：关当前切回最近用过的标签（激活栈栈顶剩下的
++   * 那个；栈空了——剩下的都是没看过的后台标签——才按列表位置
++   * 切邻居）；关到只剩一个再关，变成主页新标签（保持浏览器
++   * 可用）。销毁走 destroyTab 的释放顺序。
+    */
+   private void closeTab(BrowserTab tab) {
+     int index = tabs.indexOf(tab);
+@@ -347,10 +366,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     }
+     boolean wasCurrent = (index == currentTabIndex);
+     tabs.remove(index);
++    activationOrder.remove(tab);
+     if (index < currentTabIndex) currentTabIndex--;
+     if (wasCurrent) {
+       currentTabIndex = -1;
+-      switchToTab(index > 0 ? index - 1 : 0);
++      BrowserTab back = activationOrder.isEmpty()
++              ? null
++              : activationOrder.get(activationOrder.size() - 1);
++      int backIndex = back == null ? -1 : tabs.indexOf(back);
++      switchToTab(backIndex >= 0 ? backIndex : (index > 0 ? index - 1 : 0));
+     }
+     destroyTab(tab);
+     updateTabCountButtons();
+@@ -385,6 +409,68 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     }
+   }
+ 
++  /**
++   * window.open / target=_blank 开新窗口（WmWebChromeClient 转发
++   * 进来）：建一个全套接线的新标签，把它的 WebView 用
++   * WebViewTransport 交回 Chromium，目标地址由 Chromium 自己
++   * 导航（所以 ScriptBrowser 传 null startUrl，不预加载主页，
++   * 免得跟目标导航打架；接线同步完成，注入/嗅探不漏首载）。
++   *
++   * 弹窗策略：用户手势触发（点 _blank 链接、点播放按钮跳播放页）
++   * 开新标签并切过去；非手势（广告弹窗类）也开，但后台开 +
++   * Toast，不抢前台——不直接拦截，免得误杀视频站的播放跳转。
++   * 标签满 10 个时拒绝并 Toast（不在当前标签打开，免得把正在
++   * 看的/播的页面顶掉）。
++   */
++  public boolean onCreateWindow(WebView opener, boolean isUserGesture,
++          Message resultMsg) {
++    BrowserTab tab = null;
++    try {
++      if (isFinishing() || scriptStore == null) return false;
++      if (tabs.size() >= MAX_TABS) {
++        Toast.makeText(this, "标签已满（最多 " + MAX_TABS + " 个），先关几个",
++                Toast.LENGTH_SHORT).show();
++        return false;
++      }
++      ScriptBrowser sb = new ScriptBrowser(this, scriptStore, null);
++      tab = new BrowserTab(nextTabId++, sb);
++      tabs.add(tab);
++      wireTab(tab);
++      WebView.WebViewTransport transport =
++              (WebView.WebViewTransport) resultMsg.obj;
++      transport.setWebView(tab.webView);
++      resultMsg.sendToTarget();
++    } catch (Throwable e) {
++      // 交接失败：把刚建的标签摘掉销毁，别留一个没人管的标签。
++      if (tab != null) {
++        tabs.remove(tab);
++        activationOrder.remove(tab);
++        destroyTab(tab);
++        updateTabCountButtons();
++      }
++      return false;
++    }
++    // 交接已完成，下面切不切过去都不能再返回 false。
++    try {
++      if (isUserGesture) {
++        switchToTab(tabs.indexOf(tab));
++      } else {
++        try { tab.webView.onPause(); } catch (Throwable ignored) {}
++        updateTabCountButtons();
++        Toast.makeText(this, "已在新标签打开", Toast.LENGTH_SHORT).show();
++      }
++    } catch (Throwable ignored) {}
++    return true;
++  }
++
++  /** window.close()：关对应标签（只剩一个时变主页新标签）。 */
++  public void onCloseWindow(WebView window) {
++    try {
++      BrowserTab tab = tabForWebView(window);
++      if (tab != null) closeTab(tab);
++    } catch (Throwable ignored) {}
++  }
++
+   private int dp(int v) {
+     return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+   }
+@@ -742,9 +828,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       hideFindBar(current);
+       return;
+     }
+-    // 多标签最小版：当前标签没后退栈（比如刚开的新标签）且还有
+-    // 别的标签时，返回键关掉当前标签、切回前一个，不走父类的
+-    // placeHistory（不然会跳去脚本列表/退出，很反直觉）。
++    // 多标签：当前标签没后退栈（比如刚开的新标签）且还有别的
++    // 标签时，返回键关掉当前标签、切回最近用过的那个，不走父类
++    // 的 placeHistory（不然会跳去脚本列表/退出，很反直觉）。
+     if (current != null && tabs.size() > 1 && !current.webView.canGoBack()) {
+       closeTab(current);
+       return;
+@@ -1496,9 +1582,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } catch (Throwable ignored) {}
+   }
+ 
+-  /** 长按链接的菜单：打开/复制/分享。标题放链接本身（太长截断）。 */
++  /** 长按链接的菜单：打开/新标签打开/复制/分享。标题放链接本身（太长截断）。 */
+   private void showLinkMenu(final String linkUrl) {
+-    final String[] items = new String[] {"打开链接", "复制链接", "分享链接"};
++    final String[] items = new String[] {"打开链接", "新标签打开", "复制链接", "分享链接"};
+     new AlertDialog.Builder(this)
+             .setTitle(shortenForTitle(linkUrl))
+             .setItems(items, new DialogInterface.OnClickListener() {
+@@ -1507,10 +1593,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+                 if (which == 0) {
+                   openInCurrentPage(linkUrl);
+                 } else if (which == 1) {
++                  openInNewTab(linkUrl);
++                } else if (which == 2) {
+                   copyText(linkUrl);
+                   Toast.makeText(BrowserActivity_Base.this,
+                           "已复制链接", Toast.LENGTH_SHORT).show();
+-                } else if (which == 2) {
++                } else if (which == 3) {
+                   shareLink(linkUrl);
+                 }
+               }
+@@ -1519,14 +1607,24 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+             .show();
+   }
+ 
++  /**
++   * 长按菜单里新标签打开一个地址：后台开 + Toast，不打断当前页
++   *（跟 Chrome 一致）。满 10 个时 openNewTab 已 Toast 提示。
++   */
++  private void openInNewTab(String url) {
++    if (openNewTab(url, false)) {
++      Toast.makeText(this, "已在新标签打开", Toast.LENGTH_SHORT).show();
++    }
++  }
++
+   /**
+    * 长按图片的菜单：保存/复制图片链接/查看；图片还带链接时
+-   * （linkUrl 非空）再加打开链接/复制链接。
++   * （linkUrl 非空）再加打开链接/新标签打开/复制链接。
+    */
+   private void showImageMenu(final String imageUrl, final String linkUrl) {
+     final boolean hasLink = linkUrl != null && linkUrl.length() > 0;
+     final String[] items = hasLink
+-            ? new String[] {"保存图片", "复制图片链接", "查看图片", "打开链接", "复制链接"}
++            ? new String[] {"保存图片", "复制图片链接", "查看图片", "打开链接", "新标签打开", "复制链接"}
+             : new String[] {"保存图片", "复制图片链接", "查看图片"};
+     new AlertDialog.Builder(this)
+             .setTitle(shortenForTitle(imageUrl))
+@@ -1544,6 +1642,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+                 } else if (which == 3) {
+                   openInCurrentPage(linkUrl);
+                 } else if (which == 4) {
++                  openInNewTab(linkUrl);
++                } else if (which == 5) {
+                   copyText(linkUrl);
+                   Toast.makeText(BrowserActivity_Base.this,
+                           "已复制链接", Toast.LENGTH_SHORT).show();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+index 6ccc20b..8b98a0b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+@@ -8,6 +8,7 @@ import com.github.warren_bank.webmonkey.settings.SettingsUtils;
+ 
+ import android.app.Activity;
+ import android.net.Uri;
++import android.os.Message;
+ import android.view.Gravity;
+ import android.view.View;
+ import android.view.ViewGroup;
+@@ -52,6 +53,30 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
+     }
+   }
+ 
++  // 多标签第二轮：window.open / target=_blank 开新窗口。转给
++  // BrowserActivity_Base 建一个全套接线的新标签（注入/嗅探隔离/
++  // 设置继承都在 wireTab 里），用 WebViewTransport 把新标签的
++  // WebView 交回 Chromium，它随后自己导航到目标地址。手势触发
++  // 切过去，非手势（广告弹窗类）后台开 + Toast，不抢前台。
++  @Override
++  public boolean onCreateWindow(WebView view, boolean isDialog,
++          boolean isUserGesture, Message resultMsg) {
++    if (activity instanceof BrowserActivity_Base) {
++      return ((BrowserActivity_Base) activity)
++              .onCreateWindow(view, isUserGesture, resultMsg);
++    }
++    return false;
++  }
++
++  // window.close()：关掉对应标签（只剩一个时变主页新标签，
++  // 跟手动关标签行为一致，见 BrowserActivity_Base.closeTab）。
++  @Override
++  public void onCloseWindow(WebView window) {
++    if (activity instanceof BrowserActivity_Base) {
++      ((BrowserActivity_Base) activity).onCloseWindow(window);
++    }
++  }
++
+   // API 21+
+   @Override
+   public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, WebChromeClient.FileChooserParams fileChooserParams) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+index 869a34c..dfb37e6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+@@ -137,6 +137,12 @@ public class WebViewSettingsMgr {
+     webSettings.setTextZoom(SettingsUtils.getTextZoom(context));
+     webSettings.setJavaScriptEnabled(true);
+     webSettings.setDomStorageEnabled(true);
++    // 多标签第二轮：允许 window.open / target=_blank 开新窗口，
++    // WmWebChromeClient.onCreateWindow 把它接成新标签（全套接线、
++    // 注入、嗅探隔离）。JS 自动开窗也放行（视频站播放跳转常用），
++    // 非手势弹窗在 onCreateWindow 里后台开 + Toast，不抢前台。
++    webSettings.setSupportMultipleWindows(true);
++    webSettings.setJavaScriptCanOpenWindowsAutomatically(true);
+     if (Build.VERSION.SDK_INT >= 17) {
+       webSettings.setMediaPlaybackRequiresUserGesture(false);
+     }

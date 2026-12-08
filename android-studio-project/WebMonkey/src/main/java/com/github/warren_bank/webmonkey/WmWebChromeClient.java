@@ -8,6 +8,7 @@ import com.github.warren_bank.webmonkey.settings.SettingsUtils;
 
 import android.app.Activity;
 import android.net.Uri;
+import android.os.Message;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -49,6 +50,30 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
     super.onProgressChanged(view, newProgress);
     if (activity instanceof BrowserActivity_Base) {
       ((BrowserActivity_Base) activity).onBrowserProgress(view, newProgress);
+    }
+  }
+
+  // 多标签第二轮：window.open / target=_blank 开新窗口。转给
+  // BrowserActivity_Base 建一个全套接线的新标签（注入/嗅探隔离/
+  // 设置继承都在 wireTab 里），用 WebViewTransport 把新标签的
+  // WebView 交回 Chromium，它随后自己导航到目标地址。手势触发
+  // 切过去，非手势（广告弹窗类）后台开 + Toast，不抢前台。
+  @Override
+  public boolean onCreateWindow(WebView view, boolean isDialog,
+          boolean isUserGesture, Message resultMsg) {
+    if (activity instanceof BrowserActivity_Base) {
+      return ((BrowserActivity_Base) activity)
+              .onCreateWindow(view, isUserGesture, resultMsg);
+    }
+    return false;
+  }
+
+  // window.close()：关掉对应标签（只剩一个时变主页新标签，
+  // 跟手动关标签行为一致，见 BrowserActivity_Base.closeTab）。
+  @Override
+  public void onCloseWindow(WebView window) {
+    if (activity instanceof BrowserActivity_Base) {
+      ((BrowserActivity_Base) activity).onCloseWindow(window);
     }
   }
 

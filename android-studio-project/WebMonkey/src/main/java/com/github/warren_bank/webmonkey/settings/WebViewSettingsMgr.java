@@ -137,6 +137,12 @@ public class WebViewSettingsMgr {
     webSettings.setTextZoom(SettingsUtils.getTextZoom(context));
     webSettings.setJavaScriptEnabled(true);
     webSettings.setDomStorageEnabled(true);
+    // 多标签第二轮：允许 window.open / target=_blank 开新窗口，
+    // WmWebChromeClient.onCreateWindow 把它接成新标签（全套接线、
+    // 注入、嗅探隔离）。JS 自动开窗也放行（视频站播放跳转常用），
+    // 非手势弹窗在 onCreateWindow 里后台开 + Toast，不抢前台。
+    webSettings.setSupportMultipleWindows(true);
+    webSettings.setJavaScriptCanOpenWindowsAutomatically(true);
     if (Build.VERSION.SDK_INT >= 17) {
       webSettings.setMediaPlaybackRequiresUserGesture(false);
     }

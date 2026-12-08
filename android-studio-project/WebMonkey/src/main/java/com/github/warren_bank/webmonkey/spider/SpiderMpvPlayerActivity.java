@@ -430,6 +430,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // pendingSeekMs 记切档前进度，起播就绪后 seek 回去保进度。
     private int currentQn = 0;
     private long pendingSeekMs = 0;
+    // quality-menu-fix1：onTracksChanged 时缓存的 media3 视频高度档位。
+    // 轨道就绪比 STATE_READY 早，fileLoaded 还没置位时打开 ⚙ 也能列全档。
+    private java.util.ArrayList<Integer> cachedExoHeights =
+            new java.util.ArrayList<Integer>();
     private Map<String, String> playHeaders = new HashMap<String, String>();
     // 本集最近一次解析出的 PlayInfo（切播放器时用，不用重新解析）。
     private SpiderHelper.PlayInfo lastPlayInfo = null;
@@ -1360,6 +1364,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         }
                     }
                     if (!heights.isEmpty()) {
+                        java.util.TreeSet<Integer> desc =
+                                new java.util.TreeSet<Integer>(
+                                        java.util.Collections.reverseOrder());
+                        desc.addAll(heights);
+                        cachedExoHeights =
+                                new java.util.ArrayList<Integer>(desc);
                         SpiderLog.log("bili-quality-fix1 video heights="
                                 + heights.toString());
                         int want = SpiderPlayerPrefs.recalledQualityHeight(
@@ -6313,7 +6323,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         java.util.TreeSet<Integer> set = new java.util.TreeSet<Integer>(
                 java.util.Collections.reverseOrder());
         try {
-            if (isExoActive() && exoPlayer != null) {
+            // quality-menu-fix1：不看 fileLoaded。轨道在 STATE_READY 之前
+            // 就已就绪，fileLoaded 门控会让起播前打开的 ⚙ 只剩源线路一项，
+            // 看着像只有一个分辨率（日志 heights 多档却列一档）。
+            if (exoEngineActive && exoPlayer != null) {
                 for (Tracks.Group g : exoPlayer.getCurrentTracks().getGroups()) {
                     if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
                     for (int i = 0; i < g.length; i++) {
@@ -6324,7 +6337,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
         } catch (Throwable ignored) {
         }
-        return new java.util.ArrayList<Integer>(set);
+        if (!set.isEmpty()) {
+            cachedExoHeights = new java.util.ArrayList<Integer>(set);
+            return new java.util.ArrayList<Integer>(set);
+        }
+        // 现读为空（轨道还没回来）时用 onTracksChanged 缓存的档位；
+        // mpv 引擎不借用缓存，避免列出切不了的档。
+        if (exoEngineActive && cachedExoHeights != null) {
+            return new java.util.ArrayList<Integer>(cachedExoHeights);
+        }
+        return new java.util.ArrayList<Integer>();
     }
 
     /** bili-quality-fix1：按高度切 media3 视频轨道（TrackSelectionOverride，
@@ -6405,11 +6427,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
         }
         final String[] names = namesList.toArray(new String[0]);
+        SpiderLog.log("quality-menu-fix1 heights=" + heights
+                + " qn=" + qnValues.size()
+                + " qualityLines=" + (qualityLines == null ? 0 : qualityLines.size())
+                + " sources=" + (sources == null ? 0 : sources.size())
+                + " listed=" + namesList.size() + " videoH=" + videoH
+                + " fileLoaded=" + fileLoaded);
         int checked = -1;
         if (hasHeights) {
             int cur = SpiderPlayerPrefs.recalledQualityHeight(this);
-            int at = heights.indexOf(cur);
-            checked = at >= 0 ? at : (videoH > 0 ? heights.indexOf(videoH) : -1);
+            int at = videoH > 0 ? heights.indexOf(videoH) : -1;
+            checked = at >= 0 ? at : heights.indexOf(cur);
         } else if (hasQn) {
             int at = qnValues.indexOf(currentQn);
             checked = hCount + (at >= 0 ? at : 0);

@@ -1,0 +1,117 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index fd49a8a..21bcf22 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -187,13 +187,16 @@ public class SpiderHomeActivity extends Activity {
+     private Dialog sourcePickerDialog = null;
+     /** 预见性返回回调（API 33+），onDestroy 里注销。见 registerBackCallback。 */
+     private OnBackInvokedCallback backCallback = null;
++    /** 上次系统返回被子状态消费的时刻（ms）。虚拟按键在部分系统上会
++     * 同时走 KEYCODE_BACK 和预见性回调两条路，靠它防一次按键处理两次。 */
++    private long lastBackHandledAt = 0;
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+         requestWindowFeature(Window.FEATURE_NO_TITLE);
+         SpiderLog.init(this);
+-        SpiderLog.log("native home onCreate search-back-fix2");
++        SpiderLog.log("native home onCreate search-back-fix3");
+         registerBackCallback();
+ 
+         theme = SpiderTheme.load(this);
+@@ -477,6 +480,9 @@ public class SpiderHomeActivity extends Activity {
+     @Override
+     protected void onResume() {
+         super.onResume();
++        // tab 切换 CLEAR_TOP|SINGLE_TOP 复用实例不走 onCreate，回调注册
++        // 在这里再确保一次（registerBackCallback 内部先注销旧的，不重复）。
++        registerBackCallback();
+         // fix60：从浏览器菜单切了线路再回影视时，首页可能还停在旧线路
+         // （tab 切换是 CLEAR_TOP|SINGLE_TOP，不走 onCreate）。保存的线路
+         // 和上次 loadHome 应用的比，变了就重载，进影视直接看到新线路的源。
+@@ -1533,27 +1539,69 @@ public class SpiderHomeActivity extends Activity {
+      */
+     private void registerBackCallback() {
+         if (Build.VERSION.SDK_INT < 33) return;
+-        backCallback = new OnBackInvokedCallback() {
+-            @Override
+-            public void onBackInvoked() {
+-                if (!handleBackPressed()) finish();
++        try {
++            if (backCallback != null) {
++                getOnBackInvokedDispatcher()
++                        .unregisterOnBackInvokedCallback(backCallback);
+             }
+-        };
+-        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+-                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
++            backCallback = new OnBackInvokedCallback() {
++                @Override
++                public void onBackInvoked() {
++                    SpiderLog.log("native home back via callback");
++                    if (!handleBackPressed()) finish();
++                }
++            };
++            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
++                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
++        } catch (Throwable t) {
++            SpiderLog.log("native home registerBackCallback failed " + t);
++        }
+     }
+ 
+     @Override
+     public void onBackPressed() {
++        SpiderLog.log("native home back via onBackPressed");
+         if (!handleBackPressed()) super.onBackPressed();
+     }
+ 
++    /** 虚拟三键的返回键兜底：部分系统（ColorOS 等）虚拟返回键不保证
++     * 走预见性回调或 onBackPressed，而是把 KEYCODE_BACK 直接分发给
++     * Activity，没人消费就 finish 回浏览器。子状态（文件夹/搜索结果）
++     * 时在这里截住、等同界面内返回；根状态放行走默认退出。键盘弹出
++     * 时按键先到输入法窗口、弹窗打开时先到弹窗窗口，都不会进这里。
++     * 与回调/onBackPressed 重复触发靠 handleBackPressed 的时间窗去重。 */
++    @Override
++    public boolean dispatchKeyEvent(KeyEvent event) {
++        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && isInBackSubState()) {
++            if (event.getAction() == KeyEvent.ACTION_UP
++                    && event.getRepeatCount() == 0) {
++                SpiderLog.log("native home back via keyevent");
++                handleBackPressed();
++            }
++            return true;
++        }
++        return super.dispatchKeyEvent(event);
++    }
++
++    /** 当前是否在需要系统返回先退一层的子状态（文件夹栈/搜索结果）。 */
++    private boolean isInBackSubState() {
++        return !folderStack.isEmpty() || searchMode
++                || SEARCH_TID.equals(currentTid);
++    }
++
+     /** 系统返回统一处理。返回 true=已消费（留在影视里），
+      * false=主页根状态，调用方走默认退出（回浏览器）。 */
+     private boolean handleBackPressed() {
++        long now = System.currentTimeMillis();
++        if (now - lastBackHandledAt < 250) {
++            // 同一次按键多条分发路（keyevent+回调/onBackPressed）只处理一次
++            SpiderLog.log("native home back dedup");
++            return true;
++        }
+         SpiderLog.log("native home back searchMode=" + searchMode
+                 + " tid=" + currentTid + " folderDepth=" + folderStack.size());
+         if (!folderStack.isEmpty()) {
++            lastBackHandledAt = now;
+             String[] parent = folderStack.remove(folderStack.size() - 1);
+             SpiderLog.log("native home folder back tid=" + parent[0]);
+             if (parent[0] == null) {
+@@ -1567,6 +1615,7 @@ public class SpiderHomeActivity extends Activity {
+         // 上次结果）按系统返回键，等同点界面里的返回（btnBackToCat）：退回
+         // 搜索前那个真实分类，留在影视这个源里，不退出。
+         if (searchMode || SEARCH_TID.equals(currentTid)) {
++            lastBackHandledAt = now;
+             SpiderLog.log("native home search back key exit search");
+             exitSearchMode();
+             return true;

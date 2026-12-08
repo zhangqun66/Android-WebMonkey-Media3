@@ -538,14 +538,31 @@ public class SpiderDetailActivity extends Activity {
 
         sources = SpiderHelper.splitSources(v.vod_play_from, v.vod_play_url);
         srcIdx = 0;
+        // player-lines-fix1：上次选的线路作默认，点播放直接走它；
+        // 线路名对不上（源改名/线路没了）就回第一条。
+        String recalled = SpiderPlayerPrefs.recalledLine(this, siteKey,
+                vodId.length() > 0 ? vodId : vodName);
+        if (recalled.length() > 0) {
+            for (int i = 0; i < sources.size(); i++) {
+                SpiderHelper.Source s = sources.get(i);
+                if (s != null && recalled.equals(s.from)
+                        && s.eps != null && !s.eps.isEmpty()) {
+                    srcIdx = i;
+                    break;
+                }
+            }
+        }
+        SpiderLog.log("player-lines-fix1 detail sources=" + sources.size()
+                + " srcIdx=" + srcIdx + " recalled=" + recalled);
         updatePlayEnabled();
         // fix58：详情页刚打开还没播，只预取默认线路第 1、2 集的头部，
         // 点播放进播放页立刻起播；再往后的集等进了播放页再说。
-        if (!sources.isEmpty() && sources.get(0).eps != null
-                && !sources.get(0).eps.isEmpty()) {
+        if (!sources.isEmpty() && srcIdx < sources.size()
+                && sources.get(srcIdx).eps != null
+                && !sources.get(srcIdx).eps.isEmpty()) {
             try {
                 SpiderEpisodePrefetch.prefetchDetailHeads(this, siteKey,
-                        sources.get(0).from, sources.get(0).eps);
+                        sources.get(srcIdx).from, sources.get(srcIdx).eps);
             } catch (Throwable ignored) {
             }
         }
@@ -1035,6 +1052,7 @@ public class SpiderDetailActivity extends Activity {
         // 第 9 期：下面详情区要用的数据（线路列表、简介、地区、演员、年份、导演）。
         in.putExtra("sources", new ArrayList<SpiderHelper.Source>(sources));
         in.putExtra("srcIdx", srcIdx);
+        in.putExtra("vodId", vodId);
         in.putExtra("vodContent", vod == null || vod.vod_content == null ? "" : vod.vod_content);
         in.putExtra("vodArea", vod == null || vod.vod_area == null ? "" : vod.vod_area);
         in.putExtra("vodActor", vod == null || vod.vod_actor == null ? "" : vod.vod_actor);

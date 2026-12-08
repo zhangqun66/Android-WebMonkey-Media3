@@ -369,6 +369,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 第 9 期：详情页传进来的线路和简介信息（下面详情区用）。
     private ArrayList<SpiderHelper.Source> sources;
     private int srcIdx = 0;
+    private String vodId = "";
+    // player-lines-fix1：切线路解析失败时回退原线路（旧流没停，继续播）。
+    private boolean lineSwitchPending = false;
+    private int prevSrcIdx = 0;
+    private String prevFlag = "";
+    private ArrayList<SpiderHelper.Episode> prevEps;
+    private int prevEpIndex = 0;
+    private String prevEpName = "";
     private String vodContent = "";
     private String vodArea = "";
     private String vodActor = "";
@@ -486,6 +494,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             vodYear = safeStr(in.getStringExtra("vodYear"));
             vodDirector = safeStr(in.getStringExtra("vodDirector"));
             srcIdx = in.getIntExtra("srcIdx", 0);
+            vodId = safeStr(in.getStringExtra("vodId"));
             // 详情页传来的海报主色（没有就是 0，后面按海报自己算）。
             ambientTop = in.getIntExtra("ambientTop", 0);
             ambientBottom = in.getIntExtra("ambientBottom", 0);
@@ -503,6 +512,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (logUrl.length() > 120) logUrl = logUrl.substring(0, 120);
         SpiderLog.log("native mpvplayer open site=" + siteKey + " flag=" + flag
                 + " ep=" + epName + " idx=" + epIndex + " url=" + logUrl);
+        SpiderLog.log("player-lines-fix1 open sources="
+                + (sources == null ? 0 : sources.size())
+                + " srcIdx=" + srcIdx + " flag=" + flag);
 
         // 第 7 期 fix7：和家里三个 XML 页一样，内容不压状态栏/导航栏。
         // 这页是代码建布局，之前没这段设置，画面直接顶到状态栏下面。
@@ -989,10 +1001,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             if (destroyed || isFinishing()) return;
                             resolving = false;
                             if (finalInfo.url.length() == 0) {
+                                if (revertLineSwitchIfPending("empty url")) return;
                                 showFailDialog("没有拿到播放地址"
                                         + (finalErr.length() > 0 ? "\n" + finalErr : ""));
                                 return;
                             }
+                            lineSwitchPending = false;
                             playHeaders = finalInfo.headers == null
                                     ? new HashMap<String, String>() : finalInfo.headers;
                             epUrl = targetEpUrl;
@@ -1582,6 +1596,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             public void run() {
                 if (destroyed || isFinishing()) return;
                 resolving = false;
+                if (revertLineSwitchIfPending(reason)) return;
                 showFailDialog(reason);
             }
         });
@@ -2805,15 +2820,28 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
     }
 
-    /** 线路行：只有多条线路才显示；当前线路高亮，点一下切线路。 */
+    /** 线路行：常显（一条也显示当前线路名，让用户知道线路在哪）；
+     *  当前线路高亮，点一下切线路。没有 sources 时用 flag 兜一个 chip。 */
     private void renderSrcRow() {
         if (srcSection == null || srcRow == null) return;
         srcRow.removeAllViews();
-        if (sources == null || sources.size() <= 1) {
+        if ((sources == null || sources.isEmpty())
+                && (flag == null || flag.length() == 0)) {
             srcSection.setVisibility(View.GONE);
             return;
         }
         srcSection.setVisibility(View.VISIBLE);
+        if (sources == null || sources.isEmpty()) {
+            TextView only = new TextView(this);
+            only.setText(flag);
+            only.setTextSize(13);
+            only.setPadding(dp(13), dp(6), dp(13), dp(6));
+            only.setSingleLine(true);
+            only.setBackground(SpiderTheme.chipOn(this, theme));
+            only.setTextColor(theme.accentText);
+            srcRow.addView(only);
+            return;
+        }
         for (int i = 0; i < sources.size(); i++) {
             final int idx = i;
             SpiderHelper.Source s = sources.get(i);
@@ -2841,7 +2869,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
     }
 
-    /** 切线路：换该源的剧集列表，从第 1 集重新解析播放。 */
+    /** 切线路：换该源的剧集列表，尽量停在同一集（先按集名匹配、
+     *  再按下标钳制）直接解析播放，不回第 1 集。 */
     private void switchLine(int idx) {
         if (sources == null || idx < 0 || idx >= sources.size()) return;
         if (idx == srcIdx) return;
@@ -2850,6 +2879,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             Toast.makeText(this, "这条线路没有剧集", Toast.LENGTH_SHORT).show();
             return;
         }
+        // 解析失败回退用：先存原线路状态（旧流解析期间没停）。
+        prevSrcIdx = srcIdx;
+        prevFlag = flag;
+        prevEps = eps;
+        prevEpIndex = epIndex;
+        prevEpName = epName;
+        lineSwitchPending = true;
+        String fromFlag = flag;
+        String wantEpName = epName;
+        int wantEpIndex = epIndex;
         srcIdx = idx;
         flag = src.from == null ? "" : src.from;
         // fix53：换源了，旧一集的音质线路作废；新解析成功后 notePlayLines 会重新记。
@@ -2867,13 +2906,54 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         eps = new ArrayList<SpiderHelper.Episode>(src.eps);
         // 倒序状态跟着走：新线路的集也按倒序排，按钮文字和当前集下标才对得上。
         if (epsReversed) java.util.Collections.reverse(eps);
-        epIndex = 0;
-        epName = eps.get(0).name == null ? "" : eps.get(0).name;
+        // 保集：先按集名精确匹配，再按原下标钳制到新线路范围内。
+        int target = -1;
+        if (wantEpName != null && wantEpName.length() > 0) {
+            for (int i = 0; i < eps.size(); i++) {
+                SpiderHelper.Episode e = eps.get(i);
+                if (e != null && wantEpName.equals(e.name)) { target = i; break; }
+            }
+        }
+        boolean keptByName = target >= 0;
+        if (target < 0) target = Math.max(0, Math.min(wantEpIndex, eps.size() - 1));
+        epIndex = target;
+        epName = eps.get(target).name == null ? "" : eps.get(target).name;
+        if (!keptByName && wantEpName != null && wantEpName.length() > 0
+                && !wantEpName.equals(epName)) {
+            Toast.makeText(this, "这条线路没有" + wantEpName + "，播" + epName,
+                    Toast.LENGTH_SHORT).show();
+        }
+        SpiderPlayerPrefs.rememberLine(this, siteKey,
+                vodId.length() > 0 ? vodId : title, flag);
         updateTitle();
         renderSrcRow();
         renderEpsGrid();
-        SpiderLog.log("native mpvplayer switch line=" + flag + " eps=" + eps.size());
-        resolveEpisode(eps.get(0).url, 0);
+        SpiderLog.log("player-lines-fix1 switch " + fromFlag + "->" + flag
+                + " eps=" + eps.size() + " keepEp=" + epName
+                + " idx=" + target + " byName=" + keptByName);
+        resolveEpisode(eps.get(target).url, target);
+    }
+
+    /** 切线路解析失败：回退原线路 UI 状态，旧流没停继续播，不黑屏。 */
+    private boolean revertLineSwitchIfPending(String reason) {
+        if (!lineSwitchPending) return false;
+        lineSwitchPending = false;
+        hideSpinner();
+        setButtonsEnabled(true);
+        srcIdx = prevSrcIdx;
+        flag = prevFlag;
+        eps = prevEps;
+        epIndex = prevEpIndex;
+        epName = prevEpName;
+        SpiderPlayerPrefs.rememberLine(this, siteKey,
+                vodId.length() > 0 ? vodId : title, flag);
+        updateTitle();
+        renderSrcRow();
+        renderEpsGrid();
+        SpiderLog.log("player-lines-fix1 revert to=" + flag + " reason=" + reason);
+        Toast.makeText(this, "这条线路没拿到播放地址，已切回" + flag,
+                Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     /** 简介 + 信息行：没数据就整区隐藏。 */

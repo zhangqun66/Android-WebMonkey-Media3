@@ -55,6 +55,33 @@ public final class SpiderPlayerPrefs {
         return ENGINE_MEDIA3.equals(getEngine(context));
     }
 
+    // 线路记忆：同一站点同一影片记住上次选的线路名（from），下次进详情/
+    // 播放页默认走它。键 = siteKey + vodId（没有 vodId 时调用方传片名）。
+    private static String lineKey(String siteKey, String vodKey) {
+        return "line|" + (siteKey == null ? "" : siteKey) + "|"
+                + (vodKey == null ? "" : vodKey);
+    }
+
+    public static void rememberLine(Context context, String siteKey,
+                                    String vodKey, String flag) {
+        if (flag == null || flag.length() == 0) return;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putString(lineKey(siteKey, vodKey), flag).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static String recalledLine(Context context, String siteKey, String vodKey) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String flag = prefs.getString(lineKey(siteKey, vodKey), "");
+            return flag == null ? "" : flag;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     public static void setEngine(Context context, String engine) {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

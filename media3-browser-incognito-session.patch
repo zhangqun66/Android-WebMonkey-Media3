@@ -1,0 +1,602 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index d321470..d54385f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -117,6 +117,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   // WmScriptJsCode 静态资源只初始化一次（每标签接线都会走到这里）。
+   private boolean scriptJsCodeStaticInitDone;
+ 
++  // 会话恢复（P1-7）：restoringSession 是恢复过程中防 saveTabSession
++  // 把半成品状态覆盖掉存档的闸；restoredSessionAtStartup 标记本次
++  // 启动恢复过会话，processIntent 靠它决定外部网址开新标签还是
++  // 顶掉当前标签（用完清掉，之后的 onNewIntent 走常规路径）。
++  private boolean restoringSession;
++  private boolean restoredSessionAtStartup;
++
+   @Override
+   public void onCreate(Bundle savedInstanceState) {
+     // 不要标题栏：上面那行 "WebMonkey" 是 Activity 的 label，
+@@ -138,6 +145,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     currentTabIndex = 0;
+     wireTab(firstTab);
+ 
++    // 会话恢复（P1-7）：有存档且开关开着就恢复上次的普通标签
++    //（首标签的防抖主页加载会被恢复网址覆盖）；没有存档/恢复
++    // 失败就保持单标签主页的原行为。恢复完再处理外部 intent。
++    restoredSessionAtStartup = restoreSessionIfNeeded();
++    applyCookieMode();
++
+     processIntent(getIntent());
+ 
+     WmScriptUpdateMgr.run_check_interval(this, scriptStore);
+@@ -239,6 +252,30 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     return current != null && current.webView == view;
+   }
+ 
++  /** 这个 WebView 是不是无痕标签的（历史记录点靠它跳过无痕）。 */
++  public boolean isIncognitoWebView(WebView view) {
++    BrowserTab tab = tabForWebView(view);
++    return tab != null && tab.incognito;
++  }
++
++  /**
++   * Cookie 接受开关按当前标签切（无痕近似隔离，P1-2）：CookieManager
++   * 是进程全局单例，没有按 WebView 隔离的 API（项目无 androidx.webkit
++   * 的 profile 依赖，也不为此新加依赖），只能当前标签是无痕时整体
++   * setAcceptCookie(false)——无痕里不发送、不存储 Cookie（登录态
++   * 带不进去、也存不下来），切回普通标签恢复 true，普通模式已存的
++   * 登录态原样还在。边界：后台普通标签已 onPause 不发请求，竞态
++   * 影响小；但无痕当前时后台标签若被脚本触发请求也不会带 Cookie。
++   * 切标签/关标签/进浏览器时都要调，免得开关跟当前标签对不上。
++   */
++  private void applyCookieMode() {
++    try {
++      BrowserTab current = currentTab();
++      boolean accept = current == null || !current.incognito;
++      android.webkit.CookieManager.getInstance().setAcceptCookie(accept);
++    } catch (Throwable ignored) {}
++  }
++
+   /**
+    * 文件选择回调路由：InputFileHelper/CaptureImageFileHelper 的静态
+    * 监听只注册这一个路由器，结果转发给当前标签的 WmWebChromeClient。
+@@ -301,6 +338,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    * 返回开没开成（满了/失败时已 Toast，调用方不用再提示）。
+    */
+   public boolean openNewTab(String url, boolean switchTo) {
++    return openNewTab(url, switchTo, false);
++  }
++
++  /**
++   * 新建标签（可指定无痕，P1-2）：无痕标志在接线前定死，wireTab
++   * 里的 initWebView 按它关 DOM 存储/缓存。无痕里开的新标签
++   *（window.open、长按新标签打开）继承无痕，调用方传进来。
++   */
++  public boolean openNewTab(String url, boolean switchTo, boolean incognito) {
+     try {
+       if (tabs.size() >= MAX_TABS) {
+         Toast.makeText(this, "标签已满（最多 " + MAX_TABS + " 个），先关几个",
+@@ -315,14 +361,20 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+               ? url : SettingsUtils.getHomePage(this);
+       ScriptBrowser sb = new ScriptBrowser(this, scriptStore, startUrl);
+       BrowserTab tab = new BrowserTab(nextTabId++, sb);
++      tab.incognito = incognito;
+       tabs.add(tab);
+       wireTab(tab);
+       if (switchTo) {
+         switchToTab(tabs.size() - 1);
++        if (incognito) {
++          Toast.makeText(this, "无痕模式：不记历史、不存 Cookie",
++                  Toast.LENGTH_SHORT).show();
++        }
+       } else {
+         try { tab.webView.onPause(); } catch (Throwable ignored) {}
+         updateTabCountButtons();
+       }
++      saveTabSession();
+       return true;
+     } catch (Throwable e) {
+       Toast.makeText(this, "新建标签失败", Toast.LENGTH_SHORT).show();
+@@ -371,6 +423,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       }
+     } catch (Throwable ignored) {}
+     updateTabCountButtons();
++    // Cookie 开关跟当前标签走（无痕关、普通开，见 applyCookieMode）；
++    // 当前标签变了，会话存档里的当前下标也要跟上。
++    applyCookieMode();
++    saveTabSession();
+   }
+ 
+   /**
+@@ -404,6 +460,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     }
+     destroyTab(tab);
+     updateTabCountButtons();
++    // 关的是无痕标签时 Cookie 开关要切回普通（switchToTab 已调过，
++    // 这里再兜一次，关后台无痕标签时当前没变、开关本来就对）；
++    // 会话存档去掉已关的标签。关最后一个无痕标签不清全局
++    // Cookie/WebStorage——无痕期间没存下东西，清了反而伤普通登录态。
++    applyCookieMode();
++    saveTabSession();
+   }
+ 
+   /**
+@@ -460,6 +522,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       }
+       ScriptBrowser sb = new ScriptBrowser(this, scriptStore, null);
+       tab = new BrowserTab(nextTabId++, sb);
++      // 无痕继承：无痕标签里 window.open 开的还是无痕。
++      BrowserTab openerTab = tabForWebView(opener);
++      tab.incognito = openerTab != null && openerTab.incognito;
+       tabs.add(tab);
+       wireTab(tab);
+       WebView.WebViewTransport transport =
+@@ -486,6 +551,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+         Toast.makeText(this, "已在新标签打开", Toast.LENGTH_SHORT).show();
+       }
+     } catch (Throwable ignored) {}
++    saveTabSession();
+     return true;
+   }
+ 
+@@ -497,6 +563,129 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } catch (Throwable ignored) {}
+   }
+ 
++  // ---- 会话恢复（P1-7）----
++
++  /** 普通标签网址/标题变化时 Client 通知过来，顺手存会话。 */
++  public void onTabNavigated(WebView view) {
++    saveTabSession();
++  }
++
++  /**
++   * 把普通标签会话存下来：网址+标题列表+当前下标，JSON 一份。
++   * 无痕标签不进会话；全是无痕时存空（下次启动开主页）。
++   * 保存时机：新建/关闭/切换标签、页面网址变化（Client 通知）、
++   * onPause。恢复开关关着、或正在恢复过程中都不存（防半成品
++   * 覆盖存档）。只存网址和标题，不存后退栈——WebView.saveState
++   * 的 Bundle 落盘跨 WebView 版本太脆，恢复后每个标签从当前页
++   * 重新加载，后退栈是空的。
++   */
++  private void saveTabSession() {
++    try {
++      if (restoringSession) return;
++      if (!SettingsUtils.isRestoreSession(this)) return;
++      org.json.JSONArray arr = new org.json.JSONArray();
++      // 当前下标按激活栈算：最近用过的普通标签在存档里的位置
++      //（当前是无痕时恢复到最近用的普通标签，而不是无痕的邻居）。
++      BrowserTab recentNormal = null;
++      for (int i = activationOrder.size() - 1; i >= 0; i--) {
++        if (!activationOrder.get(i).incognito) {
++          recentNormal = activationOrder.get(i);
++          break;
++        }
++      }
++      int current = 0;
++      for (BrowserTab tab : tabs) {
++        if (tab.incognito) continue;
++        String url = null;
++        try { url = tab.webView.getUrl(); } catch (Throwable ignored) {}
++        if (url == null || url.length() == 0) {
++          try { url = tab.scriptBrowser.getCurrentUrl(); } catch (Throwable ignored) {}
++        }
++        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
++          continue;
++        }
++        String title = null;
++        try { title = tab.webView.getTitle(); } catch (Throwable ignored) {}
++        org.json.JSONObject o = new org.json.JSONObject();
++        o.put("url", url);
++        o.put("title", title == null ? "" : title);
++        if (tab == recentNormal) current = arr.length();
++        arr.put(o);
++      }
++      if (arr.length() == 0) {
++        SettingsUtils.clearTabSession(this);
++        return;
++      }
++      org.json.JSONObject root = new org.json.JSONObject();
++      root.put("tabs", arr);
++      root.put("current", current);
++      SettingsUtils.saveTabSession(this, root.toString());
++    } catch (Throwable ignored) {}
++  }
++
++  /**
++   * 启动恢复上次会话：存档里的普通标签逐个开出来（首标签复用
++   * 父类已建的那个，恢复网址覆盖它的防抖主页加载；其余后台开），
++   * 最后切到存档的当前下标。开关关着、没存档、存档损坏都返回
++   * false，保持单标签主页原行为，绝不因恢复崩启动。恢复开着且
++   * 有存档时以会话为准，主页“上次网址”选项这时不生效（没存档
++   * 时照旧走主页逻辑）。
++   */
++  private boolean restoreSessionIfNeeded() {
++    try {
++      if (!SettingsUtils.isRestoreSession(this)) return false;
++      String json = SettingsUtils.getTabSession(this);
++      if (json == null || json.length() == 0) return false;
++      org.json.JSONObject root = new org.json.JSONObject(json);
++      org.json.JSONArray arr = root.optJSONArray("tabs");
++      if (arr == null || arr.length() == 0) return false;
++
++      java.util.List<String> urls = new java.util.ArrayList<String>();
++      for (int i = 0; i < arr.length() && urls.size() < MAX_TABS; i++) {
++        org.json.JSONObject o = arr.optJSONObject(i);
++        if (o == null) continue;
++        String url = o.optString("url", "");
++        if (url.startsWith("http://") || url.startsWith("https://")) {
++          urls.add(url);
++        }
++      }
++      if (urls.isEmpty()) return false;
++      int current = root.optInt("current", 0);
++      if (current < 0 || current >= urls.size()) current = 0;
++
++      restoringSession = true;
++      try {
++        // 首标签已登记并接线（普通标签），直接加载存档第一个网址。
++        tabs.get(0).scriptBrowser.loadUrl(urls.get(0));
++        for (int i = 1; i < urls.size(); i++) {
++          openNewTab(urls.get(i), false, false);
++        }
++        switchToTab(current);
++      } finally {
++        restoringSession = false;
++      }
++      // 恢复完存一次，把存档规范化成实际恢复出来的样子。
++      saveTabSession();
++      return true;
++    } catch (Throwable e) {
++      restoringSession = false;
++      return false;
++    }
++  }
++
++  /** ⋮ 菜单“恢复上次标签”开关：关掉清存档，开着立刻存当前会话。 */
++  private void toggleRestoreSession() {
++    boolean enabled = !SettingsUtils.isRestoreSession(this);
++    SettingsUtils.setRestoreSession(this, enabled);
++    if (enabled) {
++      saveTabSession();
++      Toast.makeText(this, "下次启动恢复上次标签", Toast.LENGTH_SHORT).show();
++    } else {
++      SettingsUtils.clearTabSession(this);
++      Toast.makeText(this, "下次启动只开主页", Toast.LENGTH_SHORT).show();
++    }
++  }
++
+   private int dp(int v) {
+     return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+   }
+@@ -633,6 +822,21 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     tvTitle.setLayoutParams(new LinearLayout.LayoutParams(
+             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+     titleRow.addView(tvTitle);
++    if (tab.incognito) {
++      // 无痕徽标：accent 底白字，跟“当前”的 accent 字区分开。
++      TextView tvIncognito = new TextView(this);
++      tvIncognito.setText("无痕");
++      tvIncognito.setTextSize(12);
++      tvIncognito.setTextColor(android.graphics.Color.WHITE);
++      tvIncognito.setBackground(SpiderTheme.rounded(this, theme.accent, 8));
++      tvIncognito.setPadding(dp(6), dp(1), dp(6), dp(1));
++      LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
++              LinearLayout.LayoutParams.WRAP_CONTENT,
++              LinearLayout.LayoutParams.WRAP_CONTENT);
++      badgeLp.setMargins(dp(8), 0, 0, 0);
++      tvIncognito.setLayoutParams(badgeLp);
++      titleRow.addView(tvIncognito);
++    }
+     if (isCurrent) {
+       TextView tvCurrent = new TextView(this);
+       tvCurrent.setText("当前");
+@@ -884,6 +1088,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+ 
+   @Override
+   protected void onPause() {
++    // 会话存档：退后台/去影视阅读前把普通标签存下来（恢复开关
++    // 关着时 saveTabSession 自己跳过）。
++    saveTabSession();
++    // 父类 onPause 会把当前网址存成 lastUrl（主页“上次网址”用）；
++    // 当前是无痕标签时不能把无痕网址存进去，先记下旧值、父类
++    // 存完再还原。
++    BrowserTab current = currentTab();
++    String savedLastUrl = (current != null && current.incognito)
++            ? SettingsUtils.getLastUrl(this) : null;
+     // 去影视/阅读或退后台：先停掉所有标签的加载，再走父类
+     //（父类存 lastUrl、停当前标签、关脚本库）。不停后台标签的话，
+     // 它加载完查脚本会撞已关闭的脚本库。
+@@ -891,6 +1104,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
+     }
+     super.onPause();
++    if (savedLastUrl != null) {
++      SettingsUtils.setLastUrl(this, savedLastUrl);
++    }
+   }
+ 
+   @Override
+@@ -902,6 +1118,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     if (current != null) {
+       try { current.webView.onResume(); } catch (Throwable ignored) {}
+     }
++    // Cookie 开关按当前标签重申（别的页面如 AI 写源可能改过它）。
++    applyCookieMode();
+   }
+ 
+   @Override
+@@ -948,6 +1166,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_new_tab) {
+       openNewTab(null, true);
+       return true;
++    } else if (item.getItemId() == R.id.menu_new_incognito_tab) {
++      openNewTab(null, true, true);
++      return true;
++    } else if (item.getItemId() == R.id.menu_restore_session) {
++      toggleRestoreSession();
++      return true;
+     } else if (item.getItemId() == R.id.menu_find) {
+       showFindBar();
+       return true;
+@@ -1233,6 +1457,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+             if (desktopItem != null) {
+               desktopItem.setChecked(SettingsUtils.isDesktopMode(BrowserActivity_Base.this));
+             }
++            MenuItem restoreItem = popup.getMenu().findItem(R.id.menu_restore_session);
++            if (restoreItem != null) {
++              restoreItem.setChecked(SettingsUtils.isRestoreSession(BrowserActivity_Base.this));
++            }
+           } catch (Throwable ignored) {}
+           popup.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
+             @Override
+@@ -1665,7 +1893,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    *（跟 Chrome 一致）。满 10 个时 openNewTab 已 Toast 提示。
+    */
+   private void openInNewTab(String url) {
+-    if (openNewTab(url, false)) {
++    // 无痕继承：长按只发生在当前标签上，当前是无痕就开无痕。
++    BrowserTab current = currentTab();
++    boolean incognito = current != null && current.incognito;
++    if (openNewTab(url, false, incognito)) {
+       Toast.makeText(this, "已在新标签打开", Toast.LENGTH_SHORT).show();
+     }
+   }
+@@ -1938,8 +2169,19 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   private void processIntent(Intent in) {
+     String url = in.getDataString();
+ 
+-    if ((url != null) && (url.length() > 0))
+-      scriptBrowser.loadUrl(url);
++    if ((url == null) || (url.length() == 0)) return;
++
++    // 本次启动刚恢复过会话：外部网址开新标签，不顶掉恢复出来的
++    // 当前标签（满 10 个才退回在当前标签打开）。标记用完清掉，
++    // 之后的 onNewIntent 不走这条。
++    boolean justRestored = restoredSessionAtStartup;
++    restoredSessionAtStartup = false;
++    BrowserTab current = currentTab();
++    if (justRestored || (current != null && current.incognito)) {
++      // 当前是无痕标签时外部网址也开普通新标签，不进无痕。
++      if (openNewTab(url, true, false)) return;
++    }
++    scriptBrowser.loadUrl(url);
+   }
+ 
+   // ---------------------------------------------------------------------------------------------
+@@ -2665,9 +2907,16 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     webView.setWebChromeClient(webChromeClient);
+ 
+     // 注册进设置管理器（桌面版/字号/UA 应用到全部标签）并给这个
+-    // 标签应用设置；清缓存等进程级初始化只在第一个标签时做。
++    // 标签应用设置（无痕标签关 DOM 存储/缓存）；清缓存等进程级
++    // 初始化只在第一个标签时做。
+     WebViewSettingsMgr.initStaticResources(/* Context */ this, /* WebView */ webView);
+-    WebViewSettingsMgr.initWebView(webView);
++    WebViewSettingsMgr.initWebView(webView, tab.incognito);
++    // 第三方 Cookie 按标签：无痕标签不接受（这是少数能按 WebView
++    // 设的 Cookie 开关）；普通标签保持默认接受。
++    try {
++      android.webkit.CookieManager.getInstance()
++              .setAcceptThirdPartyCookies(webView, !tab.incognito);
++    } catch (Throwable ignored) {}
+   }
+ 
+   // ---------------------------------------------------------------------------------------------
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTab.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTab.java
+index bd69c41..8aa75c1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTab.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTab.java
+@@ -31,6 +31,11 @@ public class BrowserTab {
+   // 页内查找栏是否开着（进小窗藏、出小窗按这个恢复；返回键先关它）。
+   public boolean findBarOpen;
+ 
++  // 无痕标签（P1-2）：不记历史、当前时关 Cookie 接受、关 DOM
++  // 存储和缓存，会话恢复也不保存它。建标签时定死，不中途切换
++  //（切了的话已加载页面的 Cookie/存储状态说不清）。
++  public boolean incognito;
++
+   // 当前页 favicon（WmWebChromeClient.onReceivedIcon 填，添加到
+   // 主屏幕时做快捷方式图标；没有就用首字生成图标兜底）。
+   public android.graphics.Bitmap favicon;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 3e37b20..cfee846 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -108,9 +108,23 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     recordHistory(view, url, false);
+   }
+ 
+-  /** 记历史：只记 http/https（BrowserHistory.record 里过滤），失败不影响页面。 */
++  /**
++   * 记历史：只记 http/https（BrowserHistory.record 里过滤），失败
++   * 不影响页面。无痕标签不记（P1-2），也不触发会话保存（它的网址
++   * 不进会话，见 BrowserActivity_Base.saveTabSession）。普通标签
++   * 记完顺带通知 Activity 存会话（网址/标题变了，恢复时要用）。
++   */
+   private void recordHistory(WebView view, String url, boolean withTitle) {
+     try {
++      if (context instanceof BrowserActivity_Base) {
++        BrowserActivity_Base activity = (BrowserActivity_Base) context;
++        if (activity.isIncognitoWebView(view)) return;
++        String title = null;
++        if (withTitle && view != null) title = view.getTitle();
++        BrowserHistory.record(context, title, url);
++        activity.onTabNavigated(view);
++        return;
++      }
+       String title = null;
+       if (withTitle && view != null) title = view.getTitle();
+       BrowserHistory.record(context, title, url);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+index 1838d61..e6bf493 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+@@ -396,4 +396,46 @@ public class SettingsUtils {
+     return "https://www.bing.com/search?q=%s";
+   }
+ 
++  // --------------------
++
++  // 会话恢复（P1-7）：启动时恢复上次的普通标签（网址+标题+当前
++  // 下标，JSON 存一份）。开关默认开，⋮ 菜单“恢复上次标签”切换；
++  // 无痕标签不进会话。保存用 apply（异步落盘，页面跳转时频繁调
++  // 也不卡），被系统杀掉时最多丢最后一次跳转的网址。
++  public static boolean isRestoreSession(Context context) {
++    String pref_key = context.getString(R.string.pref_restoresession_key);
++
++    return getPrefs(context).getBoolean(pref_key, true);
++  }
++
++  public static void setRestoreSession(Context context, boolean enabled) {
++    SharedPreferences.Editor editor = getPrefsEditor(context);
++    String pref_key = context.getString(R.string.pref_restoresession_key);
++
++    editor.putBoolean(pref_key, enabled);
++    editor.commit();
++  }
++
++  public static void saveTabSession(Context context, String json) {
++    SharedPreferences.Editor editor = getPrefsEditor(context);
++    String pref_key = context.getString(R.string.pref_tabsession_key);
++
++    editor.putString(pref_key, json == null ? "" : json);
++    editor.apply();
++  }
++
++  public static String getTabSession(Context context) {
++    String pref_key = context.getString(R.string.pref_tabsession_key);
++
++    return getPrefs(context).getString(pref_key, "");
++  }
++
++  public static void clearTabSession(Context context) {
++    SharedPreferences.Editor editor = getPrefsEditor(context);
++    String pref_key = context.getString(R.string.pref_tabsession_key);
++
++    editor.remove(pref_key);
++    editor.apply();
++  }
++
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+index dfb37e6..f9825d5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+@@ -105,7 +105,11 @@ public class WebViewSettingsMgr {
+   }
+ 
+   public static void initWebView() {
+-    initWebView(webView);
++    initWebView(webView, false);
++  }
++
++  public static void initWebView(WebView target) {
++    initWebView(target, false);
+   }
+ 
+   /**
+@@ -113,8 +117,13 @@ public class WebViewSettingsMgr {
+    * 当前桌面版/字号/UA）。清缓存和远程调试是进程级的，只在第一个
+    * 标签时做一次——每开一个标签 clearCache(true) 会把所有标签的
+    * 缓存冲掉、页面全要重下。
++   *
++   * 无痕标签（P1-2）：关 DOM 存储、不读不写缓存。Cookie 的开关是
++   * 进程全局的（CookieManager 单例，没有按 WebView 隔离的 API，
++   * 项目也没有 androidx.webkit 的 profile），由 BrowserActivity
++   * 按“当前标签是不是无痕”切 setAcceptCookie，这里管不到。
+    */
+-  public static void initWebView(WebView target) {
++  public static void initWebView(WebView target, boolean incognito) {
+     if ((target == null) || (context == null)) return;
+ 
+     if (!processInitialized) {
+@@ -136,7 +145,13 @@ public class WebViewSettingsMgr {
+     // 字号档位（⋮ 菜单“字号”，100=标准），启动时应用上次的选择。
+     webSettings.setTextZoom(SettingsUtils.getTextZoom(context));
+     webSettings.setJavaScriptEnabled(true);
+-    webSettings.setDomStorageEnabled(true);
++    // 无痕标签关 DOM 存储（localStorage/sessionStorage 不落盘）、
++    // 不读不写 HTTP 缓存；普通标签照旧。注意 WebStorage 本身是
++    // 进程全局的，关掉只是这个 WebView 不用它，不清普通模式已存的。
++    webSettings.setDomStorageEnabled(!incognito);
++    webSettings.setCacheMode(incognito
++            ? WebSettings.LOAD_NO_CACHE
++            : WebSettings.LOAD_DEFAULT);
+     // 多标签第二轮：允许 window.open / target=_blank 开新窗口，
+     // WmWebChromeClient.onCreateWindow 把它接成新标签（全套接线、
+     // 注入、嗅探隔离）。JS 自动开窗也放行（视频站播放跳转常用），
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 357b587..9e8e9dd 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -29,6 +29,10 @@
+         android:id="@+id/menu_new_tab"
+         android:title="@string/menu_new_tab">
+     </item>
++    <item
++        android:id="@+id/menu_new_incognito_tab"
++        android:title="@string/menu_new_incognito_tab">
++    </item>
+     <item
+         android:id="@+id/menu_find"
+         android:title="@string/menu_find">
+@@ -86,6 +90,11 @@
+         android:id="@+id/menu_clear_data"
+         android:title="@string/menu_clear_data">
+     </item>
++    <item
++        android:id="@+id/menu_restore_session"
++        android:title="@string/menu_restore_session"
++        android:checkable="true">
++    </item>
+     <item
+         android:id="@+id/menu_media3_play"
+         android:title="@string/menu_media3_play">
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 3bf3e32..0a4acc5 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -10,11 +10,13 @@
+   <string name="menu_history">历史记录</string>
+   <string name="menu_downloads">下载管理</string>
+   <string name="menu_new_tab">新建标签</string>
++  <string name="menu_new_incognito_tab">新建无痕标签</string>
+   <string name="menu_find">页内查找</string>
+   <string name="menu_desktop">桌面版</string>
+   <string name="menu_textzoom">字号</string>
+   <string name="menu_search_engine">搜索引擎</string>
+   <string name="menu_clear_data">清除数据</string>
++  <string name="menu_restore_session">恢复上次标签</string>
+   <string name="menu_add_home">添加到主屏幕</string>
+   <string name="menu_extract_cookie">提取Cookie</string>
+   <string name="menu_copy_url">复制网址</string>
+@@ -38,6 +40,8 @@
+   <string translatable="false" name="pref_textzoom_key">pref_textzoom</string>
+   <string translatable="false" name="pref_searchengine_key">pref_searchengine</string>
+   <string translatable="false" name="pref_custom_searchengine_key">pref_custom_searchengine</string>
++  <string translatable="false" name="pref_restoresession_key">pref_restoresession</string>
++  <string translatable="false" name="pref_tabsession_key">pref_tabsession</string>
+ 
+   <!-- Settings -->
+   <string translatable="false" name="pref_settings_key">settings_key</string>

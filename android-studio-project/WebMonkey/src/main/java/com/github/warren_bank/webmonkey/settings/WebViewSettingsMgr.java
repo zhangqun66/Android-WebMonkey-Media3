@@ -105,7 +105,11 @@ public class WebViewSettingsMgr {
   }
 
   public static void initWebView() {
-    initWebView(webView);
+    initWebView(webView, false);
+  }
+
+  public static void initWebView(WebView target) {
+    initWebView(target, false);
   }
 
   /**
@@ -113,8 +117,13 @@ public class WebViewSettingsMgr {
    * 当前桌面版/字号/UA）。清缓存和远程调试是进程级的，只在第一个
    * 标签时做一次——每开一个标签 clearCache(true) 会把所有标签的
    * 缓存冲掉、页面全要重下。
+   *
+   * 无痕标签（P1-2）：关 DOM 存储、不读不写缓存。Cookie 的开关是
+   * 进程全局的（CookieManager 单例，没有按 WebView 隔离的 API，
+   * 项目也没有 androidx.webkit 的 profile），由 BrowserActivity
+   * 按“当前标签是不是无痕”切 setAcceptCookie，这里管不到。
    */
-  public static void initWebView(WebView target) {
+  public static void initWebView(WebView target, boolean incognito) {
     if ((target == null) || (context == null)) return;
 
     if (!processInitialized) {
@@ -136,7 +145,13 @@ public class WebViewSettingsMgr {
     // 字号档位（⋮ 菜单“字号”，100=标准），启动时应用上次的选择。
     webSettings.setTextZoom(SettingsUtils.getTextZoom(context));
     webSettings.setJavaScriptEnabled(true);
-    webSettings.setDomStorageEnabled(true);
+    // 无痕标签关 DOM 存储（localStorage/sessionStorage 不落盘）、
+    // 不读不写 HTTP 缓存；普通标签照旧。注意 WebStorage 本身是
+    // 进程全局的，关掉只是这个 WebView 不用它，不清普通模式已存的。
+    webSettings.setDomStorageEnabled(!incognito);
+    webSettings.setCacheMode(incognito
+            ? WebSettings.LOAD_NO_CACHE
+            : WebSettings.LOAD_DEFAULT);
     // 多标签第二轮：允许 window.open / target=_blank 开新窗口，
     // WmWebChromeClient.onCreateWindow 把它接成新标签（全套接线、
     // 注入、嗅探隔离）。JS 自动开窗也放行（视频站播放跳转常用），

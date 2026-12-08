@@ -117,6 +117,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // WmScriptJsCode 静态资源只初始化一次（每标签接线都会走到这里）。
   private boolean scriptJsCodeStaticInitDone;
 
+  // 会话恢复（P1-7）：restoringSession 是恢复过程中防 saveTabSession
+  // 把半成品状态覆盖掉存档的闸；restoredSessionAtStartup 标记本次
+  // 启动恢复过会话，processIntent 靠它决定外部网址开新标签还是
+  // 顶掉当前标签（用完清掉，之后的 onNewIntent 走常规路径）。
+  private boolean restoringSession;
+  private boolean restoredSessionAtStartup;
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
     // 不要标题栏：上面那行 "WebMonkey" 是 Activity 的 label，
@@ -137,6 +144,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     activationOrder.add(firstTab);
     currentTabIndex = 0;
     wireTab(firstTab);
+
+    // 会话恢复（P1-7）：有存档且开关开着就恢复上次的普通标签
+    //（首标签的防抖主页加载会被恢复网址覆盖）；没有存档/恢复
+    // 失败就保持单标签主页的原行为。恢复完再处理外部 intent。
+    restoredSessionAtStartup = restoreSessionIfNeeded();
+    applyCookieMode();
 
     processIntent(getIntent());
 
@@ -239,6 +252,30 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     return current != null && current.webView == view;
   }
 
+  /** 这个 WebView 是不是无痕标签的（历史记录点靠它跳过无痕）。 */
+  public boolean isIncognitoWebView(WebView view) {
+    BrowserTab tab = tabForWebView(view);
+    return tab != null && tab.incognito;
+  }
+
+  /**
+   * Cookie 接受开关按当前标签切（无痕近似隔离，P1-2）：CookieManager
+   * 是进程全局单例，没有按 WebView 隔离的 API（项目无 androidx.webkit
+   * 的 profile 依赖，也不为此新加依赖），只能当前标签是无痕时整体
+   * setAcceptCookie(false)——无痕里不发送、不存储 Cookie（登录态
+   * 带不进去、也存不下来），切回普通标签恢复 true，普通模式已存的
+   * 登录态原样还在。边界：后台普通标签已 onPause 不发请求，竞态
+   * 影响小；但无痕当前时后台标签若被脚本触发请求也不会带 Cookie。
+   * 切标签/关标签/进浏览器时都要调，免得开关跟当前标签对不上。
+   */
+  private void applyCookieMode() {
+    try {
+      BrowserTab current = currentTab();
+      boolean accept = current == null || !current.incognito;
+      android.webkit.CookieManager.getInstance().setAcceptCookie(accept);
+    } catch (Throwable ignored) {}
+  }
+
   /**
    * 文件选择回调路由：InputFileHelper/CaptureImageFileHelper 的静态
    * 监听只注册这一个路由器，结果转发给当前标签的 WmWebChromeClient。
@@ -301,6 +338,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
    * 返回开没开成（满了/失败时已 Toast，调用方不用再提示）。
    */
   public boolean openNewTab(String url, boolean switchTo) {
+    return openNewTab(url, switchTo, false);
+  }
+
+  /**
+   * 新建标签（可指定无痕，P1-2）：无痕标志在接线前定死，wireTab
+   * 里的 initWebView 按它关 DOM 存储/缓存。无痕里开的新标签
+   *（window.open、长按新标签打开）继承无痕，调用方传进来。
+   */
+  public boolean openNewTab(String url, boolean switchTo, boolean incognito) {
     try {
       if (tabs.size() >= MAX_TABS) {
         Toast.makeText(this, "标签已满（最多 " + MAX_TABS + " 个），先关几个",
@@ -315,14 +361,20 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
               ? url : SettingsUtils.getHomePage(this);
       ScriptBrowser sb = new ScriptBrowser(this, scriptStore, startUrl);
       BrowserTab tab = new BrowserTab(nextTabId++, sb);
+      tab.incognito = incognito;
       tabs.add(tab);
       wireTab(tab);
       if (switchTo) {
         switchToTab(tabs.size() - 1);
+        if (incognito) {
+          Toast.makeText(this, "无痕模式：不记历史、不存 Cookie",
+                  Toast.LENGTH_SHORT).show();
+        }
       } else {
         try { tab.webView.onPause(); } catch (Throwable ignored) {}
         updateTabCountButtons();
       }
+      saveTabSession();
       return true;
     } catch (Throwable e) {
       Toast.makeText(this, "新建标签失败", Toast.LENGTH_SHORT).show();
@@ -371,6 +423,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       }
     } catch (Throwable ignored) {}
     updateTabCountButtons();
+    // Cookie 开关跟当前标签走（无痕关、普通开，见 applyCookieMode）；
+    // 当前标签变了，会话存档里的当前下标也要跟上。
+    applyCookieMode();
+    saveTabSession();
   }
 
   /**
@@ -404,6 +460,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     }
     destroyTab(tab);
     updateTabCountButtons();
+    // 关的是无痕标签时 Cookie 开关要切回普通（switchToTab 已调过，
+    // 这里再兜一次，关后台无痕标签时当前没变、开关本来就对）；
+    // 会话存档去掉已关的标签。关最后一个无痕标签不清全局
+    // Cookie/WebStorage——无痕期间没存下东西，清了反而伤普通登录态。
+    applyCookieMode();
+    saveTabSession();
   }
 
   /**
@@ -460,6 +522,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       }
       ScriptBrowser sb = new ScriptBrowser(this, scriptStore, null);
       tab = new BrowserTab(nextTabId++, sb);
+      // 无痕继承：无痕标签里 window.open 开的还是无痕。
+      BrowserTab openerTab = tabForWebView(opener);
+      tab.incognito = openerTab != null && openerTab.incognito;
       tabs.add(tab);
       wireTab(tab);
       WebView.WebViewTransport transport =
@@ -486,6 +551,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         Toast.makeText(this, "已在新标签打开", Toast.LENGTH_SHORT).show();
       }
     } catch (Throwable ignored) {}
+    saveTabSession();
     return true;
   }
 
@@ -495,6 +561,129 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       BrowserTab tab = tabForWebView(window);
       if (tab != null) closeTab(tab);
     } catch (Throwable ignored) {}
+  }
+
+  // ---- 会话恢复（P1-7）----
+
+  /** 普通标签网址/标题变化时 Client 通知过来，顺手存会话。 */
+  public void onTabNavigated(WebView view) {
+    saveTabSession();
+  }
+
+  /**
+   * 把普通标签会话存下来：网址+标题列表+当前下标，JSON 一份。
+   * 无痕标签不进会话；全是无痕时存空（下次启动开主页）。
+   * 保存时机：新建/关闭/切换标签、页面网址变化（Client 通知）、
+   * onPause。恢复开关关着、或正在恢复过程中都不存（防半成品
+   * 覆盖存档）。只存网址和标题，不存后退栈——WebView.saveState
+   * 的 Bundle 落盘跨 WebView 版本太脆，恢复后每个标签从当前页
+   * 重新加载，后退栈是空的。
+   */
+  private void saveTabSession() {
+    try {
+      if (restoringSession) return;
+      if (!SettingsUtils.isRestoreSession(this)) return;
+      org.json.JSONArray arr = new org.json.JSONArray();
+      // 当前下标按激活栈算：最近用过的普通标签在存档里的位置
+      //（当前是无痕时恢复到最近用的普通标签，而不是无痕的邻居）。
+      BrowserTab recentNormal = null;
+      for (int i = activationOrder.size() - 1; i >= 0; i--) {
+        if (!activationOrder.get(i).incognito) {
+          recentNormal = activationOrder.get(i);
+          break;
+        }
+      }
+      int current = 0;
+      for (BrowserTab tab : tabs) {
+        if (tab.incognito) continue;
+        String url = null;
+        try { url = tab.webView.getUrl(); } catch (Throwable ignored) {}
+        if (url == null || url.length() == 0) {
+          try { url = tab.scriptBrowser.getCurrentUrl(); } catch (Throwable ignored) {}
+        }
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+          continue;
+        }
+        String title = null;
+        try { title = tab.webView.getTitle(); } catch (Throwable ignored) {}
+        org.json.JSONObject o = new org.json.JSONObject();
+        o.put("url", url);
+        o.put("title", title == null ? "" : title);
+        if (tab == recentNormal) current = arr.length();
+        arr.put(o);
+      }
+      if (arr.length() == 0) {
+        SettingsUtils.clearTabSession(this);
+        return;
+      }
+      org.json.JSONObject root = new org.json.JSONObject();
+      root.put("tabs", arr);
+      root.put("current", current);
+      SettingsUtils.saveTabSession(this, root.toString());
+    } catch (Throwable ignored) {}
+  }
+
+  /**
+   * 启动恢复上次会话：存档里的普通标签逐个开出来（首标签复用
+   * 父类已建的那个，恢复网址覆盖它的防抖主页加载；其余后台开），
+   * 最后切到存档的当前下标。开关关着、没存档、存档损坏都返回
+   * false，保持单标签主页原行为，绝不因恢复崩启动。恢复开着且
+   * 有存档时以会话为准，主页“上次网址”选项这时不生效（没存档
+   * 时照旧走主页逻辑）。
+   */
+  private boolean restoreSessionIfNeeded() {
+    try {
+      if (!SettingsUtils.isRestoreSession(this)) return false;
+      String json = SettingsUtils.getTabSession(this);
+      if (json == null || json.length() == 0) return false;
+      org.json.JSONObject root = new org.json.JSONObject(json);
+      org.json.JSONArray arr = root.optJSONArray("tabs");
+      if (arr == null || arr.length() == 0) return false;
+
+      java.util.List<String> urls = new java.util.ArrayList<String>();
+      for (int i = 0; i < arr.length() && urls.size() < MAX_TABS; i++) {
+        org.json.JSONObject o = arr.optJSONObject(i);
+        if (o == null) continue;
+        String url = o.optString("url", "");
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+          urls.add(url);
+        }
+      }
+      if (urls.isEmpty()) return false;
+      int current = root.optInt("current", 0);
+      if (current < 0 || current >= urls.size()) current = 0;
+
+      restoringSession = true;
+      try {
+        // 首标签已登记并接线（普通标签），直接加载存档第一个网址。
+        tabs.get(0).scriptBrowser.loadUrl(urls.get(0));
+        for (int i = 1; i < urls.size(); i++) {
+          openNewTab(urls.get(i), false, false);
+        }
+        switchToTab(current);
+      } finally {
+        restoringSession = false;
+      }
+      // 恢复完存一次，把存档规范化成实际恢复出来的样子。
+      saveTabSession();
+      return true;
+    } catch (Throwable e) {
+      restoringSession = false;
+      return false;
+    }
+  }
+
+  /** ⋮ 菜单“恢复上次标签”开关：关掉清存档，开着立刻存当前会话。 */
+  private void toggleRestoreSession() {
+    boolean enabled = !SettingsUtils.isRestoreSession(this);
+    SettingsUtils.setRestoreSession(this, enabled);
+    if (enabled) {
+      saveTabSession();
+      Toast.makeText(this, "下次启动恢复上次标签", Toast.LENGTH_SHORT).show();
+    } else {
+      SettingsUtils.clearTabSession(this);
+      Toast.makeText(this, "下次启动只开主页", Toast.LENGTH_SHORT).show();
+    }
   }
 
   private int dp(int v) {
@@ -633,6 +822,21 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     tvTitle.setLayoutParams(new LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
     titleRow.addView(tvTitle);
+    if (tab.incognito) {
+      // 无痕徽标：accent 底白字，跟“当前”的 accent 字区分开。
+      TextView tvIncognito = new TextView(this);
+      tvIncognito.setText("无痕");
+      tvIncognito.setTextSize(12);
+      tvIncognito.setTextColor(android.graphics.Color.WHITE);
+      tvIncognito.setBackground(SpiderTheme.rounded(this, theme.accent, 8));
+      tvIncognito.setPadding(dp(6), dp(1), dp(6), dp(1));
+      LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+              LinearLayout.LayoutParams.WRAP_CONTENT,
+              LinearLayout.LayoutParams.WRAP_CONTENT);
+      badgeLp.setMargins(dp(8), 0, 0, 0);
+      tvIncognito.setLayoutParams(badgeLp);
+      titleRow.addView(tvIncognito);
+    }
     if (isCurrent) {
       TextView tvCurrent = new TextView(this);
       tvCurrent.setText("当前");
@@ -884,6 +1088,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
 
   @Override
   protected void onPause() {
+    // 会话存档：退后台/去影视阅读前把普通标签存下来（恢复开关
+    // 关着时 saveTabSession 自己跳过）。
+    saveTabSession();
+    // 父类 onPause 会把当前网址存成 lastUrl（主页“上次网址”用）；
+    // 当前是无痕标签时不能把无痕网址存进去，先记下旧值、父类
+    // 存完再还原。
+    BrowserTab current = currentTab();
+    String savedLastUrl = (current != null && current.incognito)
+            ? SettingsUtils.getLastUrl(this) : null;
     // 去影视/阅读或退后台：先停掉所有标签的加载，再走父类
     //（父类存 lastUrl、停当前标签、关脚本库）。不停后台标签的话，
     // 它加载完查脚本会撞已关闭的脚本库。
@@ -891,6 +1104,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
     }
     super.onPause();
+    if (savedLastUrl != null) {
+      SettingsUtils.setLastUrl(this, savedLastUrl);
+    }
   }
 
   @Override
@@ -902,6 +1118,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     if (current != null) {
       try { current.webView.onResume(); } catch (Throwable ignored) {}
     }
+    // Cookie 开关按当前标签重申（别的页面如 AI 写源可能改过它）。
+    applyCookieMode();
   }
 
   @Override
@@ -947,6 +1165,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       return true;
     } else if (item.getItemId() == R.id.menu_new_tab) {
       openNewTab(null, true);
+      return true;
+    } else if (item.getItemId() == R.id.menu_new_incognito_tab) {
+      openNewTab(null, true, true);
+      return true;
+    } else if (item.getItemId() == R.id.menu_restore_session) {
+      toggleRestoreSession();
       return true;
     } else if (item.getItemId() == R.id.menu_find) {
       showFindBar();
@@ -1232,6 +1456,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             MenuItem desktopItem = popup.getMenu().findItem(R.id.menu_desktop);
             if (desktopItem != null) {
               desktopItem.setChecked(SettingsUtils.isDesktopMode(BrowserActivity_Base.this));
+            }
+            MenuItem restoreItem = popup.getMenu().findItem(R.id.menu_restore_session);
+            if (restoreItem != null) {
+              restoreItem.setChecked(SettingsUtils.isRestoreSession(BrowserActivity_Base.this));
             }
           } catch (Throwable ignored) {}
           popup.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
@@ -1665,7 +1893,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
    *（跟 Chrome 一致）。满 10 个时 openNewTab 已 Toast 提示。
    */
   private void openInNewTab(String url) {
-    if (openNewTab(url, false)) {
+    // 无痕继承：长按只发生在当前标签上，当前是无痕就开无痕。
+    BrowserTab current = currentTab();
+    boolean incognito = current != null && current.incognito;
+    if (openNewTab(url, false, incognito)) {
       Toast.makeText(this, "已在新标签打开", Toast.LENGTH_SHORT).show();
     }
   }
@@ -1938,8 +2169,19 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   private void processIntent(Intent in) {
     String url = in.getDataString();
 
-    if ((url != null) && (url.length() > 0))
-      scriptBrowser.loadUrl(url);
+    if ((url == null) || (url.length() == 0)) return;
+
+    // 本次启动刚恢复过会话：外部网址开新标签，不顶掉恢复出来的
+    // 当前标签（满 10 个才退回在当前标签打开）。标记用完清掉，
+    // 之后的 onNewIntent 不走这条。
+    boolean justRestored = restoredSessionAtStartup;
+    restoredSessionAtStartup = false;
+    BrowserTab current = currentTab();
+    if (justRestored || (current != null && current.incognito)) {
+      // 当前是无痕标签时外部网址也开普通新标签，不进无痕。
+      if (openNewTab(url, true, false)) return;
+    }
+    scriptBrowser.loadUrl(url);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -2665,9 +2907,16 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     webView.setWebChromeClient(webChromeClient);
 
     // 注册进设置管理器（桌面版/字号/UA 应用到全部标签）并给这个
-    // 标签应用设置；清缓存等进程级初始化只在第一个标签时做。
+    // 标签应用设置（无痕标签关 DOM 存储/缓存）；清缓存等进程级
+    // 初始化只在第一个标签时做。
     WebViewSettingsMgr.initStaticResources(/* Context */ this, /* WebView */ webView);
-    WebViewSettingsMgr.initWebView(webView);
+    WebViewSettingsMgr.initWebView(webView, tab.incognito);
+    // 第三方 Cookie 按标签：无痕标签不接受（这是少数能按 WebView
+    // 设的 Cookie 开关）；普通标签保持默认接受。
+    try {
+      android.webkit.CookieManager.getInstance()
+              .setAcceptThirdPartyCookies(webView, !tab.incognito);
+    } catch (Throwable ignored) {}
   }
 
   // ---------------------------------------------------------------------------------------------

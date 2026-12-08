@@ -396,4 +396,46 @@ public class SettingsUtils {
     return "https://www.bing.com/search?q=%s";
   }
 
+  // --------------------
+
+  // 会话恢复（P1-7）：启动时恢复上次的普通标签（网址+标题+当前
+  // 下标，JSON 存一份）。开关默认开，⋮ 菜单“恢复上次标签”切换；
+  // 无痕标签不进会话。保存用 apply（异步落盘，页面跳转时频繁调
+  // 也不卡），被系统杀掉时最多丢最后一次跳转的网址。
+  public static boolean isRestoreSession(Context context) {
+    String pref_key = context.getString(R.string.pref_restoresession_key);
+
+    return getPrefs(context).getBoolean(pref_key, true);
+  }
+
+  public static void setRestoreSession(Context context, boolean enabled) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_restoresession_key);
+
+    editor.putBoolean(pref_key, enabled);
+    editor.commit();
+  }
+
+  public static void saveTabSession(Context context, String json) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_tabsession_key);
+
+    editor.putString(pref_key, json == null ? "" : json);
+    editor.apply();
+  }
+
+  public static String getTabSession(Context context) {
+    String pref_key = context.getString(R.string.pref_tabsession_key);
+
+    return getPrefs(context).getString(pref_key, "");
+  }
+
+  public static void clearTabSession(Context context) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_tabsession_key);
+
+    editor.remove(pref_key);
+    editor.apply();
+  }
+
 }

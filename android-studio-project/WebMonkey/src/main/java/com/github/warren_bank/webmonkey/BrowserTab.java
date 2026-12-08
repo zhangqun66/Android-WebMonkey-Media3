@@ -31,6 +31,11 @@ public class BrowserTab {
   // 页内查找栏是否开着（进小窗藏、出小窗按这个恢复；返回键先关它）。
   public boolean findBarOpen;
 
+  // 无痕标签（P1-2）：不记历史、当前时关 Cookie 接受、关 DOM
+  // 存储和缓存，会话恢复也不保存它。建标签时定死，不中途切换
+  //（切了的话已加载页面的 Cookie/存储状态说不清）。
+  public boolean incognito;
+
   // 当前页 favicon（WmWebChromeClient.onReceivedIcon 填，添加到
   // 主屏幕时做快捷方式图标；没有就用首字生成图标兜底）。
   public android.graphics.Bitmap favicon;

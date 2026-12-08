@@ -108,9 +108,23 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     recordHistory(view, url, false);
   }
 
-  /** 记历史：只记 http/https（BrowserHistory.record 里过滤），失败不影响页面。 */
+  /**
+   * 记历史：只记 http/https（BrowserHistory.record 里过滤），失败
+   * 不影响页面。无痕标签不记（P1-2），也不触发会话保存（它的网址
+   * 不进会话，见 BrowserActivity_Base.saveTabSession）。普通标签
+   * 记完顺带通知 Activity 存会话（网址/标题变了，恢复时要用）。
+   */
   private void recordHistory(WebView view, String url, boolean withTitle) {
     try {
+      if (context instanceof BrowserActivity_Base) {
+        BrowserActivity_Base activity = (BrowserActivity_Base) context;
+        if (activity.isIncognitoWebView(view)) return;
+        String title = null;
+        if (withTitle && view != null) title = view.getTitle();
+        BrowserHistory.record(context, title, url);
+        activity.onTabNavigated(view);
+        return;
+      }
       String title = null;
       if (withTitle && view != null) title = view.getTitle();
       BrowserHistory.record(context, title, url);

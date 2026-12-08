@@ -30,6 +30,10 @@
         android:title="@string/menu_new_tab">
     </item>
     <item
+        android:id="@+id/menu_new_incognito_tab"
+        android:title="@string/menu_new_incognito_tab">
+    </item>
+    <item
         android:id="@+id/menu_find"
         android:title="@string/menu_find">
     </item>
@@ -85,6 +89,11 @@
     <item
         android:id="@+id/menu_clear_data"
         android:title="@string/menu_clear_data">
+    </item>
+    <item
+        android:id="@+id/menu_restore_session"
+        android:title="@string/menu_restore_session"
+        android:checkable="true">
     </item>
     <item
         android:id="@+id/menu_media3_play"

@@ -369,6 +369,11 @@ public class SpiderHelper {
         // 第 11 期 fix21：jx 字段之前根本不读，parse=1 且带 jx 的源
         // 只能走通用嗅探；先把值保留下来，不再悄悄丢掉。
         public String jx = "";
+        // bili-dash-fix2：TVBox/FongMi 合同的 format 字段（Result.format），
+        // 播放器拿它当 MediaItem mimeType（PlaySpec.getFormat →
+        // MediaItemFactory.setMimeType）。哔哩这类 DASH 源靠它声明
+        // application/dash+xml，之前根本不读，只能靠猜。
+        public String format = "";
         public Map<String, String> headers = new HashMap<String, String>();
         // fix51：py 音乐源（落雪音乐）的 playerContent 还会带歌词字段：
         // subs 是外挂字幕数组 [{"name":"歌词","url":"http://127.0.0.1:端口/s/xxx.srt","lang":"zh"}]，
@@ -450,6 +455,10 @@ public class SpiderHelper {
                 info.url = obj.optString("url", "");
             }
             info.parse = obj.optInt("parse", 0);
+            info.format = obj.optString("format", "");
+            if (info.format != null && info.format.length() > 0) {
+                SpiderLog.log("bili-dash-fix2 playinfo format=" + info.format);
+            }
             info.jx = obj.optString("jx", "");
             if (info.jx != null && info.jx.length() > 0) {
                 SpiderLog.log("native playinfo jx=" + info.jx);

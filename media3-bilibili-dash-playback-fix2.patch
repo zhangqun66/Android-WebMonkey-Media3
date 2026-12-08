@@ -1,0 +1,341 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+index ab2658b..fed5a1f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+@@ -369,6 +369,11 @@ public class SpiderHelper {
+         // 第 11 期 fix21：jx 字段之前根本不读，parse=1 且带 jx 的源
+         // 只能走通用嗅探；先把值保留下来，不再悄悄丢掉。
+         public String jx = "";
++        // bili-dash-fix2：TVBox/FongMi 合同的 format 字段（Result.format），
++        // 播放器拿它当 MediaItem mimeType（PlaySpec.getFormat →
++        // MediaItemFactory.setMimeType）。哔哩这类 DASH 源靠它声明
++        // application/dash+xml，之前根本不读，只能靠猜。
++        public String format = "";
+         public Map<String, String> headers = new HashMap<String, String>();
+         // fix51：py 音乐源（落雪音乐）的 playerContent 还会带歌词字段：
+         // subs 是外挂字幕数组 [{"name":"歌词","url":"http://127.0.0.1:端口/s/xxx.srt","lang":"zh"}]，
+@@ -450,6 +455,10 @@ public class SpiderHelper {
+                 info.url = obj.optString("url", "");
+             }
+             info.parse = obj.optInt("parse", 0);
++            info.format = obj.optString("format", "");
++            if (info.format != null && info.format.length() > 0) {
++                SpiderLog.log("bili-dash-fix2 playinfo format=" + info.format);
++            }
+             info.jx = obj.optString("jx", "");
+             if (info.jx != null && info.jx.length() > 0) {
+                 SpiderLog.log("native playinfo jx=" + info.jx);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 44e9236..0785f3f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -168,6 +168,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private boolean exoErrorHandled = false;
+     // bili-dash-fix1：Media3 失败自动兜底 mpv 只试一次（按 url 记，换集/换址重置）。
+     private String exoFallbackUrl = "";
++    // bili-dash-fix2：当前集 playerContent 的 format 字段（TVBox 合同，
++    // FongMi PlaySpec.getFormat 同款），mime 决策优先于后缀/data 猜测。
++    private String currentPlayFormat = "";
+     private SpiderTheme theme;
+     // 第 8 期：TVBox 式控制界面（顶部条 + 底部区，两行图标按钮）。
+     private LinearLayout topBar;
+@@ -1011,6 +1014,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                             lineSwitchPending = false;
+                             playHeaders = finalInfo.headers == null
+                                     ? new HashMap<String, String>() : finalInfo.headers;
++                            currentPlayFormat = finalInfo.format == null
++                                    ? "" : finalInfo.format;
+                             epUrl = targetEpUrl;
+                             epIndex = targetIndex;
+                             // fix58：新一集，中继失败标志清零（上一集的中继失败不影响这集）。
+@@ -1307,6 +1312,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                             SpiderPlayerPrefs.ENGINE_MPV);
+                     final String srcUrl = currentPlayUrl;
+                     SpiderLog.log("native mpvplayer media3 decoder fail, fallback to mpv");
++                    if (isDataManifest(srcUrl)) {
++                        runOnUiThread(new Runnable() {
++                            @Override
++                            public void run() {
++                                if (!destroyed && !isFinishing()) fallbackToMpv();
++                            }
++                        });
++                        return;
++                    }
+                     runOnUiThread(new Runnable() {
+                         @Override
+                         public void run() {
+@@ -1324,8 +1338,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 // 先自动兜底 mpv 试一次，还不行才弹选择框，不让用户选。
+                 if (currentPlayUrl != null && currentPlayUrl.length() > 0
+                         && !currentPlayUrl.equals(exoFallbackUrl)) {
+-                    SpiderLog.log("bili-dash-fix1 media3 error auto fallback mpv code="
+-                            + error.getErrorCodeName());
++                    SpiderLog.log("bili-dash-fix2 media3 error auto fallback mpv code="
++                            + error.getErrorCodeName() + " cause="
++                            + (error.getCause() == null ? "null"
++                                    : error.getCause().getClass().getSimpleName()));
+                     runOnUiThread(new Runnable() {
+                         @Override
+                         public void run() {
+@@ -1405,6 +1421,110 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 && manifestMimeType(url) != null;
+     }
+ 
++    /**
++     * bili-dash-fix2：mime 决策对齐 FongMi 合同。PlaySpec.getFormat()：
++     * format 字段优先，空且 url 含 /proxy/mpd/ 时给 APPLICATION_MPD；
++     * MediaItemFactory 把结果原样 setMimeType。我们在此基础上再兜底
++     * data:/后缀猜测（fix1），普通直链返回 null 不干预。
++     */
++    private String effectiveManifestMime(String url) {
++        String f = currentPlayFormat == null ? ""
++                : currentPlayFormat.trim().toLowerCase(Locale.US);
++        if (f.length() > 0) {
++            if (f.contains("dash") || f.contains("mpd")) {
++                return MimeTypes.APPLICATION_MPD;
++            }
++            if (f.contains("mpegurl") || f.contains("m3u8") || f.contains("hls")) {
++                return MimeTypes.APPLICATION_M3U8;
++            }
++            if (f.contains("/")) return f;
++        }
++        if (url != null && url.contains("/proxy/mpd/")) {
++            return MimeTypes.APPLICATION_MPD;
++        }
++        return manifestMimeType(url);
++    }
++
++    private boolean isManifestUrl(String url) {
++        return url != null && effectiveManifestMime(url) != null;
++    }
++
++    /**
++     * bili-dash-fix2：把哔哩式 MPD 规范化成 ExoPlayer 常规形态。
++     * 原清单每个编码一个 AdaptationSet（avc/hevc/av1 各一套、audio 两套），
++     * AdaptationSet 上没有 mimeType/contentType，只有 ContentComponent；
++     * media3 1.5.1 在这种多套同型清单上 loader 直接
++     * IndexOutOfBounds(index 0, size 0)（真机日志）。这里合并成
++     * video 一套 + audio 一套、补 mimeType/contentType，video 有 avc 时
++     * 只留 avc（OPPO 硬解稳，hevc/av1 留着只会让选择器纠结）；
++     * Representation 原文（含 BaseURL/SegmentBase）不动。解析不顺
++     * 就原样返回，绝不把清单改坏。
++     */
++    private static String normalizeMpd(String xml) {
++        try {
++            if (xml == null || !xml.contains("<AdaptationSet")) return xml;
++            java.util.regex.Matcher mpdM = java.util.regex.Pattern
++                    .compile("<MPD\\b[^>]*>").matcher(xml);
++            java.util.regex.Matcher perM = java.util.regex.Pattern
++                    .compile("<Period\\b[^>]*>").matcher(xml);
++            if (!mpdM.find() || !perM.find()) return xml;
++            String mpdTag = mpdM.group();
++            String periodTag = perM.group();
++            java.util.ArrayList<String> videoReps = new java.util.ArrayList<String>();
++            java.util.ArrayList<String> audioReps = new java.util.ArrayList<String>();
++            java.util.regex.Matcher setM = java.util.regex.Pattern
++                    .compile("<AdaptationSet\\b[^>]*>(.*?)</AdaptationSet>",
++                            java.util.regex.Pattern.DOTALL).matcher(xml);
++            while (setM.find()) {
++                String setBody = setM.group(1);
++                boolean isAudio = setBody.contains("contentType=\"audio\"")
++                        || setBody.contains("contentType='audio'")
++                        || setBody.contains("mimeType=\"audio/")
++                        || setBody.contains("mimeType='audio/");
++                java.util.regex.Matcher repM = java.util.regex.Pattern
++                        .compile("<Representation\\b[^>]*>.*?</Representation>",
++                                java.util.regex.Pattern.DOTALL).matcher(setBody);
++                while (repM.find()) {
++                    String rep = repM.group();
++                    if (isAudio || rep.contains("mimeType=\"audio/")
++                            || rep.contains("mimeType='audio/")) {
++                        audioReps.add(rep);
++                    } else {
++                        videoReps.add(rep);
++                    }
++                }
++            }
++            if (videoReps.isEmpty() && audioReps.isEmpty()) return xml;
++            java.util.ArrayList<String> avc = new java.util.ArrayList<String>();
++            for (String rep : videoReps) {
++                if (rep.contains("avc1") || rep.contains("avc3")) avc.add(rep);
++            }
++            if (!avc.isEmpty()) videoReps = avc;
++            StringBuilder sb = new StringBuilder();
++            sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
++            sb.append(mpdTag).append("\n").append(periodTag).append("\n");
++            if (!videoReps.isEmpty()) {
++                sb.append("<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">\n");
++                sb.append("<ContentComponent contentType=\"video\"/>\n");
++                for (String rep : videoReps) sb.append(rep).append("\n");
++                sb.append("</AdaptationSet>\n");
++            }
++            if (!audioReps.isEmpty()) {
++                sb.append("<AdaptationSet contentType=\"audio\" mimeType=\"audio/mp4\">\n");
++                sb.append("<ContentComponent contentType=\"audio\"/>\n");
++                for (String rep : audioReps) sb.append(rep).append("\n");
++                sb.append("</AdaptationSet>\n");
++            }
++            sb.append("</Period>\n</MPD>\n");
++            SpiderLog.log("bili-dash-fix2 normalize mpd videoReps="
++                    + videoReps.size() + " audioReps=" + audioReps.size());
++            return sb.toString();
++        } catch (Throwable e) {
++            SpiderLog.log("bili-dash-fix2 normalize mpd fail " + e);
++            return xml;
++        }
++    }
++
+     /**
+      * bili-dash-fix1：把 data: 内联清单解码落临时文件给 mpv（mpv 吃不了
+      * data: URI，但能播本地 .mpd 文件；清单内分片是绝对地址，headers 由
+@@ -1425,6 +1545,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             }
+             String ext = MimeTypes.APPLICATION_M3U8.equals(manifestMimeType(url))
+                     ? ".m3u8" : ".mpd";
++            // bili-dash-fix2：MPD 先规范化（合并 AdaptationSet）再落文件，
++            // media3 和 mpv 兜底吃同一份规范清单。
++            if (".mpd".equals(ext)) {
++                String xml = new String(bytes, "UTF-8");
++                bytes = normalizeMpd(xml).getBytes("UTF-8");
++            }
+             File f = new File(getCacheDir(), "bili-dash-manifest" + ext);
+             FileOutputStream out = new FileOutputStream(f);
+             try {
+@@ -1432,7 +1558,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             } finally {
+                 out.close();
+             }
+-            SpiderLog.log("bili-dash-fix1 manifest file written len=" + bytes.length);
++            SpiderLog.log("bili-dash-fix2 manifest file written len=" + bytes.length);
+             return f.getAbsolutePath();
+         } catch (Throwable e) {
+             SpiderLog.log("bili-dash-fix1 manifest file fail: " + e);
+@@ -1488,10 +1614,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // bili-dash-fix1：清单（尤其 data: 内联 MPD）必须显式给 mimeType，
+         // DefaultMediaSourceFactory 才会建 DashMediaSource/HlsMediaSource；
+         // 分片请求走 buildExoDataSourceFactory，Cookie/Referer/UA 全带上。
+-        String manifestMime = manifestMimeType(url);
++        String manifestMime = effectiveManifestMime(url);
+         if (manifestMime != null) {
+             builder.setMimeType(manifestMime);
+-            SpiderLog.log("bili-dash-fix1 mediaitem mime=" + manifestMime
++            SpiderLog.log("bili-dash-fix2 mediaitem mime=" + manifestMime
++                    + " format=" + currentPlayFormat
+                     + " data=" + url.toLowerCase(Locale.US).startsWith("data:"));
+         }
+         String showTitle = (epName != null && epName.length() > 0) ? epName : title;
+@@ -1756,6 +1883,23 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             return;
+         }
+         sniffed = false;
++        // bili-dash-fix2：清单（data: 内联或 format 声明 DASH/HLS）永远
++        // 不进嗅探——fix1 实测 data: 清单被 retry sniff 在 WebView 里
++        // 空转 40 秒。data: 清单先规范化落本地文件再喂 Media3（绕开
++        // data scheme 数据源 + 多 AdaptationSet 同型清单的 loader 崩溃），
++        // 分片仍走带头的 HTTP 数据源；失败由 fallbackToMpv 兜底。
++        if (isDataManifest(url) || (parse == 0 && isManifestUrl(url)
++                && url.toLowerCase(Locale.US).startsWith("data:"))) {
++            currentPlayUrl = url;
++            String file = writeDataManifestFile(url);
++            currentLoadUrl = file != null ? "file://" + file : url;
++            setButtonsEnabled(true);
++            SpiderLog.log("bili-dash-fix2 route data manifest -> media3 mime="
++                    + effectiveManifestMime(url) + " format=" + currentPlayFormat
++                    + " file=" + (file != null) + " urlLen=" + url.length());
++            playWithExo();
++            return;
++        }
+         // 第 7 期 fix8：parse==0 是 spider 已经解析出的直链（比如油管3601 的
+         // googlevideo videoplayback 直链，没有 .mp4/.m3u8 后缀也一样），永远
+         // 直接播、不嗅探；只有 parse==1 且地址本身不是媒体地址时才启动嗅探。
+@@ -1766,16 +1910,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             // currentPlayUrl 保持源地址不变（重试嗅探和歌词文件名都用它）。
+             currentLoadUrl = resolveLoadUrl(url);
+             setButtonsEnabled(true);
+-            // bili-dash-fix1：data: 内联清单（哔哩 DASH）mpv 吃不了 data:
+-            // URI，强制走 Media3（不改用户引擎偏好）；Media3 失败再由
+-            // fallbackToMpv 落临时文件兜底。普通直链路由不变。
+-            if (isDataManifest(url)) {
+-                currentLoadUrl = url;
+-                SpiderLog.log("bili-dash-fix1 route data manifest -> media3 mime="
+-                        + manifestMimeType(url) + " urlLen=" + url.length());
+-                playWithExo();
+-                return;
+-            }
+             // 引擎在本页内选：Media3 用 ExoPlayer，mpv 走老路。
+             if (SpiderPlayerPrefs.isMedia3(this)) {
+                 playWithExo();
+@@ -1813,6 +1947,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** 启动内置 WebView 嗅探：1px 隐形 WebView 加载解析页，拦截其中的媒体地址。 */
+     private void startSniff(String url) {
++        // bili-dash-fix2：data:/清单绝不进嗅探，直接失败框。
++        if (url != null && (url.toLowerCase(Locale.US).startsWith("data:")
++                || isManifestUrl(url))) {
++            SpiderLog.log("bili-dash-fix2 sniff blocked manifest/data url");
++            showFailDialog("清单类地址播放失败，已停止重试。\n可换线路或换集再试。");
++            return;
++        }
+         destroySniffer();
+         resolving = true;
+         showSpinner();
+@@ -1836,6 +1977,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     }
+                 }
+                 setButtonsEnabled(true);
++                currentPlayFormat = "";
+                 playCandidateUrl(foundUrl, 0);
+                 sniffed = true;
+             }
+@@ -2063,7 +2205,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         //（嗅探会抓浏览器实际请求头，合并进 header 再试一次）；
+                         // 嗅不到或第二次失败再弹框。最多重试一次，不循环。
+                         if (!retrySniffed && currentPlayUrl != null
+-                                && currentPlayUrl.length() > 0) {
++                                && currentPlayUrl.length() > 0
++                                && !currentPlayUrl.toLowerCase(Locale.US)
++                                        .startsWith("data:")
++                                && !isManifestUrl(currentPlayUrl)) {
+                             retrySniffed = true;
+                             String u = currentPlayUrl.length() > 120
+                                     ? currentPlayUrl.substring(0, 120) : currentPlayUrl;
+@@ -2140,6 +2285,31 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 mpv.setOptionString("referrer", ref);
+                 SpiderLog.log("native mpvplayer referrer set");
+             }
++            // bili-dash-fix2：其余头（Cookie/Origin 等）走 http-header-fields
++            // 全带上。fix1 兜底只设了 UA/Referer，ffmpeg dash 拉 B站分片
++            // 没 Cookie 直接失败。mpv 列表选项用逗号分隔，值里的逗号/反斜杠
++            // 按 mpv 规则转义。只打键名不打值。
++            if (playHeaders != null && !playHeaders.isEmpty()) {
++                StringBuilder fields = new StringBuilder();
++                StringBuilder keys = new StringBuilder();
++                for (Map.Entry<String, String> e : playHeaders.entrySet()) {
++                    String k = e.getKey();
++                    String v = e.getValue();
++                    if (k == null || v == null || v.length() == 0) continue;
++                    if (k.equalsIgnoreCase("User-Agent")
++                            || k.equalsIgnoreCase("Referer")) continue;
++                    if (fields.length() > 0) fields.append(",");
++                    fields.append(k).append(": ")
++                            .append(v.replace("\\", "\\\\").replace(",", "\\,"));
++                    if (keys.length() > 0) keys.append(",");
++                    keys.append(k);
++                }
++                if (fields.length() > 0) {
++                    mpv.setOptionString("http-header-fields", fields.toString());
++                    SpiderLog.log("bili-dash-fix2 mpv http-header-fields keys=["
++                            + keys.toString() + "]");
++                }
++            }
+         } catch (Throwable e) {
+             SpiderLog.log("native mpvplayer fail apply headers " + e);
+         }
+@@ -5179,6 +5349,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             prefetchedPlayInfo = null;
+             playHeaders = info.headers == null
+                     ? new HashMap<String, String>() : info.headers;
++            currentPlayFormat = info.format == null ? "" : info.format;
+             epUrl = ep.url;
+             currentPlayUrl = info.url;
+             notePlayLyrics(info);

@@ -1,0 +1,1403 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 113efda..e8ef20b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1163,15 +1163,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   @Override
+   public boolean onOptionsItemSelected(MenuItem item) {
+     if (item.getItemId() == R.id.menu_bookmark_add) {
+-      // 收藏当前页：标题取网页标题，没有就用网址。
+-      String url = currentUrl();
+-      if (url == null || url.length() == 0) {
+-        Toast.makeText(this, "当前页没有网址", Toast.LENGTH_SHORT).show();
+-      } else if (BrowserBookmarks.add(this, currentTitle(), url)) {
+-        Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show();
+-      } else {
+-        Toast.makeText(this, "已经收藏过了", Toast.LENGTH_SHORT).show();
+-      }
++      // 收藏当前页：先选文件夹（P2-4），已收藏的选文件夹是移动。
++      showBookmarkAddDialog();
+       return true;
+     } else if (item.getItemId() == R.id.menu_bookmarks) {
+       Intent in = new Intent(BrowserActivity_Base.this, BrowserBookmarkActivity.class);
+@@ -1215,6 +1208,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_print) {
+       printCurrentPage();
+       return true;
++    } else if (item.getItemId() == R.id.menu_reader) {
++      openReaderMode();
++      return true;
+     } else if (item.getItemId() == R.id.menu_extract_cookie) {
+       showCookieDialog();
+       return true;
+@@ -3366,6 +3362,400 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     }
+   }
+ 
++
++  // ---- 阅读模式（P2-2）：JS 抽正文套干净模板，新标签显示 ----
++
++  // 正文抽取脚本：选段落文本量最高的容器（链接占比/杂项类名
++  // 扣分），按文档顺序抽标题/段落/图片/列表/引用；抽不到
++  // （正文太短）返回 null。小说章节类 div+br 页面走行兜底。
++  // 自写启发式，不引 readability 库。返回 JSON 字符串。
++  private static final String READER_JS =
++
++          "(function () {\n" +
++          "try {\n" +
++          "var BAD = /(nav|menu|sidebar|side-bar|footer|header|comment|advert|promo|related|share|social|popup|modal|banner|breadcrumb|pagination|toolbar|widget|recommend|ranking|hotlist)/i;\n" +
++          "var GOOD = /(article|content|post|entry|text|body|detail|news|story|chapter|read)/i;\n" +
++          "function txt(el) {\n" +
++          "return (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();\n" +
++          "}\n" +
++          "function linkRatio(el) {\n" +
++          "var t = txt(el).length;\n" +
++          "if (!t) return 1;\n" +
++          "var l = 0;\n" +
++          "var as = el.getElementsByTagName('a');\n" +
++          "for (var i = 0; i < as.length; i++) l += txt(as[i]).length;\n" +
++          "return l / t;\n" +
++          "}\n" +
++          "function visible(el) {\n" +
++          "var s = window.getComputedStyle(el);\n" +
++          "return s.display !== 'none' && s.visibility !== 'hidden';\n" +
++          "}\n" +
++          "function ident(el) {\n" +
++          "var c = '';\n" +
++          "try { c = (el.className && el.className.toString) ? el.className.toString() : ''; } catch (e) {}\n" +
++          "return c + ' ' + (el.id || '');\n" +
++          "}\n" +
++          "function badAncestor(el, root) {\n" +
++          "var n = el;\n" +
++          "while (n && n !== root) {\n" +
++          "if (BAD.test(ident(n))) return true;\n" +
++          "n = n.parentElement;\n" +
++          "}\n" +
++          "return false;\n" +
++          "}\n" +
++          "var cands = [];\n" +
++          "var els = document.querySelectorAll('article,main,[role=\"main\"],div,section');\n" +
++          "for (var i = 0; i < els.length; i++) {\n" +
++          "var el = els[i];\n" +
++          "var ps = el.getElementsByTagName('p');\n" +
++          "if (ps.length < 2) continue;\n" +
++          "var plen = 0;\n" +
++          "for (var j = 0; j < ps.length; j++) {\n" +
++          "var pt = txt(ps[j]);\n" +
++          "if (pt.length > 20) plen += pt.length;\n" +
++          "}\n" +
++          "if (plen < 200) continue;\n" +
++          "var lr = linkRatio(el);\n" +
++          "if (lr > 0.5) continue;\n" +
++          "var score = plen * (1 - lr);\n" +
++          "var tag = el.tagName.toLowerCase();\n" +
++          "if (tag === 'article' || tag === 'main') score *= 1.5;\n" +
++          "var idt = ident(el);\n" +
++          "if (GOOD.test(idt)) score *= 1.3;\n" +
++          "if (BAD.test(idt)) score *= 0.3;\n" +
++          "var n = el.getElementsByTagName('*').length;\n" +
++          "score /= (1 + Math.log(n + 1) / Math.log(10));\n" +
++          "cands.push({ el: el, score: score, plen: plen });\n" +
++          "}\n" +
++          "if (!cands.length) return null;\n" +
++          "cands.sort(function (a, b) { return b.score - a.score; });\n" +
++          "var root = cands[0].el;\n" +
++          "var blocks = [];\n" +
++          "var totalText = 0;\n" +
++          "var lastText = '';\n" +
++          "function pushBlock(t, x, src, alt, level) {\n" +
++          "if (blocks.length >= 400) return;\n" +
++          "if (x && x.length > 5000) x = x.substring(0, 5000);\n" +
++          "if (t !== 'img') {\n" +
++          "if (!x) return;\n" +
++          "if (x === lastText) return;\n" +
++          "lastText = x;\n" +
++          "totalText += x.length;\n" +
++          "}\n" +
++          "blocks.push({ t: t, x: x || '', src: src || '', alt: alt || '', level: level || 0 });\n" +
++          "}\n" +
++          "var nodes = root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,img,li,blockquote,pre');\n" +
++          "for (var k = 0; k < nodes.length; k++) {\n" +
++          "var node = nodes[k];\n" +
++          "var tg = node.tagName.toLowerCase();\n" +
++          "if (!visible(node)) continue;\n" +
++          "if (badAncestor(node, root)) continue;\n" +
++          "if (tg === 'img') {\n" +
++          "var src = node.currentSrc || node.src || '';\n" +
++          "if (!/^https?:\\/\\//i.test(src)) continue;\n" +
++          "if (node.naturalWidth && node.naturalWidth < 100) continue;\n" +
++          "if (node.naturalHeight && node.naturalHeight < 60) continue;\n" +
++          "pushBlock('img', '', src, (node.alt || '').trim(), 0);\n" +
++          "} else if (tg.charAt(0) === 'h') {\n" +
++          "var ht = txt(node);\n" +
++          "if (ht && ht.length < 200) pushBlock('h', ht, '', '', parseInt(tg.charAt(1), 10));\n" +
++          "} else if (tg === 'p') {\n" +
++          "if (node.querySelector('p')) continue;\n" +
++          "var pt2 = txt(node);\n" +
++          "if (pt2.length >= 15 && linkRatio(node) < 0.6) pushBlock('p', pt2, '', '', 0);\n" +
++          "} else if (tg === 'li') {\n" +
++          "var lt = txt(node);\n" +
++          "if (lt.length >= 5 && linkRatio(node) < 0.6) pushBlock('li', lt, '', '', 0);\n" +
++          "} else if (tg === 'blockquote') {\n" +
++          "var qt = txt(node);\n" +
++          "if (qt.length >= 15 && linkRatio(node) < 0.6) pushBlock('q', qt, '', '', 0);\n" +
++          "} else if (tg === 'pre') {\n" +
++          "var rt = (node.innerText || node.textContent || '').trim();\n" +
++          "if (rt.length >= 10) pushBlock('pre', rt, '', '', 0);\n" +
++          "}\n" +
++          "}\n" +
++          "if (totalText < 300) {\n" +
++          "var lines = (root.innerText || '').split('\\n');\n" +
++          "var fb = [];\n" +
++          "var fbText = 0;\n" +
++          "var prev = '';\n" +
++          "for (var m = 0; m < lines.length; m++) {\n" +
++          "var line = lines[m].replace(/\\s+/g, ' ').trim();\n" +
++          "if (line.length < 20 || line === prev) continue;\n" +
++          "if (linkRatio(root) > 0.5) break;\n" +
++          "prev = line;\n" +
++          "fb.push({ t: 'p', x: line.substring(0, 5000), src: '', alt: '', level: 0 });\n" +
++          "fbText += line.length;\n" +
++          "if (fb.length >= 400) break;\n" +
++          "}\n" +
++          "if (fbText > totalText) {\n" +
++          "var imgs = [];\n" +
++          "for (var q = 0; q < blocks.length; q++) if (blocks[q].t === 'img') imgs.push(blocks[q]);\n" +
++          "blocks = fb.concat(imgs);\n" +
++          "totalText = fbText;\n" +
++          "}\n" +
++          "}\n" +
++          "if (totalText < 200 || !blocks.length) return null;\n" +
++          "var title = '';\n" +
++          "var h1 = root.querySelector('h1') || document.querySelector('h1');\n" +
++          "if (h1) title = txt(h1);\n" +
++          "if (!title || title.length > 120) {\n" +
++          "title = (document.title || '').split(/[-_|–—·]/)[0].trim();\n" +
++          "}\n" +
++          "if (!title) title = location.hostname;\n" +
++          "if (blocks.length && blocks[0].t === 'h' && blocks[0].x === title) blocks.shift();\n" +
++          "var out = JSON.stringify({ title: title, url: location.href, blocks: blocks });\n" +
++          "if (out.length > 600000) out = out.substring(0, 600000);\n" +
++          "return out;\n" +
++          "} catch (e) {\n" +
++          "return null;\n" +
++          "}\n" +
++          "})()";
++
++  /**
++   * 阅读模式（P2-2，⋮ 菜单）：当前页跑抽取 JS，结果在新标签
++   * 用 loadDataWithBaseURL 显示（地址栏还是原文网址，返回键
++   * 关标签回原文页，原文页状态保留）。无痕标签开的阅读标签
++   * 继承无痕；满 10 个 openNewTab 已 Toast。抽不到正文
++   *（首页/列表页/视频页）Toast 提示，不崩。
++   */
++  private void openReaderMode() {
++    final BrowserTab current = currentTab();
++    final String url = currentUrl();
++    if (current == null || url == null
++            || !(url.startsWith("http://") || url.startsWith("https://"))) {
++      Toast.makeText(this, "当前页不能用阅读模式", Toast.LENGTH_SHORT).show();
++      return;
++    }
++    final boolean incognito = current.incognito;
++    try {
++      current.webView.evaluateJavascript(READER_JS,
++              new android.webkit.ValueCallback<String>() {
++        @Override
++        public void onReceiveValue(String value) {
++          if (isFinishing()) return;
++          String json = null;
++          try {
++            Object parsed = new org.json.JSONTokener(
++                    value == null ? "null" : value).nextValue();
++            if (parsed instanceof String) json = (String) parsed;
++          } catch (Throwable ignored) {}
++          if (json == null || json.length() == 0) {
++            Toast.makeText(BrowserActivity_Base.this,
++                    "这页没抽到正文", Toast.LENGTH_SHORT).show();
++            return;
++          }
++          showReaderPage(url, incognito, json);
++        }
++      });
++    } catch (Throwable e) {
++      Toast.makeText(this, "这页没抽到正文", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  /** 抽取结果拼模板 HTML，在新标签显示。 */
++  private void showReaderPage(String origUrl, boolean incognito, String json) {
++    String html;
++    try {
++      html = buildReaderHtml(origUrl, new org.json.JSONObject(json));
++    } catch (Throwable e) {
++      html = null;
++    }
++    if (html == null) {
++      Toast.makeText(this, "这页没抽到正文", Toast.LENGTH_SHORT).show();
++      return;
++    }
++    if (!openNewTab("about:blank", true, incognito)) return;
++    BrowserTab reader = currentTab();
++    if (reader == null) return;
++    try {
++      reader.scriptBrowser.loadDataWithBaseURL(origUrl, html);
++    } catch (Throwable e) {
++      Toast.makeText(this, "阅读模式打开失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
++  /** 抽取块拼干净模板：颜色跟浏览器主题，图片自适应宽度。 */
++  private String buildReaderHtml(String origUrl, org.json.JSONObject root) {
++    org.json.JSONArray blocks = root.optJSONArray("blocks");
++    if (blocks == null || blocks.length() == 0) return null;
++    String title = root.optString("title", "");
++    if (title.length() == 0) title = "阅读模式";
++    SpiderTheme theme = SpiderTheme.load(this);
++    StringBuilder sb = new StringBuilder();
++    sb.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\">");
++    sb.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
++    sb.append("<title>").append(escapeHtmlText(title)).append("</title><style>");
++    sb.append("body{margin:0;padding:20px 18px 48px;background:")
++            .append(hexColor(theme.bg)).append(";color:").append(hexColor(theme.text))
++            .append(";font-size:18px;line-height:1.8;font-family:sans-serif;word-break:break-word}");
++    sb.append("h1{font-size:24px;line-height:1.4;margin:8px 0 12px}");
++    sb.append("h2{font-size:21px;line-height:1.4}h3{font-size:19px;line-height:1.4}");
++    sb.append("h4,h5,h6{font-size:18px;line-height:1.4}");
++    sb.append("p{margin:0 0 14px;text-align:justify}");
++    sb.append("img{max-width:100%;height:auto;display:block;margin:12px auto;border-radius:6px}");
++    sb.append("figure{margin:0}figcaption{font-size:13px;color:")
++            .append(hexColor(theme.textSub)).append(";text-align:center;margin:-6px 0 14px}");
++    sb.append("ul{margin:0 0 14px;padding-left:22px}li{margin:0 0 8px}");
++    sb.append("blockquote{margin:0 0 14px;padding:4px 14px;border-left:3px solid ")
++            .append(hexColor(theme.accent)).append(";color:")
++            .append(hexColor(theme.textSub)).append("}");
++    sb.append("pre{white-space:pre-wrap;font-size:14px;background:")
++            .append(hexColor(theme.card)).append(";padding:12px;border-radius:6px;overflow-x:auto}");
++    sb.append(".meta{font-size:13px;color:").append(hexColor(theme.textSub))
++            .append(";margin-bottom:20px}");
++    sb.append(".meta a,.foot a{color:").append(hexColor(theme.accent))
++            .append(";text-decoration:none}");
++    sb.append(".foot{margin-top:32px;padding-top:16px;border-top:1px solid ")
++            .append(hexColor(theme.border)).append(";font-size:14px}");
++    sb.append("</style></head><body>");
++    sb.append("<h1>").append(escapeHtmlText(title)).append("</h1>");
++    sb.append("<div class=\"meta\">阅读模式 · <a href=\"")
++            .append(escapeHtmlText(origUrl)).append("\">查看原文</a></div>");
++    boolean inList = false;
++    for (int i = 0; i < blocks.length(); i++) {
++      org.json.JSONObject b = blocks.optJSONObject(i);
++      if (b == null) continue;
++      String t = b.optString("t", "");
++      String x = b.optString("x", "");
++      if ("li".equals(t)) {
++        if (!inList) { sb.append("<ul>"); inList = true; }
++        sb.append("<li>").append(escapeHtmlText(x)).append("</li>");
++        continue;
++      }
++      if (inList) { sb.append("</ul>"); inList = false; }
++      if ("h".equals(t)) {
++        int level = b.optInt("level", 2);
++        if (level < 2) level = 2;
++        if (level > 6) level = 6;
++        sb.append("<h").append(level).append(">")
++                .append(escapeHtmlText(x))
++                .append("</h").append(level).append(">");
++      } else if ("p".equals(t)) {
++        sb.append("<p>").append(escapeHtmlText(x)).append("</p>");
++      } else if ("q".equals(t)) {
++        sb.append("<blockquote>").append(escapeHtmlText(x)).append("</blockquote>");
++      } else if ("pre".equals(t)) {
++        sb.append("<pre>").append(escapeHtmlText(x)).append("</pre>");
++      } else if ("img".equals(t)) {
++        String src = b.optString("src", "");
++        String alt = b.optString("alt", "");
++        if (src.length() == 0) continue;
++        sb.append("<figure><img src=\"").append(escapeHtmlText(src))
++                .append("\" alt=\"").append(escapeHtmlText(alt)).append("\">");
++        if (alt.length() > 0) {
++          sb.append("<figcaption>").append(escapeHtmlText(alt)).append("</figcaption>");
++        }
++        sb.append("</figure>");
++      }
++    }
++    if (inList) sb.append("</ul>");
++    sb.append("<div class=\"foot\"><a href=\"").append(escapeHtmlText(origUrl))
++            .append("\">查看原文</a></div>");
++    sb.append("</body></html>");
++    return sb.toString();
++  }
++
++  private static String escapeHtmlText(String s) {
++    if (s == null) return "";
++    return s.replace("&", "&amp;")
++            .replace("<", "&lt;")
++            .replace(">", "&gt;")
++            .replace("\"", "&quot;");
++  }
++
++  private static String hexColor(int color) {
++    return String.format(Locale.US, "#%06X", 0xFFFFFF & color);
++  }
++
++  // ---- 收藏当前页选文件夹（P2-4） ----
++
++  /**
++   * 收藏当前页：先选文件夹（未分类/现有文件夹/新建文件夹）。
++   * 已经收藏过的，选文件夹等于移动过去，选当前所在文件夹
++   * 提示已经收藏过了。
++   */
++  private void showBookmarkAddDialog() {
++    final String url = currentUrl();
++    if (url == null || url.length() == 0) {
++      Toast.makeText(this, "当前页没有网址", Toast.LENGTH_SHORT).show();
++      return;
++    }
++    final String title = currentTitle();
++    final BrowserBookmarks.Bookmark existing = BrowserBookmarks.find(this, url);
++    final java.util.List<String> labels = new java.util.ArrayList<String>();
++    final java.util.List<String> values = new java.util.ArrayList<String>();
++    labels.add("未分类" + (existing != null && existing.folder.length() == 0 ? "（当前）" : ""));
++    values.add("");
++    for (String f : BrowserBookmarks.folders(this)) {
++      labels.add(f + (existing != null && f.equals(existing.folder) ? "（当前）" : ""));
++      values.add(f);
++    }
++    labels.add("＋ 新建文件夹…");
++    values.add(null);
++    new AlertDialog.Builder(this)
++            .setTitle(existing == null ? "收藏当前页" : "已收藏，移到文件夹")
++            .setItems(labels.toArray(new String[labels.size()]),
++                    new DialogInterface.OnClickListener() {
++              @Override
++              public void onClick(DialogInterface dialog, int which) {
++                String target = values.get(which);
++                if (target == null) {
++                  showBookmarkNewFolderDialog(title, url, existing);
++                } else {
++                  doBookmarkAdd(title, url, target, existing);
++                }
++              }
++            })
++            .show();
++  }
++
++  private void showBookmarkNewFolderDialog(final String title, final String url,
++                                           final BrowserBookmarks.Bookmark existing) {
++    final EditText et = new EditText(this);
++    et.setHint("文件夹名");
++    int p = (int) (16 * getResources().getDisplayMetrics().density + 0.5f);
++    LinearLayout form = new LinearLayout(this);
++    form.setPadding(p, p, p, p);
++    form.addView(et);
++    new AlertDialog.Builder(this)
++            .setTitle("新建文件夹")
++            .setView(form)
++            .setPositiveButton("确定", new DialogInterface.OnClickListener() {
++              @Override
++              public void onClick(DialogInterface dialog, int which) {
++                String name = et.getText().toString().trim();
++                if (name.length() == 0) {
++                  Toast.makeText(BrowserActivity_Base.this,
++                          "文件夹名不能为空", Toast.LENGTH_SHORT).show();
++                  return;
++                }
++                doBookmarkAdd(title, url, name, existing);
++              }
++            })
++            .setNegativeButton("取消", null)
++            .show();
++  }
++
++  private void doBookmarkAdd(String title, String url, String folder,
++                             BrowserBookmarks.Bookmark existing) {
++    if (existing == null) {
++      if (BrowserBookmarks.add(this, title, url, folder)) {
++        Toast.makeText(this, folder.length() == 0
++                ? "已收藏" : "已收藏到「" + folder + "」",
++                Toast.LENGTH_SHORT).show();
++      } else {
++        Toast.makeText(this, "已经收藏过了", Toast.LENGTH_SHORT).show();
++      }
++    } else if (folder.equals(existing.folder)) {
++      Toast.makeText(this, "已经收藏过了", Toast.LENGTH_SHORT).show();
++    } else if (BrowserBookmarks.moveToFolder(this, url, folder)) {
++      Toast.makeText(this, folder.length() == 0
++              ? "已移到未分类" : "已移到「" + folder + "」",
++              Toast.LENGTH_SHORT).show();
++    }
++  }
++
+   private void initWebView(BrowserTab tab) {
+     WebViewGm webView = tab.webView;
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserBookmarkActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserBookmarkActivity.java
+index 0424a5b..1123035 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserBookmarkActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserBookmarkActivity.java
+@@ -17,25 +17,48 @@ import android.view.ViewGroup;
+ import android.view.Window;
+ import android.widget.AdapterView;
+ import android.widget.BaseAdapter;
++import android.widget.EditText;
++import android.widget.HorizontalScrollView;
+ import android.widget.LinearLayout;
+ import android.widget.ListView;
+ import android.widget.TextView;
+ import android.widget.Toast;
+ 
++import java.io.ByteArrayOutputStream;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.util.ArrayList;
+ import java.util.List;
+ 
+ /**
+- * 收藏管理：列出收藏的网页，点一下在浏览器里打开，长按可复制网址或删除。
+- * 入口：浏览器菜单“收藏管理”。标题栏藏掉（跟浏览器/阅读主页面一样）。
++ * 收藏管理：列出收藏的网页，点一下在浏览器里打开，长按可编辑/
++ * 复制网址/移动到文件夹/删除。入口：浏览器菜单“收藏管理”。
++ * 标题栏藏掉（跟浏览器/阅读主页面一样）。
++ *
++ * 文件夹（P2-4）：顶部一排筛选（全部/未分类/各文件夹），长按
++ * 文件夹名可改名/删除（删除时里面书签移回未分类）；顶栏导入/
++ * 导出走 SAF，JSON 是我们自己的格式，HTML 是 Netscape 格式
++ * （Chrome 能导入）。
+  */
+ public class BrowserBookmarkActivity extends Activity {
+ 
++    // SAF 导入导出的 requestCode（本页自己的 onActivityResult，
++    // 取没人用的段，避开文件选择 3/4/5、备份 1/2、权限 7101）。
++    private static final int REQ_EXPORT = 7201;
++    private static final int REQ_IMPORT = 7202;
++
++    private List<BrowserBookmarks.Bookmark> allBookmarks;
+     private List<BrowserBookmarks.Bookmark> bookmarks;
++    // 当前筛选：null=全部，""=未分类，其它=文件夹名。
++    private String filterFolder;
+     private BookmarkAdapter adapter;
+     private ListView listView;
+     private TextView tvEmpty;
+     private TextView tvCount;
++    private LinearLayout chipsRow;
+     private SpiderTheme theme;
++    // 导出选完格式等 SAF 回来要写的内容。
++    private String pendingExportContent;
+ 
+     private static int dp(Activity a, int v) {
+         return (int) (v * a.getResources().getDisplayMetrics().density + 0.5f);
+@@ -64,7 +87,7 @@ public class BrowserBookmarkActivity extends Activity {
+         // 顶部多留一个状态栏高度，不然顶栏会被系统状态栏盖住。
+         root.setPadding(pad, pad + statusBarHeight(this), pad, pad);
+ 
+-        // 顶栏：返回 + 标题 + 数量
++        // 顶栏：返回 + 标题 + 数量 + 导入/导出
+         LinearLayout head = new LinearLayout(this);
+         head.setOrientation(LinearLayout.HORIZONTAL);
+         head.setGravity(Gravity.CENTER_VERTICAL);
+@@ -89,21 +112,38 @@ public class BrowserBookmarkActivity extends Activity {
+         tvCount.setTextSize(13);
+         tvCount.setTextColor(theme.textSub);
+         head.addView(tvCount);
++        head.addView(headButton("导入", new View.OnClickListener() {
++            @Override public void onClick(View v) { startImport(); }
++        }));
++        head.addView(headButton("导出", new View.OnClickListener() {
++            @Override public void onClick(View v) { showExportDialog(); }
++        }));
+         root.addView(head);
+ 
++        // 文件夹筛选行：全部 / 未分类 / 各文件夹，横向滚动。
++        HorizontalScrollView chipsScroll = new HorizontalScrollView(this);
++        chipsScroll.setHorizontalScrollBarEnabled(false);
++        chipsRow = new LinearLayout(this);
++        chipsRow.setOrientation(LinearLayout.HORIZONTAL);
++        chipsScroll.addView(chipsRow);
++        LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++        chipsLp.setMargins(0, dp(this, 10), 0, 0);
++        chipsScroll.setLayoutParams(chipsLp);
++        root.addView(chipsScroll);
++
+         // 提示：长按才能看到编辑/删除，不写出来没人知道。
+         TextView tvHint = new TextView(this);
+-        tvHint.setText("长按一条：打开 / 编辑 / 复制网址 / 删除");
++        tvHint.setText("长按一条：打开 / 编辑 / 复制网址 / 移动到文件夹 / 删除；长按文件夹名可改名/删除");
+         tvHint.setTextSize(12);
+         tvHint.setTextColor(theme.textSub);
+         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+-        hintLp.setMargins(0, dp(this, 4), 0, 0);
++        hintLp.setMargins(0, dp(this, 8), 0, 0);
+         tvHint.setLayoutParams(hintLp);
+         root.addView(tvHint);
+ 
+         tvEmpty = new TextView(this);
+-        tvEmpty.setText("还没有收藏\n在浏览器里打开网页，点菜单“收藏当前页”就能加进来。");
+         tvEmpty.setTextSize(14);
+         tvEmpty.setTextColor(theme.textSub);
+         tvEmpty.setGravity(Gravity.CENTER);
+@@ -121,7 +161,7 @@ public class BrowserBookmarkActivity extends Activity {
+         listView.setLayoutParams(lvLp);
+         root.addView(listView);
+ 
+-        bookmarks = BrowserBookmarks.load(this);
++        bookmarks = new ArrayList<BrowserBookmarks.Bookmark>();
+         adapter = new BookmarkAdapter();
+         listView.setAdapter(adapter);
+         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+@@ -138,7 +178,8 @@ public class BrowserBookmarkActivity extends Activity {
+                 final BrowserBookmarks.Bookmark b = bookmarks.get(position);
+                 new AlertDialog.Builder(BrowserBookmarkActivity.this)
+                         .setTitle(b.title)
+-                        .setItems(new String[]{"打开", "编辑", "复制网址", "删除"}, new DialogInterface.OnClickListener() {
++                        .setItems(new String[]{"打开", "编辑", "复制网址", "移动到文件夹", "删除"},
++                                new DialogInterface.OnClickListener() {
+                             @Override
+                             public void onClick(DialogInterface dialog, int which) {
+                                 if (which == 0) {
+@@ -148,6 +189,8 @@ public class BrowserBookmarkActivity extends Activity {
+                                 } else if (which == 2) {
+                                     copyText(b.url);
+                                     Toast.makeText(BrowserBookmarkActivity.this, "网址已复制", Toast.LENGTH_SHORT).show();
++                                } else if (which == 3) {
++                                    showMoveDialog(b);
+                                 } else {
+                                     BrowserBookmarks.remove(BrowserBookmarkActivity.this, b.url);
+                                     refresh();
+@@ -164,15 +207,329 @@ public class BrowserBookmarkActivity extends Activity {
+         setContentView(root);
+     }
+ 
++    private TextView headButton(String text, View.OnClickListener listener) {
++        TextView tv = new TextView(this);
++        tv.setText(text);
++        tv.setTextSize(15);
++        tv.setTextColor(theme.accent);
++        tv.setPadding(dp(this, 12), dp(this, 4), 0, dp(this, 4));
++        tv.setOnClickListener(listener);
++        return tv;
++    }
++
+     private void refresh() {
+-        bookmarks = BrowserBookmarks.load(this);
++        allBookmarks = BrowserBookmarks.load(this);
++        // 当前筛选的文件夹被删/改名后不存在了，回到全部。
++        if (filterFolder != null && filterFolder.length() > 0
++                && !BrowserBookmarks.folders(this).contains(filterFolder)) {
++            filterFolder = null;
++        }
++        bookmarks = new ArrayList<BrowserBookmarks.Bookmark>();
++        for (BrowserBookmarks.Bookmark b : allBookmarks) {
++            if (filterFolder == null || b.folder.equals(filterFolder)) bookmarks.add(b);
++        }
++        buildChips();
+         adapter.notifyDataSetChanged();
+         tvCount.setText("共 " + bookmarks.size() + " 条");
+         boolean empty = bookmarks.isEmpty();
++        if (empty) {
++            tvEmpty.setText(allBookmarks.isEmpty()
++                    ? "还没有收藏\n在浏览器里打开网页，点菜单“收藏当前页”就能加进来。"
++                    : "这个文件夹里还没有收藏");
++        }
+         tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
+         listView.setVisibility(empty ? View.GONE : View.VISIBLE);
+     }
+ 
++    /** 文件夹筛选行：全部/未分类/各文件夹，选中高亮，长按文件夹改名/删除。 */
++    private void buildChips() {
++        chipsRow.removeAllViews();
++        addChip("全部", null);
++        addChip("未分类", "");
++        for (String folder : BrowserBookmarks.folders(this)) {
++            addChip(folder, folder);
++        }
++    }
++
++    private void addChip(String label, final String value) {
++        TextView chip = new TextView(this);
++        chip.setText(label);
++        chip.setTextSize(14);
++        boolean selected = (value == null && filterFolder == null)
++                || (value != null && value.equals(filterFolder));
++        chip.setTextColor(selected ? 0xFFFFFFFF : theme.text);
++        chip.setBackground(SpiderTheme.rounded(this,
++                selected ? theme.accent : theme.card, 16));
++        chip.setPadding(dp(this, 14), dp(this, 6), dp(this, 14), dp(this, 6));
++        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++        lp.setMargins(0, 0, dp(this, 8), 0);
++        chip.setLayoutParams(lp);
++        chip.setOnClickListener(new View.OnClickListener() {
++            @Override public void onClick(View v) {
++                filterFolder = value;
++                refresh();
++            }
++        });
++        if (value != null && value.length() > 0) {
++            chip.setOnLongClickListener(new View.OnLongClickListener() {
++                @Override public boolean onLongClick(View v) {
++                    showFolderDialog(value);
++                    return true;
++                }
++            });
++        }
++        chipsRow.addView(chip);
++    }
++
++    /** 长按文件夹名：改名 / 删除（删除时书签移回未分类）。 */
++    private void showFolderDialog(final String folder) {
++        new AlertDialog.Builder(this)
++                .setTitle("文件夹「" + folder + "」")
++                .setItems(new String[]{"改名", "删除文件夹"}, new DialogInterface.OnClickListener() {
++                    @Override
++                    public void onClick(DialogInterface dialog, int which) {
++                        if (which == 0) {
++                            showRenameFolderDialog(folder);
++                        } else {
++                            new AlertDialog.Builder(BrowserBookmarkActivity.this)
++                                    .setTitle("删除文件夹「" + folder + "」？")
++                                    .setMessage("里面的书签会移回未分类，不会删除书签。")
++                                    .setPositiveButton("删除", new DialogInterface.OnClickListener() {
++                                        @Override
++                                        public void onClick(DialogInterface d, int w) {
++                                            int moved = BrowserBookmarks.deleteFolder(
++                                                    BrowserBookmarkActivity.this, folder);
++                                            if (folder.equals(filterFolder)) filterFolder = null;
++                                            refresh();
++                                            Toast.makeText(BrowserBookmarkActivity.this,
++                                                    "已删除文件夹，" + moved + " 条移回未分类",
++                                                    Toast.LENGTH_SHORT).show();
++                                        }
++                                    })
++                                    .setNegativeButton("取消", null)
++                                    .show();
++                        }
++                    }
++                })
++                .show();
++    }
++
++    private void showRenameFolderDialog(final String folder) {
++        final EditText et = new EditText(this);
++        et.setText(folder);
++        et.setSelection(folder.length());
++        et.setTextColor(theme.text);
++        int p = dp(this, 16);
++        LinearLayout form = new LinearLayout(this);
++        form.setPadding(p, p, p, p);
++        form.addView(et);
++        new AlertDialog.Builder(this)
++                .setTitle("文件夹改名")
++                .setView(form)
++                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
++                    @Override
++                    public void onClick(DialogInterface dialog, int which) {
++                        String name = et.getText().toString().trim();
++                        if (name.length() == 0) {
++                            Toast.makeText(BrowserBookmarkActivity.this,
++                                    "文件夹名不能为空", Toast.LENGTH_SHORT).show();
++                            return;
++                        }
++                        if (BrowserBookmarks.renameFolder(
++                                BrowserBookmarkActivity.this, folder, name)) {
++                            if (folder.equals(filterFolder)) filterFolder = name;
++                            refresh();
++                            Toast.makeText(BrowserBookmarkActivity.this,
++                                    "已改名", Toast.LENGTH_SHORT).show();
++                        }
++                    }
++                })
++                .setNegativeButton("取消", null)
++                .show();
++    }
++
++    /** 移动到文件夹：未分类/现有文件夹/新建文件夹。 */
++    private void showMoveDialog(final BrowserBookmarks.Bookmark b) {
++        final List<String> folders = BrowserBookmarks.folders(this);
++        final List<String> labels = new ArrayList<String>();
++        final List<String> values = new ArrayList<String>();
++        labels.add("未分类" + (b.folder.length() == 0 ? "（当前）" : ""));
++        values.add("");
++        for (String f : folders) {
++            labels.add(f + (f.equals(b.folder) ? "（当前）" : ""));
++            values.add(f);
++        }
++        labels.add("＋ 新建文件夹…");
++        values.add(null);
++        new AlertDialog.Builder(this)
++                .setTitle("移动到文件夹")
++                .setItems(labels.toArray(new String[labels.size()]),
++                        new DialogInterface.OnClickListener() {
++                    @Override
++                    public void onClick(DialogInterface dialog, int which) {
++                        final String target = values.get(which);
++                        if (target == null) {
++                            showNewFolderDialog(new FolderPicked() {
++                                @Override public void onPicked(String folder) {
++                                    moveBookmark(b, folder);
++                                }
++                            });
++                        } else {
++                            moveBookmark(b, target);
++                        }
++                    }
++                })
++                .show();
++    }
++
++    private void moveBookmark(BrowserBookmarks.Bookmark b, String folder) {
++        if (BrowserBookmarks.moveToFolder(this, b.url, folder)) {
++            refresh();
++            Toast.makeText(this, folder.length() == 0
++                    ? "已移到未分类" : "已移到「" + folder + "」",
++                    Toast.LENGTH_SHORT).show();
++        }
++    }
++
++    private interface FolderPicked {
++        void onPicked(String folder);
++    }
++
++    private void showNewFolderDialog(final FolderPicked picked) {
++        final EditText et = new EditText(this);
++        et.setHint("文件夹名");
++        et.setTextColor(theme.text);
++        et.setHintTextColor(theme.textSub);
++        int p = dp(this, 16);
++        LinearLayout form = new LinearLayout(this);
++        form.setPadding(p, p, p, p);
++        form.addView(et);
++        new AlertDialog.Builder(this)
++                .setTitle("新建文件夹")
++                .setView(form)
++                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
++                    @Override
++                    public void onClick(DialogInterface dialog, int which) {
++                        String name = et.getText().toString().trim();
++                        if (name.length() == 0) {
++                            Toast.makeText(BrowserBookmarkActivity.this,
++                                    "文件夹名不能为空", Toast.LENGTH_SHORT).show();
++                            return;
++                        }
++                        picked.onPicked(name);
++                    }
++                })
++                .setNegativeButton("取消", null)
++                .show();
++    }
++
++    // ---- 导入导出（P2-4）：SAF 选位置/选文件 ----
++
++    private void showExportDialog() {
++        if (allBookmarks == null || allBookmarks.isEmpty()) {
++            Toast.makeText(this, "还没有收藏可导出", Toast.LENGTH_SHORT).show();
++            return;
++        }
++        new AlertDialog.Builder(this)
++                .setTitle("导出书签（共 " + allBookmarks.size() + " 条）")
++                .setItems(new String[]{"JSON 格式（本应用导入用）", "HTML 格式（Chrome 能导入）"},
++                        new DialogInterface.OnClickListener() {
++                    @Override
++                    public void onClick(DialogInterface dialog, int which) {
++                        boolean json = (which == 0);
++                        pendingExportContent = json
++                                ? BrowserBookmarks.exportJson(BrowserBookmarkActivity.this)
++                                : BrowserBookmarks.exportHtml(BrowserBookmarkActivity.this);
++                        Intent in = new Intent(Intent.ACTION_CREATE_DOCUMENT);
++                        in.addCategory(Intent.CATEGORY_OPENABLE);
++                        in.setType(json ? "application/json" : "text/html");
++                        in.putExtra(Intent.EXTRA_TITLE,
++                                json ? "bookmarks.json" : "bookmarks.html");
++                        try {
++                            startActivityForResult(in, REQ_EXPORT);
++                        } catch (Throwable e) {
++                            Toast.makeText(BrowserBookmarkActivity.this,
++                                    "打不开文件选择", Toast.LENGTH_SHORT).show();
++                        }
++                    }
++                })
++                .show();
++    }
++
++    private void startImport() {
++        Intent in = new Intent(Intent.ACTION_OPEN_DOCUMENT);
++        in.addCategory(Intent.CATEGORY_OPENABLE);
++        in.setType("*/*");
++        try {
++            startActivityForResult(in, REQ_IMPORT);
++        } catch (Throwable e) {
++            Toast.makeText(this, "打不开文件选择", Toast.LENGTH_SHORT).show();
++        }
++    }
++
++    @Override
++    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
++        super.onActivityResult(requestCode, resultCode, data);
++        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
++        Uri uri = data.getData();
++        if (requestCode == REQ_EXPORT) {
++            boolean ok = false;
++            OutputStream out = null;
++            try {
++                out = getContentResolver().openOutputStream(uri);
++                if (out != null && pendingExportContent != null) {
++                    out.write(pendingExportContent.getBytes("UTF-8"));
++                    out.flush();
++                    ok = true;
++                }
++            } catch (Throwable ignored) {
++            } finally {
++                try { if (out != null) out.close(); } catch (Throwable ignored) {}
++                pendingExportContent = null;
++            }
++            Toast.makeText(this, ok ? "书签已导出" : "导出失败",
++                    Toast.LENGTH_SHORT).show();
++        } else if (requestCode == REQ_IMPORT) {
++            String content = readText(uri);
++            if (content == null) {
++                Toast.makeText(this, "读不了这个文件", Toast.LENGTH_SHORT).show();
++                return;
++            }
++            int[] result = BrowserBookmarks.importData(this, content);
++            if (result == null) {
++                Toast.makeText(this, "这个文件不是书签 JSON/HTML",
++                        Toast.LENGTH_SHORT).show();
++                return;
++            }
++            refresh();
++            Toast.makeText(this, "导入完成：新增 " + result[0]
++                    + " 条，跳过已有的 " + result[1] + " 条",
++                    Toast.LENGTH_LONG).show();
++        }
++    }
++
++    /** 读 SAF 选中的文件全文（上限 10MB，书签文件远用不到）。 */
++    private String readText(Uri uri) {
++        InputStream in = null;
++        try {
++            in = getContentResolver().openInputStream(uri);
++            if (in == null) return null;
++            ByteArrayOutputStream bos = new ByteArrayOutputStream();
++            byte[] buf = new byte[8192];
++            int n;
++            while ((n = in.read(buf)) > 0) {
++                bos.write(buf, 0, n);
++                if (bos.size() > 10 * 1024 * 1024) return null;
++            }
++            return new String(bos.toByteArray(), "UTF-8");
++        } catch (Throwable e) {
++            return null;
++        } finally {
++            try { if (in != null) in.close(); } catch (Throwable ignored) {}
++        }
++    }
++
+     private void openBookmark(String url) {
+         try {
+             Intent in = new Intent(BrowserBookmarkActivity.this, BrowserActivity.class);
+@@ -186,19 +543,19 @@ public class BrowserBookmarkActivity extends Activity {
+         }
+     }
+ 
+-    /** 编辑收藏：标题和网址都能改，网址不能为空。 */
++    /** 编辑收藏：标题、网址、文件夹都能改，网址不能为空。 */
+     private void showEditDialog(final BrowserBookmarks.Bookmark b) {
+         LinearLayout form = new LinearLayout(this);
+         form.setOrientation(LinearLayout.VERTICAL);
+         int p = dp(this, 16);
+         form.setPadding(p, p, p, p);
+-        final android.widget.EditText etTitle = new android.widget.EditText(this);
++        final EditText etTitle = new EditText(this);
+         etTitle.setText(b.title);
+         etTitle.setHint("标题");
+         etTitle.setTextColor(theme.text);
+         etTitle.setHintTextColor(theme.textSub);
+         form.addView(etTitle);
+-        final android.widget.EditText etUrl = new android.widget.EditText(this);
++        final EditText etUrl = new EditText(this);
+         etUrl.setText(b.url);
+         etUrl.setHint("网址");
+         etUrl.setTextColor(theme.text);
+@@ -208,6 +565,16 @@ public class BrowserBookmarkActivity extends Activity {
+         urlLp.setMargins(0, dp(this, 12), 0, 0);
+         etUrl.setLayoutParams(urlLp);
+         form.addView(etUrl);
++        final EditText etFolder = new EditText(this);
++        etFolder.setText(b.folder);
++        etFolder.setHint("文件夹（空 = 未分类）");
++        etFolder.setTextColor(theme.text);
++        etFolder.setHintTextColor(theme.textSub);
++        LinearLayout.LayoutParams folderLp = new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++        folderLp.setMargins(0, dp(this, 12), 0, 0);
++        etFolder.setLayoutParams(folderLp);
++        form.addView(etFolder);
+         new AlertDialog.Builder(this)
+                 .setTitle("编辑收藏")
+                 .setView(form)
+@@ -216,11 +583,12 @@ public class BrowserBookmarkActivity extends Activity {
+                     public void onClick(DialogInterface dialog, int which) {
+                         String t = etTitle.getText().toString().trim();
+                         String u = etUrl.getText().toString().trim();
++                        String f = etFolder.getText().toString().trim();
+                         if (u.length() == 0) {
+                             Toast.makeText(BrowserBookmarkActivity.this, "网址不能为空", Toast.LENGTH_SHORT).show();
+                             return;
+                         }
+-                        BrowserBookmarks.update(BrowserBookmarkActivity.this, b.url, t, u);
++                        BrowserBookmarks.update(BrowserBookmarkActivity.this, b.url, t, u, f);
+                         refresh();
+                         Toast.makeText(BrowserBookmarkActivity.this, "已保存", Toast.LENGTH_SHORT).show();
+                     }
+@@ -246,10 +614,13 @@ public class BrowserBookmarkActivity extends Activity {
+             LinearLayout row;
+             TextView tvTitle;
+             TextView tvUrl;
+-            if (convertView instanceof LinearLayout) {
++            TextView tvFolder;
++            if (convertView instanceof LinearLayout
++                    && ((LinearLayout) convertView).getChildCount() == 3) {
+                 row = (LinearLayout) convertView;
+                 tvTitle = (TextView) row.getChildAt(0);
+                 tvUrl = (TextView) row.getChildAt(1);
++                tvFolder = (TextView) row.getChildAt(2);
+             } else {
+                 row = new LinearLayout(BrowserBookmarkActivity.this);
+                 row.setOrientation(LinearLayout.VERTICAL);
+@@ -273,10 +644,24 @@ public class BrowserBookmarkActivity extends Activity {
+                 urlLp.setMargins(0, dp(BrowserBookmarkActivity.this, 4), 0, 0);
+                 tvUrl.setLayoutParams(urlLp);
+                 row.addView(tvUrl);
++                tvFolder = new TextView(BrowserBookmarkActivity.this);
++                tvFolder.setTextSize(12);
++                tvFolder.setTextColor(theme.accent);
++                LinearLayout.LayoutParams folderLp = new LinearLayout.LayoutParams(
++                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++                folderLp.setMargins(0, dp(BrowserBookmarkActivity.this, 4), 0, 0);
++                tvFolder.setLayoutParams(folderLp);
++                row.addView(tvFolder);
+             }
+             BrowserBookmarks.Bookmark b = bookmarks.get(position);
+             tvTitle.setText(b.title);
+             tvUrl.setText(b.url);
++            if (b.folder.length() > 0) {
++                tvFolder.setText("📁 " + b.folder);
++                tvFolder.setVisibility(View.VISIBLE);
++            } else {
++                tvFolder.setVisibility(View.GONE);
++            }
+             return row;
+         }
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserBookmarks.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserBookmarks.java
+index aea2126..176cc5e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserBookmarks.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserBookmarks.java
+@@ -7,12 +7,22 @@ import org.json.JSONArray;
+ import org.json.JSONObject;
+ 
+ import java.util.ArrayList;
++import java.util.Collections;
++import java.util.HashSet;
+ import java.util.List;
++import java.util.Set;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
+ 
+ /**
+  * 浏览器收藏（书签）：存在 SharedPreferences "browser_bookmarks" 里，
+- * 一条就是 {title, url, time}。不用数据库，够用。
++ * 一条就是 {title, url, time, folder}。不用数据库，够用。
+  * 菜单“收藏当前页”往里加，“收藏管理”打开 BrowserBookmarkActivity。
++ *
++ * 文件夹（P2-4）：folder 空字符串 = 未分类。旧数据没有 folder
++ * 字段，读的时候 optString 兜底成未分类，完全向后兼容。
++ * 导入导出也在这个类：JSON 是我们自己的格式，HTML 是 Netscape
++ * 书签格式（Chrome 能导入，文件夹用 H3 分组）。
+  */
+ public final class BrowserBookmarks {
+     private BrowserBookmarks() {}
+@@ -24,10 +34,16 @@ public final class BrowserBookmarks {
+         public final String title;
+         public final String url;
+         public final long time;
++        /** 文件夹名，空字符串 = 未分类。 */
++        public final String folder;
+         public Bookmark(String title, String url, long time) {
++            this(title, url, time, "");
++        }
++        public Bookmark(String title, String url, long time, String folder) {
+             this.title = title;
+             this.url = url;
+             this.time = time;
++            this.folder = (folder == null) ? "" : folder.trim();
+         }
+     }
+ 
+@@ -42,7 +58,9 @@ public final class BrowserBookmarks {
+                 if (o == null) continue;
+                 String url = o.optString("url", "");
+                 if (url.length() == 0) continue;
+-                out.add(new Bookmark(o.optString("title", url), url, o.optLong("time", 0)));
++                // 旧数据没有 folder 字段，optString 兜底成未分类。
++                out.add(new Bookmark(o.optString("title", url), url,
++                        o.optLong("time", 0), o.optString("folder", "")));
+             }
+         } catch (Throwable ignored) {}
+         return out;
+@@ -56,6 +74,7 @@ public final class BrowserBookmarks {
+                 o.put("title", b.title);
+                 o.put("url", b.url);
+                 o.put("time", b.time);
++                o.put("folder", b.folder);
+                 a.put(o);
+             }
+             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+@@ -65,11 +84,16 @@ public final class BrowserBookmarks {
+ 
+     /** 已收藏过返回 false（不重复加）。 */
+     public static boolean add(Context ctx, String title, String url) {
++        return add(ctx, title, url, "");
++    }
++
++    /** 已收藏过返回 false（不重复加）；想改文件夹用 moveToFolder。 */
++    public static boolean add(Context ctx, String title, String url, String folder) {
+         if (url == null || url.length() == 0) return false;
+         List<Bookmark> list = load(ctx);
+         for (Bookmark b : list) if (b.url.equals(url)) return false;
+         if (title == null || title.length() == 0) title = url;
+-        list.add(0, new Bookmark(title, url, System.currentTimeMillis()));
++        list.add(0, new Bookmark(title, url, System.currentTimeMillis(), folder));
+         save(ctx, list);
+         return true;
+     }
+@@ -85,23 +109,269 @@ public final class BrowserBookmarks {
+     }
+ 
+     public static boolean exists(Context ctx, String url) {
+-        if (url == null) return false;
+-        for (Bookmark b : load(ctx)) if (b.url.equals(url)) return true;
+-        return false;
++        return find(ctx, url) != null;
+     }
+ 
+-    /** 按原网址找到并替换（标题和网址都能改）。 */
++    /** 按网址找一条，没有返回 null。 */
++    public static Bookmark find(Context ctx, String url) {
++        if (url == null) return null;
++        for (Bookmark b : load(ctx)) if (b.url.equals(url)) return b;
++        return null;
++    }
++
++    /** 按原网址找到并替换（标题和网址都能改，文件夹保持不变）。 */
+     public static void update(Context ctx, String oldUrl, String newTitle, String newUrl) {
++        Bookmark old = find(ctx, oldUrl);
++        update(ctx, oldUrl, newTitle, newUrl, old == null ? "" : old.folder);
++    }
++
++    /** 按原网址找到并替换（标题、网址、文件夹都能改）。 */
++    public static void update(Context ctx, String oldUrl, String newTitle, String newUrl, String folder) {
+         if (oldUrl == null) return;
+         if (newUrl == null || newUrl.length() == 0) return;
+         if (newTitle == null || newTitle.length() == 0) newTitle = newUrl;
+         List<Bookmark> list = load(ctx);
+         for (int i = 0; i < list.size(); i++) {
+             if (list.get(i).url.equals(oldUrl)) {
+-                list.set(i, new Bookmark(newTitle, newUrl, list.get(i).time));
++                list.set(i, new Bookmark(newTitle, newUrl, list.get(i).time, folder));
+                 break;
+             }
+         }
+         save(ctx, list);
+     }
++
++    // ---- 文件夹（P2-4） ----
++
++    /** 现有文件夹名（不含未分类），按名字排序。 */
++    public static List<String> folders(Context ctx) {
++        Set<String> set = new HashSet<String>();
++        for (Bookmark b : load(ctx)) {
++            if (b.folder.length() > 0) set.add(b.folder);
++        }
++        List<String> out = new ArrayList<String>(set);
++        Collections.sort(out);
++        return out;
++    }
++
++    /** 把一条书签移到文件夹（空 = 未分类）。找不到返回 false。 */
++    public static boolean moveToFolder(Context ctx, String url, String folder) {
++        if (url == null) return false;
++        List<Bookmark> list = load(ctx);
++        for (int i = 0; i < list.size(); i++) {
++            Bookmark b = list.get(i);
++            if (b.url.equals(url)) {
++                list.set(i, new Bookmark(b.title, b.url, b.time, folder));
++                save(ctx, list);
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /** 文件夹改名（里面书签跟着改）。新名为空或没这个文件夹返回 false。 */
++    public static boolean renameFolder(Context ctx, String oldName, String newName) {
++        if (oldName == null || oldName.length() == 0) return false;
++        if (newName == null || newName.trim().length() == 0) return false;
++        newName = newName.trim();
++        List<Bookmark> list = load(ctx);
++        boolean changed = false;
++        for (int i = 0; i < list.size(); i++) {
++            Bookmark b = list.get(i);
++            if (b.folder.equals(oldName)) {
++                list.set(i, new Bookmark(b.title, b.url, b.time, newName));
++                changed = true;
++            }
++        }
++        if (changed) save(ctx, list);
++        return changed;
++    }
++
++    /** 删除文件夹：里面的书签移回未分类，不删书签。返回移回的条数。 */
++    public static int deleteFolder(Context ctx, String name) {
++        if (name == null || name.length() == 0) return 0;
++        List<Bookmark> list = load(ctx);
++        int moved = 0;
++        for (int i = 0; i < list.size(); i++) {
++            Bookmark b = list.get(i);
++            if (b.folder.equals(name)) {
++                list.set(i, new Bookmark(b.title, b.url, b.time, ""));
++                moved++;
++            }
++        }
++        if (moved > 0) save(ctx, list);
++        return moved;
++    }
++
++    // ---- 导入导出（P2-4） ----
++
++    /** 导出成我们自己的 JSON 格式。 */
++    public static String exportJson(Context ctx) {
++        try {
++            JSONArray a = new JSONArray();
++            for (Bookmark b : load(ctx)) {
++                JSONObject o = new JSONObject();
++                o.put("title", b.title);
++                o.put("url", b.url);
++                o.put("time", b.time);
++                o.put("folder", b.folder);
++                a.put(o);
++            }
++            JSONObject root = new JSONObject();
++            root.put("version", 1);
++            root.put("bookmarks", a);
++            return root.toString(2);
++        } catch (Throwable e) {
++            return "{\"version\":1,\"bookmarks\":[]}";
++        }
++    }
++
++    /** 导出成 Netscape 书签 HTML（Chrome 能导入，文件夹 H3 分组）。 */
++    public static String exportHtml(Context ctx) {
++        List<Bookmark> list = load(ctx);
++        StringBuilder sb = new StringBuilder();
++        sb.append("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n");
++        sb.append("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n");
++        sb.append("<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n");
++        // 未分类的放最前面，文件夹按名字分组跟在后面。
++        for (Bookmark b : list) {
++            if (b.folder.length() == 0) appendHtmlItem(sb, b, "    ");
++        }
++        for (String folder : folders(ctx)) {
++            sb.append("    <DT><H3>").append(escapeHtml(folder)).append("</H3>\n");
++            sb.append("    <DL><p>\n");
++            for (Bookmark b : list) {
++                if (b.folder.equals(folder)) appendHtmlItem(sb, b, "        ");
++            }
++            sb.append("    </DL><p>\n");
++        }
++        sb.append("</DL><p>\n");
++        return sb.toString();
++    }
++
++    private static void appendHtmlItem(StringBuilder sb, Bookmark b, String indent) {
++        sb.append(indent).append("<DT><A HREF=\"").append(escapeHtml(b.url)).append("\"");
++        if (b.time > 0) sb.append(" ADD_DATE=\"").append(b.time / 1000).append("\"");
++        sb.append(">").append(escapeHtml(b.title)).append("</A>\n");
++    }
++
++    /**
++     * 导入书签文件内容（JSON 或 HTML 自动认），按网址去重合并：
++     * 已有的跳过（不覆盖标题/文件夹），新的加进来。
++     * 返回 {新增条数, 跳过条数}；格式认不出返回 null。
++     */
++    public static int[] importData(Context ctx, String content) {
++        if (content == null) return null;
++        String s = content.trim();
++        if (s.length() == 0) return null;
++        List<Bookmark> incoming;
++        if (s.startsWith("{") || s.startsWith("[")) {
++            incoming = parseJson(s);
++        } else if (s.toLowerCase().contains("<a ") || s.toLowerCase().contains("<dt>")) {
++            incoming = parseHtml(s);
++        } else {
++            return null;
++        }
++        if (incoming == null) return null;
++        List<Bookmark> list = load(ctx);
++        Set<String> urls = new HashSet<String>();
++        for (Bookmark b : list) urls.add(b.url);
++        int added = 0;
++        int skipped = 0;
++        // 倒序加，导入文件里的顺序在列表里保持（新加的在前面）。
++        for (int i = incoming.size() - 1; i >= 0; i--) {
++            Bookmark b = incoming.get(i);
++            if (b.url.length() == 0 || urls.contains(b.url)) {
++                skipped++;
++                continue;
++            }
++            urls.add(b.url);
++            long time = b.time > 0 ? b.time : System.currentTimeMillis();
++            list.add(0, new Bookmark(b.title, b.url, time, b.folder));
++            added++;
++        }
++        if (added > 0) save(ctx, list);
++        return new int[]{added, skipped};
++    }
++
++    private static List<Bookmark> parseJson(String s) {
++        try {
++            JSONArray a;
++            if (s.startsWith("[")) {
++                a = new JSONArray(s);
++            } else {
++                a = new JSONObject(s).optJSONArray("bookmarks");
++                if (a == null) return null;
++            }
++            List<Bookmark> out = new ArrayList<Bookmark>();
++            for (int i = 0; i < a.length(); i++) {
++                JSONObject o = a.optJSONObject(i);
++                if (o == null) continue;
++                String url = o.optString("url", "").trim();
++                if (url.length() == 0) continue;
++                String title = o.optString("title", url);
++                out.add(new Bookmark(title, url, o.optLong("time", 0),
++                        o.optString("folder", "")));
++            }
++            return out;
++        } catch (Throwable e) {
++            return null;
++        }
++    }
++
++    // Netscape 书签 HTML：H3 是文件夹名，后面的 DL 里是它的条目；
++    // DL 嵌套用栈记当前文件夹，</DL> 弹栈。Chrome 导出的就是这个格式。
++    private static final Pattern HTML_TOKEN = Pattern.compile(
++            "<DT>\\s*<H3[^>]*>(.*?)</H3>"
++                    + "|<DT>\\s*<A\\s+[^>]*HREF\\s*=\\s*\"([^\"]*)\"[^>]*>(.*?)</A>"
++                    + "|<DL\\b[^>]*>"
++                    + "|</DL\\s*>",
++            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
++
++    private static List<Bookmark> parseHtml(String s) {
++        List<Bookmark> out = new ArrayList<Bookmark>();
++        List<String> stack = new ArrayList<String>();
++        String pendingFolder = null;
++        Matcher m = HTML_TOKEN.matcher(s);
++        while (m.find()) {
++            String token = m.group(0);
++            String lower = token.toLowerCase();
++            if (m.group(1) != null) {
++                pendingFolder = decodeHtml(m.group(1)).trim();
++            } else if (m.group(2) != null) {
++                String url = decodeHtml(m.group(2)).trim();
++                String title = decodeHtml(m.group(3)).trim();
++                if (url.length() == 0) continue;
++                if (title.length() == 0) title = url;
++                String folder = stack.isEmpty() ? "" : stack.get(stack.size() - 1);
++                out.add(new Bookmark(title, url, 0, folder));
++            } else if (lower.startsWith("<dl")) {
++                stack.add(pendingFolder == null ? "" : pendingFolder);
++                pendingFolder = null;
++            } else if (lower.startsWith("</dl")) {
++                if (!stack.isEmpty()) stack.remove(stack.size() - 1);
++            }
++        }
++        return out;
++    }
++
++    private static String escapeHtml(String s) {
++        if (s == null) return "";
++        return s.replace("&", "&amp;")
++                .replace("<", "&lt;")
++                .replace(">", "&gt;")
++                .replace("\"", "&quot;");
++    }
++
++    private static String decodeHtml(String s) {
++        if (s == null) return "";
++        String out = s.replaceAll("<[^>]+>", "");
++        out = out.replace("&lt;", "<")
++                .replace("&gt;", ">")
++                .replace("&quot;", "\"")
++                .replace("&#39;", "'")
++                .replace("&apos;", "'")
++                .replace("&nbsp;", " ")
++                .replace("&amp;", "&");
++        return out;
++    }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index f871424..bad3da6 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -70,6 +70,10 @@
+         android:id="@+id/menu_print"
+         android:title="@string/menu_print">
+     </item>
++    <item
++        android:id="@+id/menu_reader"
++        android:title="@string/menu_reader">
++    </item>
+     <item
+         android:id="@+id/menu_select_line"
+         android:title="@string/menu_select_line">
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 0235a7d..38a6a9f 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -19,6 +19,7 @@
+   <string name="menu_restore_session">恢复上次标签</string>
+   <string name="menu_add_home">添加到主屏幕</string>
+   <string name="menu_print">打印/存 PDF</string>
++  <string name="menu_reader">阅读模式</string>
+   <string name="menu_extract_cookie">提取Cookie</string>
+   <string name="menu_copy_url">复制网址</string>
+   <string name="menu_share">分享</string>
+diff --git a/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java b/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
+index c8d3f05..3487bb4 100644
+--- a/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
++++ b/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
+@@ -269,6 +269,22 @@ public class ScriptBrowser {
+     return currentUrl;
+   }
+ 
++  /**
++   * 直接载入一段本地 HTML（阅读模式用，P2-2）：baseUrl 是原文
++   * 地址，地址栏显示它、相对链接按它解析、历史/会话也记它。
++   * 必须先取消 loadUrl 的防抖定时器并清掉 pending，否则新建
++   * 标签时排队的 startUrl 会在 250ms 后把阅读内容盖掉。
++   */
++  public void loadDataWithBaseURL(String baseUrl, String html) {
++    unsetLoadUrlTimer();
++    pendingLoadingUrl = null;
++    pendingLoadingUrlWithHash = null;
++    changeAddressField(baseUrl);
++    currentLoadingUrl = UrlUtils.removeHash(baseUrl);
++    currentUrl = UrlUtils.removeHash(baseUrl);
++    webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", baseUrl);
++  }
++
+   /**
+    * Constructor.
+    *

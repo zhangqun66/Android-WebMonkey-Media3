@@ -71,6 +71,10 @@
         android:title="@string/menu_print">
     </item>
     <item
+        android:id="@+id/menu_reader"
+        android:title="@string/menu_reader">
+    </item>
+    <item
         android:id="@+id/menu_select_line"
         android:title="@string/menu_select_line">
     </item>

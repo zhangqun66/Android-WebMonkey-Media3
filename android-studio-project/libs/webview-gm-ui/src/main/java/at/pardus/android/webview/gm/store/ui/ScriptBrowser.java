@@ -270,6 +270,22 @@ public class ScriptBrowser {
   }
 
   /**
+   * 直接载入一段本地 HTML（阅读模式用，P2-2）：baseUrl 是原文
+   * 地址，地址栏显示它、相对链接按它解析、历史/会话也记它。
+   * 必须先取消 loadUrl 的防抖定时器并清掉 pending，否则新建
+   * 标签时排队的 startUrl 会在 250ms 后把阅读内容盖掉。
+   */
+  public void loadDataWithBaseURL(String baseUrl, String html) {
+    unsetLoadUrlTimer();
+    pendingLoadingUrl = null;
+    pendingLoadingUrlWithHash = null;
+    changeAddressField(baseUrl);
+    currentLoadingUrl = UrlUtils.removeHash(baseUrl);
+    currentUrl = UrlUtils.removeHash(baseUrl);
+    webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", baseUrl);
+  }
+
+  /**
    * Constructor.
    *
    * @param activity

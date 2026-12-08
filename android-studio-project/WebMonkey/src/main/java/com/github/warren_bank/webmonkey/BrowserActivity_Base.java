@@ -1163,15 +1163,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   @Override
   public boolean onOptionsItemSelected(MenuItem item) {
     if (item.getItemId() == R.id.menu_bookmark_add) {
-      // 收藏当前页：标题取网页标题，没有就用网址。
-      String url = currentUrl();
-      if (url == null || url.length() == 0) {
-        Toast.makeText(this, "当前页没有网址", Toast.LENGTH_SHORT).show();
-      } else if (BrowserBookmarks.add(this, currentTitle(), url)) {
-        Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show();
-      } else {
-        Toast.makeText(this, "已经收藏过了", Toast.LENGTH_SHORT).show();
-      }
+      // 收藏当前页：先选文件夹（P2-4），已收藏的选文件夹是移动。
+      showBookmarkAddDialog();
       return true;
     } else if (item.getItemId() == R.id.menu_bookmarks) {
       Intent in = new Intent(BrowserActivity_Base.this, BrowserBookmarkActivity.class);
@@ -1214,6 +1207,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       return true;
     } else if (item.getItemId() == R.id.menu_print) {
       printCurrentPage();
+      return true;
+    } else if (item.getItemId() == R.id.menu_reader) {
+      openReaderMode();
       return true;
     } else if (item.getItemId() == R.id.menu_extract_cookie) {
       showCookieDialog();
@@ -3363,6 +3359,400 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       printManager.print(title, adapter, null);
     } catch (Throwable e) {
       Toast.makeText(this, "打印打开失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+
+  // ---- 阅读模式（P2-2）：JS 抽正文套干净模板，新标签显示 ----
+
+  // 正文抽取脚本：选段落文本量最高的容器（链接占比/杂项类名
+  // 扣分），按文档顺序抽标题/段落/图片/列表/引用；抽不到
+  // （正文太短）返回 null。小说章节类 div+br 页面走行兜底。
+  // 自写启发式，不引 readability 库。返回 JSON 字符串。
+  private static final String READER_JS =
+
+          "(function () {\n" +
+          "try {\n" +
+          "var BAD = /(nav|menu|sidebar|side-bar|footer|header|comment|advert|promo|related|share|social|popup|modal|banner|breadcrumb|pagination|toolbar|widget|recommend|ranking|hotlist)/i;\n" +
+          "var GOOD = /(article|content|post|entry|text|body|detail|news|story|chapter|read)/i;\n" +
+          "function txt(el) {\n" +
+          "return (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();\n" +
+          "}\n" +
+          "function linkRatio(el) {\n" +
+          "var t = txt(el).length;\n" +
+          "if (!t) return 1;\n" +
+          "var l = 0;\n" +
+          "var as = el.getElementsByTagName('a');\n" +
+          "for (var i = 0; i < as.length; i++) l += txt(as[i]).length;\n" +
+          "return l / t;\n" +
+          "}\n" +
+          "function visible(el) {\n" +
+          "var s = window.getComputedStyle(el);\n" +
+          "return s.display !== 'none' && s.visibility !== 'hidden';\n" +
+          "}\n" +
+          "function ident(el) {\n" +
+          "var c = '';\n" +
+          "try { c = (el.className && el.className.toString) ? el.className.toString() : ''; } catch (e) {}\n" +
+          "return c + ' ' + (el.id || '');\n" +
+          "}\n" +
+          "function badAncestor(el, root) {\n" +
+          "var n = el;\n" +
+          "while (n && n !== root) {\n" +
+          "if (BAD.test(ident(n))) return true;\n" +
+          "n = n.parentElement;\n" +
+          "}\n" +
+          "return false;\n" +
+          "}\n" +
+          "var cands = [];\n" +
+          "var els = document.querySelectorAll('article,main,[role=\"main\"],div,section');\n" +
+          "for (var i = 0; i < els.length; i++) {\n" +
+          "var el = els[i];\n" +
+          "var ps = el.getElementsByTagName('p');\n" +
+          "if (ps.length < 2) continue;\n" +
+          "var plen = 0;\n" +
+          "for (var j = 0; j < ps.length; j++) {\n" +
+          "var pt = txt(ps[j]);\n" +
+          "if (pt.length > 20) plen += pt.length;\n" +
+          "}\n" +
+          "if (plen < 200) continue;\n" +
+          "var lr = linkRatio(el);\n" +
+          "if (lr > 0.5) continue;\n" +
+          "var score = plen * (1 - lr);\n" +
+          "var tag = el.tagName.toLowerCase();\n" +
+          "if (tag === 'article' || tag === 'main') score *= 1.5;\n" +
+          "var idt = ident(el);\n" +
+          "if (GOOD.test(idt)) score *= 1.3;\n" +
+          "if (BAD.test(idt)) score *= 0.3;\n" +
+          "var n = el.getElementsByTagName('*').length;\n" +
+          "score /= (1 + Math.log(n + 1) / Math.log(10));\n" +
+          "cands.push({ el: el, score: score, plen: plen });\n" +
+          "}\n" +
+          "if (!cands.length) return null;\n" +
+          "cands.sort(function (a, b) { return b.score - a.score; });\n" +
+          "var root = cands[0].el;\n" +
+          "var blocks = [];\n" +
+          "var totalText = 0;\n" +
+          "var lastText = '';\n" +
+          "function pushBlock(t, x, src, alt, level) {\n" +
+          "if (blocks.length >= 400) return;\n" +
+          "if (x && x.length > 5000) x = x.substring(0, 5000);\n" +
+          "if (t !== 'img') {\n" +
+          "if (!x) return;\n" +
+          "if (x === lastText) return;\n" +
+          "lastText = x;\n" +
+          "totalText += x.length;\n" +
+          "}\n" +
+          "blocks.push({ t: t, x: x || '', src: src || '', alt: alt || '', level: level || 0 });\n" +
+          "}\n" +
+          "var nodes = root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,img,li,blockquote,pre');\n" +
+          "for (var k = 0; k < nodes.length; k++) {\n" +
+          "var node = nodes[k];\n" +
+          "var tg = node.tagName.toLowerCase();\n" +
+          "if (!visible(node)) continue;\n" +
+          "if (badAncestor(node, root)) continue;\n" +
+          "if (tg === 'img') {\n" +
+          "var src = node.currentSrc || node.src || '';\n" +
+          "if (!/^https?:\\/\\//i.test(src)) continue;\n" +
+          "if (node.naturalWidth && node.naturalWidth < 100) continue;\n" +
+          "if (node.naturalHeight && node.naturalHeight < 60) continue;\n" +
+          "pushBlock('img', '', src, (node.alt || '').trim(), 0);\n" +
+          "} else if (tg.charAt(0) === 'h') {\n" +
+          "var ht = txt(node);\n" +
+          "if (ht && ht.length < 200) pushBlock('h', ht, '', '', parseInt(tg.charAt(1), 10));\n" +
+          "} else if (tg === 'p') {\n" +
+          "if (node.querySelector('p')) continue;\n" +
+          "var pt2 = txt(node);\n" +
+          "if (pt2.length >= 15 && linkRatio(node) < 0.6) pushBlock('p', pt2, '', '', 0);\n" +
+          "} else if (tg === 'li') {\n" +
+          "var lt = txt(node);\n" +
+          "if (lt.length >= 5 && linkRatio(node) < 0.6) pushBlock('li', lt, '', '', 0);\n" +
+          "} else if (tg === 'blockquote') {\n" +
+          "var qt = txt(node);\n" +
+          "if (qt.length >= 15 && linkRatio(node) < 0.6) pushBlock('q', qt, '', '', 0);\n" +
+          "} else if (tg === 'pre') {\n" +
+          "var rt = (node.innerText || node.textContent || '').trim();\n" +
+          "if (rt.length >= 10) pushBlock('pre', rt, '', '', 0);\n" +
+          "}\n" +
+          "}\n" +
+          "if (totalText < 300) {\n" +
+          "var lines = (root.innerText || '').split('\\n');\n" +
+          "var fb = [];\n" +
+          "var fbText = 0;\n" +
+          "var prev = '';\n" +
+          "for (var m = 0; m < lines.length; m++) {\n" +
+          "var line = lines[m].replace(/\\s+/g, ' ').trim();\n" +
+          "if (line.length < 20 || line === prev) continue;\n" +
+          "if (linkRatio(root) > 0.5) break;\n" +
+          "prev = line;\n" +
+          "fb.push({ t: 'p', x: line.substring(0, 5000), src: '', alt: '', level: 0 });\n" +
+          "fbText += line.length;\n" +
+          "if (fb.length >= 400) break;\n" +
+          "}\n" +
+          "if (fbText > totalText) {\n" +
+          "var imgs = [];\n" +
+          "for (var q = 0; q < blocks.length; q++) if (blocks[q].t === 'img') imgs.push(blocks[q]);\n" +
+          "blocks = fb.concat(imgs);\n" +
+          "totalText = fbText;\n" +
+          "}\n" +
+          "}\n" +
+          "if (totalText < 200 || !blocks.length) return null;\n" +
+          "var title = '';\n" +
+          "var h1 = root.querySelector('h1') || document.querySelector('h1');\n" +
+          "if (h1) title = txt(h1);\n" +
+          "if (!title || title.length > 120) {\n" +
+          "title = (document.title || '').split(/[-_|–—·]/)[0].trim();\n" +
+          "}\n" +
+          "if (!title) title = location.hostname;\n" +
+          "if (blocks.length && blocks[0].t === 'h' && blocks[0].x === title) blocks.shift();\n" +
+          "var out = JSON.stringify({ title: title, url: location.href, blocks: blocks });\n" +
+          "if (out.length > 600000) out = out.substring(0, 600000);\n" +
+          "return out;\n" +
+          "} catch (e) {\n" +
+          "return null;\n" +
+          "}\n" +
+          "})()";
+
+  /**
+   * 阅读模式（P2-2，⋮ 菜单）：当前页跑抽取 JS，结果在新标签
+   * 用 loadDataWithBaseURL 显示（地址栏还是原文网址，返回键
+   * 关标签回原文页，原文页状态保留）。无痕标签开的阅读标签
+   * 继承无痕；满 10 个 openNewTab 已 Toast。抽不到正文
+   *（首页/列表页/视频页）Toast 提示，不崩。
+   */
+  private void openReaderMode() {
+    final BrowserTab current = currentTab();
+    final String url = currentUrl();
+    if (current == null || url == null
+            || !(url.startsWith("http://") || url.startsWith("https://"))) {
+      Toast.makeText(this, "当前页不能用阅读模式", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    final boolean incognito = current.incognito;
+    try {
+      current.webView.evaluateJavascript(READER_JS,
+              new android.webkit.ValueCallback<String>() {
+        @Override
+        public void onReceiveValue(String value) {
+          if (isFinishing()) return;
+          String json = null;
+          try {
+            Object parsed = new org.json.JSONTokener(
+                    value == null ? "null" : value).nextValue();
+            if (parsed instanceof String) json = (String) parsed;
+          } catch (Throwable ignored) {}
+          if (json == null || json.length() == 0) {
+            Toast.makeText(BrowserActivity_Base.this,
+                    "这页没抽到正文", Toast.LENGTH_SHORT).show();
+            return;
+          }
+          showReaderPage(url, incognito, json);
+        }
+      });
+    } catch (Throwable e) {
+      Toast.makeText(this, "这页没抽到正文", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  /** 抽取结果拼模板 HTML，在新标签显示。 */
+  private void showReaderPage(String origUrl, boolean incognito, String json) {
+    String html;
+    try {
+      html = buildReaderHtml(origUrl, new org.json.JSONObject(json));
+    } catch (Throwable e) {
+      html = null;
+    }
+    if (html == null) {
+      Toast.makeText(this, "这页没抽到正文", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    if (!openNewTab("about:blank", true, incognito)) return;
+    BrowserTab reader = currentTab();
+    if (reader == null) return;
+    try {
+      reader.scriptBrowser.loadDataWithBaseURL(origUrl, html);
+    } catch (Throwable e) {
+      Toast.makeText(this, "阅读模式打开失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  /** 抽取块拼干净模板：颜色跟浏览器主题，图片自适应宽度。 */
+  private String buildReaderHtml(String origUrl, org.json.JSONObject root) {
+    org.json.JSONArray blocks = root.optJSONArray("blocks");
+    if (blocks == null || blocks.length() == 0) return null;
+    String title = root.optString("title", "");
+    if (title.length() == 0) title = "阅读模式";
+    SpiderTheme theme = SpiderTheme.load(this);
+    StringBuilder sb = new StringBuilder();
+    sb.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\">");
+    sb.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    sb.append("<title>").append(escapeHtmlText(title)).append("</title><style>");
+    sb.append("body{margin:0;padding:20px 18px 48px;background:")
+            .append(hexColor(theme.bg)).append(";color:").append(hexColor(theme.text))
+            .append(";font-size:18px;line-height:1.8;font-family:sans-serif;word-break:break-word}");
+    sb.append("h1{font-size:24px;line-height:1.4;margin:8px 0 12px}");
+    sb.append("h2{font-size:21px;line-height:1.4}h3{font-size:19px;line-height:1.4}");
+    sb.append("h4,h5,h6{font-size:18px;line-height:1.4}");
+    sb.append("p{margin:0 0 14px;text-align:justify}");
+    sb.append("img{max-width:100%;height:auto;display:block;margin:12px auto;border-radius:6px}");
+    sb.append("figure{margin:0}figcaption{font-size:13px;color:")
+            .append(hexColor(theme.textSub)).append(";text-align:center;margin:-6px 0 14px}");
+    sb.append("ul{margin:0 0 14px;padding-left:22px}li{margin:0 0 8px}");
+    sb.append("blockquote{margin:0 0 14px;padding:4px 14px;border-left:3px solid ")
+            .append(hexColor(theme.accent)).append(";color:")
+            .append(hexColor(theme.textSub)).append("}");
+    sb.append("pre{white-space:pre-wrap;font-size:14px;background:")
+            .append(hexColor(theme.card)).append(";padding:12px;border-radius:6px;overflow-x:auto}");
+    sb.append(".meta{font-size:13px;color:").append(hexColor(theme.textSub))
+            .append(";margin-bottom:20px}");
+    sb.append(".meta a,.foot a{color:").append(hexColor(theme.accent))
+            .append(";text-decoration:none}");
+    sb.append(".foot{margin-top:32px;padding-top:16px;border-top:1px solid ")
+            .append(hexColor(theme.border)).append(";font-size:14px}");
+    sb.append("</style></head><body>");
+    sb.append("<h1>").append(escapeHtmlText(title)).append("</h1>");
+    sb.append("<div class=\"meta\">阅读模式 · <a href=\"")
+            .append(escapeHtmlText(origUrl)).append("\">查看原文</a></div>");
+    boolean inList = false;
+    for (int i = 0; i < blocks.length(); i++) {
+      org.json.JSONObject b = blocks.optJSONObject(i);
+      if (b == null) continue;
+      String t = b.optString("t", "");
+      String x = b.optString("x", "");
+      if ("li".equals(t)) {
+        if (!inList) { sb.append("<ul>"); inList = true; }
+        sb.append("<li>").append(escapeHtmlText(x)).append("</li>");
+        continue;
+      }
+      if (inList) { sb.append("</ul>"); inList = false; }
+      if ("h".equals(t)) {
+        int level = b.optInt("level", 2);
+        if (level < 2) level = 2;
+        if (level > 6) level = 6;
+        sb.append("<h").append(level).append(">")
+                .append(escapeHtmlText(x))
+                .append("</h").append(level).append(">");
+      } else if ("p".equals(t)) {
+        sb.append("<p>").append(escapeHtmlText(x)).append("</p>");
+      } else if ("q".equals(t)) {
+        sb.append("<blockquote>").append(escapeHtmlText(x)).append("</blockquote>");
+      } else if ("pre".equals(t)) {
+        sb.append("<pre>").append(escapeHtmlText(x)).append("</pre>");
+      } else if ("img".equals(t)) {
+        String src = b.optString("src", "");
+        String alt = b.optString("alt", "");
+        if (src.length() == 0) continue;
+        sb.append("<figure><img src=\"").append(escapeHtmlText(src))
+                .append("\" alt=\"").append(escapeHtmlText(alt)).append("\">");
+        if (alt.length() > 0) {
+          sb.append("<figcaption>").append(escapeHtmlText(alt)).append("</figcaption>");
+        }
+        sb.append("</figure>");
+      }
+    }
+    if (inList) sb.append("</ul>");
+    sb.append("<div class=\"foot\"><a href=\"").append(escapeHtmlText(origUrl))
+            .append("\">查看原文</a></div>");
+    sb.append("</body></html>");
+    return sb.toString();
+  }
+
+  private static String escapeHtmlText(String s) {
+    if (s == null) return "";
+    return s.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;");
+  }
+
+  private static String hexColor(int color) {
+    return String.format(Locale.US, "#%06X", 0xFFFFFF & color);
+  }
+
+  // ---- 收藏当前页选文件夹（P2-4） ----
+
+  /**
+   * 收藏当前页：先选文件夹（未分类/现有文件夹/新建文件夹）。
+   * 已经收藏过的，选文件夹等于移动过去，选当前所在文件夹
+   * 提示已经收藏过了。
+   */
+  private void showBookmarkAddDialog() {
+    final String url = currentUrl();
+    if (url == null || url.length() == 0) {
+      Toast.makeText(this, "当前页没有网址", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    final String title = currentTitle();
+    final BrowserBookmarks.Bookmark existing = BrowserBookmarks.find(this, url);
+    final java.util.List<String> labels = new java.util.ArrayList<String>();
+    final java.util.List<String> values = new java.util.ArrayList<String>();
+    labels.add("未分类" + (existing != null && existing.folder.length() == 0 ? "（当前）" : ""));
+    values.add("");
+    for (String f : BrowserBookmarks.folders(this)) {
+      labels.add(f + (existing != null && f.equals(existing.folder) ? "（当前）" : ""));
+      values.add(f);
+    }
+    labels.add("＋ 新建文件夹…");
+    values.add(null);
+    new AlertDialog.Builder(this)
+            .setTitle(existing == null ? "收藏当前页" : "已收藏，移到文件夹")
+            .setItems(labels.toArray(new String[labels.size()]),
+                    new DialogInterface.OnClickListener() {
+              @Override
+              public void onClick(DialogInterface dialog, int which) {
+                String target = values.get(which);
+                if (target == null) {
+                  showBookmarkNewFolderDialog(title, url, existing);
+                } else {
+                  doBookmarkAdd(title, url, target, existing);
+                }
+              }
+            })
+            .show();
+  }
+
+  private void showBookmarkNewFolderDialog(final String title, final String url,
+                                           final BrowserBookmarks.Bookmark existing) {
+    final EditText et = new EditText(this);
+    et.setHint("文件夹名");
+    int p = (int) (16 * getResources().getDisplayMetrics().density + 0.5f);
+    LinearLayout form = new LinearLayout(this);
+    form.setPadding(p, p, p, p);
+    form.addView(et);
+    new AlertDialog.Builder(this)
+            .setTitle("新建文件夹")
+            .setView(form)
+            .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+              @Override
+              public void onClick(DialogInterface dialog, int which) {
+                String name = et.getText().toString().trim();
+                if (name.length() == 0) {
+                  Toast.makeText(BrowserActivity_Base.this,
+                          "文件夹名不能为空", Toast.LENGTH_SHORT).show();
+                  return;
+                }
+                doBookmarkAdd(title, url, name, existing);
+              }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+  }
+
+  private void doBookmarkAdd(String title, String url, String folder,
+                             BrowserBookmarks.Bookmark existing) {
+    if (existing == null) {
+      if (BrowserBookmarks.add(this, title, url, folder)) {
+        Toast.makeText(this, folder.length() == 0
+                ? "已收藏" : "已收藏到「" + folder + "」",
+                Toast.LENGTH_SHORT).show();
+      } else {
+        Toast.makeText(this, "已经收藏过了", Toast.LENGTH_SHORT).show();
+      }
+    } else if (folder.equals(existing.folder)) {
+      Toast.makeText(this, "已经收藏过了", Toast.LENGTH_SHORT).show();
+    } else if (BrowserBookmarks.moveToFolder(this, url, folder)) {
+      Toast.makeText(this, folder.length() == 0
+              ? "已移到未分类" : "已移到「" + folder + "」",
+              Toast.LENGTH_SHORT).show();
     }
   }
 

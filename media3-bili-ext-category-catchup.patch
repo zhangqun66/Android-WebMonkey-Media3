@@ -1,0 +1,231 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index 36129b8..718a7d4 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -40,6 +40,9 @@ public class SiteApi {
+     private final SpiderConfig config;
+     private final JarLoader jarLoader;
+     private final Map<String, Spider> spiders = new HashMap<String, Spider>();
++    // bili-ext-fix2：每个缓存蜘蛛实例 init 时实际用的 ext。ext 变了
++    // （配置改了、cookie 合并结果变了）旧实例是旧登录状态，不能复用。
++    private final Map<String, String> spiderExts = new HashMap<String, String>();
+     private String lastError = "";
+ 
+     public SiteApi(Context context, SpiderConfig config) {
+@@ -69,7 +72,17 @@ public class SiteApi {
+     public synchronized Spider getSpider(Site site) throws Exception {
+         if (site == null) throw new IllegalArgumentException("site is null");
+         Spider spider = spiders.get(site.getKey());
+-        if (spider != null) return spider;
++        if (spider != null) {
++            String usedExt = spiderExts.get(site.getKey());
++            String nowExt = site.getExt() == null ? "" : site.getExt();
++            if (usedExt == null || usedExt.equals(nowExt)) return spider;
++            // bili-ext-fix2：ext 变了，旧实例登录状态过期，扔掉重建。
++            SpiderLog.log("bili-ext-fix2 ext changed site=" + site.getKey()
++                    + " rebuild spider");
++            spiders.remove(site.getKey());
++            spiderExts.remove(site.getKey());
++            spider = null;
++        }
+         if (site.getType() == Site.TYPE_CMS) {
+             // 第 11 期 fix4：SpiderCms 构造改成 (key, api, ext)，和原版
+             // CmsExternalSpider(key) + initConfig(siteObj) 对上；key 只用来
+@@ -202,6 +215,7 @@ public class SiteApi {
+         ext = enrichExtCookie(site, ext);
+         spider = jarLoader.getSpider(site.getKey(), api, ext);
+         spiders.put(site.getKey(), spider);
++        spiderExts.put(site.getKey(), site.getExt() == null ? "" : site.getExt());
+         SpiderLog.log("SiteApi getSpider " + site.getKey() + ": loaded api=" + site.getApi());
+         Log.i(TAG, "spider loaded: " + site.getKey() + " api=" + site.getApi());
+         return spider;
+@@ -241,7 +255,48 @@ public class SiteApi {
+      */
+     private String enrichExtCookie(Site site, String ext) {
+         try {
+-            if (ext == null || !ext.trim().startsWith("{")) return ext;
++            String trimmed = ext == null ? "" : ext.trim();
++            if (!trimmed.startsWith("{")) {
++                // bili-ext-fix2：真机 extLen=42 且无 bili-ext-fix1 日志，
++                // 根因是哔哩 ext 不是 JSON 对象、是纯字符串指针（指向
++                // bilibili.json 的路径/地址），旧版在这里静默早退，
++                // cookie 合并从没触发。纯字符串 ext 若指向 .json，
++                // 读文件找 cookie，找到就拼成 {"json":指针,"cookie":...}
++                // 交给蜘蛛 init（class/filters 来源不变，登录判定拿到
++                // cookie）；找不到原样返回，不改变蜘蛛原有读法。
++                String lowerExt = trimmed.toLowerCase(java.util.Locale.US);
++                boolean jsonRef = lowerExt.endsWith(".json")
++                        || ((lowerExt.startsWith("http://") || lowerExt.startsWith("https://"))
++                                && lowerExt.contains(".json"));
++                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
++                        + " extForm=plain extLen=" + trimmed.length()
++                        + " jsonRef=" + jsonRef);
++                if (!jsonRef || trimmed.length() == 0) return ext;
++                String text = readExtJsonRef(trimmed);
++                if (text == null || text.length() == 0) {
++                    SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
++                            + " json ref unreadable, cookie not merged");
++                    return ext;
++                }
++                JSONObject fileObj = new JSONObject(text);
++                StringBuilder fileKeys = new StringBuilder();
++                Iterator<String> fit = fileObj.keys();
++                while (fit.hasNext()) {
++                    if (fileKeys.length() > 0) fileKeys.append(",");
++                    fileKeys.append(fit.next());
++                }
++                String fileCookie = fileObj.optString("cookie", "");
++                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
++                        + " jsonFileKeys=[" + fileKeys + "]"
++                        + " jsonCookieLen=" + fileCookie.length());
++                if (fileCookie.length() == 0) return ext;
++                JSONObject merged = new JSONObject();
++                merged.put("json", trimmed);
++                merged.put("cookie", fileCookie);
++                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
++                        + " cookie merged into ext cookieLen=" + fileCookie.length());
++                return merged.toString();
++            }
+             JSONObject obj = new JSONObject(ext);
+             StringBuilder keys = new StringBuilder();
+             Iterator<String> it = obj.keys();
+@@ -250,20 +305,20 @@ public class SiteApi {
+                 keys.append(it.next());
+             }
+             String cookie = obj.optString("cookie", "");
+-            SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++            SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                     + " extKeys=[" + keys + "] extLen=" + ext.length()
+                     + " hasCookieKey=" + obj.has("cookie")
+                     + " cookieLen=" + cookie.length());
+             if (cookie.length() > 0) return ext;
+             String jsonRef = obj.optString("json", "");
+             if (jsonRef.length() == 0) {
+-                SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                         + " no cookie in ext and no json ref, config must supply cookie");
+                 return ext;
+             }
+             String text = readExtJsonRef(jsonRef);
+             if (text == null || text.length() == 0) {
+-                SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++                SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                         + " json ref unreadable, cookie not merged");
+                 return ext;
+             }
+@@ -275,16 +330,16 @@ public class SiteApi {
+                 fileKeys.append(fit.next());
+             }
+             String fileCookie = fileObj.optString("cookie", "");
+-            SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++            SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                     + " jsonFileKeys=[" + fileKeys + "]"
+                     + " jsonCookieLen=" + fileCookie.length());
+             if (fileCookie.length() == 0) return ext;
+             obj.put("cookie", fileCookie);
+-            SpiderLog.log("bili-ext-fix1 site=" + site.getKey()
++            SpiderLog.log("bili-ext-fix2 site=" + site.getKey()
+                     + " cookie merged into ext cookieLen=" + fileCookie.length());
+             return obj.toString();
+         } catch (Throwable e) {
+-            SpiderLog.log("bili-ext-fix1 enrich fail site=" + site.getKey() + " err=" + e);
++            SpiderLog.log("bili-ext-fix2 enrich fail site=" + site.getKey() + " err=" + e);
+             return ext;
+         }
+     }
+@@ -440,6 +495,39 @@ public class SiteApi {
+             }
+             String json = spider.categoryContent(tid, pg, filter, extend);
+             SpiderLog.log("SiteApi categoryContent " + siteKey + " tid=" + tid + " pg=" + pg + " ok len=" + (json == null ? -1 : json.length()));
++            // jar-category-fix1（2026-12-08 23:12 日志）：homeContent 正常出
++            // 分类、categoryContent 却回 len=38 的空 list，多个分类全空。
++            // 蜘蛛实例状态坏了（cookie/限流/init 时机）时就会这样，宿主把
++            // 缓存的实例扔掉、重新 getSpider（新建实例 + init 带 ext）再
++            // 调一次，往往就恢复。只在第 1 页空时重试：翻页空是正常到底，
++            // 不能为它重建实例打断分页状态。仍空就原样返回，日志打明
++            // 空返回原文，下次能直接看蜘蛛到底回了什么。
++            if ("1".equals(pg) && isEmptyCategory(json)) {
++                String raw = json == null ? "null"
++                        : (json.length() > 120 ? json.substring(0, 120) : json);
++                SpiderLog.log("jar-category-fix1 empty category site=" + siteKey
++                        + " tid=" + tid + " extEmpty="
++                        + (site.getExt() == null || site.getExt().length() == 0)
++                        + " extendEmpty=" + extend.isEmpty()
++                        + " raw=" + raw + " rebuild spider and retry once");
++                try {
++                    synchronized (this) {
++                        spiders.remove(siteKey);
++                        spiderExts.remove(siteKey);
++                    }
++                    Spider fresh = getSpider(site);
++                    String retryJson = fresh.categoryContent(tid, pg, filter, extend);
++                    SpiderLog.log("jar-category-fix1 retry done site=" + siteKey
++                            + " tid=" + tid + " len="
++                            + (retryJson == null ? -1 : retryJson.length())
++                            + " stillEmpty=" + isEmptyCategory(retryJson));
++                    if (!isEmptyCategory(retryJson)) return retryJson;
++                    if (retryJson != null) json = retryJson;
++                } catch (Throwable retryError) {
++                    SpiderLog.log("jar-category-fix1 retry fail site=" + siteKey
++                            + " tid=" + tid + " err=" + retryError);
++                }
++            }
+             return json == null ? "{}" : json;
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);
+@@ -450,6 +538,18 @@ public class SiteApi {
+         }
+     }
+ 
++    /** jar-category-fix1：categoryContent 返回算不算空——list 缺失或为空数组。
++     * 解析不了的返回也算空（蜘蛛回的不是正常 JSON 时同样值得重建重试一次）。 */
++    private static boolean isEmptyCategory(String json) {
++        if (json == null || json.length() == 0) return true;
++        try {
++            JSONArray list = new JSONObject(json).optJSONArray("list");
++            return list == null || list.length() == 0;
++        } catch (Throwable e) {
++            return true;
++        }
++    }
++
+     /** 详情：id 是单个 vod_id（列表页点进来的那条）。 */
+     public String detailContent(String siteKey, String id) {
+         lastError = "";
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index 21bcf22..5cf097c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -1048,6 +1048,15 @@ public class SpiderHomeActivity extends Activity {
+         // 直接显示缓存，不发网络。加载更多翻过的页也一起恢复，继续翻页从缓存的页码接上。
+         if (reset) {
+             CatCache hit = catCache.get(tid + "|{}");
++            // jar-category-fix1：空结果绝不能命中缓存——2026-12-08 23:13
++            // 日志 loadCategory cache hit list=0，蜘蛛一时回空被缓存住，
++            // 之后怎么切分类/重进都是空，永远等不到恢复。命中空缓存就
++            // 扔掉、往下走正常重拉（SiteApi 还会重建蜘蛛重试一次）。
++            if (hit != null && hit.list.isEmpty()) {
++                catCache.remove(tid + "|{}");
++                SpiderLog.log("jar-category-fix1 empty cache evicted tid=" + tid);
++                hit = null;
++            }
+             if (hit != null) {
+                 searchPrevTid = null;
+                 searchPrevTidName = null;
+@@ -1173,7 +1182,15 @@ public class SpiderHomeActivity extends Activity {
+                             }
+                             adapter.notifyDataSetChanged();
+                             // fix80k：把这次的结果存进分类缓存（键带 extJson，筛选用单独的项）。
+-                            catCache.put(tid + "|" + extJson, new CatCache(videos, pg, noMore));
++                            // jar-category-fix1：空结果不缓存（见上面缓存命中处
++                            // 注释）；list 空但 videos 还留着旧列表时也不能把旧
++                            // 列表存到这个键下。空时顺手清掉同键旧缓存，重进重拉。
++                            if (!list.isEmpty() && !videos.isEmpty()) {
++                                catCache.put(tid + "|" + extJson, new CatCache(videos, pg, noMore));
++                            } else {
++                                catCache.remove(tid + "|" + extJson);
++                                SpiderLog.log("jar-category-fix1 empty result not cached tid=" + tid);
++                            }
+                             renderChipsSelected();
+                             scrollChipIntoView();
+                             updateFilterFab();

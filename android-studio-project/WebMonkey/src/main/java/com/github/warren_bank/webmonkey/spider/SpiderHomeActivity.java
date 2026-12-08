@@ -1048,6 +1048,15 @@ public class SpiderHomeActivity extends Activity {
         // 直接显示缓存，不发网络。加载更多翻过的页也一起恢复，继续翻页从缓存的页码接上。
         if (reset) {
             CatCache hit = catCache.get(tid + "|{}");
+            // jar-category-fix1：空结果绝不能命中缓存——2026-12-08 23:13
+            // 日志 loadCategory cache hit list=0，蜘蛛一时回空被缓存住，
+            // 之后怎么切分类/重进都是空，永远等不到恢复。命中空缓存就
+            // 扔掉、往下走正常重拉（SiteApi 还会重建蜘蛛重试一次）。
+            if (hit != null && hit.list.isEmpty()) {
+                catCache.remove(tid + "|{}");
+                SpiderLog.log("jar-category-fix1 empty cache evicted tid=" + tid);
+                hit = null;
+            }
             if (hit != null) {
                 searchPrevTid = null;
                 searchPrevTidName = null;
@@ -1173,7 +1182,15 @@ public class SpiderHomeActivity extends Activity {
                             }
                             adapter.notifyDataSetChanged();
                             // fix80k：把这次的结果存进分类缓存（键带 extJson，筛选用单独的项）。
-                            catCache.put(tid + "|" + extJson, new CatCache(videos, pg, noMore));
+                            // jar-category-fix1：空结果不缓存（见上面缓存命中处
+                            // 注释）；list 空但 videos 还留着旧列表时也不能把旧
+                            // 列表存到这个键下。空时顺手清掉同键旧缓存，重进重拉。
+                            if (!list.isEmpty() && !videos.isEmpty()) {
+                                catCache.put(tid + "|" + extJson, new CatCache(videos, pg, noMore));
+                            } else {
+                                catCache.remove(tid + "|" + extJson);
+                                SpiderLog.log("jar-category-fix1 empty result not cached tid=" + tid);
+                            }
                             renderChipsSelected();
                             scrollChipIntoView();
                             updateFilterFab();

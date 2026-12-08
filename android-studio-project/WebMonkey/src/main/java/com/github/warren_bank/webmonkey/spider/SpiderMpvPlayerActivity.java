@@ -451,6 +451,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private boolean surfaceReady = false;
     private boolean mpvReady = false;
     private boolean fileLoaded = false;
+    // playinfo-fix2：实际在播的引擎。data: 清单强制走 Media3，与引擎
+    // 偏好无关；以前 isExoActive 只看偏好，偏好 mpv 时信息框误标 mpv
+    // 并去读没在播的 mpv 属性，字段全空。playWithExo 置 true，
+    // stopExoPlayback（mpv 接管）置 false。
+    private boolean exoEngineActive = false;
     private boolean paused = false;
     private boolean pausedByLifecycle = false;
     private boolean destroyed = false;
@@ -1098,9 +1103,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 选集、详情、线路、⚙ 设置这些界面全都不动。
     // ---------------------------------------------------------------------------------------------
 
-    /** 当前是不是在用 Media3（ExoPlayer）播：引擎选了 Media3 且 ExoPlayer 已建且已起播。 */
+    /** 当前是不是在用 Media3（ExoPlayer）播：实际引擎是 Media3（playWithExo
+     *  置位，含 data: 清单强制 Media3）且 ExoPlayer 已建且已起播。
+     *  playinfo-fix2：不再看引擎偏好——偏好 mpv 时 data: 清单照样强制
+     *  Media3 播，看偏好会把引擎判错、信息框读到没在播的 mpv 属性。 */
     private boolean isExoActive() {
-        return SpiderPlayerPrefs.isMedia3(this) && exoPlayer != null && fileLoaded;
+        return exoEngineActive && exoPlayer != null && fileLoaded;
     }
 
     /** Media3 引擎：在本页用 ExoPlayer 播 currentLoadUrl（playCandidateUrl 里已算好中继/代理）。 */
@@ -1115,6 +1123,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
         // 停掉 mpv（如果它在播），避免双声；画面切到 PlayerView。
         stopMpvPlayback();
+        exoEngineActive = true;
         if (surfaceView != null) surfaceView.setVisibility(View.GONE);
         if (exoPlayerView != null) exoPlayerView.setVisibility(View.VISIBLE);
         // 每集的头可能不一样（换源/换线路），播之前用当前 playHeaders
@@ -1761,6 +1770,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** mpv 接管时停掉 ExoPlayer（如果它在播），避免双声；不释放实例，下次 Media3 还能用。 */
     private void stopExoPlayback() {
+        exoEngineActive = false;
         if (exoPlayer == null) return;
         try {
             exoPlayer.setPlayWhenReady(false);
@@ -1770,6 +1780,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** 退出播放页时释放 ExoPlayer（只能在主线程调）。 */
     private void releaseExoPlayer() {
+        exoEngineActive = false;
         if (exoPlayer == null) return;
         try {
             exoPlayer.stop();
@@ -5736,6 +5747,69 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             double abr = propDouble("audio-bitrate");
             if (abr >= 0) aBitrate = fmtBitrate(abr);
             dur = propDouble("duration");
+            if (dur < 0) dur = propDouble("length");
+            // playinfo-fix2：track-list 兜底。DASH 清单落文件给 mpv 时
+            // video-codec/audio-params 等属性偶有读不到，选中轨道的
+            // codec/demux-* 字段补上；原始属性打日志判别。
+            String trackJson = prop("track-list");
+            try {
+                if (trackJson != null && !"?".equals(trackJson)) {
+                    JSONArray arr = new JSONArray(trackJson);
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null || !o.optBoolean("selected")) continue;
+                        String type = o.optString("type");
+                        String codec = o.optString("codec");
+                        double demuxBr = o.optDouble("demux-bitrate", -1);
+                        if ("video".equals(type)) {
+                            if ("\u2014".equals(vCodec) && codec.length() > 0) {
+                                vCodec = friendlyCodec(codec, null);
+                            }
+                            if ("\u2014".equals(res)) {
+                                int dw = o.optInt("demux-w", 0);
+                                int dh = o.optInt("demux-h", 0);
+                                if (dw > 0 && dh > 0) res = dw + " \u00d7 " + dh;
+                            }
+                            if ("\u2014".equals(fpsStr)) {
+                                double dfps = o.optDouble("demux-fps", -1);
+                                if (dfps > 0) {
+                                    fpsStr = String.valueOf(
+                                            Math.round(dfps * 100.0) / 100.0);
+                                }
+                            }
+                            if ("\u2014".equals(vBitrate) && demuxBr > 0) {
+                                vBitrate = fmtBitrate(demuxBr);
+                                vBitrateSrc = "track-list";
+                            }
+                        } else if ("audio".equals(type)) {
+                            if ("\u2014".equals(aCodec) && codec.length() > 0) {
+                                aCodec = friendlyCodec(codec, null);
+                            }
+                            if ("\u2014".equals(channels)) {
+                                int ch = o.optInt("demux-channel-count", 0);
+                                if (ch > 0) channels = String.valueOf(ch);
+                            }
+                            if ("\u2014".equals(sampleRate)) {
+                                int sr2 = o.optInt("demux-samplerate", 0);
+                                if (sr2 > 0) sampleRate = sr2 + " Hz";
+                            }
+                            if ("\u2014".equals(aBitrate) && demuxBr > 0) {
+                                aBitrate = fmtBitrate(demuxBr);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            SpiderLog.log("playinfo-fix2 engine=mpv raw vcodec=" + prop("video-codec")
+                    + " acodec=" + prop("audio-codec")
+                    + " fileFormat=" + prop("file-format")
+                    + " hwdec=" + prop("hwdec-current")
+                    + " fps=" + prop("container-fps")
+                    + " vbr=" + prop("video-bitrate")
+                    + " abr=" + prop("audio-bitrate")
+                    + " dur=" + prop("duration")
+                    + " trackListLen=" + (trackJson == null ? -1 : trackJson.length()));
         }
         if (dur < 0 && lastDuration > 0) dur = lastDuration;
         String durStr = dur < 0 ? "\u2014" : (dur == 0 ? "\u76f4\u64ad" : fmtTime(dur));

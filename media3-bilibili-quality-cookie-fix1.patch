@@ -1,0 +1,300 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index 65550e9..29aaa3c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -179,6 +179,12 @@ public class SiteApi {
+         // 没起它时 Proxy.getUrl() 只是个空壳地址，请求过去没人接。
+         // 每个进程只起一次（SpiderProxyServer 里的 AtomicBoolean 守卫）。
+         SpiderProxyServer.start(this);
++        // bili-quality-fix1：cookie 链路判别日志。B站高清档位取决于站点
++        // ext 里有没有登录 cookie、蜘蛛 init(ext) 有没有拿到。只打 ext
++        // 长度和是否含 cookie 字样，绝不打 ext 原文（里面可能有 token）。
++        SpiderLog.log("bili-quality-fix1 getSpider site=" + site.getKey()
++                + " extLen=" + ext.length()
++                + " extHasCookie=" + ext.toLowerCase(java.util.Locale.US).contains("cookie"));
+         spider = jarLoader.getSpider(site.getKey(), api, ext);
+         spiders.put(site.getKey(), spider);
+         SpiderLog.log("SiteApi getSpider " + site.getKey() + ": loaded api=" + site.getApi());
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+index fed5a1f..fbf37a2 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+@@ -412,7 +412,11 @@ public class SpiderHelper {
+                     if (el instanceof JSONObject) {
+                         JSONObject o = (JSONObject) el;
+                         String u = o.optString("url", "");
+-                        if (u.startsWith("http://") || u.startsWith("https://")) {
++                        // bili-quality-fix1：data: 清单线路也算可用线路
++                        // （哔哩清晰度线路就是 data:application/dash+xml，
++                        // 之前只认 http(s)，整组清晰度被悄悄丢掉）。
++                        if (u.startsWith("http://") || u.startsWith("https://")
++                                || u.startsWith("data:")) {
+                             PlayLine ln = new PlayLine();
+                             ln.label = o.optString("label", o.optString("name", ""));
+                             ln.url = u;
+@@ -420,7 +424,8 @@ public class SpiderHelper {
+                         }
+                     } else if (el instanceof String) {
+                         String s = (String) el;
+-                        if (s.startsWith("http://") || s.startsWith("https://")) {
++                        if (s.startsWith("http://") || s.startsWith("https://")
++                                || s.startsWith("data:")) {
+                             // 裸 URL，没有 label
+                             PlayLine ln = new PlayLine();
+                             ln.label = "";
+@@ -433,7 +438,8 @@ public class SpiderHelper {
+                                 Object nx = urlArr.opt(i + 1);
+                                 if (nx instanceof String) u = (String) nx;
+                             }
+-                            if (u.startsWith("http://") || u.startsWith("https://")) {
++                            if (u.startsWith("http://") || u.startsWith("https://")
++                                    || u.startsWith("data:")) {
+                                 PlayLine ln = new PlayLine();
+                                 ln.label = s;
+                                 ln.url = u;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 0785f3f..e626d6d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -97,6 +97,8 @@ import androidx.media3.common.MediaItem;
+ import androidx.media3.common.MimeTypes;
+ import androidx.media3.common.PlaybackException;
+ import androidx.media3.common.Player;
++import androidx.media3.common.TrackGroup;
++import androidx.media3.common.TrackSelectionOverride;
+ import androidx.media3.common.Tracks;
+ import androidx.media3.common.VideoSize;
+ import androidx.media3.common.util.UnstableApi;
+@@ -1036,6 +1038,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                             }
+                             SpiderLog.log("native mpvplayer headers keys=["
+                                     + headerKeys.toString() + "]");
++                            // bili-quality-fix1：cookie 只打长度不打值，
++                            // 判别蜘蛛有没有把登录 cookie 带进 headers。
++                            String cookieVal = finalInfo.headers == null ? null
++                                    : finalInfo.headers.get("Cookie");
++                            if (cookieVal == null && finalInfo.headers != null) {
++                                cookieVal = finalInfo.headers.get("cookie");
++                            }
++                            SpiderLog.log("bili-quality-fix1 cookieLen="
++                                    + (cookieVal == null ? -1 : cookieVal.length()));
+                             lastPlayInfo = finalInfo;
+                             updateEngineButton();
+                             // 引擎在本页内选：playCandidateUrl 按 SpiderPlayerPrefs
+@@ -1261,6 +1272,32 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 }
+             }
+ 
++            @Override
++            public void onTracksChanged(Tracks tracks) {
++                // bili-quality-fix1：轨道就绪时打高度档位，并套上记住的
++                // 清晰度（有这一档才套，没有就自适应，不强切）。
++                try {
++                    java.util.TreeSet<Integer> heights = new java.util.TreeSet<Integer>();
++                    for (Tracks.Group g : tracks.getGroups()) {
++                        if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
++                        for (int i = 0; i < g.length; i++) {
++                            int h = g.getTrackFormat(i).height;
++                            if (h > 0) heights.add(h);
++                        }
++                    }
++                    if (!heights.isEmpty()) {
++                        SpiderLog.log("bili-quality-fix1 video heights="
++                                + heights.toString());
++                        int want = SpiderPlayerPrefs.recalledQualityHeight(
++                                SpiderMpvPlayerActivity.this);
++                        if (want > 0 && heights.contains(want)) {
++                            applyExoQualityHeight(want);
++                        }
++                    }
++                } catch (Throwable ignored) {
++                }
++            }
++
+             @Override
+             public void onPlayerError(PlaybackException error) {
+                 if (exoErrorHandled) return;
+@@ -1495,11 +1532,27 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 }
+             }
+             if (videoReps.isEmpty() && audioReps.isEmpty()) return xml;
+-            java.util.ArrayList<String> avc = new java.util.ArrayList<String>();
++            // bili-quality-fix1：按高度保档。旧逻辑有 avc 就只留 avc，
++            // 若 avc 只有低档、hevc/av1 才有高档，高清档会被整档砍掉，
++            // 清晰度就没得选。改成每个高度留一条：同高度优先 avc
++            // （兼容最稳），没有 avc 留该高度第一条。合并成一套
++            // AdaptationSet 的结构不变，IndexOutOfBounds 不复发。
++            java.util.LinkedHashMap<Integer, String> byHeight =
++                    new java.util.LinkedHashMap<Integer, String>();
++            java.util.regex.Pattern heightPat = java.util.regex.Pattern
++                    .compile("height\\s*=\\s*['\"](\\d+)['\"]");
+             for (String rep : videoReps) {
+-                if (rep.contains("avc1") || rep.contains("avc3")) avc.add(rep);
+-            }
+-            if (!avc.isEmpty()) videoReps = avc;
++                java.util.regex.Matcher hm = heightPat.matcher(rep);
++                int h = hm.find() ? Integer.parseInt(hm.group(1)) : 0;
++                String cur = byHeight.get(h);
++                boolean repAvc = rep.contains("avc1") || rep.contains("avc3");
++                boolean curAvc = cur != null
++                        && (cur.contains("avc1") || cur.contains("avc3"));
++                if (cur == null || (repAvc && !curAvc)) byHeight.put(h, rep);
++            }
++            videoReps = new java.util.ArrayList<String>(byHeight.values());
++            SpiderLog.log("bili-quality-fix1 normalize heights="
++                    + byHeight.keySet().toString());
+             StringBuilder sb = new StringBuilder();
+             sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+             sb.append(mpdTag).append("\n").append(periodTag).append("\n");
+@@ -5515,7 +5568,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         if (settingsShown || destroyed || isFinishing()) return;
+         settingsShown = true;
+         String quality = "仅一个";
+-        if (qualityLines != null && qualityLines.size() > 1) {
++        java.util.ArrayList<Integer> exoHeights = exoVideoHeights();
++        if (exoHeights.size() > 1) {
++            int cur = SpiderPlayerPrefs.recalledQualityHeight(this);
++            quality = (cur > 0 && exoHeights.contains(cur) ? cur
++                    : (videoH > 0 ? videoH : exoHeights.get(0))) + "P";
++        } else if (qualityLines != null && qualityLines.size() > 1) {
+             SpiderHelper.PlayLine ln = (qualityIdx >= 0 && qualityIdx < qualityLines.size())
+                     ? qualityLines.get(qualityIdx) : null;
+             quality = (ln != null && ln.label != null && ln.label.length() > 0) ? ln.label : "多音质";
+@@ -5753,18 +5811,72 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         return lrc.replaceAll("<[^>]*>", "");
+     }
+ 
++    /** bili-quality-fix1：media3 当前视频轨道的高度档位（降序去重）。
++     *  DASH 清单里有几个高度就几个档；非 media3 或轨道没就绪返回空。 */
++    private java.util.ArrayList<Integer> exoVideoHeights() {
++        java.util.TreeSet<Integer> set = new java.util.TreeSet<Integer>(
++                java.util.Collections.reverseOrder());
++        try {
++            if (isExoActive() && exoPlayer != null) {
++                for (Tracks.Group g : exoPlayer.getCurrentTracks().getGroups()) {
++                    if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
++                    for (int i = 0; i < g.length; i++) {
++                        int h = g.getTrackFormat(i).height;
++                        if (h > 0) set.add(h);
++                    }
++                }
++            }
++        } catch (Throwable ignored) {
++        }
++        return new java.util.ArrayList<Integer>(set);
++    }
++
++    /** bili-quality-fix1：按高度切 media3 视频轨道（TrackSelectionOverride，
++     *  不重解析、不丢进度，和 FongMi 的轨道菜单同路）。找不到该高度不动。 */
++    private void applyExoQualityHeight(int height) {
++        try {
++            if (exoPlayer == null) return;
++            for (Tracks.Group g : exoPlayer.getCurrentTracks().getGroups()) {
++                if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
++                for (int i = 0; i < g.length; i++) {
++                    if (g.getTrackFormat(i).height == height) {
++                        TrackGroup group = g.getMediaTrackGroup();
++                        exoPlayer.setTrackSelectionParameters(
++                                exoPlayer.getTrackSelectionParameters().buildUpon()
++                                        .setOverrideForType(new TrackSelectionOverride(group, i))
++                                        .build());
++                        SpiderLog.log("bili-quality-fix1 apply height=" + height);
++                        return;
++                    }
++                }
++            }
++        } catch (Throwable e) {
++            SpiderLog.log("bili-quality-fix1 apply height fail " + e);
++        }
++    }
++
+     /** 清晰度 = 换线路：本集的音质线路（有就放前面）+ 全部 sources（from），当前打勾；
+      *  选音质线路直接换 URL 播（不重新解析），选源线路走原来的 switchLine（换源重解析同一集）。
+      *  两维同时存在时打勾只标音质线路那一维（源线路当前是哪条，下面详情区的“线路”行里看得到）。 */
+     private void showQualityDialog() {
+         final boolean hasQuality = qualityLines != null && qualityLines.size() > 1;
+         final boolean hasSources = sources != null && sources.size() > 1;
+-        if (!hasQuality && !hasSources) {
++        // bili-quality-fix1：media3 视频轨道多高度时，清晰度先列轨道档位
++        // （480P/720P/1080P，点选切轨道保进度），再列音质线路与源线路。
++        final java.util.ArrayList<Integer> heights = exoVideoHeights();
++        final boolean hasHeights = heights.size() > 1;
++        if (!hasQuality && !hasSources && !hasHeights) {
+             Toast.makeText(this, "只有一个清晰度", Toast.LENGTH_SHORT).show();
+             return;
+         }
++        final int hCount = hasHeights ? heights.size() : 0;
+         final int qCount = hasQuality ? qualityLines.size() : 0;
+         final ArrayList<String> namesList = new ArrayList<String>();
++        if (hasHeights) {
++            for (int i = 0; i < heights.size(); i++) {
++                namesList.add(heights.get(i) + "P");
++            }
++        }
+         if (hasQuality) {
+             for (int i = 0; i < qualityLines.size(); i++) {
+                 SpiderHelper.PlayLine ln = qualityLines.get(i);
+@@ -5780,7 +5892,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+         final String[] names = namesList.toArray(new String[0]);
+         int checked = -1;
+-        if (hasQuality) {
++        if (hasHeights) {
++            int cur = SpiderPlayerPrefs.recalledQualityHeight(this);
++            int at = heights.indexOf(cur);
++            checked = at >= 0 ? at : (videoH > 0 ? heights.indexOf(videoH) : -1);
++        } else if (hasQuality) {
+             checked = (qualityIdx >= 0 && qualityIdx < qCount) ? qualityIdx : -1;
+         } else if (hasSources) {
+             checked = qCount + ((srcIdx >= 0 && srcIdx < sources.size()) ? srcIdx : -1);
+@@ -5791,10 +5907,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             @Override
+             public void onClick(DialogInterface dialog, int which) {
+                 dialog.dismiss();
+-                if (which < qCount) {
+-                    switchQualityLine(which);
++                if (which < hCount) {
++                    int h = heights.get(which);
++                    SpiderPlayerPrefs.rememberQualityHeight(
++                            SpiderMpvPlayerActivity.this, h);
++                    applyExoQualityHeight(h);
++                    Toast.makeText(SpiderMpvPlayerActivity.this,
++                            "清晰度 " + h + "P", Toast.LENGTH_SHORT).show();
++                } else if (which < hCount + qCount) {
++                    switchQualityLine(which - hCount);
+                 } else {
+-                    switchLine(which - qCount);
++                    switchLine(which - hCount - qCount);
+                 }
+             }
+         });
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerPrefs.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerPrefs.java
+index b096ba9..7b49e84 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerPrefs.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerPrefs.java
+@@ -82,6 +82,25 @@ public final class SpiderPlayerPrefs {
+         }
+     }
+ 
++    // bili-quality-fix1：记住用户选的清晰度高度（DASH 轨道切换），
++    // 下次进播放页轨道就绪时自动套上；0 = 没选过，走播放器自适应。
++    public static void rememberQualityHeight(Context context, int height) {
++        try {
++            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
++            prefs.edit().putInt("quality_height", height).apply();
++        } catch (Throwable ignored) {
++        }
++    }
++
++    public static int recalledQualityHeight(Context context) {
++        try {
++            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
++            return prefs.getInt("quality_height", 0);
++        } catch (Throwable ignored) {
++            return 0;
++        }
++    }
++
+     public static void setEngine(Context context, String engine) {
+         try {
+             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

@@ -82,6 +82,25 @@ public final class SpiderPlayerPrefs {
         }
     }
 
+    // bili-quality-fix1：记住用户选的清晰度高度（DASH 轨道切换），
+    // 下次进播放页轨道就绪时自动套上；0 = 没选过，走播放器自适应。
+    public static void rememberQualityHeight(Context context, int height) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putInt("quality_height", height).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static int recalledQualityHeight(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return prefs.getInt("quality_height", 0);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     public static void setEngine(Context context, String engine) {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

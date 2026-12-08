@@ -179,6 +179,12 @@ public class SiteApi {
         // 没起它时 Proxy.getUrl() 只是个空壳地址，请求过去没人接。
         // 每个进程只起一次（SpiderProxyServer 里的 AtomicBoolean 守卫）。
         SpiderProxyServer.start(this);
+        // bili-quality-fix1：cookie 链路判别日志。B站高清档位取决于站点
+        // ext 里有没有登录 cookie、蜘蛛 init(ext) 有没有拿到。只打 ext
+        // 长度和是否含 cookie 字样，绝不打 ext 原文（里面可能有 token）。
+        SpiderLog.log("bili-quality-fix1 getSpider site=" + site.getKey()
+                + " extLen=" + ext.length()
+                + " extHasCookie=" + ext.toLowerCase(java.util.Locale.US).contains("cookie"));
         spider = jarLoader.getSpider(site.getKey(), api, ext);
         spiders.put(site.getKey(), spider);
         SpiderLog.log("SiteApi getSpider " + site.getKey() + ": loaded api=" + site.getApi());

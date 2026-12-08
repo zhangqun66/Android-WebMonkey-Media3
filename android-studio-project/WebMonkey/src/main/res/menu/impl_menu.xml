@@ -43,6 +43,10 @@
         android:title="@string/menu_textzoom">
     </item>
     <item
+        android:id="@+id/menu_search_engine"
+        android:title="@string/menu_search_engine">
+    </item>
+    <item
         android:id="@+id/menu_extract_cookie"
         android:title="@string/menu_extract_cookie">
     </item>
@@ -53,6 +57,10 @@
     <item
         android:id="@+id/menu_share"
         android:title="@string/menu_share">
+    </item>
+    <item
+        android:id="@+id/menu_add_home"
+        android:title="@string/menu_add_home">
     </item>
     <item
         android:id="@+id/menu_select_line"
@@ -73,6 +81,10 @@
     <item
         android:id="@+id/menu_remove_cookies"
         android:title="@string/menu_remove_cookies">
+    </item>
+    <item
+        android:id="@+id/menu_clear_data"
+        android:title="@string/menu_clear_data">
     </item>
     <item
         android:id="@+id/menu_media3_play"

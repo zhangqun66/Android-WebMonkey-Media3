@@ -345,4 +345,55 @@ public class SettingsUtils {
     editor.commit();
   }
 
+  // --------------------
+
+  // 地址栏搜索引擎（⋮ 菜单“搜索引擎”选）：存引擎 id
+  //（baidu/bing/google/custom），自定义时另存模板（%s 是关键词
+  // 占位）。默认 Bing（国内外都能打开）。地址栏输关键词时
+  // BrowserActivity_Base 按这里拼搜索网址。
+  public static final String SEARCH_BAIDU = "baidu";
+  public static final String SEARCH_BING = "bing";
+  public static final String SEARCH_GOOGLE = "google";
+  public static final String SEARCH_CUSTOM = "custom";
+
+  public static String getSearchEngine(Context context) {
+    String pref_key = context.getString(R.string.pref_searchengine_key);
+
+    return getPrefs(context).getString(pref_key, SEARCH_BING);
+  }
+
+  public static void setSearchEngine(Context context, String engine) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_searchengine_key);
+
+    editor.putString(pref_key, engine);
+    editor.commit();
+  }
+
+  public static String getCustomSearchTemplate(Context context) {
+    String pref_key = context.getString(R.string.pref_custom_searchengine_key);
+
+    return getPrefs(context).getString(pref_key, "");
+  }
+
+  public static void setCustomSearchTemplate(Context context, String template) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_custom_searchengine_key);
+
+    editor.putString(pref_key, template == null ? "" : template.trim());
+    editor.commit();
+  }
+
+  /** 当前搜索引擎的搜索网址模板（%s 占位，自定义没填就退回 Bing）。 */
+  public static String getSearchTemplate(Context context) {
+    String engine = getSearchEngine(context);
+    if (SEARCH_BAIDU.equals(engine)) return "https://www.baidu.com/s?wd=%s";
+    if (SEARCH_GOOGLE.equals(engine)) return "https://www.google.com/search?q=%s";
+    if (SEARCH_CUSTOM.equals(engine)) {
+      String custom = getCustomSearchTemplate(context);
+      if (custom != null && custom.length() > 0) return custom;
+    }
+    return "https://www.bing.com/search?q=%s";
+  }
+
 }

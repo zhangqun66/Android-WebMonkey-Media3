@@ -31,6 +31,13 @@ public class BrowserTab {
   // 页内查找栏是否开着（进小窗藏、出小窗按这个恢复；返回键先关它）。
   public boolean findBarOpen;
 
+  // 当前页 favicon（WmWebChromeClient.onReceivedIcon 填，添加到
+  // 主屏幕时做快捷方式图标；没有就用首字生成图标兜底）。
+  public android.graphics.Bitmap favicon;
+  // favicon 是哪个站的（主机名）：添加到主屏幕时核对跟当前页
+  // 同站才用，免得新站没图标时用上一个站的图标。
+  public String faviconHost;
+
   public final long createdAt;
   public long lastActiveAt;
 

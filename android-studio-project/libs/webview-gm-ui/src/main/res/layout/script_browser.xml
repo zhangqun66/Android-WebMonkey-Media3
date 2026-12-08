@@ -220,6 +220,30 @@
         android:layout_height="1dp"
         android:background="#333333" />
 
+    <!-- 下拉刷新指示：默认高度 0 不占位，页面在最顶部下拉时由
+         App 侧 BrowserActivity_Base.setupPullRefresh() 按下拉距离
+         撑高、改文案（下拉刷新/松手刷新），松手收起。 -->
+    <TextView
+        android:id="@+id/pullIndicator"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:background="#1A1A1A"
+        android:gravity="center"
+        android:text="↓ 下拉刷新"
+        android:textSize="13sp"
+        android:textColor="#B0B0B0" />
+
+    <!-- 地址栏本地联想：默认隐藏，地址栏输入时由 App 侧
+         BrowserActivity_Base 按历史+收藏匹配往里填行（最多 8 条，
+         点一条直接打开），不联网请求建议。 -->
+    <LinearLayout
+        android:id="@+id/suggestList"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#1A1A1A"
+        android:visibility="gone" />
+
     <at.pardus.android.webview.gm.run.WebViewGm
         android:id="@+id/webView"
         android:layout_width="match_parent"

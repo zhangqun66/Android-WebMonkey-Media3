@@ -7,6 +7,7 @@ import com.github.warren_bank.webmonkey.file_input.InputFileHelper;
 import com.github.warren_bank.webmonkey.settings.SettingsUtils;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Message;
 import android.view.Gravity;
@@ -66,6 +67,17 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
               .onCreateWindow(view, isUserGesture, resultMsg);
     }
     return false;
+  }
+
+  // 当前页 favicon：存到对应标签上，添加到主屏幕时做快捷方式
+  // 图标（见 BrowserActivity_Base.addToHomeScreen）。后台标签的
+  // 也存它自己标签上，不串。
+  @Override
+  public void onReceivedIcon(WebView view, Bitmap icon) {
+    super.onReceivedIcon(view, icon);
+    if (activity instanceof BrowserActivity_Base) {
+      ((BrowserActivity_Base) activity).onTabFavicon(view, icon);
+    }
   }
 
   // window.close()：关掉对应标签（只剩一个时变主页新标签，

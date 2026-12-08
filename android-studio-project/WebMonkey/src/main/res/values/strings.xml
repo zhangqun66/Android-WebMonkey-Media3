@@ -13,6 +13,9 @@
   <string name="menu_find">页内查找</string>
   <string name="menu_desktop">桌面版</string>
   <string name="menu_textzoom">字号</string>
+  <string name="menu_search_engine">搜索引擎</string>
+  <string name="menu_clear_data">清除数据</string>
+  <string name="menu_add_home">添加到主屏幕</string>
   <string name="menu_extract_cookie">提取Cookie</string>
   <string name="menu_copy_url">复制网址</string>
   <string name="menu_share">分享</string>
@@ -33,6 +36,8 @@
   <string translatable="false" name="pref_lastupdate">last_update_timestamp</string>
   <string translatable="false" name="pref_desktopmode_key">pref_desktopmode</string>
   <string translatable="false" name="pref_textzoom_key">pref_textzoom</string>
+  <string translatable="false" name="pref_searchengine_key">pref_searchengine</string>
+  <string translatable="false" name="pref_custom_searchengine_key">pref_custom_searchengine</string>
 
   <!-- Settings -->
   <string translatable="false" name="pref_settings_key">settings_key</string>

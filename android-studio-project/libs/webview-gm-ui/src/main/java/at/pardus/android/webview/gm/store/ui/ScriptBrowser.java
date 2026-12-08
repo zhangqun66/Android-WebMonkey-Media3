@@ -426,6 +426,17 @@ public class ScriptBrowser {
     return browser == null ? null : browser.findViewById(R.id.btnFindClose);
   }
 
+  // 下拉刷新指示行 + 地址栏联想列表容器：跟上面同款，App 侧
+  // BrowserActivity_Base.setupPullRefresh() / setupAddressBar()
+  // 接线，着色跟工具栏主题走。
+  public View getPullIndicator() {
+    return browser == null ? null : browser.findViewById(R.id.pullIndicator);
+  }
+
+  public View getSuggestList() {
+    return browser == null ? null : browser.findViewById(R.id.suggestList);
+  }
+
   private void runOnUiThread(Runnable action) {
     if ((activity == null) || activity.isDestroyed() || activity.isFinishing()) return;
 

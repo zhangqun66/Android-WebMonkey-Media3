@@ -85,6 +85,36 @@ public class PosterLoader {
         });
     }
 
+    /** loadBitmap 的回调：bmp 可能为 null（下载/解码失败）。 */
+    public interface BitmapCallback {
+        void onBitmap(Bitmap bmp);
+    }
+
+    /**
+     * 只要 Bitmap 本身（详情页模糊背景 + 主色计算用）：命中缓存就在调用
+     * 线程直接回调，未命中在下载线程池里回调。调用方自己切主线程碰 View。
+     */
+    public static void loadBitmap(final String url, final BitmapCallback cb) {
+        if (cb == null) return;
+        if (url == null || url.length() == 0) {
+            cb.onBitmap(null);
+            return;
+        }
+        Bitmap hit = getCache().get(url);
+        if (hit != null && !hit.isRecycled()) {
+            cb.onBitmap(hit);
+            return;
+        }
+        getPool().execute(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap bmp = download(url);
+                if (bmp != null) getCache().put(url, bmp);
+                cb.onBitmap(bmp);
+            }
+        });
+    }
+
     private static Bitmap download(String urlStr) {
         // 先按原来方式下一遍（不带 Referer）；很多源的图这样就能下。
         Bitmap bmp = downloadOnce(urlStr, null);

@@ -217,6 +217,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 第 11 期 fix9：纯音频播放时显示的封面图（详情页传 poster extra；没有就不显示）。
     private ImageView ivCover;
     private String posterUrl = "";
+    // 氛围背景（2026-12-08 详情页 B2 定稿延续）：详情页算好的海报主色四色
+    // 经 Intent 传进来，下方详情区背景延续同一渐变；没带就按海报自己算，
+    // 算不出/浅色主题回落主题底。视频区永远纯黑，不碰渲染面。
+    private boolean ambientOn = false;
+    private int ambientTop = 0;
+    private int ambientBottom = 0;
+    private int ambientChipBg = 0;
+    private int ambientChipStroke = 0;
+    private final java.util.List<View> ambientDividers = new java.util.ArrayList<View>();
+    // 上下滑切集指示浮层（视频区中央）。
+    private TextView swipeIndicator;
     // 歌词浮层：纯音频且有 lrc 时，把 videoBox 空出来的画面区利用起来——
     // 照音乐播放器的样子：全部歌词行排成一列滚动，当前行居中、放大 1.14 倍、
     // 加粗、粉紫光晕，上下行稍亮稍大，其余行暗灰；切行时列表平滑滚动，
@@ -474,6 +485,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             vodYear = safeStr(in.getStringExtra("vodYear"));
             vodDirector = safeStr(in.getStringExtra("vodDirector"));
             srcIdx = in.getIntExtra("srcIdx", 0);
+            // 详情页传来的海报主色（没有就是 0，后面按海报自己算）。
+            ambientTop = in.getIntExtra("ambientTop", 0);
+            ambientBottom = in.getIntExtra("ambientBottom", 0);
+            ambientChipBg = in.getIntExtra("ambientChipBg", 0);
+            ambientChipStroke = in.getIntExtra("ambientChipStroke", 0);
             try {
                 Object so = in.getSerializableExtra("sources");
                 if (so instanceof ArrayList) {
@@ -518,12 +534,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         exoPlayerView.setUseController(false);
         exoPlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
         exoPlayerView.setVisibility(View.GONE);
-        exoPlayerView.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleControls();
-            }
-        });
+        // 点按显隐控制栏 + 上下滑切集（同一套手势，见 installSwipeGesture）。
+        installSwipeGesture(exoPlayerView);
         videoBox.addView(exoPlayerView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
@@ -615,7 +627,25 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 默认藏起来，解析/嗅探/等起播时显示，播起来或失败时藏。
         spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleLarge);
         spinner.setVisibility(View.GONE);
+        try {
+            if (spinner.getIndeterminateDrawable() != null) {
+                spinner.getIndeterminateDrawable().setColorFilter(theme.accent,
+                        PorterDuff.Mode.SRC_IN);
+            }
+        } catch (Throwable ignored) {
+        }
         videoBox.addView(spinner, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        // 上下滑切集指示浮层：视频区中央，滑的时候显示目标集，松手消失。
+        swipeIndicator = new TextView(this);
+        swipeIndicator.setTextSize(15);
+        swipeIndicator.setTextColor(0xFFFFFFFF);
+        swipeIndicator.setGravity(Gravity.CENTER);
+        swipeIndicator.setPadding(dp(18), dp(12), dp(18), dp(12));
+        swipeIndicator.setBackground(SpiderTheme.rounded(this, 0xAA000000, 12));
+        swipeIndicator.setVisibility(View.GONE);
+        videoBox.addView(swipeIndicator, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         root.addView(videoBox, new LinearLayout.LayoutParams(
@@ -623,12 +653,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         setContentView(root);
 
         // 第 8 期：点画面切换控制条显/隐（TVBox 做法）；播放/暂停改由按钮控制。
-        surfaceView.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleControls();
-            }
-        });
+        // 上下滑切集并进同一套手势（点按判定不变，见 installSwipeGesture）。
+        installSwipeGesture(surfaceView);
 
         // 顶部悬浮条：返回 + 标题，半透明黑底，贴顶部。
         topBar = new LinearLayout(this);
@@ -826,6 +852,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         });
         videoBox.addView(tvCenterPlay, centerLp);
         buildDetailSections();
+        initAmbient();
         applyFullscreenLayout();
         showControls();
         handler.post(progressUpdater);
@@ -2116,9 +2143,214 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // ---------------------------------------------------------------------------------------------
 
     /** 建下面详情区：ScrollView 里依次是信息行、线路、选集横排、简介；没数据就整区隐藏。 */
+    // ---------------------------------------------------------------------------------------------
+    // 氛围背景延续 + 上下滑切集（2026-12-08）
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * 氛围背景初始化：详情页带了主色就直接用；没带但有海报就自己算
+     * （缓存命中同步、未命中后台算完淡入式应用）；浅色主题不整页染色，
+     * 和详情页一致。只换 root/detailScroll 背景与 chip 底色，视频区纯黑不动。
+     */
+    private void initAmbient() {
+        if (theme == null || !theme.isDark()) return;
+        if (ambientTop != 0 && ambientBottom != 0) {
+            ambientOn = true;
+            applyAmbientBackground();
+            return;
+        }
+        if (posterUrl == null || posterUrl.length() == 0) return;
+        int[] cached = AmbientColor.getCached(posterUrl);
+        if (cached != null) {
+            setAmbientColors(cached);
+            applyAmbientBackground();
+            return;
+        }
+        final String url = posterUrl;
+        PosterLoader.loadBitmap(url, new PosterLoader.BitmapCallback() {
+            @Override
+            public void onBitmap(Bitmap bmp) {
+                if (bmp == null) return;
+                final int[] colors = AmbientColor.compute(bmp);
+                if (colors == null) return;
+                AmbientColor.putCached(url, colors);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (destroyed || isFinishing()) return;
+                        setAmbientColors(colors);
+                        applyAmbientBackground();
+                    }
+                });
+            }
+        });
+    }
+
+    private void setAmbientColors(int[] colors) {
+        ambientTop = colors[AmbientColor.TOP];
+        ambientBottom = colors[AmbientColor.BOTTOM];
+        ambientChipBg = colors[AmbientColor.CHIP_BG];
+        ambientChipStroke = colors[AmbientColor.CHIP_STROKE];
+        ambientOn = true;
+    }
+
+    /** 把主色渐变铺到 root，详情区透明露出渐变；chip/分隔线/更多按钮重刷底色。 */
+    private void applyAmbientBackground() {
+        if (!ambientOn || root == null) return;
+        root.setBackground(AmbientColor.gradient(ambientTop, ambientBottom));
+        if (detailScroll != null) detailScroll.setBackgroundColor(0x00000000);
+        for (int i = 0; i < ambientDividers.size(); i++) {
+            ambientDividers.get(i).setBackgroundColor(
+                    AmbientColor.withAlpha(ambientChipStroke, 0x66));
+        }
+        if (btnEpsMore != null) {
+            btnEpsMore.setBackground(SpiderTheme.roundedStroke(this,
+                    ambientChipBg, theme.accent, 16));
+        }
+        repaintAmbientChips();
+    }
+
+    /** 未选 chip 底：氛围开时主色派生色，否则主题 chipOff。 */
+    private android.graphics.drawable.GradientDrawable ambientChipOff() {
+        if (ambientOn) {
+            return SpiderTheme.roundedStroke(this, ambientChipBg, ambientChipStroke, 16);
+        }
+        return SpiderTheme.chipOff(this, theme);
+    }
+
+    /** 主色晚到时只换未选 chip 的底色，选中态 accent 不动，不重建列表。 */
+    private void repaintAmbientChips() {
+        if (epsRow != null) {
+            for (int i = 0; i < epsRow.getChildCount(); i++) {
+                if (i != epIndex) epsRow.getChildAt(i).setBackground(ambientChipOff());
+            }
+        }
+        if (srcRow != null) {
+            for (int i = 0; i < srcRow.getChildCount(); i++) {
+                if (i != srcIdx) srcRow.getChildAt(i).setBackground(ambientChipOff());
+            }
+        }
+    }
+
+    /** 方向映射集中一处：上滑（dy<0）= 下一集，下滑（dy>0）= 上一集。 */
+    private int swipeTargetIndex(float dy) {
+        return dy < 0 ? epIndex + 1 : epIndex - 1;
+    }
+
+    /**
+     * 视频区手势：点按显隐控制栏（原有行为）+ 上下滑切集。
+     * 审计结论：本页此前没有任何音量/亮度/横滑进度/双击/长按手势，
+     * 只有单击显隐和底部 SeekBar，所以竖滑整片区域可用、不跟谁打架；
+     * 判定上竖向主导（|dy|>24dp 且 |dy|>1.5|dx|）才算切集滑动，
+     * 滑够 72dp 松手切换、不够取消；横滑不动作也不误触控制栏；
+     * 顶部条/底部条是 videoBox 的子控件，触摸到不了这里，按钮照常。
+     * 全屏/非全屏都挂在视频面上，PiP 小窗不触发。
+     */
+    private void installSwipeGesture(View view) {
+        view.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private long downMs;
+            private boolean swiping;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = ev.getX();
+                        downY = ev.getY();
+                        downMs = SystemClock.uptimeMillis();
+                        swiping = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = ev.getX() - downX;
+                        float dy = ev.getY() - downY;
+                        if (!swiping && Math.abs(dy) > dp(24)
+                                && Math.abs(dy) > Math.abs(dx) * 1.5f) {
+                            swiping = true;
+                        }
+                        if (swiping) updateSwipeIndicator(dy);
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        float dx = ev.getX() - downX;
+                        float dy = ev.getY() - downY;
+                        hideSwipeIndicator();
+                        if (swiping) {
+                            swiping = false;
+                            if (Math.abs(dy) >= dp(72)) {
+                                commitSwipeEpisode(dy);
+                            }
+                            return true;
+                        }
+                        // 点按：位移小、时间短，显隐控制栏（原单击行为）
+                        float slop = dp(12);
+                        if (dx * dx + dy * dy < slop * slop
+                                && SystemClock.uptimeMillis() - downMs < 500) {
+                            toggleControls();
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_CANCEL:
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        swiping = false;
+                        hideSwipeIndicator();
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+        });
+    }
+
+    /** 滑动中指示：目标集名 + 是否已滑够；边界/单集直接写明。 */
+    private void updateSwipeIndicator(float dy) {
+        if (swipeIndicator == null || isPipNow()) return;
+        String text;
+        if (eps == null || eps.size() <= 1) {
+            text = "只有一集";
+        } else {
+            int target = swipeTargetIndex(dy);
+            if (target < 0) {
+                text = "已经是第一集";
+            } else if (target >= eps.size()) {
+                text = "已经是最后一集";
+            } else {
+                SpiderHelper.Episode ep = eps.get(target);
+                String name = ep == null || ep.name == null ? "" : ep.name;
+                text = (dy < 0 ? "下一集" : "上一集")
+                        + (name.length() > 0 ? " · " + name : "")
+                        + (Math.abs(dy) >= dp(72) ? "\n松手切换" : "\n继续滑");
+            }
+        }
+        swipeIndicator.setText(text);
+        swipeIndicator.setVisibility(View.VISIBLE);
+    }
+
+    private void hideSwipeIndicator() {
+        if (swipeIndicator != null) swipeIndicator.setVisibility(View.GONE);
+    }
+
+    /** 松手切集：复用 playEpisode（线路不变、选集标记同步都在里面）。 */
+    private void commitSwipeEpisode(float dy) {
+        if (isPipNow()) return;
+        if (eps == null || eps.size() <= 1) return;
+        int target = swipeTargetIndex(dy);
+        if (target < 0) {
+            Toast.makeText(this, "已经是第一集", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (target >= eps.size()) {
+            Toast.makeText(this, "已经是最后一集", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        playEpisode(target);
+    }
+
     private void buildDetailSections() {
         detailScroll = new ScrollView(this);
-        detailScroll.setBackgroundColor(theme.bg);
+        // 氛围开时详情区透明，露出 root 的主色渐变；视频区仍纯黑。
+        detailScroll.setBackgroundColor(ambientOn ? 0x00000000 : theme.bg);
         detailInner = new LinearLayout(this);
         detailInner.setOrientation(LinearLayout.VERTICAL);
         detailInner.setPadding(dp(12), dp(4), dp(12), dp(12));
@@ -2176,7 +2408,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         btnEpsMore.setMinWidth(dp(56));
         btnEpsMore.setPadding(dp(10), dp(6), dp(10), dp(6));
         btnEpsMore.setMaxLines(1);
-        btnEpsMore.setBackground(SpiderTheme.roundedStroke(this, theme.pillBg, theme.accent, 16));
+        btnEpsMore.setBackground(SpiderTheme.roundedStroke(this,
+                ambientOn ? ambientChipBg : theme.pillBg, theme.accent, 16));
         btnEpsMore.setTextColor(theme.accent);
         btnEpsMore.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -2246,10 +2479,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         return tv;
     }
 
-    /** 分区间细分隔线（主题边框色）。 */
+    /** 分区间细分隔线（主题边框色；氛围开时用主色描边的淡版）。 */
     private View makeDivider() {
         View v = new View(this);
-        v.setBackgroundColor(theme.border);
+        v.setBackgroundColor(ambientOn
+                ? AmbientColor.withAlpha(ambientChipStroke, 0x66) : theme.border);
+        ambientDividers.add(v);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 1);
         lp.topMargin = dp(10);
@@ -2304,7 +2539,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             b.setEllipsize(TextUtils.TruncateAt.END);
             boolean cur = idx == epIndex;
             b.setBackground(cur ? SpiderTheme.chipOn(this, theme)
-                    : SpiderTheme.chipOff(this, theme));
+                    : ambientChipOff());
             b.setTextColor(cur ? theme.accentText : theme.text);
             b.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -2543,7 +2778,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             chip.setPadding(dp(13), dp(7), dp(13), dp(7));
             boolean on = idx == epIndex;
             if (on && currentChip != null) currentChip[0] = chip;
-            chip.setBackground(on ? SpiderTheme.chipOn(this, theme) : SpiderTheme.chipOff(this, theme));
+            chip.setBackground(on ? SpiderTheme.chipOn(this, theme) : ambientChipOff());
             chip.setTextColor(on ? theme.accentText : theme.textSub);
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -2639,7 +2874,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             chip.setLayoutParams(lp);
             boolean cur = idx == srcIdx;
             chip.setBackground(cur ? SpiderTheme.chipOn(this, theme)
-                    : SpiderTheme.chipOff(this, theme));
+                    : ambientChipOff());
             chip.setTextColor(cur ? theme.accentText : theme.textSub);
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override

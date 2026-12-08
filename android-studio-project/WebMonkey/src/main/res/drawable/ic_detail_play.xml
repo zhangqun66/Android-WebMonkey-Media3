@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 详情页主播放按钮图标：24 画布实心播放三角，运行时按 accentText 着色，
+     #B0B0B0 只是兜底色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M8,5 L19,12 L8,19 Z"
+        android:fillColor="#B0B0B0" />
+</vector>

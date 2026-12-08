@@ -179,8 +179,10 @@ public class NovelUiManager {
     private List<String> ttsSegments = new ArrayList<>();
     private int currentSegmentIndex = 0;
 
-    // TTS 跟读：滚动后从页面起始（顶部第一可见段）开始读，停稳 100ms 内
-    // 立即重起（tts-follow-fix3）；没在播只改下标，等点播放时从页面起始读。
+    // TTS 跟读（fix4 用户规格）：朗读中人工移动页面，移动过程中不停止朗读、
+    // 不重起、不被跟随拽回；等移动完全停了（手指离开 + 惯性滚动结束），
+    // 再从停下页面的开始位置（顶部第一段）重新开始读，停稳后 ≤150ms 开读。
+    // 慢速拖动中途短暂停顿（手指未离）绝不误触发重起。
     private Runnable ttsSyncRunnable = null;
     private boolean pendingStartTTS = false;
     private boolean pendingStartSyncToScreen = true;
@@ -188,6 +190,9 @@ public class NovelUiManager {
     private boolean ttsFollowScrolling = false;
     private int ttsFollowTargetY = -1;
     private boolean ttsManualScrollActive = false;
+    private boolean ttsTouchDown = false;        // 手指还在屏幕上
+    private boolean ttsManualScrollPending = false; // 已人工移动、等停稳重起
+    private long ttsLastScrollChangeMs = 0;      // 最后一次滚动位置变化时刻
     // 人工滚动/点朗读重起后，第一下高亮不要跟随滚动拽页面（用户刚滚到的位置为准）。
     private int ttsSuppressFollowSeg = -1;
     private int ttsTouchStartScrollY = 0;
@@ -1190,37 +1195,60 @@ public class NovelUiManager {
         currentSegments.clear();
         translatedSegments.clear();
         ttsSegments.clear();
+        int maxLine = 0;
+        int rawLines = 0;
 
         String[] lines = text.split("\n");
         for (String line : lines) {
             line = line.replaceAll("^[\\s\\u3000]+|[\\s\\u3000]+$", "");
             if (!line.isEmpty()) {
-                currentSegments.add(line);
-                // 朗读段细分：源内容一行常约 2000 字，只按换行切一段跨几屏，
-                // 滚动重启永远同段、跟随拽回段首。按句切到约 280 字一段。
-                for (int[] off : splitTtsOffsets(line)) {
-                    ttsSegments.add(line.substring(off[0], off[1]));
+                rawLines++;
+                if (line.length() > maxLine) maxLine = line.length();
+                // 显示自然段：源一行常约 2000 字（段落换行在源里就没有，或
+                // 解析层已尽量保换行后仍是长行），整行渲染就是一大块没有
+                // 自然段。长行按句组拆成约 240 字的显示段，renderText 给
+                // 每段加首行缩进+段距，屏幕上恢复自然段排版；只改显示
+                // 分段不改内容。双语译文按 currentSegments 等长对齐，
+                // 拆段后 translatedSegments 重新生成、仍等长。
+                if (line.length() > 520) {
+                    for (int[] off : splitOffsets(line, 240, 100)) {
+                        currentSegments.add(line.substring(off[0], off[1]));
+                    }
+                } else {
+                    currentSegments.add(line);
                 }
             }
         }
+        for (String seg : currentSegments) {
+            // 朗读段再按句细分到约 280 字（显示段已约 240 时即整段）。
+            for (int[] off : splitTtsOffsets(seg)) {
+                ttsSegments.add(seg.substring(off[0], off[1]));
+            }
+        }
         currentSegmentIndex = 0;
+        SpiderLog.log("tts-follow-fix4 segments rawLines=" + rawLines
+                + " maxLine=" + maxLine + " display=" + currentSegments.size()
+                + " tts=" + ttsSegments.size());
     }
 
     /**
-     * 把一段显示文本切成朗读小段的字符区间 [start, end)：上限约 280 字，
-     * 优先在句末标点（。！？；…）处断，其次逗号，实在没有就硬切。
-     * processSegments（切朗读文本）和 renderText（算高亮区间）共用，
-     * 保证 ttsSegments 与 segmentRanges 下标一一对应。
+     * 把一段文本切成小段字符区间 [start, end)：上限 max 字，优先在句末
+     * 标点（。！？；…）处断，其次逗号，实在没有就硬切。
+     * 显示自然段（240/100）与朗读段（280/120）共用同一算法；
+     * processSegments 与 renderText 共用，保证 ttsSegments 与
+     * segmentRanges 下标一一对应。
      */
     private List<int[]> splitTtsOffsets(String s) {
+        return splitOffsets(s, 280, 120);
+    }
+
+    private List<int[]> splitOffsets(String s, final int MAX, final int MIN) {
         List<int[]> out = new ArrayList<>();
         if (s == null) return out;
-        final int MAX = 280;
-        final int MIN = 120;
         int n = s.length();
         int start = 0;
         while (start < n) {
-            while (start < n && (s.charAt(start) == ' ' || s.charAt(start) == '　')) start++;
+            while (start < n && (s.charAt(start) == ' ' || s.charAt(start) == '\u3000')) start++;
             if (start >= n) break;
             int end;
             if (n - start <= MAX) {
@@ -1228,7 +1256,6 @@ public class NovelUiManager {
             } else {
                 int limit = start + MAX;
                 int cut = -1;
-                // 句末标点：取窗口内最后一个，带上紧跟的收尾引号/括号
                 for (int i = start + MIN; i < limit; i++) {
                     char c = s.charAt(i);
                     if ("。！？!?；;…".indexOf(c) >= 0) cut = i + 1;
@@ -1243,7 +1270,7 @@ public class NovelUiManager {
                 while (end < n && "”’」』）)".indexOf(s.charAt(end)) >= 0) end++;
             }
             int e = end;
-            while (e > start && (s.charAt(e - 1) == ' ' || s.charAt(e - 1) == '　')) e--;
+            while (e > start && (s.charAt(e - 1) == ' ' || s.charAt(e - 1) == '\u3000')) e--;
             if (e > start) out.add(new int[]{start, e});
             start = end;
         }
@@ -1344,14 +1371,18 @@ public class NovelUiManager {
                     int action = event.getActionMasked();
                     if (action == MotionEvent.ACTION_DOWN) {
                         ttsTouchStartScrollY = readerScroll.getScrollY();
+                        ttsTouchDown = true;
                         ttsFollowScrolling = false;
+                        // 手指还在屏幕上：取消一切待重起，移动中不停止朗读。
                         if (mHandler != null && ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
                     } else if (action == MotionEvent.ACTION_MOVE) {
                         if (Math.abs(readerScroll.getScrollY() - ttsTouchStartScrollY) > dpToPx(v.getContext(), 8)) {
-                            ttsManualScrollActive = true;
+                            markTtsManualScroll("drag");
                         }
                     } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                        if (isAutoReading && ttsManualScrollActive) scheduleTTSSync();
+                        ttsTouchDown = false;
+                        // 手指离开后还要等惯性滚动结束，停稳判定在 scheduleTTSSync。
+                        if (isAutoReading && ttsManualScrollPending) scheduleTTSSync();
                     }
                 }
                 return false; // 只观察不消费：滚动、长按选词都照常
@@ -1367,10 +1398,17 @@ public class NovelUiManager {
                 currentScrollY = scrollY;
                 // 只有人工拖动/惯性滚动才同步朗读位置。朗读自己的跟随滚动
                 // 不能再触发同步，否则停稳后可能按页面起始段跳段、反复重起。
+                if (scrollY != oldScrollY) ttsLastScrollChangeMs = System.currentTimeMillis();
                 if (ttsFollowScrolling && Math.abs(scrollY - ttsFollowTargetY) <= 2) {
                     ttsFollowScrolling = false;
-                } else if (isAutoReading && ttsManualScrollActive && scrollY != oldScrollY) {
-                    scheduleTTSSync();
+                } else if (isAutoReading && ttsManualScrollPending && scrollY != oldScrollY) {
+                    // 人工移动中：手指未离只记时刻不重起（慢拖停顿不误触发）；
+                    // 手指已离（惯性滚动）每次位置变化重置停稳计时。
+                    if (ttsTouchDown) {
+                        if (mHandler != null && ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
+                    } else {
+                        scheduleTTSSync();
+                    }
                 }
                 // 防乱翻页：smoothScrollBy 动画期间这里会连续回调很多次，
                 // 且换章时文本先清空、子视图变矮，旧 scrollY 会让“到底”条件
@@ -1417,15 +1455,17 @@ public class NovelUiManager {
         } else if (py <= 0.3f || px <= 0.3f) {
             if (readerScroll.canScrollVertically(-1)) {
                 readerScroll.smoothScrollBy(0, -(readerScroll.getHeight() - 50));
-                if (isAutoReading) { ttsManualScrollActive = true; scheduleTTSSync(); }
+                if (isAutoReading) { markTtsManualScroll("tap-page"); scheduleTTSSync(); }
             } else {
+                clearTtsManualScroll();
                 prevChapter();
             }
         } else if (py >= 0.7f || px >= 0.7f) {
             if (readerScroll.canScrollVertically(1)) {
                 readerScroll.smoothScrollBy(0, readerScroll.getHeight() - 50);
-                if (isAutoReading) { ttsManualScrollActive = true; scheduleTTSSync(); }
+                if (isAutoReading) { markTtsManualScroll("tap-page"); scheduleTTSSync(); }
             } else {
+                clearTtsManualScroll();
                 nextChapter();
             }
         }
@@ -1570,7 +1610,7 @@ public class NovelUiManager {
         // 手动点播放：从当前页面起始（顶部第一可见段）起读，与滚动后重起一致。
         // 自动跨章续读传 false，从新章第一段读。
         if (syncToScreen) { syncTTSPositionToPageTop(); ttsSuppressFollowSeg = currentSegmentIndex; }
-        SpiderLog.log("tts-follow-fix3 start seg=" + currentSegmentIndex
+        SpiderLog.log("tts-follow-fix4 start seg=" + currentSegmentIndex
                 + " syncToScreen=" + syncToScreen);
         readNextSegment();
     }
@@ -1607,30 +1647,56 @@ public class NovelUiManager {
         }
     }
 
-    /** 人工滚动后立即从页面起始段重起朗读。延迟构成原来是：滚动中每次
-     *  onScrollChange 都把 400ms 防抖重新计时（惯性滚动/翻页动画全程都在
-     *  重置），停稳后再等 400ms，再 tts.stop() 等引擎停、再 speak——叠起来
-     *  就是用户说的“等半天”。现在防抖只留 100ms（滚动一停就触发），且不再
-     *  先 stop：readNextSegment 用 QUEUE_FLUSH 直接抢占旧 utterance。
-     *  滚动过就从页面顶部段重起，哪怕顶部段恰好是正在读的那段也从头读。 */
+    /** 人工移动开始（拖动/点按翻页）：只标记，不停止朗读、不重起。
+     *  移动过程中声音继续读当前段，跟随滚动被 manualActive 抑制、不拽回。 */
+    private void markTtsManualScroll(String via) {
+        if (!isAutoReading) return;
+        if (!ttsManualScrollPending) {
+            SpiderLog.log("tts-follow-fix4 scroll start via=" + via
+                    + " seg=" + currentSegmentIndex);
+        }
+        ttsManualScrollActive = true;
+        ttsManualScrollPending = true;
+        ttsFollowScrolling = false;
+        if (mHandler != null && ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
+    }
+
+    private void clearTtsManualScroll() {
+        ttsManualScrollActive = false;
+        ttsManualScrollPending = false;
+        ttsTouchDown = false;
+        if (mHandler != null && ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
+    }
+
+    /** 停稳判定 + 重起：手指离开（ttsTouchDown=false）且滚动位置
+     *  120ms 没再变化（惯性结束）才算停稳，停稳后立即从停下页面的
+     *  开始位置（顶部第一段）重新开始读。旧版每次 onScrollChange 都
+     *  100ms 防抖，慢速拖动中途停顿就误触发重起、打乱朗读（fix4）。 */
     private void scheduleTTSSync() {
-        if (mHandler == null) return;
+        if (mHandler == null || ttsTouchDown || !ttsManualScrollPending) return;
         if (ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
         ttsSyncRunnable = new Runnable() {
             @Override
             public void run() {
+                if (!isAutoReading || tts == null || !ttsManualScrollPending) return;
+                if (ttsTouchDown) return; // 手指又按下，等抬起后重新判定
+                long idle = System.currentTimeMillis() - ttsLastScrollChangeMs;
+                if (idle < 120) {
+                    mHandler.postDelayed(this, 120 - idle);
+                    return;
+                }
+                ttsManualScrollPending = false;
                 ttsManualScrollActive = false;
-                if (!isAutoReading || tts == null) return;
+                SpiderLog.log("tts-follow-fix4 scroll stop idleMs=" + idle);
                 syncTTSPositionToPageTop();
                 ttsSuppressFollowSeg = currentSegmentIndex;
-                // 先作废旧 utterance 的回调，避免旧 onError/onDone
-                // 把新段下标又往后推一段。QUEUE_FLUSH 抢占，不等旧段读完。
+                // 先作废旧 utterance 回调，QUEUE_FLUSH 抢占，不等旧段读完。
                 ttsGeneration++;
-                SpiderLog.log("tts-follow-fix3 scroll restart seg=" + currentSegmentIndex);
+                SpiderLog.log("tts-follow-fix4 scroll restart seg=" + currentSegmentIndex);
                 readNextSegment();
             }
         };
-        mHandler.postDelayed(ttsSyncRunnable, 100);
+        mHandler.postDelayed(ttsSyncRunnable, 120);
     }
 
     /** 预读下一章：本章渲染完后在后台拉下一章，缓存起来；
@@ -1740,7 +1806,7 @@ public class NovelUiManager {
             spanCount = readerSpannable.getSpans(r[0], r[1], BackgroundColorSpan.class).length;
         } catch (Throwable ignored) {
         }
-        SpiderLog.log("tts-follow-fix3 highlight seg=" + currentSegmentIndex
+        SpiderLog.log("tts-follow-fix4 highlight seg=" + currentSegmentIndex
                 + "/" + ttsSegments.size()
                 + " range=" + r[0] + "-" + r[1] + " darkBg=" + darkBg
                 + " spans=" + spanCount
@@ -1782,9 +1848,8 @@ public class NovelUiManager {
         isAutoReading = false;
         pendingStartTTS = false;
         ttsGeneration++;
-        ttsManualScrollActive = false;
+        clearTtsManualScroll();
         ttsFollowScrolling = false;
-        if (mHandler != null && ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
         clearHighlight();
         if (tts != null) tts.stop();
         try { if (wakeLock != null && wakeLock.isHeld()) { wakeLock.release(); } } catch (Exception e) {}

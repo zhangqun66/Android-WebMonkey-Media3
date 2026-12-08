@@ -2303,6 +2303,29 @@ public class ReadEngine {
      * 音频/视频（type 1/4）跳过 HTML 净化直接取链接；图片型（type 2）在文本后附上图片链接，
      * 至少别把内容净化成空；普通文本走原来的 evalHtml + <br>/<p> 转文本。
      */
+    /** 正文文本规范化：<br>/<p> 转真换行、去标签保段落；字面 \n（JSON 里
+     *  双重转义）且没有真换行时还原。纯文本原样返回，只统一 \r\n。 */
+    private static String normalizeContentText(String v) {
+        if (v == null) return "";
+        String s = v.replace("\r\n", "\n").replace('\r', '\n');
+        if (s.indexOf('<') >= 0 && s.indexOf('>') > s.indexOf('<')) {
+            String html = s.replaceAll("(?i)<br[^>]*>", "\n");
+            html = html.replaceAll("(?i)</p>\\s*<p[^>]*>", "\n\n");
+            html = html.replaceAll("(?i)<p[^>]*>", "");
+            html = html.replaceAll("(?i)</p>", "\n\n");
+            try {
+                String whole = Jsoup.parse(html).wholeText();
+                if (whole != null && whole.trim().length() > 0) return whole.trim();
+            } catch (Throwable ignored) {
+            }
+            return s.trim();
+        }
+        if (s.indexOf('\n') < 0 && s.indexOf("\\n") >= 0) {
+            s = s.replace("\\n", "\n");
+        }
+        return s.replace("&nbsp;", " ").trim();
+    }
+
     private static ContentPage parseContentPage(ReadSource src, ReadBook.ReadChapter chapter, String body,
             String baseUrl, String rule, String nextRule, int type) {
         ContentPage cp = new ContentPage();
@@ -2315,7 +2338,9 @@ public class ReadEngine {
             } catch (Throwable t) {
                 SpiderLog.log("native reading content eval fail src=" + srcName(src) + " chapter=" + chapter.name + " err=" + t);
             }
-            cp.part = v == null ? "" : v; // A36：规则取空就是空，不回退整段原始 JSON（空正文走 A33 抛错）
+            // JSON 正文常把段落写成 <br>/<p> 或字面 \n，原样返回会整章挤成
+            // 一大块、没有自然段；统一转成真换行再交显示层。
+            cp.part = normalizeContentText(v); // A36：规则取空就是空，不回退整段原始 JSON（空正文走 A33 抛错）
         } else if (type == 1 || type == 4) {
             // A6：音频/视频取的是链接，不需要 HTML 格式化。
             String v = "";
@@ -2354,7 +2379,13 @@ public class ReadEngine {
                 html = html.replaceAll("(?i)</p>", "\n\n");
                 part = Jsoup.parse(html).text();
                 String whole = Jsoup.parse(html).wholeText();
-                if (whole != null && whole.trim().length() > part.length()) part = whole.trim();
+                // text() 会把换行折叠成空格。wholeText 只要含换行就优先用它：
+                // 原来按长度比，单 <br> 转出的单个 \n 与折叠出的单个空格等长，
+                // 条件不成立、段落换行被丢，整章挤成一大块（fix4 查实）。
+                if (whole != null && whole.trim().length() > 0
+                        && (whole.indexOf('\n') >= 0 || whole.trim().length() > part.length())) {
+                    part = whole.trim();
+                }
                 part = part.trim();
                 if (type == 2) {
                     // A6：图片型保留图片链接，附在文本后（没图片渲染前至少别净化成空）。

@@ -1225,11 +1225,18 @@ public class ReadRule {
         if (hasJsSegment) {
             return evalStringInner(body, baseUrl, trimmed, jsonRoot, null, true);
         }
-        // 尾部是 @text 类属性时要文本而不是 HTML，走链式取值
+        // 尾部是 @text 类属性时要文本而不是 HTML，走链式取值。
+        // 正文规则尾部 @text 时改走 allText（wholeText）：el.text() 会把
+        // <br>/<p> 的段落换行折叠成空格，整章挤成一大块没有自然段（fix4）。
         List<String> segs = splitChain(stripPrefix(ruleBody));
         String tail = segs.isEmpty() ? "" : segs.get(segs.size() - 1).trim();
         if (isAttrWord(tail) && !"html".equals(tail)) {
-            return applyHashReplace(evalChainString(body, baseUrl, ruleBody, null), hp);
+            String rb = ruleBody.trim();
+            if ("text".equals(tail)) {
+                if ("text".equals(rb)) rb = "allText";
+                else if (rb.endsWith("@text")) rb = rb.substring(0, rb.length() - 4) + "allText";
+            }
+            return applyHashReplace(evalChainString(body, baseUrl, rb, null), hp);
         }
         List<Object> els = evalChainList(body, baseUrl, ruleBody);
         if (els.isEmpty()) {

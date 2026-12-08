@@ -393,6 +393,12 @@ public class SpiderHelper {
         public String url = "";
     }
 
+    /** playerContent url 数组里算可用线路的地址形态。 */
+    private static boolean isUsablePlayUrl(String u) {
+        return u != null && (u.startsWith("http://") || u.startsWith("https://")
+                || u.startsWith("data:") || u.startsWith("proxy://"));
+    }
+
     public static PlayInfo parsePlay(String json) {
         PlayInfo info = new PlayInfo();
         try {
@@ -412,11 +418,12 @@ public class SpiderHelper {
                     if (el instanceof JSONObject) {
                         JSONObject o = (JSONObject) el;
                         String u = o.optString("url", "");
-                        // bili-quality-fix1：data: 清单线路也算可用线路
-                        // （哔哩清晰度线路就是 data:application/dash+xml，
-                        // 之前只认 http(s)，整组清晰度被悄悄丢掉）。
-                        if (u.startsWith("http://") || u.startsWith("https://")
-                                || u.startsWith("data:")) {
+                        // bili-quality-fix1：data: 清单线路也算可用线路。
+                        // bili-quality-fix2：proxy:// 线路也算（FongMi 哔哩
+                        // playerContent 返回 [清晰度名, proxy://do=bili&qn=..]
+                        // 数组，之前整组清晰度被悄悄丢掉；播放页把 proxy://
+                        // 展开成本地代理 /proxy?do=.. 再播）。
+                        if (isUsablePlayUrl(u)) {
                             PlayLine ln = new PlayLine();
                             ln.label = o.optString("label", o.optString("name", ""));
                             ln.url = u;
@@ -424,8 +431,7 @@ public class SpiderHelper {
                         }
                     } else if (el instanceof String) {
                         String s = (String) el;
-                        if (s.startsWith("http://") || s.startsWith("https://")
-                                || s.startsWith("data:")) {
+                        if (isUsablePlayUrl(s)) {
                             // 裸 URL，没有 label
                             PlayLine ln = new PlayLine();
                             ln.label = "";
@@ -438,8 +444,7 @@ public class SpiderHelper {
                                 Object nx = urlArr.opt(i + 1);
                                 if (nx instanceof String) u = (String) nx;
                             }
-                            if (u.startsWith("http://") || u.startsWith("https://")
-                                    || u.startsWith("data:")) {
+                            if (isUsablePlayUrl(u)) {
                                 PlayLine ln = new PlayLine();
                                 ln.label = s;
                                 ln.url = u;

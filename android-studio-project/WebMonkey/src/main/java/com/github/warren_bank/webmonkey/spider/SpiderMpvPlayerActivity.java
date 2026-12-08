@@ -413,6 +413,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // FILE_LOADED 会再触发，currentSubsUrl 还在，外挂字幕自动重新 sub-add。
     private ArrayList<SpiderHelper.PlayLine> qualityLines = new ArrayList<SpiderHelper.PlayLine>();
     private int qualityIdx = 0;
+    // bili-quality-fix2：哔哩式清晰度档位在 ep id 的 acceptQuality 列表里
+    //（aid+cid+qn列表+名字列表），playerContent 只回首档的单条 data 清单。
+    // currentQn 是当前在播档位；切档把目标档排到 ep id 首位重新解析，
+    // pendingSeekMs 记切档前进度，起播就绪后 seek 回去保进度。
+    private int currentQn = 0;
+    private long pendingSeekMs = 0;
     private Map<String, String> playHeaders = new HashMap<String, String>();
     // 本集最近一次解析出的 PlayInfo（切播放器时用，不用重新解析）。
     private SpiderHelper.PlayInfo lastPlayInfo = null;
@@ -958,7 +964,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
     }
 
-    private void resolveEpisode(final String targetEpUrl, final int targetIndex) {
+    private void resolveEpisode(String targetEpUrlIn, final int targetIndex) {
+        // bili-quality-fix2：ep id 带多档 acceptQuality 时，按记住的偏好
+        // 档位把该档排到首位再解析（蜘蛛只回首档清单）；没偏好/档不在
+        // 列表里就原样。日志打档数与当前档，不打 cookie。
+        final String targetEpUrl = applyRememberedQn(targetEpUrlIn);
         resolving = true;
         showSpinner();
         setButtonsEnabled(false);
@@ -1228,6 +1238,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         }
                         SpiderLog.log("native mpvplayer media3 started w=" + videoW
                                 + " h=" + videoH);
+                        // bili-quality-fix2：切清晰度保进度，起播就绪 seek 回去。
+                        if (pendingSeekMs > 3000) {
+                            try {
+                                exoPlayer.seekTo(pendingSeekMs);
+                                SpiderLog.log("bili-quality-fix2 seek back ms="
+                                        + pendingSeekMs);
+                            } catch (Throwable ignored) {
+                            }
+                            pendingSeekMs = 0;
+                        }
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
@@ -1477,6 +1497,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             if (f.contains("/")) return f;
         }
         if (url != null && url.contains("/proxy/mpd/")) {
+            return MimeTypes.APPLICATION_MPD;
+        }
+        // bili-quality-fix2：本地代理生成的 DASH 清单（proxy://do=bili
+        // 展开后的 /proxy?do=bili&qn=..&type=mpd）同样是 MPD。
+        if (url != null && url.contains("/proxy?") && url.contains("type=mpd")) {
             return MimeTypes.APPLICATION_MPD;
         }
         return manifestMimeType(url);
@@ -1801,6 +1826,103 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (info != null && info.lines != null) {
             qualityLines.addAll(info.lines);
         }
+        StringBuilder names = new StringBuilder();
+        for (SpiderHelper.PlayLine ln : qualityLines) {
+            if (names.length() > 0) names.append(",");
+            names.append(ln == null || ln.label == null ? "" : ln.label);
+        }
+        SpiderLog.log("bili-quality-fix2 qualityLines=" + qualityLines.size()
+                + " names=[" + names.toString() + "] epQnCount="
+                + epQnValues(epUrl).size() + " currentQn=" + currentQn);
+    }
+
+    // bili-quality-fix2：解析 ep id 里的 acceptQuality 档位。
+    // 形态 aid+cid+qn1:qn2:... + 名字1:名字2:...（哔哩 detail 生成）；
+    // 段数不够或 qn 段不是纯数字列表就返回空，不误伤普通 ep id。
+    private static java.util.ArrayList<Integer> epQnValues(String ep) {
+        java.util.ArrayList<Integer> out = new java.util.ArrayList<Integer>();
+        if (ep == null) return out;
+        String[] seg = ep.split("\\+", -1);
+        if (seg.length < 4) return out;
+        String[] qns = seg[2].split(":", -1);
+        for (String q : qns) {
+            try {
+                out.add(Integer.parseInt(q.trim()));
+            } catch (Throwable e) {
+                return new java.util.ArrayList<Integer>();
+            }
+        }
+        return out.size() > 1 ? out : new java.util.ArrayList<Integer>();
+    }
+
+    private static java.util.ArrayList<String> epQnLabels(String ep,
+            java.util.ArrayList<Integer> values) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        String[] seg = ep == null ? new String[0] : ep.split("\\+", -1);
+        String[] names = seg.length >= 4 ? seg[3].split(":", -1) : new String[0];
+        for (int i = 0; i < values.size(); i++) {
+            String n = i < names.length ? names[i].trim() : "";
+            out.add(n.length() > 0 ? n : ("qn" + values.get(i)));
+        }
+        return out;
+    }
+
+    /** 把目标 qn 排到 ep id 的 acceptQuality 首位（名字同步），其余档位保留。 */
+    private static String reorderEpUrlForQn(String ep, int qn) {
+        java.util.ArrayList<Integer> values = epQnValues(ep);
+        int at = values.indexOf(qn);
+        if (at <= 0) return ep;
+        java.util.ArrayList<String> labels = epQnLabels(ep, values);
+        values.remove(at);
+        values.add(0, qn);
+        String label = labels.remove(at);
+        labels.add(0, label);
+        String[] seg = ep.split("\\+", -1);
+        StringBuilder q = new StringBuilder();
+        StringBuilder n = new StringBuilder();
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) {
+                q.append(":");
+                n.append(":");
+            }
+            q.append(values.get(i));
+            n.append(labels.get(i));
+        }
+        seg[2] = q.toString();
+        seg[3] = n.toString();
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < seg.length; i++) {
+            if (i > 0) out.append("+");
+            out.append(seg[i]);
+        }
+        return out.toString();
+    }
+
+    /** 解析前套用记住的清晰度档位，并记下当前档。 */
+    private String applyRememberedQn(String ep) {
+        java.util.ArrayList<Integer> values = epQnValues(ep);
+        if (values.isEmpty()) {
+            currentQn = 0;
+            return ep;
+        }
+        int remembered = SpiderPlayerPrefs.recalledQualityQn(this);
+        String out = remembered > 0 ? reorderEpUrlForQn(ep, remembered) : ep;
+        java.util.ArrayList<Integer> after = epQnValues(out);
+        currentQn = after.isEmpty() ? 0 : after.get(0);
+        SpiderLog.log("bili-quality-fix2 acceptQuality=" + values
+                + " rememberedQn=" + remembered + " currentQn=" + currentQn);
+        return out;
+    }
+
+    /** 切哔哩清晰度档：记进度、记偏好、按新档重新解析，起播后 seek 回进度。 */
+    private void switchQn(int qn, String label) {
+        if (qn <= 0 || qn == currentQn) return;
+        pendingSeekMs = sttCurrentPosMs();
+        SpiderPlayerPrefs.rememberQualityQn(this, qn);
+        SpiderLog.log("bili-quality-fix2 switch qn " + currentQn + "->" + qn
+                + " label=" + label + " seekMs=" + pendingSeekMs);
+        Toast.makeText(this, "清晰度：" + label, Toast.LENGTH_SHORT).show();
+        resolveEpisode(reorderEpUrlForQn(epUrl, qn), epIndex);
     }
 
     // fix53：切音质线路：直接换这条的 URL 播，不重新调 playerContent。
@@ -1812,6 +1934,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         SpiderHelper.PlayLine ln = qualityLines.get(idx);
         if (ln == null || ln.url == null || ln.url.length() == 0) return;
         qualityIdx = idx;
+        pendingSeekMs = sttCurrentPosMs();
         currentPlayUrl = ln.url;
         String label = ln.label == null ? "" : ln.label;
         SpiderLog.log("native mpvplayer switch quality line=" + label);
@@ -1934,6 +2057,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (url == null || url.length() == 0) {
             showFailDialog("没有拿到播放地址");
             return;
+        }
+        // bili-quality-fix2：proxy://do=.. 是 TVBox 本地代理形态，展开成
+        // 自家代理 http 地址再播（do=bili 由 jar proxy 生成 MPD 清单）。
+        if (url.startsWith("proxy://")) {
+            int port = SpiderProxyServer.getPort();
+            if (port > 0) {
+                String expanded = "http://127.0.0.1:" + port + "/proxy?"
+                        + url.substring("proxy://".length());
+                SpiderLog.log("bili-quality-fix2 expand proxy url port=" + port);
+                url = expanded;
+                parse = 0;
+            }
         }
         sniffed = false;
         // bili-dash-fix2：清单（data: 内联或 format 声明 DASH/HLS）永远
@@ -2113,6 +2248,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) {
                         fileLoaded = true;
                         SpiderLog.log("native mpvplayer started");
+                        if (pendingSeekMs > 3000) {
+                            try {
+                                mpv.command(new String[]{"seek",
+                                        String.valueOf(pendingSeekMs / 1000.0), "absolute"});
+                                SpiderLog.log("bili-quality-fix2 mpv seek back ms="
+                                        + pendingSeekMs);
+                            } catch (Throwable ignored) {
+                            }
+                            pendingSeekMs = 0;
+                        }
                         // fix55：歌词字幕。优先走内联 lrc 转成的本地 SRT 文件（App 自己
                         // 写进 getCacheDir()，不依赖 py 的本地小服务）；只有 lrc 为空
                         // 时才用 fix52 的 subsUrl。sub-add 带 "select" 显式选中新轨，
@@ -5865,17 +6010,26 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // （480P/720P/1080P，点选切轨道保进度），再列音质线路与源线路。
         final java.util.ArrayList<Integer> heights = exoVideoHeights();
         final boolean hasHeights = heights.size() > 1;
-        if (!hasQuality && !hasSources && !hasHeights) {
+        // bili-quality-fix2：哔哩档位在 ep id acceptQuality 里，清单只有
+        // 一档、url 数组也没多档时，列 ep 的全部档位名供点选重解析。
+        final java.util.ArrayList<Integer> qnValues = epQnValues(epUrl);
+        final boolean hasQn = qnValues.size() > 1 && !hasQuality;
+        final java.util.ArrayList<String> qnLabels = epQnLabels(epUrl, qnValues);
+        if (!hasQuality && !hasSources && !hasHeights && !hasQn) {
             Toast.makeText(this, "只有一个清晰度", Toast.LENGTH_SHORT).show();
             return;
         }
         final int hCount = hasHeights ? heights.size() : 0;
+        final int nCount = hasQn ? qnValues.size() : 0;
         final int qCount = hasQuality ? qualityLines.size() : 0;
         final ArrayList<String> namesList = new ArrayList<String>();
         if (hasHeights) {
             for (int i = 0; i < heights.size(); i++) {
                 namesList.add(heights.get(i) + "P");
             }
+        }
+        if (hasQn) {
+            namesList.addAll(qnLabels);
         }
         if (hasQuality) {
             for (int i = 0; i < qualityLines.size(); i++) {
@@ -5896,10 +6050,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             int cur = SpiderPlayerPrefs.recalledQualityHeight(this);
             int at = heights.indexOf(cur);
             checked = at >= 0 ? at : (videoH > 0 ? heights.indexOf(videoH) : -1);
+        } else if (hasQn) {
+            int at = qnValues.indexOf(currentQn);
+            checked = hCount + (at >= 0 ? at : 0);
         } else if (hasQuality) {
-            checked = (qualityIdx >= 0 && qualityIdx < qCount) ? qualityIdx : -1;
+            checked = hCount + ((qualityIdx >= 0 && qualityIdx < qCount) ? qualityIdx : -1);
         } else if (hasSources) {
-            checked = qCount + ((srcIdx >= 0 && srcIdx < sources.size()) ? srcIdx : -1);
+            checked = hCount + nCount + qCount
+                    + ((srcIdx >= 0 && srcIdx < sources.size()) ? srcIdx : -1);
         }
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle("清晰度");
@@ -5914,10 +6072,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     applyExoQualityHeight(h);
                     Toast.makeText(SpiderMpvPlayerActivity.this,
                             "清晰度 " + h + "P", Toast.LENGTH_SHORT).show();
-                } else if (which < hCount + qCount) {
-                    switchQualityLine(which - hCount);
+                } else if (which < hCount + nCount) {
+                    int at = which - hCount;
+                    switchQn(qnValues.get(at), qnLabels.get(at));
+                } else if (which < hCount + nCount + qCount) {
+                    switchQualityLine(which - hCount - nCount);
                 } else {
-                    switchLine(which - hCount - qCount);
+                    switchLine(which - hCount - nCount - qCount);
                 }
             }
         });

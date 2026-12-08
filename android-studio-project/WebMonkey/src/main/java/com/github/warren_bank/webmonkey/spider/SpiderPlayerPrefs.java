@@ -101,6 +101,25 @@ public final class SpiderPlayerPrefs {
         }
     }
 
+    // bili-quality-fix2：记住用户选的哔哩清晰度 qn（ep id acceptQuality
+    // 里的一档），下次解析时把该档排到 ep id 首位默认播；0 = 没选过。
+    public static void rememberQualityQn(Context context, int qn) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putInt("quality_qn", qn).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static int recalledQualityQn(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return prefs.getInt("quality_qn", 0);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     public static void setEngine(Context context, String engine) {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

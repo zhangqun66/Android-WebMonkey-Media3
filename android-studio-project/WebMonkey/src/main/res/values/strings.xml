@@ -9,6 +9,9 @@
   <string name="menu_bookmarks">收藏管理</string>
   <string name="menu_history">历史记录</string>
   <string name="menu_downloads">下载管理</string>
+  <string name="menu_find">页内查找</string>
+  <string name="menu_desktop">桌面版</string>
+  <string name="menu_textzoom">字号</string>
   <string name="menu_extract_cookie">提取Cookie</string>
   <string name="menu_copy_url">复制网址</string>
   <string name="menu_share">分享</string>
@@ -27,6 +30,8 @@
   <!-- Preferences -->
   <string translatable="false" name="pref_lasturl">last_url</string>
   <string translatable="false" name="pref_lastupdate">last_update_timestamp</string>
+  <string translatable="false" name="pref_desktopmode_key">pref_desktopmode</string>
+  <string translatable="false" name="pref_textzoom_key">pref_textzoom</string>
 
   <!-- Settings -->
   <string translatable="false" name="pref_settings_key">settings_key</string>

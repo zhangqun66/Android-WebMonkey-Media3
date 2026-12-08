@@ -26,6 +26,19 @@
         android:title="@string/menu_downloads">
     </item>
     <item
+        android:id="@+id/menu_find"
+        android:title="@string/menu_find">
+    </item>
+    <item
+        android:id="@+id/menu_desktop"
+        android:title="@string/menu_desktop"
+        android:checkable="true">
+    </item>
+    <item
+        android:id="@+id/menu_textzoom"
+        android:title="@string/menu_textzoom">
+    </item>
+    <item
         android:id="@+id/menu_extract_cookie"
         android:title="@string/menu_extract_cookie">
     </item>

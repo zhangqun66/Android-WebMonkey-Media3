@@ -67,7 +67,11 @@ public class WebViewSettingsMgr {
     webSettings.setSupportZoom(true);
     webSettings.setBuiltInZoomControls(true);
     webSettings.setDisplayZoomControls(true);
-    webSettings.setUseWideViewPort(false);
+    // 桌面版开着时用宽视口（页面按桌面宽度排版再整体缩放），
+    // 关着跟以前一样不用宽视口。开关在 ⋮ 菜单，见 applyDesktopMode。
+    webSettings.setUseWideViewPort(SettingsUtils.isDesktopMode(context));
+    // 字号档位（⋮ 菜单“字号”，100=标准），启动时应用上次的选择。
+    webSettings.setTextZoom(SettingsUtils.getTextZoom(context));
     webSettings.setJavaScriptEnabled(true);
     webSettings.setDomStorageEnabled(true);
     if (Build.VERSION.SDK_INT >= 17) {
@@ -111,12 +115,41 @@ public class WebViewSettingsMgr {
   private static void updateUserAgent(WebSettings webSettings) {
     if ((webView == null) || (context == null) || (webSettings == null)) return;
 
+    // 桌面版开关（⋮ 菜单）开着时盖一层桌面 UA，不管设置页选的
+    // 是哪个；关掉走下面原逻辑，设置页的选择原样恢复、不被冲掉。
+    if (SettingsUtils.isDesktopMode(context)) {
+      webSettings.setUserAgentString(UA_DESKTOP);
+      return;
+    }
+
     String agent = SettingsUtils.getUserAgent(/* Context */ context, false);
     // fix42：用户没自定义 UA 时 getUserAgent 返回 null（= 用系统默认，
     // 带 `; wv`），这里改成干净的 UA_MOBILE；用户在设置里选了桌面 UA
     // 或自定义 UA 的，上面返回的不是 null，原样不动。
     if (agent == null) agent = UA_MOBILE;
     webSettings.setUserAgentString(agent);
+  }
+
+  /**
+   * 桌面版开关切换后应用到当前 WebView：UA（开=桌面 UA、关=设置页
+   * 选的那个）+ 视口（开=宽视口+概览缩放、关=不用宽视口）。
+   * 调用方随后 reload 当前页才看得到排版变化。
+   */
+  public static void applyDesktopMode() {
+    if ((webView == null) || (context == null)) return;
+
+    WebSettings webSettings = webView.getSettings();
+    boolean desktop = SettingsUtils.isDesktopMode(context);
+    webSettings.setUseWideViewPort(desktop);
+    webSettings.setLoadWithOverviewMode(true);
+    updateUserAgent(webSettings);
+  }
+
+  /** 字号档位改完立即应用（不用刷新页面就生效）。 */
+  public static void applyTextZoom() {
+    if ((webView == null) || (context == null)) return;
+
+    webView.getSettings().setTextZoom(SettingsUtils.getTextZoom(context));
   }
 
   public static void updateRemoteDebugger() {

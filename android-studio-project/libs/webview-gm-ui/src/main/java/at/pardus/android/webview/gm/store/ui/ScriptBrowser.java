@@ -378,6 +378,33 @@ public class ScriptBrowser {
     return browser == null ? null : browser.findViewById(R.id.browserProgress);
   }
 
+  // 页内查找栏（输入框/计数/上一个/下一个/关闭）：跟上面同款，
+  // App 侧 BrowserActivity_Base.setupFindBar() 接线、showFindBar()
+  // 打开、hideFindBar() 关闭，进小窗时随工具栏一起隐藏。
+  public View getFindBar() {
+    return browser == null ? null : browser.findViewById(R.id.findBar);
+  }
+
+  public EditText getFindField() {
+    return browser == null ? null : (EditText) browser.findViewById(R.id.findField);
+  }
+
+  public View getFindCount() {
+    return browser == null ? null : browser.findViewById(R.id.findCount);
+  }
+
+  public View getFindPrevButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnFindPrev);
+  }
+
+  public View getFindNextButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnFindNext);
+  }
+
+  public View getFindCloseButton() {
+    return browser == null ? null : browser.findViewById(R.id.btnFindClose);
+  }
+
   private void runOnUiThread(Runnable action) {
     if ((activity == null) || activity.isDestroyed() || activity.isFinishing()) return;
 

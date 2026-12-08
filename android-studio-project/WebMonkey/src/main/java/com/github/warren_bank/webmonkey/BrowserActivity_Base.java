@@ -37,12 +37,15 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Rational;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
@@ -66,6 +69,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // 见 onBrowserProgress）：决定刷新按钮显示 ✕ 还是 ↻、进度条显隐。
   private boolean browserLoading;
 
+  // 页内查找栏是否开着（⋮ 菜单“页内查找”打开）：进小窗时随工具栏
+  // 一起藏、出小窗按这个状态恢复；返回键先关它再走原来的返回。
+  private boolean findBarOpen;
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
     // 不要标题栏：上面那行 "WebMonkey" 是 Activity 的 label，
@@ -82,6 +89,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
 
     // 长按菜单（链接打开/复制/分享、图片保存，见 setupLongPressMenu）。
     setupLongPressMenu();
+
+    // 页内查找栏接线（默认隐藏，⋮ 菜单打开，见 setupFindBar）。
+    setupFindBar();
 
     WebViewGm webViewGm = scriptBrowser.getWebView();
     customizeWebView(webViewGm);
@@ -169,6 +179,22 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       if (btnHome != null) btnHome.setTextColor(theme.textSub);
       TextView lockIcon = (TextView) scriptBrowser.getLockIcon();
       if (lockIcon != null) lockIcon.setTextColor(theme.textSub);
+      // 页内查找栏同款着色：底=顶栏底、输入字=主字、提示/计数/按钮=次字。
+      View findBar = scriptBrowser.getFindBar();
+      if (findBar != null) findBar.setBackgroundColor(theme.topBg);
+      EditText findField = scriptBrowser.getFindField();
+      if (findField != null) {
+        findField.setTextColor(theme.text);
+        findField.setHintTextColor(theme.textSub);
+      }
+      TextView findCount = (TextView) scriptBrowser.getFindCount();
+      if (findCount != null) findCount.setTextColor(theme.textSub);
+      TextView btnFindPrev = (TextView) scriptBrowser.getFindPrevButton();
+      if (btnFindPrev != null) btnFindPrev.setTextColor(theme.textSub);
+      TextView btnFindNext = (TextView) scriptBrowser.getFindNextButton();
+      if (btnFindNext != null) btnFindNext.setTextColor(theme.textSub);
+      TextView btnFindClose = (TextView) scriptBrowser.getFindCloseButton();
+      if (btnFindClose != null) btnFindClose.setTextColor(theme.textSub);
     } catch (Throwable ignored) {}
   }
 
@@ -191,7 +217,25 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                 ? View.GONE
                 : (browserLoading ? View.VISIBLE : View.GONE));
       }
+      // 页内查找栏同理：进小窗藏，出小窗只在开着时才恢复。
+      View findBar = scriptBrowser.getFindBar();
+      if (findBar != null) {
+        findBar.setVisibility(isInPictureInPictureMode
+                ? View.GONE
+                : (findBarOpen ? View.VISIBLE : View.GONE));
+      }
     }
+  }
+
+  @Override
+  public void onBackPressed() {
+    // 页内查找栏开着时，返回键先关查找栏（清高亮），不退页面；
+    // 没开就走原来的返回。
+    if (findBarOpen) {
+      hideFindBar();
+      return;
+    }
+    super.onBackPressed();
   }
 
   @Override
@@ -234,6 +278,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_downloads) {
       Intent in = new Intent(BrowserActivity_Base.this, BrowserDownloadsActivity.class);
       startActivity(in);
+      return true;
+    } else if (item.getItemId() == R.id.menu_find) {
+      showFindBar();
+      return true;
+    } else if (item.getItemId() == R.id.menu_desktop) {
+      toggleDesktopMode();
+      return true;
+    } else if (item.getItemId() == R.id.menu_textzoom) {
+      showTextZoomDialog();
       return true;
     } else if (item.getItemId() == R.id.menu_extract_cookie) {
       showCookieDialog();
@@ -491,6 +544,14 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         public void onClick(View v) {
           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, v);
           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
+          // 桌面版开关的勾选状态每次打开菜单时现刷（菜单每次新建，
+          // 状态以偏好为准，重启应用也对）。
+          try {
+            MenuItem desktopItem = popup.getMenu().findItem(R.id.menu_desktop);
+            if (desktopItem != null) {
+              desktopItem.setChecked(SettingsUtils.isDesktopMode(BrowserActivity_Base.this));
+            }
+          } catch (Throwable ignored) {}
           popup.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
@@ -626,6 +687,210 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         refreshNavBar();
       }
     } catch (Throwable ignored) {}
+  }
+
+  /**
+   * 页内查找栏接线（默认隐藏，⋮ 菜单“页内查找”打开）。查找栏视图
+   * 在库布局 script_browser.xml 里（工具栏下方），从 ScriptBrowser
+   * 拿。输入边打边查（findAllAsync 本身异步，直接查不防抖）；
+   * 上一个/下一个 findNext 跳转；关闭清高亮收键盘。在 onCreate 里
+   * setupLongPressMenu() 之后调。
+   */
+  private void setupFindBar() {
+    try {
+      if (scriptBrowser == null) return;
+      final WebViewGm webView = scriptBrowser.getWebView();
+      final EditText findField = scriptBrowser.getFindField();
+      if (webView == null || findField == null) return;
+
+      webView.setFindListener(new WebView.FindListener() {
+        @Override
+        public void onFindResultReceived(int activeMatchOrdinal,
+                int numberOfMatches, boolean isDoneCounting) {
+          try {
+            TextView findCount = (TextView) scriptBrowser.getFindCount();
+            if (findCount == null) return;
+            if (numberOfMatches <= 0) {
+              findCount.setText("0/0");
+            } else {
+              findCount.setText((activeMatchOrdinal + 1) + "/" + numberOfMatches);
+            }
+          } catch (Throwable ignored) {}
+        }
+      });
+
+      findField.addTextChangedListener(new TextWatcher() {
+        @Override
+        public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+        @Override
+        public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+        @Override
+        public void afterTextChanged(Editable s) {
+          runFind(s == null ? "" : s.toString());
+        }
+      });
+
+      // 键盘上的搜索键 = 跳下一个匹配。
+      findField.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+        @Override
+        public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+          try { webView.findNext(true); } catch (Throwable ignored) {}
+          return true;
+        }
+      });
+
+      View btnPrev = scriptBrowser.getFindPrevButton();
+      if (btnPrev != null) {
+        btnPrev.setOnClickListener(new View.OnClickListener() {
+          @Override
+          public void onClick(View v) {
+            try { webView.findNext(false); } catch (Throwable ignored) {}
+          }
+        });
+      }
+      View btnNext = scriptBrowser.getFindNextButton();
+      if (btnNext != null) {
+        btnNext.setOnClickListener(new View.OnClickListener() {
+          @Override
+          public void onClick(View v) {
+            try { webView.findNext(true); } catch (Throwable ignored) {}
+          }
+        });
+      }
+      View btnClose = scriptBrowser.getFindCloseButton();
+      if (btnClose != null) {
+        btnClose.setOnClickListener(new View.OnClickListener() {
+          @Override
+          public void onClick(View v) {
+            hideFindBar();
+          }
+        });
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  /** 按关键词在当前页查找并高亮；空关键词清高亮、计数归零。 */
+  private void runFind(String keyword) {
+    try {
+      if (scriptBrowser == null) return;
+      WebViewGm webView = scriptBrowser.getWebView();
+      if (webView == null) return;
+      if (keyword == null || keyword.length() == 0) {
+        webView.clearMatches();
+        TextView findCount = (TextView) scriptBrowser.getFindCount();
+        if (findCount != null) findCount.setText("0/0");
+      } else {
+        webView.findAllAsync(keyword);
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  /** 打开页内查找栏：显示、聚焦输入框（已有词全选）、弹键盘、重查。 */
+  private void showFindBar() {
+    try {
+      if (scriptBrowser == null) return;
+      final View findBar = scriptBrowser.getFindBar();
+      final EditText findField = scriptBrowser.getFindField();
+      if (findBar == null || findField == null) return;
+      findBarOpen = true;
+      findBar.setVisibility(View.VISIBLE);
+      findField.requestFocus();
+      findField.selectAll();
+      // 栏刚显示出来，键盘要等布局完再弹。
+      findField.post(new Runnable() {
+        @Override
+        public void run() {
+          try {
+            InputMethodManager imm = (InputMethodManager)
+                    getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+              imm.showSoftInput(findField, InputMethodManager.SHOW_IMPLICIT);
+            }
+          } catch (Throwable ignored) {}
+        }
+      });
+      String keyword = findField.getText() == null
+              ? "" : findField.getText().toString();
+      if (keyword.length() > 0) runFind(keyword);
+    } catch (Throwable ignored) {}
+  }
+
+  /** 关闭页内查找栏：清高亮、计数归零、收起、收键盘。 */
+  private void hideFindBar() {
+    try {
+      findBarOpen = false;
+      if (scriptBrowser == null) return;
+      WebViewGm webView = scriptBrowser.getWebView();
+      if (webView != null) webView.clearMatches();
+      TextView findCount = (TextView) scriptBrowser.getFindCount();
+      if (findCount != null) findCount.setText("0/0");
+      View findBar = scriptBrowser.getFindBar();
+      if (findBar != null) findBar.setVisibility(View.GONE);
+      EditText findField = scriptBrowser.getFindField();
+      if (findField != null) {
+        InputMethodManager imm = (InputMethodManager)
+                getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+          imm.hideSoftInputFromWindow(findField.getWindowToken(), 0);
+        }
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  /**
+   * 一键桌面版开关（⋮ 菜单，带勾选）：状态存独立偏好，是盖在设置页
+   * UA 选择上面的一层——开着用桌面 UA + 宽视口，关掉恢复设置页选
+   * 的 UA（不冲掉）。切换后刷新当前页看排版变化，重启应用保持。
+   */
+  private void toggleDesktopMode() {
+    try {
+      boolean desktop = !SettingsUtils.isDesktopMode(this);
+      SettingsUtils.setDesktopMode(this, desktop);
+      WebViewSettingsMgr.applyDesktopMode();
+      if (scriptBrowser != null && scriptBrowser.getWebView() != null) {
+        scriptBrowser.getWebView().reload();
+      }
+      Toast.makeText(this, desktop ? "已切到桌面版" : "已切到手机版",
+              Toast.LENGTH_SHORT).show();
+    } catch (Throwable e) {
+      Toast.makeText(this, "桌面版切换失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  /**
+   * 字号档位（⋮ 菜单）：小/标准/大/特大/超大，选了立即生效
+   * （setTextZoom 不用刷新），记住选择、重启保持，当前档位打勾。
+   */
+  private void showTextZoomDialog() {
+    final int[] levels = new int[] {85, 100, 115, 130, 150};
+    final String[] labels = new String[] {
+            "小（85%）", "标准（100%）", "大（115%）", "特大（130%）", "超大（150%）"};
+    int current = SettingsUtils.getTextZoom(this);
+    int checked = 1;
+    for (int i = 0; i < levels.length; i++) {
+      if (levels[i] == current) checked = i;
+    }
+    new AlertDialog.Builder(this)
+            .setTitle("字号")
+            .setSingleChoiceItems(labels, checked,
+                    new DialogInterface.OnClickListener() {
+                      @Override
+                      public void onClick(DialogInterface dialog, int which) {
+                        try {
+                          SettingsUtils.setTextZoom(
+                                  BrowserActivity_Base.this, levels[which]);
+                          WebViewSettingsMgr.applyTextZoom();
+                          Toast.makeText(BrowserActivity_Base.this,
+                                  "字号：" + labels[which],
+                                  Toast.LENGTH_SHORT).show();
+                        } catch (Throwable ignored) {}
+                        dialog.dismiss();
+                      }
+                    })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
   }
 
   /**

@@ -308,4 +308,41 @@ public class SettingsUtils {
     return prefs.getBoolean(pref_key, val_default);
   }
 
+  // --------------------
+
+  // 桌面版一键开关（浏览器 ⋮ 菜单）：独立布尔偏好，是盖在设置页 UA
+  // 选择上面的一层覆盖——开着时 WebViewSettingsMgr 用桌面 UA，关掉
+  // 就回到设置页选的那个（默认/桌面/自定义），不冲掉设置页的选择。
+  public static boolean isDesktopMode(Context context) {
+    String pref_key = context.getString(R.string.pref_desktopmode_key);
+
+    return getPrefs(context).getBoolean(pref_key, false);
+  }
+
+  public static void setDesktopMode(Context context, boolean enabled) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_desktopmode_key);
+
+    editor.putBoolean(pref_key, enabled);
+    editor.commit();
+  }
+
+  // --------------------
+
+  // 浏览器字号（WebSettings.setTextZoom 的百分比，100=标准）。
+  // 设置页没有现成字号项，就存这一份，⋮ 菜单“字号”改、启动时应用。
+  public static int getTextZoom(Context context) {
+    String pref_key = context.getString(R.string.pref_textzoom_key);
+
+    return getPrefs(context).getInt(pref_key, 100);
+  }
+
+  public static void setTextZoom(Context context, int zoom) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_textzoom_key);
+
+    editor.putInt(pref_key, zoom);
+    editor.commit();
+  }
+
 }

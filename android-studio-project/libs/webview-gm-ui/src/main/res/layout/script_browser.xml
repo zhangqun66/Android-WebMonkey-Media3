@@ -124,6 +124,82 @@
         android:progress="0"
         android:visibility="gone" />
 
+    <!-- 页内查找栏：默认隐藏，⋮ 菜单“页内查找”打开，App 侧
+         BrowserActivity_Base.setupFindBar() 接线（输入/计数/上一个/
+         下一个/关闭），着色跟工具栏主题走。 -->
+    <LinearLayout
+        android:id="@+id/findBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:background="#1A1A1A"
+        android:gravity="center_vertical"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone" >
+
+        <EditText
+            android:id="@+id/findField"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@android:color/transparent"
+            android:hint="页内查找"
+            android:textColor="#E0E0E0"
+            android:textColorHint="#8A8A8A"
+            android:textSize="15sp"
+            android:padding="0dp"
+            android:singleLine="true"
+            android:imeOptions="actionSearch"
+            android:inputType="text" />
+
+        <!-- 匹配计数：当前第几个/共几个，如 3/12，无匹配 0/0 -->
+        <TextView
+            android:id="@+id/findCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="8dp"
+            android:paddingRight="4dp"
+            android:text="0/0"
+            android:textSize="13sp"
+            android:textColor="#B0B0B0" />
+
+        <!-- 上一个 -->
+        <TextView
+            android:id="@+id/btnFindPrev"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text="‹"
+            android:textSize="22sp"
+            android:textColor="#B0B0B0" />
+
+        <!-- 下一个 -->
+        <TextView
+            android:id="@+id/btnFindNext"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text="›"
+            android:textSize="22sp"
+            android:textColor="#B0B0B0" />
+
+        <!-- 关闭查找 -->
+        <TextView
+            android:id="@+id/btnFindClose"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text="✕"
+            android:textSize="18sp"
+            android:textColor="#B0B0B0" />
+    </LinearLayout>
+
     <View
         android:id="@+id/toolbarDivider"
         android:layout_width="match_parent"

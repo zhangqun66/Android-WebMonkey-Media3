@@ -1,0 +1,201 @@
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -166,6 +166,8 @@
+     private ExoPlayer exoPlayer;
+     private PlayerView exoPlayerView;
+     private boolean exoErrorHandled = false;
++    // bili-dash-fix1：Media3 失败自动兜底 mpv 只试一次（按 url 记，换集/换址重置）。
++    private String exoFallbackUrl = "";
+     private SpiderTheme theme;
+     // 第 8 期：TVBox 式控制界面（顶部条 + 底部区，两行图标按钮）。
+     private LinearLayout topBar;
+@@ -1304,6 +1306,20 @@
+                     });
+                     return;
+                 }
++                // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）
++                // 先自动兜底 mpv 试一次，还不行才弹选择框，不让用户选。
++                if (currentPlayUrl != null && currentPlayUrl.length() > 0
++                        && !currentPlayUrl.equals(exoFallbackUrl)) {
++                    SpiderLog.log("bili-dash-fix1 media3 error auto fallback mpv code="
++                            + error.getErrorCodeName());
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            fallbackToMpv();
++                        }
++                    });
++                    return;
++                }
+                 final String msg = "Media3 播放出错（" + error.getErrorCodeName() + "）";
+                 runOnUiThread(new Runnable() {
+                     @Override
+@@ -1339,9 +1355,131 @@
+         return new DefaultDataSource.Factory(this, httpFactory);
+     }
+ 
++    /**
++     * bili-dash-fix1：清单形态判定。哔哩源 playerContent 返回 DASH MPD 清单
++     * 本身，以 data: URI 内联（urlLen 约 8000、host 为 null，日志实证），
++     * 音视频分离流在清单里。MediaItem 不设 mimeType 时 ExoPlayer 按 uri
++     * 推断类型，data: 推不出 DASH，落到 progressive extractor，报
++     * ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED（extractors 列表里没有
++     * DashExtractor 就是这么来的；dash 模块其实已在依赖里）。
++     * 返回清单 mimeType（DASH/HLS），普通直链返回 null 不干预。
++     */
++    private static String manifestMimeType(String url) {
++        if (url == null || url.length() == 0) return null;
++        String lower = url.toLowerCase(Locale.US);
++        if (lower.startsWith("data:")) {
++            if (lower.contains("application/dash+xml") || lower.contains("<mpd")
++                    || lower.contains("%3cmpd")) {
++                return MimeTypes.APPLICATION_MPD;
++            }
++            if (lower.contains("mpegurl") || lower.contains("#extm3u")
++                    || lower.contains("%23extm3u")) {
++                return MimeTypes.APPLICATION_M3U8;
++            }
++            return null;
++        }
++        String path = lower;
++        int q = path.indexOf('?');
++        if (q >= 0) path = path.substring(0, q);
++        if (path.endsWith(".mpd")) return MimeTypes.APPLICATION_MPD;
++        if (path.endsWith(".m3u8")) return MimeTypes.APPLICATION_M3U8;
++        return null;
++    }
++
++    private static boolean isDataManifest(String url) {
++        return url != null && url.toLowerCase(Locale.US).startsWith("data:")
++                && manifestMimeType(url) != null;
++    }
++
++    /**
++     * bili-dash-fix1：把 data: 内联清单解码落临时文件给 mpv（mpv 吃不了
++     * data: URI，但能播本地 .mpd 文件；清单内分片是绝对地址，headers 由
++     * applyPlayHeaders 全局带上）。解码失败返回 null。
++     */
++    private String writeDataManifestFile(String url) {
++        try {
++            int comma = url.indexOf(',');
++            if (comma < 0) return null;
++            String meta = url.substring(0, comma).toLowerCase(Locale.US);
++            String body = url.substring(comma + 1);
++            byte[] bytes;
++            if (meta.contains(";base64")) {
++                bytes = android.util.Base64.decode(body, android.util.Base64.DEFAULT);
++            } else {
++                bytes = java.net.URLDecoder.decode(body, "UTF-8")
++                        .getBytes("UTF-8");
++            }
++            String ext = MimeTypes.APPLICATION_M3U8.equals(manifestMimeType(url))
++                    ? ".m3u8" : ".mpd";
++            File f = new File(getCacheDir(), "bili-dash-manifest" + ext);
++            FileOutputStream out = new FileOutputStream(f);
++            try {
++                out.write(bytes);
++            } finally {
++                out.close();
++            }
++            SpiderLog.log("bili-dash-fix1 manifest file written len=" + bytes.length);
++            return f.getAbsolutePath();
++        } catch (Throwable e) {
++            SpiderLog.log("bili-dash-fix1 manifest file fail: " + e);
++            return null;
++        }
++    }
++
++    /**
++     * bili-dash-fix1：Media3 失败自动兜底 mpv（不再一失败就弹选择框）。
++     * data: 清单先落临时文件；普通直链原样 loadfile。mpv 再失败走它自己
++     * 的失败框，不循环。
++     */
++    private void fallbackToMpv() {
++        if (destroyed || isFinishing()) return;
++        String srcUrl = currentPlayUrl;
++        if (srcUrl == null || srcUrl.length() == 0) {
++            showFailDialog("Media3 播放出错");
++            return;
++        }
++        exoFallbackUrl = srcUrl;
++        stopExoPlayback();
++        if (surfaceView != null) surfaceView.setVisibility(View.VISIBLE);
++        if (exoPlayerView != null) exoPlayerView.setVisibility(View.GONE);
++        String loadUrl = srcUrl;
++        if (isDataManifest(srcUrl)) {
++            String file = writeDataManifestFile(srcUrl);
++            if (file != null) loadUrl = file;
++        }
++        currentLoadUrl = loadUrl;
++        SpiderLog.log("bili-dash-fix1 fallback media3->mpv manifest="
++                + manifestMimeType(srcUrl));
++        Toast.makeText(this, "Media3 播不了，已自动切 mpv", Toast.LENGTH_SHORT).show();
++        showSpinner();
++        if (mpv == null) {
++            initMpv();
++        } else {
++            applyPlayHeaders();
++            try {
++                fileLoaded = false;
++                paused = false;
++                updatePlayBtn();
++                mpv.command(new String[]{"loadfile", loadUrl});
++            } catch (Throwable e) {
++                SpiderLog.log("bili-dash-fix1 fallback loadfile fail " + e);
++                showFailDialog("loadfile 失败：" + e.getMessage());
++            }
++        }
++    }
++
+     /** 建 ExoPlayer 的 MediaItem：字幕优先用内联 lrc 转的本地 SRT 文件，没有才用 subsUrl。 */
+     private MediaItem buildExoMediaItem(String url) {
+         MediaItem.Builder builder = new MediaItem.Builder().setUri(url);
++        // bili-dash-fix1：清单（尤其 data: 内联 MPD）必须显式给 mimeType，
++        // DefaultMediaSourceFactory 才会建 DashMediaSource/HlsMediaSource；
++        // 分片请求走 buildExoDataSourceFactory，Cookie/Referer/UA 全带上。
++        String manifestMime = manifestMimeType(url);
++        if (manifestMime != null) {
++            builder.setMimeType(manifestMime);
++            SpiderLog.log("bili-dash-fix1 mediaitem mime=" + manifestMime
++                    + " data=" + url.toLowerCase(Locale.US).startsWith("data:"));
++        }
+         String showTitle = (epName != null && epName.length() > 0) ? epName : title;
+         if (showTitle != null && showTitle.length() > 0) {
+             builder.setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder()
+@@ -1613,6 +1751,16 @@
+             // currentPlayUrl 保持源地址不变（重试嗅探和歌词文件名都用它）。
+             currentLoadUrl = resolveLoadUrl(url);
+             setButtonsEnabled(true);
++            // bili-dash-fix1：data: 内联清单（哔哩 DASH）mpv 吃不了 data:
++            // URI，强制走 Media3（不改用户引擎偏好）；Media3 失败再由
++            // fallbackToMpv 落临时文件兜底。普通直链路由不变。
++            if (isDataManifest(url)) {
++                currentLoadUrl = url;
++                SpiderLog.log("bili-dash-fix1 route data manifest -> media3 mime="
++                        + manifestMimeType(url) + " urlLen=" + url.length());
++                playWithExo();
++                return;
++            }
+             // 引擎在本页内选：Media3 用 ExoPlayer，mpv 走老路。
+             if (SpiderPlayerPrefs.isMedia3(this)) {
+                 playWithExo();
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+@@ -304,11 +304,16 @@
+     public static boolean isPlaylistUrl(String url) {
+         if (url == null) return true;
+         String lower = url.toLowerCase();
++        // bili-dash-fix1：data: 内联清单（哔哩 DASH MPD）和 .mpd 清单
++        // 不做头部预取/中继——对 data: 开 HttpURLConnection 必然 fail，
++        // 清单本身也不是媒体字节，预取了没用还刷 fail 日志。
++        if (lower.startsWith("data:")) return true;
+         int q = lower.indexOf('?');
+         if (q >= 0) lower = lower.substring(0, q);
+         int h = lower.indexOf('#');
+         if (h >= 0) lower = lower.substring(0, h);
+-        return lower.endsWith(".m3u8") || lower.contains("/m3u8/");
++        return lower.endsWith(".m3u8") || lower.contains("/m3u8/")
++                || lower.endsWith(".mpd");
+     }
+ 
+     // ---------------------------------------------------------------------------------------------

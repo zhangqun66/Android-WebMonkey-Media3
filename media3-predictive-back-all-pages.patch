@@ -1,0 +1,629 @@
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+index 6904360..78e2938 100644
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -49,6 +49,7 @@
+ 
+     <activity
+       android:name=".BrowserActivity"
++      android:enableOnBackInvokedCallback="true"
+       android:label="@string/app_name"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:supportsPictureInPicture="true"
+@@ -123,6 +124,7 @@
+     <!-- 第 3 期：Spider 界面（WebView 单页应用，见 spider-ui/index.html）——第 5 期起不再用，留着当备用，不删 -->
+     <activity
+       android:name=".spider.SpiderActivity"
++      android:enableOnBackInvokedCallback="true"
+       android:label="影视"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:exported="false" />
+@@ -151,6 +153,7 @@
+     <!-- 第 6 期 fix10：网页播放退路（WebView 播同一个链接，MediaPlayer 卡住时用） -->
+     <activity
+       android:name=".spider.SpiderWebPlayerActivity"
++      android:enableOnBackInvokedCallback="true"
+       android:label="影视"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:exported="false" />
+@@ -158,6 +161,7 @@
+     <!-- 第 7 期：mpv 播放页（libmpv 最小验证版，播 DASH/FLV/VP9-AV1 用） -->
+     <activity
+       android:name=".spider.SpiderMpvPlayerActivity"
++      android:enableOnBackInvokedCallback="true"
+       android:label=""
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:supportsPictureInPicture="true"
+@@ -190,6 +194,7 @@
+ 
+     <activity
+       android:name=".reading.ReadBookActivity"
++      android:enableOnBackInvokedCallback="true"
+       android:label="阅读"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:exported="false" />
+@@ -202,6 +207,7 @@
+ 
+     <activity
+       android:name=".reading.ReadingExploreActivity"
++      android:enableOnBackInvokedCallback="true"
+       android:label="阅读"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:exported="false" />
+diff --git a/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java b/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
+index 4f04124..191ea51 100644
+--- a/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
++++ b/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
+@@ -34,6 +34,8 @@ import android.view.MenuInflater;
+ import android.view.MenuItem;
+ import android.view.View;
+ import android.view.Window;
++import android.window.OnBackInvokedCallback;
++import android.window.OnBackInvokedDispatcher;
+ 
+ import java.util.EmptyStackException;
+ import java.util.Stack;
+@@ -45,6 +47,8 @@ public class WebViewGmImpl extends ScriptManagerActivity {
+ 
+   private Stack<Integer> placeHistory = new Stack<Integer>();
+ 
++  private OnBackInvokedCallback backCallback = null;
++
+   private static final Integer LIST = 1;
+ 
+   private static final Integer BROWSER = 2;
+@@ -112,6 +116,7 @@ public class WebViewGmImpl extends ScriptManagerActivity {
+   @Override
+   public void onCreate(Bundle savedInstanceState) {
+     super.onCreate(savedInstanceState);
++    registerBackCallback();
+     requestWindowFeature(Window.FEATURE_PROGRESS);
+     openScriptBrowser();
+   }
+@@ -139,8 +144,43 @@ public class WebViewGmImpl extends ScriptManagerActivity {
+     super.onPause();
+   }
+ 
++  // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
++  // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
++  // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
++  // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
++  // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
++  private void registerBackCallback() {
++    if (Build.VERSION.SDK_INT < 33) return;
++    backCallback = new OnBackInvokedCallback() {
++      @Override
++      public void onBackInvoked() {
++        if (!handleBackPressed()) finish();
++      }
++    };
++    getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
++        OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
++  }
++
++  @Override
++  protected void onDestroy() {
++    if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
++      try {
++        getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
++      } catch (Throwable ignored) {
++      }
++      backCallback = null;
++    }
++    super.onDestroy();
++  }
++
+   @Override
+   public void onBackPressed() {
++    if (!handleBackPressed()) super.onBackPressed();
++  }
++
++  /** 系统返回统一处理（子类可覆写加自己的层，再调 super 本方法）。
++   * 返回 true=已消费，false=根状态，调用方走默认退出。 */
++  protected boolean handleBackPressed() {
+     try {
+       Integer thisPlace = placeHistory.pop();
+       if (BROWSER.equals(thisPlace) && scriptBrowser.back()) {
+@@ -153,16 +193,17 @@ public class WebViewGmImpl extends ScriptManagerActivity {
+           }
+           if (LIST.equals(prevPlace)) {
+             openScriptList();
+-            return;
++            return true;
+           }
+           if (BROWSER.equals(prevPlace)) {
+             openScriptBrowser();
+-            return;
++            return true;
+           }
+         }
+       }
++      return true;
+     } catch (EmptyStackException e) {
+-      super.onBackPressed();
++      return false;
+     }
+   }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 6d0c511..f284ccb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1126,22 +1126,24 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     }
+   }
+ 
++  // 预见性返回回调在父类 WebViewGmImpl 注册，统一进 handleBackPressed；
++  // 这里覆写加浏览器自己的层（查找栏/关标签），其余交父类 placeHistory。
+   @Override
+-  public void onBackPressed() {
++  protected boolean handleBackPressed() {
+     BrowserTab current = currentTab();
+     // 页内查找栏开着时，返回键先关查找栏（清高亮），不退页面。
+     if (current != null && current.findBarOpen) {
+       hideFindBar(current);
+-      return;
++      return true;
+     }
+     // 多标签：当前标签没后退栈（比如刚开的新标签）且还有别的
+     // 标签时，返回键关掉当前标签、切回最近用过的那个，不走父类
+     // 的 placeHistory（不然会跳去脚本列表/退出，很反直觉）。
+     if (current != null && tabs.size() > 1 && !current.webView.canGoBack()) {
+       closeTab(current);
+-      return;
++      return true;
+     }
+-    super.onBackPressed();
++    return super.handleBackPressed();
+   }
+ 
+   @Override
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
+index bfabea9..916e1a7 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
+@@ -38,6 +38,8 @@ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.Window;
+ import android.view.WindowManager;
++import android.window.OnBackInvokedCallback;
++import android.window.OnBackInvokedDispatcher;
+ import android.view.inputmethod.InputMethodManager;
+ import android.widget.*;
+ 
+@@ -106,6 +108,7 @@ public class NovelUiManager {
+ 
+     // === 关键新增：承载阅读器的全屏 Dialog，避免被其他 Dialog（如 ExperimentUiSpider 专属 UI）覆盖 ===
+     private Dialog mReaderDialog = null;
++    private OnBackInvokedCallback readerBackCallback = null;
+ 
+     private SeekBar chapterSeekBar;
+     private TextView titleView;
+@@ -481,6 +484,26 @@ public class NovelUiManager {
+                     return false;
+                 });
+ 
++                // 预见性返回：新系统手势/按键不再分发 KEYCODE_BACK 给
++                // Dialog，上面的 OnKeyListener 收不到、返回会落到宿主
++                // Activity 直接 finish。API 33+ 在 Dialog 自己的
++                // dispatcher 上注册回调，同样走 closeReader（有防重入）。
++                if (Build.VERSION.SDK_INT >= 33) {
++                    readerBackCallback = new OnBackInvokedCallback() {
++                        @Override
++                        public void onBackInvoked() {
++                            closeReader();
++                        }
++                    };
++                    try {
++                        mReaderDialog.getOnBackInvokedDispatcher()
++                                .registerOnBackInvokedCallback(
++                                        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
++                                        readerBackCallback);
++                    } catch (Throwable ignored) {
++                    }
++                }
++
+                 mReaderDialog.setContentView(
+                         wrapper,
+                         new FrameLayout.LayoutParams(
+@@ -1613,6 +1636,13 @@ public class NovelUiManager {
+ 
+         // === 关键修复：关闭承载阅读器的全屏 Dialog ===
+         if (mReaderDialog != null) {
++            if (readerBackCallback != null && Build.VERSION.SDK_INT >= 33) {
++                try {
++                    mReaderDialog.getOnBackInvokedDispatcher()
++                            .unregisterOnBackInvokedCallback(readerBackCallback);
++                } catch (Throwable ignored) {}
++                readerBackCallback = null;
++            }
+             try {
+                 if (mReaderDialog.isShowing()) mReaderDialog.dismiss();
+             } catch (Throwable ignored) {}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
+index b5ede67..1658b3c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingExploreActivity.java
+@@ -2,7 +2,10 @@ package com.github.warren_bank.webmonkey.reading;
+ 
+ import android.app.Activity;
+ import android.content.Intent;
++import android.os.Build;
+ import android.os.Bundle;
++import android.window.OnBackInvokedCallback;
++import android.window.OnBackInvokedDispatcher;
+ import android.view.Gravity;
+ import android.view.View;
+ import android.view.Window;
+@@ -55,6 +58,7 @@ public class ReadingExploreActivity extends Activity {
+     private int curPage = 0;
+     private boolean loading = false;
+     private boolean hasMore = true;
++    private OnBackInvokedCallback backCallback = null;
+ 
+     private static int dp(Activity a, int v) {
+         return ReadUi.dp(a, v);
+@@ -106,6 +110,7 @@ public class ReadingExploreActivity extends Activity {
+     protected void onCreate(Bundle savedInstanceState) {
+         requestWindowFeature(Window.FEATURE_NO_TITLE);
+         super.onCreate(savedInstanceState);
++        registerBackCallback();
+         // 主题统一：跟着影视侧 SpiderTheme 走，再搭界面。
+         ReadTheme.refresh(this);
+         LinearLayout root = new LinearLayout(this);
+@@ -191,13 +196,46 @@ public class ReadingExploreActivity extends Activity {
+         showSources();
+     }
+ 
++    // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
++    // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
++    // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
++    // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
++    // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
++    private void registerBackCallback() {
++        if (Build.VERSION.SDK_INT < 33) return;
++        backCallback = new OnBackInvokedCallback() {
++            @Override
++            public void onBackInvoked() {
++                if (!handleBackPressed()) finish();
++            }
++        };
++        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
++                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
++    }
++
++    @Override
++    protected void onDestroy() {
++        if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
++            try {
++                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
++            } catch (Throwable ignored) {
++            }
++            backCallback = null;
++        }
++        super.onDestroy();
++    }
++
+     @Override
+     public void onBackPressed() {
++        if (!handleBackPressed()) super.onBackPressed();
++    }
++
++    private boolean handleBackPressed() {
+         if (mode != MODE_SOURCES) {
+             goBack();
+-        } else {
+-            super.onBackPressed();
++            return true;
+         }
++        return false;
+     }
+ 
+     private void goBack() {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
+index 8adcb84..b03455d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/MusicUiManager.java
+@@ -29,6 +29,8 @@ import android.graphics.Outline;
+ import android.graphics.PixelFormat;
+ import android.graphics.drawable.ColorDrawable;
+ import android.os.Build;
++import android.window.OnBackInvokedCallback;
++import android.window.OnBackInvokedDispatcher;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.util.Base64;
+@@ -69,6 +71,7 @@ public class MusicUiManager {
+     private FrameLayout wrapper;
+     private WebView webView;
+     private Dialog mDialog;
++    private OnBackInvokedCallback musicBackCallback = null;
+     private boolean isActive = false;
+     private boolean isMinimized = false;
+     private Activity mActivity;
+@@ -457,7 +460,7 @@ public class MusicUiManager {
+                 mDialog.setOnKeyListener((dialog, keyCode, event) -> {
+                     if (event.getAction() == KeyEvent.ACTION_UP) {
+                         if (keyCode == KeyEvent.KEYCODE_BACK) {
+-                            if (!isMinimized) {
++                            if (isActive && !isMinimized) {
+                                 closePlayerAndBack();
+                                 return true;
+                             }
+@@ -470,6 +473,25 @@ public class MusicUiManager {
+                     }
+                     return false;
+                 });
++                // 预见性返回：新系统手势/按键不再分发 KEYCODE_BACK 给
++                // Dialog，上面的 OnKeyListener 收不到。API 33+ 在 Dialog
++                // 自己的 dispatcher 上注册回调，同样走 closePlayerAndBack
++                //（isActive 守卫防与按键路径重复触发）。
++                if (Build.VERSION.SDK_INT >= 33) {
++                    musicBackCallback = new OnBackInvokedCallback() {
++                        @Override
++                        public void onBackInvoked() {
++                            if (isActive && !isMinimized) closePlayerAndBack();
++                        }
++                    };
++                    try {
++                        mDialog.getOnBackInvokedDispatcher()
++                                .registerOnBackInvokedCallback(
++                                        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
++                                        musicBackCallback);
++                    } catch (Throwable ignored) {
++                    }
++                }
+                 mDialog.show();
+                 wrapper.requestFocus();
+             } catch (Exception e) {
+@@ -840,6 +862,13 @@ public class MusicUiManager {
+                     webView = null;
+                 }
+                 if (mDialog != null) {
++                    if (musicBackCallback != null && Build.VERSION.SDK_INT >= 33) {
++                        try {
++                            mDialog.getOnBackInvokedDispatcher()
++                                    .unregisterOnBackInvokedCallback(musicBackCallback);
++                        } catch (Throwable ignored) {}
++                        musicBackCallback = null;
++                    }
+                     try { mDialog.dismiss(); } catch (Exception ignored) {}
+                     mDialog = null;
+                 }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderActivity.java
+index 432da7e..7c3890a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderActivity.java
+@@ -12,6 +12,8 @@ import android.webkit.WebSettings;
+ import android.webkit.WebView;
+ import android.webkit.WebViewClient;
+ import android.widget.FrameLayout;
++import android.window.OnBackInvokedCallback;
++import android.window.OnBackInvokedDispatcher;
+ 
+ /**
+  * SpiderActivity：第 3 期 Spider 界面的宿主。
+@@ -29,12 +31,15 @@ public class SpiderActivity extends Activity {
+     private View customView;
+     private WebChromeClient.CustomViewCallback customViewCallback;
+ 
++    private OnBackInvokedCallback backCallback = null;
++
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+         requestWindowFeature(Window.FEATURE_NO_TITLE);
+         SpiderLog.init(this);
+         SpiderLog.log("SpiderActivity onCreate");
++        registerBackCallback();
+ 
+         // 状态栏：宿主浏览器是全屏主题，默认会让内容顶到状态栏下面去；
+         // 这里把全屏/透过状态栏的旗子都清掉，内容从状态栏下面开始排。
+@@ -117,24 +122,52 @@ public class SpiderActivity extends Activity {
+         webView.loadUrl("file:///android_asset/spider-ui/index.html");
+     }
+ 
++    // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
++    // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
++    // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
++    // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
++    // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
++    private void registerBackCallback() {
++        if (Build.VERSION.SDK_INT < 33) return;
++        backCallback = new OnBackInvokedCallback() {
++            @Override
++            public void onBackInvoked() {
++                if (!handleBackPressed()) finish();
++            }
++        };
++        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
++                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
++    }
++
+     @Override
+     public void onBackPressed() {
++        if (!handleBackPressed()) super.onBackPressed();
++    }
++
++    private boolean handleBackPressed() {
+         if (customView != null) {
+             // 正在全屏播视频：先退全屏
+             if (webView.getWebChromeClient() instanceof WebChromeClient) {
+                 ((WebChromeClient) webView.getWebChromeClient()).onHideCustomView();
+             }
+-            return;
++            return true;
+         }
+         if (webView != null && webView.canGoBack()) {
+             webView.goBack();
+-            return;
++            return true;
+         }
+-        super.onBackPressed();
++        return false;
+     }
+ 
+     @Override
+     protected void onDestroy() {
++        if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
++            try {
++                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
++            } catch (Throwable ignored) {
++            }
++            backCallback = null;
++        }
+         if (webView != null) {
+             webView.removeJavascriptInterface("SpiderBridge");
+             webView.destroy();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index bb92592..ee95782 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -35,6 +35,8 @@ import android.net.Uri;
+ import android.os.Environment;
+ import android.provider.MediaStore;
+ import android.os.Build;
++import android.window.OnBackInvokedCallback;
++import android.window.OnBackInvokedDispatcher;
+ import android.os.Bundle;
+ import android.os.Handler;
+ import android.text.Editable;
+@@ -447,6 +449,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
++        registerBackCallback();
+         // 第 11 期 fix7：小窗不显示 Activity 标题——manifest 的 label 已清空，
+         // 这里运行时标题也清掉，防止按运行时标题显示的 ROM 仍有“影视”二字。
+         setTitle("");
+@@ -6541,15 +6544,38 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+     }
+ 
++    // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
++    // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
++    // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
++    // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
++    // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
++    private void registerBackCallback() {
++        if (Build.VERSION.SDK_INT < 33) return;
++        backCallback = new OnBackInvokedCallback() {
++            @Override
++            public void onBackInvoked() {
++                if (!handleBackPressed()) finish();
++            }
++        };
++        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
++                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
++    }
++
++    private OnBackInvokedCallback backCallback = null;
++
+     @Override
+     public void onBackPressed() {
++        if (!handleBackPressed()) super.onBackPressed();
++    }
++
++    private boolean handleBackPressed() {
+         // 第 9 期：全屏时返回键先退全屏（TVBox 做法），再按一次才退出。
+         if (fullscreenMode != 0) {
+             exitFullscreen();
+-            return;
++            return true;
+         }
+         destroyMpv();
+-        super.onBackPressed();
++        return false;
+     }
+ 
+     /** 销毁 MPV 实例（只能在主线程调，不能在观察者回调里调）。 */
+@@ -6575,6 +6601,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     @Override
+     protected void onDestroy() {
++        if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
++            try {
++                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
++            } catch (Throwable ignored) {
++            }
++            backCallback = null;
++        }
+         // fix16（B）：记一次销毁时的 finishing，下轮日志定回调顺序。
+         SpiderLog.log("native mpvplayer onDestroy finishing=" + isFinishing());
+         // fix58：退出播放，停掉无用的预取线程，清掉本集的中继登记。
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderWebPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderWebPlayerActivity.java
+index 9d30bc3..e582d86 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderWebPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderWebPlayerActivity.java
+@@ -16,6 +16,8 @@ import android.webkit.WebView;
+ import android.webkit.WebViewClient;
+ import android.widget.FrameLayout;
+ import android.widget.Toast;
++import android.window.OnBackInvokedCallback;
++import android.window.OnBackInvokedDispatcher;
+ 
+ /**
+  * SpiderWebPlayerActivity：第 6 期 fix10，播放器的“网页播放”退路。
+@@ -45,9 +47,12 @@ public class SpiderWebPlayerActivity extends Activity {
+     private View customView;
+     private WebChromeClient.CustomViewCallback customViewCallback;
+ 
++    private OnBackInvokedCallback backCallback = null;
++
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
++        registerBackCallback();
+         String url = getIntent() == null ? "" : getIntent().getStringExtra("playUrl");
+         if (url == null) url = "";
+         String logUrl = url.length() > 120 ? url.substring(0, 120) : url;
+@@ -219,19 +224,47 @@ public class SpiderWebPlayerActivity extends Activity {
+         if (webView != null) webView.onResume();
+     }
+ 
++    // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
++    // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
++    // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
++    // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
++    // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
++    private void registerBackCallback() {
++        if (Build.VERSION.SDK_INT < 33) return;
++        backCallback = new OnBackInvokedCallback() {
++            @Override
++            public void onBackInvoked() {
++                if (!handleBackPressed()) finish();
++            }
++        };
++        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
++                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
++    }
++
+     @Override
+     public void onBackPressed() {
++        if (!handleBackPressed()) super.onBackPressed();
++    }
++
++    private boolean handleBackPressed() {
+         // 视频正在全屏时，返回键先退出全屏；否则直接关本页回播放页。
+         if (customView != null) {
+             WebChromeClient client = webView == null ? null : webView.getWebChromeClient();
+             if (client != null) client.onHideCustomView();
+-            return;
++            return true;
+         }
+-        super.onBackPressed();
++        return false;
+     }
+ 
+     @Override
+     protected void onDestroy() {
++        if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
++            try {
++                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
++            } catch (Throwable ignored) {
++            }
++            backCallback = null;
++        }
+         if (webView != null) {
+             try {
+                 root.removeView(webView);

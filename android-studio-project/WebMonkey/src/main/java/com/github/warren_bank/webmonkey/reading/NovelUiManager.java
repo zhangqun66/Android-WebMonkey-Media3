@@ -38,6 +38,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 
@@ -106,6 +108,7 @@ public class NovelUiManager {
 
     // === 关键新增：承载阅读器的全屏 Dialog，避免被其他 Dialog（如 ExperimentUiSpider 专属 UI）覆盖 ===
     private Dialog mReaderDialog = null;
+    private OnBackInvokedCallback readerBackCallback = null;
 
     private SeekBar chapterSeekBar;
     private TextView titleView;
@@ -480,6 +483,26 @@ public class NovelUiManager {
                     }
                     return false;
                 });
+
+                // 预见性返回：新系统手势/按键不再分发 KEYCODE_BACK 给
+                // Dialog，上面的 OnKeyListener 收不到、返回会落到宿主
+                // Activity 直接 finish。API 33+ 在 Dialog 自己的
+                // dispatcher 上注册回调，同样走 closeReader（有防重入）。
+                if (Build.VERSION.SDK_INT >= 33) {
+                    readerBackCallback = new OnBackInvokedCallback() {
+                        @Override
+                        public void onBackInvoked() {
+                            closeReader();
+                        }
+                    };
+                    try {
+                        mReaderDialog.getOnBackInvokedDispatcher()
+                                .registerOnBackInvokedCallback(
+                                        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                                        readerBackCallback);
+                    } catch (Throwable ignored) {
+                    }
+                }
 
                 mReaderDialog.setContentView(
                         wrapper,
@@ -1613,6 +1636,13 @@ public class NovelUiManager {
 
         // === 关键修复：关闭承载阅读器的全屏 Dialog ===
         if (mReaderDialog != null) {
+            if (readerBackCallback != null && Build.VERSION.SDK_INT >= 33) {
+                try {
+                    mReaderDialog.getOnBackInvokedDispatcher()
+                            .unregisterOnBackInvokedCallback(readerBackCallback);
+                } catch (Throwable ignored) {}
+                readerBackCallback = null;
+            }
             try {
                 if (mReaderDialog.isShowing()) mReaderDialog.dismiss();
             } catch (Throwable ignored) {}

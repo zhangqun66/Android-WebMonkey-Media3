@@ -34,6 +34,8 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.Window;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.util.EmptyStackException;
 import java.util.Stack;
@@ -44,6 +46,8 @@ import java.util.Stack;
 public class WebViewGmImpl extends ScriptManagerActivity {
 
   private Stack<Integer> placeHistory = new Stack<Integer>();
+
+  private OnBackInvokedCallback backCallback = null;
 
   private static final Integer LIST = 1;
 
@@ -112,6 +116,7 @@ public class WebViewGmImpl extends ScriptManagerActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    registerBackCallback();
     requestWindowFeature(Window.FEATURE_PROGRESS);
     openScriptBrowser();
   }
@@ -139,8 +144,43 @@ public class WebViewGmImpl extends ScriptManagerActivity {
     super.onPause();
   }
 
+  // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
+  // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
+  // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
+  // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
+  // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
+  private void registerBackCallback() {
+    if (Build.VERSION.SDK_INT < 33) return;
+    backCallback = new OnBackInvokedCallback() {
+      @Override
+      public void onBackInvoked() {
+        if (!handleBackPressed()) finish();
+      }
+    };
+    getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+        OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
+      try {
+        getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+      } catch (Throwable ignored) {
+      }
+      backCallback = null;
+    }
+    super.onDestroy();
+  }
+
   @Override
   public void onBackPressed() {
+    if (!handleBackPressed()) super.onBackPressed();
+  }
+
+  /** 系统返回统一处理（子类可覆写加自己的层，再调 super 本方法）。
+   * 返回 true=已消费，false=根状态，调用方走默认退出。 */
+  protected boolean handleBackPressed() {
     try {
       Integer thisPlace = placeHistory.pop();
       if (BROWSER.equals(thisPlace) && scriptBrowser.back()) {
@@ -153,16 +193,17 @@ public class WebViewGmImpl extends ScriptManagerActivity {
           }
           if (LIST.equals(prevPlace)) {
             openScriptList();
-            return;
+            return true;
           }
           if (BROWSER.equals(prevPlace)) {
             openScriptBrowser();
-            return;
+            return true;
           }
         }
       }
+      return true;
     } catch (EmptyStackException e) {
-      super.onBackPressed();
+      return false;
     }
   }
 

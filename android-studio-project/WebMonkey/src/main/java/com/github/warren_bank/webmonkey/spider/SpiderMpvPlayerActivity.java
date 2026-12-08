@@ -35,6 +35,8 @@ import android.net.Uri;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.os.Build;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.os.Bundle;
 import android.os.Handler;
 import android.text.Editable;
@@ -447,6 +449,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        registerBackCallback();
         // 第 11 期 fix7：小窗不显示 Activity 标题——manifest 的 label 已清空，
         // 这里运行时标题也清掉，防止按运行时标题显示的 ROM 仍有“影视”二字。
         setTitle("");
@@ -6541,15 +6544,38 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
     }
 
+    // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
+    // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
+    // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
+    // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
+    // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        backCallback = new OnBackInvokedCallback() {
+            @Override
+            public void onBackInvoked() {
+                if (!handleBackPressed()) finish();
+            }
+        };
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+    }
+
+    private OnBackInvokedCallback backCallback = null;
+
     @Override
     public void onBackPressed() {
+        if (!handleBackPressed()) super.onBackPressed();
+    }
+
+    private boolean handleBackPressed() {
         // 第 9 期：全屏时返回键先退全屏（TVBox 做法），再按一次才退出。
         if (fullscreenMode != 0) {
             exitFullscreen();
-            return;
+            return true;
         }
         destroyMpv();
-        super.onBackPressed();
+        return false;
     }
 
     /** 销毁 MPV 实例（只能在主线程调，不能在观察者回调里调）。 */
@@ -6575,6 +6601,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     @Override
     protected void onDestroy() {
+        if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            } catch (Throwable ignored) {
+            }
+            backCallback = null;
+        }
         // fix16（B）：记一次销毁时的 finishing，下轮日志定回调顺序。
         SpiderLog.log("native mpvplayer onDestroy finishing=" + isFinishing());
         // fix58：退出播放，停掉无用的预取线程，清掉本集的中继登记。

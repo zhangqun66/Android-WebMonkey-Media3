@@ -29,6 +29,8 @@ import android.graphics.Outline;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
@@ -69,6 +71,7 @@ public class MusicUiManager {
     private FrameLayout wrapper;
     private WebView webView;
     private Dialog mDialog;
+    private OnBackInvokedCallback musicBackCallback = null;
     private boolean isActive = false;
     private boolean isMinimized = false;
     private Activity mActivity;
@@ -457,7 +460,7 @@ public class MusicUiManager {
                 mDialog.setOnKeyListener((dialog, keyCode, event) -> {
                     if (event.getAction() == KeyEvent.ACTION_UP) {
                         if (keyCode == KeyEvent.KEYCODE_BACK) {
-                            if (!isMinimized) {
+                            if (isActive && !isMinimized) {
                                 closePlayerAndBack();
                                 return true;
                             }
@@ -470,6 +473,25 @@ public class MusicUiManager {
                     }
                     return false;
                 });
+                // 预见性返回：新系统手势/按键不再分发 KEYCODE_BACK 给
+                // Dialog，上面的 OnKeyListener 收不到。API 33+ 在 Dialog
+                // 自己的 dispatcher 上注册回调，同样走 closePlayerAndBack
+                //（isActive 守卫防与按键路径重复触发）。
+                if (Build.VERSION.SDK_INT >= 33) {
+                    musicBackCallback = new OnBackInvokedCallback() {
+                        @Override
+                        public void onBackInvoked() {
+                            if (isActive && !isMinimized) closePlayerAndBack();
+                        }
+                    };
+                    try {
+                        mDialog.getOnBackInvokedDispatcher()
+                                .registerOnBackInvokedCallback(
+                                        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                                        musicBackCallback);
+                    } catch (Throwable ignored) {
+                    }
+                }
                 mDialog.show();
                 wrapper.requestFocus();
             } catch (Exception e) {
@@ -840,6 +862,13 @@ public class MusicUiManager {
                     webView = null;
                 }
                 if (mDialog != null) {
+                    if (musicBackCallback != null && Build.VERSION.SDK_INT >= 33) {
+                        try {
+                            mDialog.getOnBackInvokedDispatcher()
+                                    .unregisterOnBackInvokedCallback(musicBackCallback);
+                        } catch (Throwable ignored) {}
+                        musicBackCallback = null;
+                    }
                     try { mDialog.dismiss(); } catch (Exception ignored) {}
                     mDialog = null;
                 }

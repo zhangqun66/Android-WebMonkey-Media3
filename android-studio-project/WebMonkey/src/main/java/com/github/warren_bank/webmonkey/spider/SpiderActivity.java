@@ -12,6 +12,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 /**
  * SpiderActivity：第 3 期 Spider 界面的宿主。
@@ -29,12 +31,15 @@ public class SpiderActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
 
+    private OnBackInvokedCallback backCallback = null;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         SpiderLog.init(this);
         SpiderLog.log("SpiderActivity onCreate");
+        registerBackCallback();
 
         // 状态栏：宿主浏览器是全屏主题，默认会让内容顶到状态栏下面去；
         // 这里把全屏/透过状态栏的旗子都清掉，内容从状态栏下面开始排。
@@ -117,24 +122,52 @@ public class SpiderActivity extends Activity {
         webView.loadUrl("file:///android_asset/spider-ui/index.html");
     }
 
+    // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
+    // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
+    // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
+    // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
+    // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        backCallback = new OnBackInvokedCallback() {
+            @Override
+            public void onBackInvoked() {
+                if (!handleBackPressed()) finish();
+            }
+        };
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+    }
+
     @Override
     public void onBackPressed() {
+        if (!handleBackPressed()) super.onBackPressed();
+    }
+
+    private boolean handleBackPressed() {
         if (customView != null) {
             // 正在全屏播视频：先退全屏
             if (webView.getWebChromeClient() instanceof WebChromeClient) {
                 ((WebChromeClient) webView.getWebChromeClient()).onHideCustomView();
             }
-            return;
+            return true;
         }
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
-            return;
+            return true;
         }
-        super.onBackPressed();
+        return false;
     }
 
     @Override
     protected void onDestroy() {
+        if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            } catch (Throwable ignored) {
+            }
+            backCallback = null;
+        }
         if (webView != null) {
             webView.removeJavascriptInterface("SpiderBridge");
             webView.destroy();

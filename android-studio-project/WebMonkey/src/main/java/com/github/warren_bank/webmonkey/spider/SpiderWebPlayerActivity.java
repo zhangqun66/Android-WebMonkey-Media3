@@ -16,6 +16,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 /**
  * SpiderWebPlayerActivity：第 6 期 fix10，播放器的“网页播放”退路。
@@ -45,9 +47,12 @@ public class SpiderWebPlayerActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
 
+    private OnBackInvokedCallback backCallback = null;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        registerBackCallback();
         String url = getIntent() == null ? "" : getIntent().getStringExtra("playUrl");
         if (url == null) url = "";
         String logUrl = url.length() > 120 ? url.substring(0, 120) : url;
@@ -219,19 +224,47 @@ public class SpiderWebPlayerActivity extends Activity {
         if (webView != null) webView.onResume();
     }
 
+    // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
+    // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
+    // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
+    // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
+    // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        backCallback = new OnBackInvokedCallback() {
+            @Override
+            public void onBackInvoked() {
+                if (!handleBackPressed()) finish();
+            }
+        };
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+    }
+
     @Override
     public void onBackPressed() {
+        if (!handleBackPressed()) super.onBackPressed();
+    }
+
+    private boolean handleBackPressed() {
         // 视频正在全屏时，返回键先退出全屏；否则直接关本页回播放页。
         if (customView != null) {
             WebChromeClient client = webView == null ? null : webView.getWebChromeClient();
             if (client != null) client.onHideCustomView();
-            return;
+            return true;
         }
-        super.onBackPressed();
+        return false;
     }
 
     @Override
     protected void onDestroy() {
+        if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            } catch (Throwable ignored) {
+            }
+            backCallback = null;
+        }
         if (webView != null) {
             try {
                 root.removeView(webView);

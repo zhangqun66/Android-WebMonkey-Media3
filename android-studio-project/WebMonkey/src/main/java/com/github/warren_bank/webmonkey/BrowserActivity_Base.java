@@ -1126,22 +1126,24 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     }
   }
 
+  // 预见性返回回调在父类 WebViewGmImpl 注册，统一进 handleBackPressed；
+  // 这里覆写加浏览器自己的层（查找栏/关标签），其余交父类 placeHistory。
   @Override
-  public void onBackPressed() {
+  protected boolean handleBackPressed() {
     BrowserTab current = currentTab();
     // 页内查找栏开着时，返回键先关查找栏（清高亮），不退页面。
     if (current != null && current.findBarOpen) {
       hideFindBar(current);
-      return;
+      return true;
     }
     // 多标签：当前标签没后退栈（比如刚开的新标签）且还有别的
     // 标签时，返回键关掉当前标签、切回最近用过的那个，不走父类
     // 的 placeHistory（不然会跳去脚本列表/退出，很反直觉）。
     if (current != null && tabs.size() > 1 && !current.webView.canGoBack()) {
       closeTab(current);
-      return;
+      return true;
     }
-    super.onBackPressed();
+    return super.handleBackPressed();
   }
 
   @Override

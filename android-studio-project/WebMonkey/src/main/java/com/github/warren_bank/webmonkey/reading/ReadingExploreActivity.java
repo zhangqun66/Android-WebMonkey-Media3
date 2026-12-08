@@ -2,7 +2,10 @@ package com.github.warren_bank.webmonkey.reading;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -55,6 +58,7 @@ public class ReadingExploreActivity extends Activity {
     private int curPage = 0;
     private boolean loading = false;
     private boolean hasMore = true;
+    private OnBackInvokedCallback backCallback = null;
 
     private static int dp(Activity a, int v) {
         return ReadUi.dp(a, v);
@@ -106,6 +110,7 @@ public class ReadingExploreActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        registerBackCallback();
         // 主题统一：跟着影视侧 SpiderTheme 走，再搭界面。
         ReadTheme.refresh(this);
         LinearLayout root = new LinearLayout(this);
@@ -191,13 +196,46 @@ public class ReadingExploreActivity extends Activity {
         showSources();
     }
 
+    // 预见性返回（Android 13+）：新系统默认开启后系统不再分发
+    // onBackPressed，只调注册的 OnBackInvokedCallback，没注册就直接
+    // finish。API 33+ 注册回调、旧系统走 onBackPressed，两条路统一进
+    // handleBackPressed（照影视主页 SpiderHomeActivity 已验证模式）。
+    // Manifest 里本 Activity 已声明 enableOnBackInvokedCallback=true。
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        backCallback = new OnBackInvokedCallback() {
+            @Override
+            public void onBackInvoked() {
+                if (!handleBackPressed()) finish();
+            }
+        };
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            } catch (Throwable ignored) {
+            }
+            backCallback = null;
+        }
+        super.onDestroy();
+    }
+
     @Override
     public void onBackPressed() {
+        if (!handleBackPressed()) super.onBackPressed();
+    }
+
+    private boolean handleBackPressed() {
         if (mode != MODE_SOURCES) {
             goBack();
-        } else {
-            super.onBackPressed();
+            return true;
         }
+        return false;
     }
 
     private void goBack() {

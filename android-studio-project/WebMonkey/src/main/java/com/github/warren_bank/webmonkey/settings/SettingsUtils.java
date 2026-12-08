@@ -438,4 +438,56 @@ public class SettingsUtils {
     editor.apply();
   }
 
+  // --------------------
+
+  // 站点权限记忆（P1-6 网页权限）：按 origin + 权限种类记住站点
+  // 询问的结果（true=允许、false=拒绝），下次同站同权限不再弹
+  // 站点询问（系统运行时权限没给时仍要走系统申请）。一份 JSON
+  // 存一个偏好键：{"https://example.com|camera":true,...}，
+  // kind 取 camera/mic/geo。无痕标签不读不写（每次都问、不
+  // 落盘，见 BrowserActivity_Base）；清除数据中心的“站点数据”
+  // 会把这份记忆一并清掉（clearSitePermissions）。
+  public static Boolean getSitePermission(Context context, String origin, String kind) {
+    if (origin == null || kind == null) return null;
+    try {
+      String pref_key = context.getString(R.string.pref_sitepermissions_key);
+      String json = getPrefs(context).getString(pref_key, "");
+      if (json == null || json.length() == 0) return null;
+      org.json.JSONObject map = new org.json.JSONObject(json);
+      String key = origin + "|" + kind;
+      if (!map.has(key)) return null;
+      return Boolean.valueOf(map.optBoolean(key, false));
+    } catch (Throwable e) {
+      return null;
+    }
+  }
+
+  public static void setSitePermission(Context context, String origin,
+                                       String kind, boolean allowed) {
+    if (origin == null || kind == null) return;
+    try {
+      String pref_key = context.getString(R.string.pref_sitepermissions_key);
+      String json = getPrefs(context).getString(pref_key, "");
+      org.json.JSONObject map = (json == null || json.length() == 0)
+              ? new org.json.JSONObject()
+              : new org.json.JSONObject(json);
+      map.put(origin + "|" + kind, allowed);
+      SharedPreferences.Editor editor = getPrefsEditor(context);
+      editor.putString(pref_key, map.toString());
+      editor.apply();
+    } catch (Throwable ignored) {
+    }
+  }
+
+  /** 清掉全部站点权限记忆（清除数据中心“站点数据”时调）。 */
+  public static void clearSitePermissions(Context context) {
+    try {
+      SharedPreferences.Editor editor = getPrefsEditor(context);
+      String pref_key = context.getString(R.string.pref_sitepermissions_key);
+      editor.remove(pref_key);
+      editor.apply();
+    } catch (Throwable ignored) {
+    }
+  }
+
 }

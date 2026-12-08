@@ -158,6 +158,12 @@ public class WebViewSettingsMgr {
     // 非手势弹窗在 onCreateWindow 里后台开 + Toast，不抢前台。
     webSettings.setSupportMultipleWindows(true);
     webSettings.setJavaScriptCanOpenWindowsAutomatically(true);
+    // 网页定位（P1-6）：打开定位开关，站点请求位置时走
+    // WmWebChromeClient.onGeolocationPermissionsShowPrompt 弹
+    // 站点询问 + 系统定位权限，允许了才给位置；不开这个开关
+    // 页面拿到的永远是定位失败。无痕标签也开（询问时每次都问、
+    // 不记选择，隔离在 BrowserActivity_Base 那边做）。
+    webSettings.setGeolocationEnabled(true);
     if (Build.VERSION.SDK_INT >= 17) {
       webSettings.setMediaPlaybackRequiresUserGesture(false);
     }

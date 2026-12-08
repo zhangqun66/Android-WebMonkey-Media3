@@ -18,6 +18,7 @@
   <string name="menu_clear_data">清除数据</string>
   <string name="menu_restore_session">恢复上次标签</string>
   <string name="menu_add_home">添加到主屏幕</string>
+  <string name="menu_print">打印/存 PDF</string>
   <string name="menu_extract_cookie">提取Cookie</string>
   <string name="menu_copy_url">复制网址</string>
   <string name="menu_share">分享</string>
@@ -42,6 +43,7 @@
   <string translatable="false" name="pref_custom_searchengine_key">pref_custom_searchengine</string>
   <string translatable="false" name="pref_restoresession_key">pref_restoresession</string>
   <string translatable="false" name="pref_tabsession_key">pref_tabsession</string>
+  <string translatable="false" name="pref_sitepermissions_key">pref_sitepermissions</string>
 
   <!-- Settings -->
   <string translatable="false" name="pref_settings_key">settings_key</string>

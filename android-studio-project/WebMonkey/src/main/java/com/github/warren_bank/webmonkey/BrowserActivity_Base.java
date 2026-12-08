@@ -24,8 +24,10 @@ import at.pardus.android.webview.gm.run.WebViewClientGm;
 import at.pardus.android.webview.gm.run.WebViewGm;
 import at.pardus.android.webview.gm.store.ui.ScriptBrowser;
 
+import android.Manifest;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.Bitmap;
@@ -49,6 +51,8 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Rational;
@@ -64,6 +68,8 @@ import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
@@ -123,6 +129,22 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // 顶掉当前标签（用完清掉，之后的 onNewIntent 走常规路径）。
   private boolean restoringSession;
   private boolean restoredSessionAtStartup;
+
+  // 网页权限（P1-6）：同一时间只处理一个请求（站点询问对话框是
+  // 模态的，处理期间再来的请求直接拒绝，页面可重试）。pending*
+  // 记请求来自哪个标签，系统权限结果回来时标签已关就 deny，
+  // 不对失效请求 grant。REQUEST_CODE_WEB_PERMISSION 是
+  // onRequestPermissionsResult 的码（文件选择走 onActivityResult
+  // 的 3/4/5，不撞），取个没人用的。
+  private static final int REQUEST_CODE_WEB_PERMISSION = 7101;
+  private PermissionRequest pendingPermissionRequest;
+  private BrowserTab pendingPermissionTab;
+  private java.util.List<String> pendingGrantKinds;
+  private boolean pendingGrantDrm;
+  private GeolocationPermissions.Callback pendingGeoCallback;
+  private BrowserTab pendingGeoTab;
+  private String pendingGeoOrigin;
+  private AlertDialog pendingPermissionDialog;
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
@@ -1190,6 +1212,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_add_home) {
       addToHomeScreen();
       return true;
+    } else if (item.getItemId() == R.id.menu_print) {
+      printCurrentPage();
+      return true;
     } else if (item.getItemId() == R.id.menu_extract_cookie) {
       showCookieDialog();
       return true;
@@ -2191,7 +2216,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // ---- 清除数据中心（⋮ 菜单“清除数据”）----
 
   private static final String[] CLEAR_DATA_LABELS = new String[] {
-          "缓存", "Cookie", "站点数据", "历史记录"};
+          "缓存", "Cookie", "站点数据（含站点权限）", "历史记录"};
 
   /**
    * 清除数据中心：多选要清的项，点“清除所选”或“全部清除”都先
@@ -2273,8 +2298,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       }
       if (items[2]) {
         WebStorage.getInstance().deleteAllData();
+        // 站点权限记忆（P1-6）跟站点数据一起清：清完站点再请求
+        // 定位/摄像头/麦克风会重新弹站点询问。
+        SettingsUtils.clearSitePermissions(this);
         if (done.length() > 0) done.append("、");
-        done.append("站点数据");
+        done.append(CLEAR_DATA_LABELS[2]);
       }
       if (items[3]) {
         BrowserHistory.clear(this);
@@ -2892,6 +2920,451 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // ---------------------------------------------------------------------------------------------
   // WebView:
   // ---------------------------------------------------------------------------------------------
+
+  // ---------------------------------------------------------------------------------------------
+  // 网页权限（P1-6：定位/摄像头/麦克风）+ 打印/存 PDF（P2-3）
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * 权限种类（camera/mic/geo）对应的系统运行时权限；未知种类
+   * 返回 null。站点询问文案和记忆键也用这套种类名。
+   */
+  private static String systemPermissionForKind(String kind) {
+    if ("camera".equals(kind)) return Manifest.permission.CAMERA;
+    if ("mic".equals(kind)) return Manifest.permission.RECORD_AUDIO;
+    if ("geo".equals(kind)) return Manifest.permission.ACCESS_FINE_LOCATION;
+    return null;
+  }
+
+  private static String labelForKind(String kind) {
+    if ("camera".equals(kind)) return "摄像头";
+    if ("mic".equals(kind)) return "麦克风";
+    if ("geo".equals(kind)) return "你的位置";
+    return kind;
+  }
+
+  /** origin 归一化成记忆键（去尾部斜杠，摄像头和定位共用一套）。 */
+  private static String permissionOriginKey(String origin) {
+    if (origin == null) return "";
+    String key = origin.trim();
+    while (key.endsWith("/")) key = key.substring(0, key.length() - 1);
+    return key;
+  }
+
+  private static String permissionOriginHost(String originKey) {
+    try {
+      String host = Uri.parse(originKey).getHost();
+      if (host != null && host.length() > 0) return host;
+    } catch (Throwable ignored) {}
+    return originKey;
+  }
+
+  private boolean hasSystemPermission(String permission) {
+    try {
+      return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    } catch (Throwable e) {
+      return false;
+    }
+  }
+
+  /** 有没有网页权限请求正在处理（站点询问/等系统权限结果）。 */
+  private boolean webPermissionBusy() {
+    return pendingPermissionRequest != null || pendingGeoCallback != null
+            || pendingPermissionDialog != null;
+  }
+
+  private void clearPendingWebPermission() {
+    pendingPermissionRequest = null;
+    pendingPermissionTab = null;
+    pendingGrantKinds = null;
+    pendingGrantDrm = false;
+    pendingGeoCallback = null;
+    pendingGeoTab = null;
+    pendingGeoOrigin = null;
+    pendingPermissionDialog = null;
+  }
+
+  /**
+   * 站点请求摄像头/麦克风（WmWebChromeClient.onPermissionRequest
+   * 转发）。流程：DRM 直接 grant 保播放（不弹框）；摄像头/麦克风
+   * 非当前标签直接 deny（跟后台 SSL 同保守策略）；当前标签先看
+   * 站点记忆（无痕不读不写、每次都问），没记忆的种类弹站点
+   * 询问，允许后再走系统运行时权限，任一环节拒绝就 deny 对应
+   * 资源，页面拿到错误不崩。未知资源一律不 grant。
+   */
+  public void onWebPermissionRequest(WebView view, PermissionRequest request) {
+    if (request == null) return;
+    try {
+      boolean wantCamera = false;
+      boolean wantMic = false;
+      boolean wantDrm = false;
+      String[] resources = request.getResources();
+      if (resources != null) {
+        for (String resource : resources) {
+          if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+            wantCamera = true;
+          } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+            wantMic = true;
+          } else if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(resource)) {
+            wantDrm = true;
+          }
+        }
+      }
+
+      // 只要 DRM（或什么可 grant 的都没有）：直接处理，不弹框、
+      // 不分前后台——后台标签的视频也要 DRM 才能继续播。
+      if (!wantCamera && !wantMic) {
+        if (wantDrm) {
+          request.grant(new String[] {
+                  PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID});
+        } else {
+          request.deny();
+        }
+        return;
+      }
+
+      BrowserTab tab = tabForWebView(view);
+      if (tab == null || tab != currentTab() || webPermissionBusy()
+              || isFinishing()) {
+        request.deny();
+        return;
+      }
+
+      String originKey = permissionOriginKey(
+              request.getOrigin() == null ? "" : request.getOrigin().toString());
+      java.util.List<String> wanted = new java.util.ArrayList<String>();
+      if (wantCamera) wanted.add("camera");
+      if (wantMic) wanted.add("mic");
+
+      // 按站点记忆分拣：记过允许的直接进待 grant，记过拒绝的
+      // 丢掉，没记过的弹站点询问。无痕标签不读记忆、全部询问。
+      final java.util.List<String> approvedKinds =
+              new java.util.ArrayList<String>();
+      final java.util.List<String> askKinds =
+              new java.util.ArrayList<String>();
+      for (String kind : wanted) {
+        Boolean remembered = tab.incognito ? null
+                : SettingsUtils.getSitePermission(this, originKey, kind);
+        if (remembered == null) {
+          askKinds.add(kind);
+        } else if (remembered.booleanValue()) {
+          approvedKinds.add(kind);
+        }
+      }
+
+      if (askKinds.isEmpty()) {
+        finishWebPermissionRequest(tab, request, approvedKinds, wantDrm);
+        return;
+      }
+
+      final BrowserTab askTab = tab;
+      final PermissionRequest askRequest = request;
+      final boolean askDrm = wantDrm;
+      StringBuilder names = new StringBuilder();
+      for (String kind : askKinds) {
+        if (names.length() > 0) names.append("和");
+        names.append(labelForKind(kind));
+      }
+      pendingPermissionRequest = request;
+      pendingPermissionTab = tab;
+      AlertDialog dialog = new AlertDialog.Builder(this)
+              .setTitle("站点请求权限")
+              .setMessage(permissionOriginHost(originKey)
+                      + " 请求使用" + names.toString()
+                      + "。\n允许后还会向系统申请权限。")
+              .setPositiveButton("允许", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                  pendingPermissionDialog = null;
+                  if (!askTab.incognito) {
+                    for (String kind : askKinds) {
+                      SettingsUtils.setSitePermission(
+                              BrowserActivity_Base.this, originKey, kind, true);
+                    }
+                  }
+                  approvedKinds.addAll(askKinds);
+                  // pendingPermissionRequest 还留着：finish 里若要
+                  // 申请系统权限，靠它在结果回来时完成 grant。
+                  finishWebPermissionRequest(
+                          askTab, askRequest, approvedKinds, askDrm);
+                }
+              })
+              .setNegativeButton("拒绝", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                  pendingPermissionDialog = null;
+                  if (!askTab.incognito) {
+                    for (String kind : askKinds) {
+                      SettingsUtils.setSitePermission(
+                              BrowserActivity_Base.this, originKey, kind, false);
+                    }
+                  }
+                  finishWebPermissionRequest(
+                          askTab, askRequest, approvedKinds, askDrm);
+                }
+              })
+              .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                @Override
+                public void onCancel(DialogInterface dialog) {
+                  // 取消（返回键/点外面）= 这次不给询问的种类，
+                  // 但不记选择，下次还问；记过允许的照常 grant。
+                  pendingPermissionDialog = null;
+                  finishWebPermissionRequest(
+                          askTab, askRequest, approvedKinds, askDrm);
+                }
+              })
+              .show();
+      pendingPermissionDialog = dialog;
+    } catch (Throwable e) {
+      clearPendingWebPermission();
+      try {
+        request.deny();
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  /** 页面取消了权限请求：收掉询问对话框，清 pending，不 grant。 */
+  public void onWebPermissionRequestCanceled(PermissionRequest request) {
+    if (request != null && request == pendingPermissionRequest) {
+      if (pendingPermissionDialog != null) {
+        try {
+          pendingPermissionDialog.dismiss();
+        } catch (Throwable ignored) {}
+      }
+      clearPendingWebPermission();
+    }
+  }
+
+  /**
+   * 站点询问走完后收尾：待 grant 的种类查系统运行时权限，全有
+   * 就直接 grant，缺的先 requestPermissions、结果回来再 grant
+   * （见 onRequestPermissionsResult）。什么都 grant 不了就 deny。
+   */
+  private void finishWebPermissionRequest(BrowserTab tab,
+          PermissionRequest request, java.util.List<String> kinds,
+          boolean wantDrm) {
+    try {
+      java.util.List<String> missing = new java.util.ArrayList<String>();
+      for (String kind : kinds) {
+        String permission = systemPermissionForKind(kind);
+        if (permission != null && !hasSystemPermission(permission)
+                && !missing.contains(permission)) {
+          missing.add(permission);
+        }
+      }
+      if (missing.isEmpty()) {
+        grantWebPermission(tab, request, kinds, wantDrm);
+        return;
+      }
+      pendingPermissionRequest = request;
+      pendingPermissionTab = tab;
+      pendingGrantKinds = kinds;
+      pendingGrantDrm = wantDrm;
+      requestPermissions(
+              missing.toArray(new String[missing.size()]),
+              REQUEST_CODE_WEB_PERMISSION);
+    } catch (Throwable e) {
+      clearPendingWebPermission();
+      try {
+        request.deny();
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  /**
+   * 真正 grant：只 grant 系统权限已给的种类（+ DRM），一个都
+   * 没有就 deny。标签已关/请求已失效就 deny 兜底，不崩。
+   */
+  private void grantWebPermission(BrowserTab tab, PermissionRequest request,
+          java.util.List<String> kinds, boolean wantDrm) {
+    clearPendingWebPermission();
+    try {
+      if (tab == null || !tabs.contains(tab)) {
+        request.deny();
+        return;
+      }
+      java.util.List<String> grant = new java.util.ArrayList<String>();
+      if (wantDrm) {
+        grant.add(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID);
+      }
+      if (kinds != null) {
+        for (String kind : kinds) {
+          String permission = systemPermissionForKind(kind);
+          if (permission == null || !hasSystemPermission(permission)) continue;
+          if ("camera".equals(kind)) {
+            grant.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+          } else if ("mic".equals(kind)) {
+            grant.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+          }
+        }
+      }
+      if (grant.isEmpty()) {
+        request.deny();
+      } else {
+        request.grant(grant.toArray(new String[grant.size()]));
+      }
+    } catch (Throwable e) {
+      try {
+        request.deny();
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  /**
+   * 站点请求位置（WmWebChromeClient
+   * .onGeolocationPermissionsShowPrompt 转发）。流程跟摄像头/
+   * 麦克风一致：非当前标签直接拒绝；站点记忆（无痕不读不写）；
+   * 站点询问；系统定位权限；最后 callback.invoke。retain 一律
+   * false——记忆由我们自己存，清除站点数据时能一并清掉。
+   */
+  public void onWebGeolocationPrompt(WebView view, final String origin,
+          final GeolocationPermissions.Callback callback) {
+    if (callback == null) return;
+    try {
+      BrowserTab tab = tabForWebView(view);
+      if (tab == null || tab != currentTab() || webPermissionBusy()
+              || isFinishing()) {
+        callback.invoke(origin, false, false);
+        return;
+      }
+      final String originKey = permissionOriginKey(origin);
+      Boolean remembered = tab.incognito ? null
+              : SettingsUtils.getSitePermission(this, originKey, "geo");
+      if (remembered != null) {
+        if (remembered.booleanValue()) {
+          finishGeolocationPrompt(tab, origin, callback);
+        } else {
+          callback.invoke(origin, false, false);
+        }
+        return;
+      }
+      final BrowserTab askTab = tab;
+      pendingGeoCallback = callback;
+      pendingGeoTab = tab;
+      pendingGeoOrigin = origin;
+      AlertDialog dialog = new AlertDialog.Builder(this)
+              .setTitle("站点请求权限")
+              .setMessage(permissionOriginHost(originKey)
+                      + " 请求获取你的位置。\n允许后还会向系统申请权限。")
+              .setPositiveButton("允许", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                  pendingPermissionDialog = null;
+                  if (!askTab.incognito) {
+                    SettingsUtils.setSitePermission(
+                            BrowserActivity_Base.this, originKey, "geo", true);
+                  }
+                  finishGeolocationPrompt(askTab, origin, callback);
+                }
+              })
+              .setNegativeButton("拒绝", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                  pendingPermissionDialog = null;
+                  if (!askTab.incognito) {
+                    SettingsUtils.setSitePermission(
+                            BrowserActivity_Base.this, originKey, "geo", false);
+                  }
+                  clearPendingWebPermission();
+                  callback.invoke(origin, false, false);
+                }
+              })
+              .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                @Override
+                public void onCancel(DialogInterface dialog) {
+                  pendingPermissionDialog = null;
+                  clearPendingWebPermission();
+                  callback.invoke(origin, false, false);
+                }
+              })
+              .show();
+      pendingPermissionDialog = dialog;
+    } catch (Throwable e) {
+      clearPendingWebPermission();
+      try {
+        callback.invoke(origin, false, false);
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  /** 定位站点询问走完：系统定位权限有了就 invoke(true)，缺就申请。 */
+  private void finishGeolocationPrompt(BrowserTab tab, String origin,
+          GeolocationPermissions.Callback callback) {
+    try {
+      if (hasSystemPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+        clearPendingWebPermission();
+        callback.invoke(origin, true, false);
+        return;
+      }
+      pendingGeoCallback = callback;
+      pendingGeoTab = tab;
+      pendingGeoOrigin = origin;
+      requestPermissions(
+              new String[] {Manifest.permission.ACCESS_FINE_LOCATION},
+              REQUEST_CODE_WEB_PERMISSION);
+    } catch (Throwable e) {
+      clearPendingWebPermission();
+      try {
+        callback.invoke(origin, false, false);
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  /**
+   * 系统运行时权限结果（网页权限专用码）：回来按当前授权状态
+   * 完成 grant/invoke——用户给一部分就 grant 一部分，全拒就
+   * deny，页面拿到错误不崩。申请期间标签关了也在这里兜底。
+   */
+  @Override
+  public void onRequestPermissionsResult(int requestCode,
+          String[] permissions, int[] grantResults) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    if (requestCode != REQUEST_CODE_WEB_PERMISSION) return;
+    if (pendingPermissionRequest != null) {
+      grantWebPermission(pendingPermissionTab, pendingPermissionRequest,
+              pendingGrantKinds, pendingGrantDrm);
+    } else if (pendingGeoCallback != null) {
+      GeolocationPermissions.Callback callback = pendingGeoCallback;
+      BrowserTab tab = pendingGeoTab;
+      String origin = pendingGeoOrigin;
+      clearPendingWebPermission();
+      boolean allow = tab != null && tabs.contains(tab)
+              && hasSystemPermission(Manifest.permission.ACCESS_FINE_LOCATION);
+      try {
+        callback.invoke(origin, allow, false);
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  /**
+   * 打印/存 PDF（P2-3，⋮ 菜单）：当前标签交给系统打印框架，
+   * 系统界面里可选打印机或存 PDF。标题空用网址，空白页不调。
+   */
+  private void printCurrentPage() {
+    BrowserTab current = currentTab();
+    WebView webView = current != null ? current.webView
+            : (scriptBrowser != null ? scriptBrowser.getWebView() : null);
+    String url = currentUrl();
+    if (webView == null || url == null || url.length() == 0
+            || "about:blank".equals(url)) {
+      Toast.makeText(this, "当前页没有可打印的内容", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    try {
+      PrintManager printManager =
+              (PrintManager) getSystemService(Context.PRINT_SERVICE);
+      if (printManager == null) {
+        Toast.makeText(this, "系统打印不可用", Toast.LENGTH_SHORT).show();
+        return;
+      }
+      String title = currentTitle();
+      if (title == null || title.length() == 0) title = url;
+      PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter(title);
+      printManager.print(title, adapter, null);
+    } catch (Throwable e) {
+      Toast.makeText(this, "打印打开失败", Toast.LENGTH_SHORT).show();
+    }
+  }
 
   private void initWebView(BrowserTab tab) {
     WebViewGm webView = tab.webView;

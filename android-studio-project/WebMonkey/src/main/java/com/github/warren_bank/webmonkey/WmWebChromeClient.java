@@ -14,6 +14,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
@@ -86,6 +88,47 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
   public void onCloseWindow(WebView window) {
     if (activity instanceof BrowserActivity_Base) {
       ((BrowserActivity_Base) activity).onCloseWindow(window);
+    }
+  }
+
+  // 网页权限（P1-6）：站点请求摄像头/麦克风（getUserMedia）。
+  // 转给 BrowserActivity_Base 走“站点询问 → 系统运行时权限 →
+  // grant/deny”流程；后台标签的请求在那边直接 deny（跟 SSL
+  // 同保守策略），DRM（RESOURCE_PROTECTED_MEDIA_ID）直接
+  // grant 保播放。转不出去就 deny，页面拿到错误不崩。
+  @Override
+  public void onPermissionRequest(PermissionRequest request) {
+    if (activity instanceof BrowserActivity_Base) {
+      ((BrowserActivity_Base) activity).onWebPermissionRequest(webView, request);
+    } else {
+      try {
+        request.deny();
+      } catch (Exception ignored) {}
+    }
+  }
+
+  // 权限请求被页面取消（如导航走了）：通知 Activity 收掉还没
+  // 处理完的询问对话框，免得对着已失效的请求 grant。
+  @Override
+  public void onPermissionRequestCanceled(PermissionRequest request) {
+    if (activity instanceof BrowserActivity_Base) {
+      ((BrowserActivity_Base) activity).onWebPermissionRequestCanceled(request);
+    }
+  }
+
+  // 网页定位（P1-6）：站点请求位置（geolocation）。转给
+  // BrowserActivity_Base 走“站点询问 → 系统定位权限 →
+  // callback.invoke”流程；后台标签直接拒绝。转不出去就拒绝。
+  @Override
+  public void onGeolocationPermissionsShowPrompt(
+          String origin, GeolocationPermissions.Callback callback) {
+    if (activity instanceof BrowserActivity_Base) {
+      ((BrowserActivity_Base) activity)
+              .onWebGeolocationPrompt(webView, origin, callback);
+    } else {
+      try {
+        callback.invoke(origin, false, false);
+      } catch (Exception ignored) {}
     }
   }
 

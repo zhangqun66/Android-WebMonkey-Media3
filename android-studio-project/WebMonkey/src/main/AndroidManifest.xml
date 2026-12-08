@@ -13,7 +13,17 @@
   <!-- 第 1 期：读 /storage/emulated/0/lz/sojar.jar 需要所有文件访问权限（Android 11+） -->
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
+  <!-- 网页权限（P1-6）：网页请求定位/摄像头/麦克风时，先弹站点
+       询问、再走系统运行时权限，允许了才放行（见
+       BrowserActivity_Base 的网页权限处理）。uses-feature 全部
+       required=false，缺硬件的设备也能装。 -->
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
   <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+  <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
   <!-- required by: .file_input.CaptureImageFileHelper.hasCameraApp() -->
   <queries>

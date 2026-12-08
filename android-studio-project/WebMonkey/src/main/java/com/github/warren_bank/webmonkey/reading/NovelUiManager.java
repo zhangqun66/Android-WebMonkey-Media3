@@ -1226,7 +1226,7 @@ public class NovelUiManager {
             }
         }
         currentSegmentIndex = 0;
-        SpiderLog.log("tts-follow-fix4 segments rawLines=" + rawLines
+        SpiderLog.log("content-para-fix5 segments rawLines=" + rawLines
                 + " maxLine=" + maxLine + " display=" + currentSegments.size()
                 + " tts=" + ttsSegments.size());
     }

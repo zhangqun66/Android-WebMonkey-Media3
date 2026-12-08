@@ -2303,16 +2303,32 @@ public class ReadEngine {
      * 音频/视频（type 1/4）跳过 HTML 净化直接取链接；图片型（type 2）在文本后附上图片链接，
      * 至少别把内容净化成空；普通文本走原来的 evalHtml + <br>/<p> 转文本。
      */
-    /** 正文文本规范化：<br>/<p> 转真换行、去标签保段落；字面 \n（JSON 里
-     *  双重转义）且没有真换行时还原。纯文本原样返回，只统一 \r\n。 */
+    /** 正文文本规范化（content-para-fix5 全链路深查后统一入口，JSON/HTML/
+     *  @js:/正则/subContent 都走这里）：块级标签转真换行、去标签保段落；
+     *  字面 \n（JSON 里双重转义）且没有真换行时还原。纯文本原样返回，
+     *  只统一 \r\n——绝不把纯文本再喂 Jsoup.parse，段落换行和全角缩进
+     *  在重解析里会被当 HTML 空白处理掉。
+     *  旧版只转 <br>/<p>：段落包在 <div>/<section>/<li> 里的源站，
+     *  wholeText() 不给块边界加任何分隔，段与段直接粘成一大块
+     *  （text() 至少还给空格），这是 fix4 后仍漏网的段落丢失点。
+     *  对齐 Legado HtmlFormatter：div/p/br/hr/h/dd/dl 等块级都断行。 */
+    private static final Pattern CONTENT_HTML_TAG = Pattern.compile(
+            "(?i)</?(?:div|p|br|hr|span|a|img|b|i|u|em|strong|font|section|article|"
+            + "li|ul|ol|tr|td|th|table|h[1-6]|blockquote|pre|dd|dt|dl|script|style)[\\s>/]");
+    private static final Pattern CONTENT_BLOCK_TAG = Pattern.compile(
+            "(?i)</?(?:div|section|article|li|ul|ol|tr|table|h[1-6]|blockquote|pre|dd|dt|dl|hr)[^>]*>");
+
     private static String normalizeContentText(String v) {
         if (v == null) return "";
         String s = v.replace("\r\n", "\n").replace('\r', '\n');
-        if (s.indexOf('<') >= 0 && s.indexOf('>') > s.indexOf('<')) {
-            String html = s.replaceAll("(?i)<br[^>]*>", "\n");
+        if (CONTENT_HTML_TAG.matcher(s).find()) {
+            String html = s.replaceAll("(?is)<script[^>]*>.*?</script>", "");
+            html = html.replaceAll("(?is)<style[^>]*>.*?</style>", "");
+            html = html.replaceAll("(?i)<br[^>]*>", "\n");
             html = html.replaceAll("(?i)</p>\\s*<p[^>]*>", "\n\n");
-            html = html.replaceAll("(?i)<p[^>]*>", "");
+            html = html.replaceAll("(?i)<p[^>]*>", "\n");
             html = html.replaceAll("(?i)</p>", "\n\n");
+            html = CONTENT_BLOCK_TAG.matcher(html).replaceAll("\n");
             try {
                 String whole = Jsoup.parse(html).wholeText();
                 if (whole != null && whole.trim().length() > 0) return whole.trim();
@@ -2323,7 +2339,22 @@ public class ReadEngine {
         if (s.indexOf('\n') < 0 && s.indexOf("\\n") >= 0) {
             s = s.replace("\\n", "\n");
         }
-        return s.replace("&nbsp;", " ").trim();
+        return s.replace("&nbsp;", " ").replace("&ensp;", " ")
+                .replace("&emsp;", " ").trim();
+    }
+
+    /** 段落判别日志用：非空行数 / 最长行。 */
+    private static String paraStats(String text) {
+        if (text == null) return "lines=0 maxLine=0 chars=0";
+        int lines = 0;
+        int max = 0;
+        for (String line : text.split("\n")) {
+            String t = line.trim();
+            if (t.length() == 0) continue;
+            lines++;
+            if (t.length() > max) max = t.length();
+        }
+        return "lines=" + lines + " maxLine=" + max + " chars=" + text.length();
     }
 
     private static ContentPage parseContentPage(ReadSource src, ReadBook.ReadChapter chapter, String body,
@@ -2373,20 +2404,13 @@ public class ReadEngine {
             }
             String part = "";
             if (html.length() > 0) {
-                html = html.replaceAll("(?i)<br[^>]*>", "\n");
-                html = html.replaceAll("(?i)</p>\\s*<p[^>]*>", "\n\n");
-                html = html.replaceAll("(?i)<p[^>]*>", "");
-                html = html.replaceAll("(?i)</p>", "\n\n");
-                part = Jsoup.parse(html).text();
-                String whole = Jsoup.parse(html).wholeText();
-                // text() 会把换行折叠成空格。wholeText 只要含换行就优先用它：
-                // 原来按长度比，单 <br> 转出的单个 \n 与折叠出的单个空格等长，
-                // 条件不成立、段落换行被丢，整章挤成一大块（fix4 查实）。
-                if (whole != null && whole.trim().length() > 0
-                        && (whole.indexOf('\n') >= 0 || whole.trim().length() > part.length())) {
-                    part = whole.trim();
-                }
-                part = part.trim();
+                // evalHtml 返回的可能是 HTML（@html/无属性/XPath 元素），
+                // 也可能是纯文本（@text→allText、@js:、正则、ownText）。
+                // 统一走 normalizeContentText：HTML 块级标签断行保段落，
+                // 纯文本原样保留换行。旧版在这里只转 <br>/<p> 再
+                // Jsoup.parse 重解析：<div> 段落被 wholeText 粘连，
+                // 纯文本的段落换行也被当 HTML 空白（content-para-fix5）。
+                part = normalizeContentText(html);
                 if (type == 2) {
                     // A6：图片型保留图片链接，附在文本后（没图片渲染前至少别净化成空）。
                     try {
@@ -3268,7 +3292,8 @@ public class ReadEngine {
                     }
                     if (sub != null && sub.length() > 0) {
                         if (joined.length() > 0) joined += "\n";
-                        joined += sub;
+                        // subContent 可能是 HTML 片段，同样规范化保段落。
+                        joined += normalizeContentText(sub);
                     }
                 }
             } catch (Throwable t) {
@@ -3304,7 +3329,8 @@ public class ReadEngine {
             // A33：非卷章节且正文为空时抛错（卷章节前面已直接返回，不会走到这里）。
             throw new Exception("内容为空（源=" + srcName(src) + " 章节=" + chapter.name + "）");
         }
-        SpiderLog.log("native reading content src=" + src.name + " chapter=" + chapter.name + " chars=" + result.length());
+        SpiderLog.log("content-para-fix5 content src=" + src.name + " chapter=" + chapter.name
+                + " pages=" + pages + " " + paraStats(result));
         return result;
     }
 }

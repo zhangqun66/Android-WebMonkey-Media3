@@ -518,16 +518,38 @@ public class ReadRule {
         return sb.toString();
     }
 
-    /** 一组元素的文本用 "\n" 连接（Legado getString 的多命中连接方式，见 §2 A4），空文本跳过。 */
+    /** 一组元素的文本用 "\n" 连接（Legado getString 的多命中连接方式，见 §2 A4），空文本跳过。
+     *  元素内含 <br>/块级子元素时不用 el.text()（会把段落换行折叠成空格，
+     *  正文规则尾部 @js: 段和无属性兜底都经这里，段落在这里被吃掉；
+     *  content-para-fix5）：块级标签先断行再取 wholeText。普通字段
+     *  （标题/链接文本，无块级结构）仍走 text()，行为不变。 */
     private static String joinTexts(Elements els) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < els.size(); i++) {
-            String t = els.get(i).text();
+            String t = elementText(els.get(i));
             if (t == null || t.length() == 0) continue;
             if (sb.length() > 0) sb.append("\n");
             sb.append(t);
         }
         return sb.toString();
+    }
+
+    private static String elementText(Element el) {
+        if (el == null) return "";
+        if (el.select("br,p,div,section,article,li,tr,h1,h2,h3,h4,h5,h6,blockquote,pre").isEmpty()) {
+            return el.text();
+        }
+        String html = el.html();
+        html = html.replaceAll("(?is)<script[^>]*>.*?</script>", "");
+        html = html.replaceAll("(?is)<style[^>]*>.*?</style>", "");
+        html = html.replaceAll("(?i)<br[^>]*>", "\n");
+        html = html.replaceAll("(?i)</?(?:p|div|section|article|li|ul|ol|tr|table|h[1-6]|blockquote|pre|dd|dt|dl|hr)[^>]*>", "\n");
+        try {
+            String whole = Jsoup.parse(html).wholeText();
+            if (whole != null && whole.trim().length() > 0) return whole.trim();
+        } catch (Throwable ignored) {
+        }
+        return el.text();
     }
 
     private static String joinStrings(List<String> list) {
@@ -1215,6 +1237,17 @@ public class ReadRule {
                 if (i > 0) sb.append("\n");
                 sb.append(els.get(i).html());
             }
+            if (els.isEmpty()) {
+                // XPath 选的是 text() 节点时没有元素可取 HTML，
+                // 退回字符串结果逐行连接，别把整章正文取成空。
+                List<String> strs = evalXpathStrings(body, baseUrl, stripPrefix(ruleBody), null);
+                for (int i = 0; i < strs.size(); i++) {
+                    String s = strs.get(i) == null ? "" : strs.get(i).trim();
+                    if (s.length() == 0) continue;
+                    if (sb.length() > 0) sb.append("\n");
+                    sb.append(s);
+                }
+            }
             return applyHashReplace(sb.toString(), hp);
         }
         // CSS：链里有 @js:/js: 段时走 evalStringInner（返回 JS 算出的文本）
@@ -1264,7 +1297,15 @@ public class ReadRule {
         if ("all".equals(attr)) return el.outerHtml();
         if ("text".equals(attr)) return el.text();
         if ("allText".equals(attr)) return el.wholeText();
-        if ("ownText".equals(attr)) return el.ownText();
+        // ownText：Jsoup 把 <br> 分隔的多个直接文本节点用空格粘连，
+        // 段落边界丢失；多节点时用 "\n" 连接（单节点行为不变）。
+        if ("ownText".equals(attr)) {
+            if (!el.select("br").isEmpty()) {
+                String nodes = textNodesOf(el);
+                if (nodes.length() > 0) return nodes;
+            }
+            return el.ownText();
+        }
         if ("textNodes".equals(attr)) return textNodesOf(el);
         return el.attr(attr);
     }

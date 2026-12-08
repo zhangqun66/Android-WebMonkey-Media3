@@ -1,0 +1,156 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
+index f60c882..c680582 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/NovelUiManager.java
+@@ -170,8 +170,8 @@ public class NovelUiManager {
+     private List<String> currentSegments = new ArrayList<>();
+     private int currentSegmentIndex = 0;
+ 
+-    // TTS 跟读：翻页后从屏幕中间那段开始读。滚动停稳 400ms 后同步一次，
+-    // 正在播就停掉当前句、从新段起读；没在播只改下标，等点播放时从那读。
++    // TTS 跟读：滚动后从页面起始（顶部第一可见段）开始读，停稳 100ms 内
++    // 立即重起（tts-follow-fix2）；没在播只改下标，等点播放时从页面起始读。
+     private Runnable ttsSyncRunnable = null;
+     private boolean pendingStartTTS = false;
+     private boolean pendingStartSyncToScreen = true;
+@@ -957,8 +957,17 @@ public class NovelUiManager {
+             sb.append("\n");
+             for (int k = 0; k < paragraphSpacing; k++) sb.append("\n");
+         }
+-        readerSpannable = sb;
+-        readerText.setText(sb);
++        // 关键：readerText 开了 setTextIsSelectable(true)，BufferType 是 SPANNABLE，
++        // setText(sb) 会把 sb 复制成一份新的 Spannable 显示。readerSpannable 若还指
++        // 向 sb 原件，后面朗读高亮 span 加在原件上、屏幕上那份没有，永远看不见
++        // （旧版 20% 红底和上批反色都栽在这里）。必须绑回实际显示的那份文本。
++        readerText.setText(sb, TextView.BufferType.SPANNABLE);
++        CharSequence shown = readerText.getText();
++        readerSpannable = (shown instanceof SpannableStringBuilder)
++                ? (SpannableStringBuilder) shown : sb;
++        // 朗读中重渲染（双语切换/换章渲染）会换掉整份文本，高亮 span 随之消失，
++        // 渲染完立刻按当前段重加，别等下一段才亮。
++        if (isAutoReading) highlightCurrentSegment(false);
+         if (readerScroll != null) {
+             if (pendingScrollY > 0) {
+                 final int y = pendingScrollY;
+@@ -1288,7 +1297,7 @@ public class NovelUiManager {
+             public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
+                 currentScrollY = scrollY;
+                 // 只有人工拖动/惯性滚动才同步朗读位置。朗读自己的跟随滚动
+-                // 不能再触发同步，否则停稳后可能按屏幕中间段跳段、反复重起。
++                // 不能再触发同步，否则停稳后可能按页面起始段跳段、反复重起。
+                 if (ttsFollowScrolling && Math.abs(scrollY - ttsFollowTargetY) <= 2) {
+                     ttsFollowScrolling = false;
+                 } else if (isAutoReading && ttsManualScrollActive && scrollY != oldScrollY) {
+@@ -1489,29 +1498,30 @@ public class NovelUiManager {
+         } catch (Exception e) {}
+         isAutoReading = true;
+         hideMenus(); updateTTSUI();
+-        // 手动点播放：从当前屏幕中间那段起读。自动跨章续读传 false，
+-        // 从新章第一段读，不能同步到屏幕中间跳过开头。
+-        if (syncToScreen) syncTTSPositionToScreen();
++        // 手动点播放：从当前页面起始（顶部第一可见段）起读，与滚动后重起一致。
++        // 自动跨章续读传 false，从新章第一段读。
++        if (syncToScreen) syncTTSPositionToPageTop();
++        SpiderLog.log("tts-follow-fix2 start seg=" + currentSegmentIndex
++                + " syncToScreen=" + syncToScreen);
+         readNextSegment();
+     }
+ 
+     /**
+-     * TTS 跟读：找到屏幕中间那段，把 currentSegmentIndex 指过去。
+-     * 返回 true 表示下标变了（需要重起朗读），false 表示本来就在那段。
+-     * 用 Layout 把屏幕中点的 Y 换算成字符偏移，再在 segmentRanges 里找
+-     * 包含这个偏移的段。找不到（还没排版好）返回 false。
++     * TTS 跟读：找到当前页面起始段（顶部第一可见段），把 currentSegmentIndex
++     * 指过去。返回 true 表示下标变了，false 表示本来就在那段/还没排版好。
++     * 用 Layout 把页面顶部的 Y 换算成字符偏移，再在 segmentRanges 里找
++     * 第一个结束位置在偏移之后的段（顶部落在标题/空行时就是下一段）。
+      */
+-    private boolean syncTTSPositionToScreen() {
++    private boolean syncTTSPositionToPageTop() {
+         if (readerText == null || readerScroll == null) return false;
+         if (currentSegments.isEmpty() || segmentRanges.isEmpty()) return false;
+         try {
+             Layout layout = readerText.getLayout();
+             if (layout == null) return false;
+-            int midY = readerScroll.getScrollY() + readerScroll.getHeight() / 2
+-                    - readerText.getPaddingTop();
+-            if (midY < 0) midY = 0;
+-            int line = layout.getLineForVertical(midY);
+-            int offset = (layout.getLineStart(line) + layout.getLineEnd(line)) / 2;
++            int topY = readerScroll.getScrollY() - readerText.getPaddingTop() + 1;
++            if (topY < 0) topY = 0;
++            int line = layout.getLineForVertical(topY);
++            int offset = layout.getLineStart(line);
+             int idx = -1;
+             int count = Math.min(segmentRanges.size(), currentSegments.size());
+             for (int i = 0; i < count; i++) {
+@@ -1528,8 +1538,12 @@ public class NovelUiManager {
+         }
+     }
+ 
+-    /** 滚动停稳后同步一次 TTS 位置（防抖 400ms）：用户翻页停下，
+-     *  朗读就从停下的那页中间段起读。下标没变就不重起。 */
++    /** 人工滚动后立即从页面起始段重起朗读。延迟构成原来是：滚动中每次
++     *  onScrollChange 都把 400ms 防抖重新计时（惯性滚动/翻页动画全程都在
++     *  重置），停稳后再等 400ms，再 tts.stop() 等引擎停、再 speak——叠起来
++     *  就是用户说的“等半天”。现在防抖只留 100ms（滚动一停就触发），且不再
++     *  先 stop：readNextSegment 用 QUEUE_FLUSH 直接抢占旧 utterance。
++     *  滚动过就从页面顶部段重起，哪怕顶部段恰好是正在读的那段也从头读。 */
+     private void scheduleTTSSync() {
+         if (mHandler == null) return;
+         if (ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
+@@ -1538,16 +1552,15 @@ public class NovelUiManager {
+             public void run() {
+                 ttsManualScrollActive = false;
+                 if (!isAutoReading || tts == null) return;
+-                if (syncTTSPositionToScreen()) {
+-                    // 先作废旧 utterance 的回调，再 stop，避免旧 onError
+-                    // 把新段下标又往后推一段。
+-                    ttsGeneration++;
+-                    try { tts.stop(); } catch (Throwable ignored) {}
+-                    readNextSegment();
+-                }
++                syncTTSPositionToPageTop();
++                // 先作废旧 utterance 的回调，避免旧 onError/onDone
++                // 把新段下标又往后推一段。QUEUE_FLUSH 抢占，不等旧段读完。
++                ttsGeneration++;
++                SpiderLog.log("tts-follow-fix2 scroll restart seg=" + currentSegmentIndex);
++                readNextSegment();
+             }
+         };
+-        mHandler.postDelayed(ttsSyncRunnable, 400);
++        mHandler.postDelayed(ttsSyncRunnable, 100);
+     }
+ 
+     /** 预读下一章：本章渲染完后在后台拉下一章，缓存起来；
+@@ -1625,8 +1638,16 @@ public class NovelUiManager {
+         });
+     }
+ 
+-    private void highlightCurrentSegment() {
+-        if (readerText == null || readerSpannable == null || !isAutoReading) return;
++    private void highlightCurrentSegment() { highlightCurrentSegment(true); }
++
++    private void highlightCurrentSegment(boolean followScroll) {
++        if (readerText == null || !isAutoReading) return;
++        // 保险：高亮必须加在屏幕上实际显示的那份文本上（见 renderText 注释）。
++        CharSequence shown = readerText.getText();
++        if (shown instanceof SpannableStringBuilder) {
++            readerSpannable = (SpannableStringBuilder) shown;
++        }
++        if (readerSpannable == null) return;
+         clearHighlight();
+         if (currentSegmentIndex < 0 || currentSegmentIndex >= segmentRanges.size()) return;
+         int[] r = segmentRanges.get(currentSegmentIndex);
+@@ -1644,6 +1665,9 @@ public class NovelUiManager {
+         readerSpannable.setSpan(currentHighlightSpan, r[0], r[1], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+         readerSpannable.setSpan(currentHighlightTextSpan, r[0], r[1], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+         readerText.invalidate();
++        SpiderLog.log("tts-follow-fix2 highlight seg=" + currentSegmentIndex
++                + " range=" + r[0] + "-" + r[1] + " darkBg=" + darkBg);
++        if (!followScroll) return;
+         final int start = r[0];
+         readerText.post(new Runnable() {
+             @Override

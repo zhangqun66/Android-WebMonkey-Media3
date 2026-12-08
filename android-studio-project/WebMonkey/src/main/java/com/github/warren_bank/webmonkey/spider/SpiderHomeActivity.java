@@ -1521,6 +1521,15 @@ public class SpiderHomeActivity extends Activity {
             }
             return;
         }
+        // 搜索结果界面（searchMode）或“搜索”tab（__search__ 伪分类，含恢复的
+        // 上次结果）按系统返回键，等同点界面里的返回（btnBackToCat）：退回
+        // 搜索前那个真实分类，留在影视里，不退出。键盘弹出时系统先收键盘，
+        // 不会走到这里。影视主页根状态不进这个分支，照旧 super 退出。
+        if (searchMode || SEARCH_TID.equals(currentTid)) {
+            SpiderLog.log("native home search back key exit search");
+            exitSearchMode();
+            return;
+        }
         super.onBackPressed();
     }
 

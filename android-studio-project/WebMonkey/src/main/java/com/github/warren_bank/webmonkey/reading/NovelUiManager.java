@@ -75,6 +75,7 @@ public class NovelUiManager {
     private SpannableStringBuilder readerSpannable;
     private List<int[]> segmentRanges = new ArrayList<>();
     private Object currentHighlightSpan;
+    private Object currentHighlightTextSpan;
     private PopupWindow translatePopup;
     private int lastSelStart = -1;
     private int lastSelEnd = -1;
@@ -172,6 +173,13 @@ public class NovelUiManager {
     // TTS 跟读：翻页后从屏幕中间那段开始读。滚动停稳 400ms 后同步一次，
     // 正在播就停掉当前句、从新段起读；没在播只改下标，等点播放时从那读。
     private Runnable ttsSyncRunnable = null;
+    private boolean pendingStartTTS = false;
+    private boolean pendingStartSyncToScreen = true;
+    private int ttsGeneration = 0;
+    private boolean ttsFollowScrolling = false;
+    private int ttsFollowTargetY = -1;
+    private boolean ttsManualScrollActive = false;
+    private int ttsTouchStartScrollY = 0;
 
     // 预读下一章：切章时秒出。只缓存一章，章变了就失效。
     private int prefetchedChapterIndex = -1;
@@ -660,14 +668,14 @@ public class NovelUiManager {
                 renderText(chapter.title);
                 showLoading(false);
                 isChapterLoading = false;
-                if (isAutoReading) mHandler.postDelayed(() -> startTTS(), 500);
+                if (isAutoReading) mHandler.postDelayed(new Runnable() { @Override public void run() { startTTS(false); } }, 500);
                 prefetchNextChapter();
             });
         } else {
             renderText(chapter.title);
             showLoading(false);
             isChapterLoading = false;
-            if (isAutoReading) mHandler.postDelayed(() -> startTTS(), 500);
+            if (isAutoReading) mHandler.postDelayed(new Runnable() { @Override public void run() { startTTS(false); } }, 500);
             prefetchNextChapter();
         }
     }
@@ -927,6 +935,7 @@ public class NovelUiManager {
         SpannableStringBuilder sb = new SpannableStringBuilder();
         segmentRanges.clear();
         currentHighlightSpan = null;
+        currentHighlightTextSpan = null;
         int titleStart = sb.length();
         sb.append(title).append("\n\n");
         sb.setSpan(new AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), titleStart, titleStart + title.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -1142,10 +1151,13 @@ public class NovelUiManager {
     }
 
     private void clearHighlight() {
-        if (readerSpannable != null && currentHighlightSpan != null) {
-            readerSpannable.removeSpan(currentHighlightSpan);
-            currentHighlightSpan = null;
+        if (readerSpannable != null) {
+            if (currentHighlightSpan != null) readerSpannable.removeSpan(currentHighlightSpan);
+            if (currentHighlightTextSpan != null) readerSpannable.removeSpan(currentHighlightTextSpan);
         }
+        currentHighlightSpan = null;
+        currentHighlightTextSpan = null;
+        if (readerText != null) readerText.invalidate();
     }
     private void processSegments(String text) {
         currentSegments.clear();
@@ -1250,6 +1262,20 @@ public class NovelUiManager {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (tapDetector != null) tapDetector.onTouchEvent(event);
+                if (readerScroll != null) {
+                    int action = event.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        ttsTouchStartScrollY = readerScroll.getScrollY();
+                        ttsFollowScrolling = false;
+                        if (mHandler != null && ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
+                    } else if (action == MotionEvent.ACTION_MOVE) {
+                        if (Math.abs(readerScroll.getScrollY() - ttsTouchStartScrollY) > dpToPx(v.getContext(), 8)) {
+                            ttsManualScrollActive = true;
+                        }
+                    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        if (isAutoReading && ttsManualScrollActive) scheduleTTSSync();
+                    }
+                }
                 return false; // 只观察不消费：滚动、长按选词都照常
             }
         };
@@ -1261,10 +1287,13 @@ public class NovelUiManager {
             @Override
             public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
                 currentScrollY = scrollY;
-                // 朗读中用户翻页：停稳 400ms 后从停下的那页中间段起读。
-                // 朗读自己的跟读滚动（highlightCurrentSegment）也会触发这里，
-                // 但那时中间段就是当前段，下标不变，不会重起。
-                if (isAutoReading && scrollY != oldScrollY) scheduleTTSSync();
+                // 只有人工拖动/惯性滚动才同步朗读位置。朗读自己的跟随滚动
+                // 不能再触发同步，否则停稳后可能按屏幕中间段跳段、反复重起。
+                if (ttsFollowScrolling && Math.abs(scrollY - ttsFollowTargetY) <= 2) {
+                    ttsFollowScrolling = false;
+                } else if (isAutoReading && ttsManualScrollActive && scrollY != oldScrollY) {
+                    scheduleTTSSync();
+                }
                 // 防乱翻页：smoothScrollBy 动画期间这里会连续回调很多次，
                 // 且换章时文本先清空、子视图变矮，旧 scrollY 会让“到底”条件
                 // 一直成立。四个守卫缺一不可：
@@ -1310,12 +1339,14 @@ public class NovelUiManager {
         } else if (py <= 0.3f || px <= 0.3f) {
             if (readerScroll.canScrollVertically(-1)) {
                 readerScroll.smoothScrollBy(0, -(readerScroll.getHeight() - 50));
+                if (isAutoReading) { ttsManualScrollActive = true; scheduleTTSSync(); }
             } else {
                 prevChapter();
             }
         } else if (py >= 0.7f || px >= 0.7f) {
             if (readerScroll.canScrollVertically(1)) {
                 readerScroll.smoothScrollBy(0, readerScroll.getHeight() - 50);
+                if (isAutoReading) { ttsManualScrollActive = true; scheduleTTSSync(); }
             } else {
                 nextChapter();
             }
@@ -1379,6 +1410,7 @@ public class NovelUiManager {
                     int langResult = tts.setLanguage(Locale.CHINA);
                     if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
                         ttsInitialized = false;
+                        pendingStartTTS = false;
                         mHandler.post(() -> {
                             Toast.makeText(act, "当前生效的语音引擎不支持中文朗读！", Toast.LENGTH_SHORT).show();
                             if (panelPlayPauseIcon != null) panelPlayPauseIcon.setImageResource(android.R.drawable.ic_media_play);
@@ -1390,6 +1422,13 @@ public class NovelUiManager {
                 tts.setSpeechRate(ttsSpeed);
                 ttsInitialized = true;
                 mHandler.post(() -> updateTTSVoiceText());
+                if (pendingStartTTS) {
+                    final boolean syncToScreen = pendingStartSyncToScreen;
+                    pendingStartTTS = false;
+                    mHandler.post(new Runnable() {
+                        @Override public void run() { startTTS(syncToScreen); }
+                    });
+                }
                 // 诊断：把实际用的引擎、系统默认引擎、中文语音清单、语速都记到日志里，
                 // 下次发日志能看到底是哪个引擎、哪个语音在读
                 try {
@@ -1414,6 +1453,7 @@ public class NovelUiManager {
                 }
             } else {
                 ttsInitialized = false;
+                pendingStartTTS = false;
                 mHandler.post(() -> Toast.makeText(act, "TTS 初始化失败", Toast.LENGTH_SHORT).show());
             }
         };
@@ -1428,11 +1468,20 @@ public class NovelUiManager {
             e.printStackTrace();
         }
     }
-    private void startTTS() {
-        if (!ttsInitialized) { initTTS(getActivity()); return; }
-        if (tts != null) tts.setSpeechRate(ttsSpeed);
-        if (currentSegments.isEmpty()) return;
+    private void startTTS() { startTTS(true); }
 
+    private void startTTS(boolean syncToScreen) {
+        if (currentSegments.isEmpty()) return;
+        if (!ttsInitialized) {
+            // 首次点朗读时引擎还没初始化完：记下待启动，onInit 成功后自动开读，
+            // 不能让用户再点一次。
+            pendingStartTTS = true;
+            pendingStartSyncToScreen = syncToScreen;
+            initTTS(getActivity());
+            return;
+        }
+        pendingStartTTS = false;
+        if (tts != null) tts.setSpeechRate(ttsSpeed);
         try {
             if (wakeLock != null && !wakeLock.isHeld()) {
                 wakeLock.acquire(4 * 60 * 60 * 1000L);
@@ -1440,8 +1489,9 @@ public class NovelUiManager {
         } catch (Exception e) {}
         isAutoReading = true;
         hideMenus(); updateTTSUI();
-        // 点播放就从当前屏幕中间那段起读，而不是从上次停的那句接着读。
-        syncTTSPositionToScreen();
+        // 手动点播放：从当前屏幕中间那段起读。自动跨章续读传 false，
+        // 从新章第一段读，不能同步到屏幕中间跳过开头。
+        if (syncToScreen) syncTTSPositionToScreen();
         readNextSegment();
     }
 
@@ -1457,15 +1507,19 @@ public class NovelUiManager {
         try {
             Layout layout = readerText.getLayout();
             if (layout == null) return false;
-            int midY = readerScroll.getScrollY() + readerScroll.getHeight() / 2;
+            int midY = readerScroll.getScrollY() + readerScroll.getHeight() / 2
+                    - readerText.getPaddingTop();
+            if (midY < 0) midY = 0;
             int line = layout.getLineForVertical(midY);
-            int offset = layout.getLineStart(line);
+            int offset = (layout.getLineStart(line) + layout.getLineEnd(line)) / 2;
             int idx = -1;
-            for (int i = 0; i < segmentRanges.size() && i < currentSegments.size(); i++) {
+            int count = Math.min(segmentRanges.size(), currentSegments.size());
+            for (int i = 0; i < count; i++) {
                 int[] r = segmentRanges.get(i);
-                if (r != null && offset >= r[0] && offset < r[1]) { idx = i; break; }
+                if (r == null) continue;
+                if (offset < r[1]) { idx = i; break; }
             }
-            if (idx < 0) return false;
+            if (idx < 0) idx = count - 1;
             if (idx == currentSegmentIndex) return false;
             currentSegmentIndex = idx;
             return true;
@@ -1482,8 +1536,12 @@ public class NovelUiManager {
         ttsSyncRunnable = new Runnable() {
             @Override
             public void run() {
+                ttsManualScrollActive = false;
                 if (!isAutoReading || tts == null) return;
                 if (syncTTSPositionToScreen()) {
+                    // 先作废旧 utterance 的回调，再 stop，避免旧 onError
+                    // 把新段下标又往后推一段。
+                    ttsGeneration++;
                     try { tts.stop(); } catch (Throwable ignored) {}
                     readNextSegment();
                 }
@@ -1519,25 +1577,52 @@ public class NovelUiManager {
         if (!isAutoReading || tts == null) return;
         if (currentSegmentIndex >= currentSegments.size()) {
             if (isAutoLoadNextChapter && currentChapterIndex < chapterList.size() - 1) {
-                if (tts != null) tts.stop();
-                mHandler.post(() -> nextChapter());
+                ttsGeneration++;
+                try { tts.stop(); } catch (Throwable ignored) {}
+                mHandler.post(new Runnable() {
+                    @Override public void run() { nextChapter(); }
+                });
                 return;
             } else { stopTTS(); return; }
         }
+        final int generation = ++ttsGeneration;
+        final int segmentIndex = currentSegmentIndex;
+        final String utteranceId = "seg-" + generation + "-" + segmentIndex;
         HashMap<String, String> params = new HashMap<>();
-        params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "id");
+        params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId);
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            @Override public void onStart(String s) { mHandler.post(() -> highlightCurrentSegment()); }
-            @Override public void onDone(String s) { currentSegmentIndex++; readNextSegment(); }
-            @Override public void onError(String s) { currentSegmentIndex++; readNextSegment(); }
+            @Override public void onStart(String s) {
+                if (!utteranceId.equals(s) || generation != ttsGeneration) return;
+                mHandler.post(new Runnable() {
+                    @Override public void run() {
+                        if (generation == ttsGeneration) highlightCurrentSegment();
+                    }
+                });
+            }
+            @Override public void onDone(String s) { advanceAfterUtterance(utteranceId, generation); }
+            @Override public void onError(String s) { advanceAfterUtterance(utteranceId, generation); }
         });
-        // 每段按内容语言选发音：划词朗读改过语言后，整章朗读不会一直用错的发音。
         try {
-            String seg = currentSegments.get(currentSegmentIndex);
+            String seg = currentSegments.get(segmentIndex);
             if (seg.matches(".*[\\u4e00-\\u9fa5]+.*")) tts.setLanguage(Locale.CHINA);
             else tts.setLanguage(Locale.US);
         } catch (Throwable ignored) {}
-        tts.speak(currentSegments.get(currentSegmentIndex), TextToSpeech.QUEUE_FLUSH, params);
+        // 不等引擎 onStart，先反色并跟随；部分引擎 onStart 迟到/不回调时也看得见。
+        highlightCurrentSegment();
+        int result = tts.speak(currentSegments.get(segmentIndex), TextToSpeech.QUEUE_FLUSH, params);
+        if (result == TextToSpeech.ERROR) advanceAfterUtterance(utteranceId, generation);
+    }
+
+    private void advanceAfterUtterance(final String utteranceId, final int generation) {
+        mHandler.post(new Runnable() {
+            @Override public void run() {
+                if (!isAutoReading || generation != ttsGeneration) return;
+                // 同一段只推进一次；推进前先作废本段后续重复回调。
+                ttsGeneration++;
+                currentSegmentIndex++;
+                readNextSegment();
+            }
+        });
     }
 
     private void highlightCurrentSegment() {
@@ -1545,31 +1630,59 @@ public class NovelUiManager {
         clearHighlight();
         if (currentSegmentIndex < 0 || currentSegmentIndex >= segmentRanges.size()) return;
         int[] r = segmentRanges.get(currentSegmentIndex);
-        currentHighlightSpan = new BackgroundColorSpan(0x33D32F2F);
+        if (r == null || r[1] <= r[0]) return;
+        // 真反色：深色阅读底用黄底黑字，浅色底用深底白字。
+        // 原来只有 20% 透明红底，在米黄/深色主题上几乎看不出来。
+        int bg = bgColor;
+        double luminance = (0.299 * Color.red(bg) + 0.587 * Color.green(bg)
+                + 0.114 * Color.blue(bg)) / 255.0;
+        boolean darkBg = isNightMode || luminance < 0.45;
+        int highlightBg = darkBg ? 0xFFFFD54F : 0xFF263238;
+        int highlightFg = darkBg ? 0xFF000000 : 0xFFFFFFFF;
+        currentHighlightSpan = new BackgroundColorSpan(highlightBg);
+        currentHighlightTextSpan = new ForegroundColorSpan(highlightFg);
         readerSpannable.setSpan(currentHighlightSpan, r[0], r[1], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-        // 提速：以前这里每句都调一次 readerText.setText(readerSpannable)，
-        // 整章重排版一次，听几千章的书越听越卡、甚至崩掉重起。
-        // readerSpannable 就是 TextView 正在显示的那份文本，改 span
-        // 它自己会重画，只 invalidate 就够了，不用重排版。
+        readerSpannable.setSpan(currentHighlightTextSpan, r[0], r[1], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         readerText.invalidate();
-        // 把当前句滚到屏幕中间
         final int start = r[0];
         readerText.post(new Runnable() {
             @Override
             public void run() {
+                if (!isAutoReading || ttsManualScrollActive) return;
                 Layout layout = readerText.getLayout();
                 if (layout == null || readerScroll == null) return;
                 int line = layout.getLineForOffset(start);
-                int top = layout.getLineTop(line);
-                int y = top - readerScroll.getHeight() / 2;
+                int top = layout.getLineTop(line) + readerText.getPaddingTop();
+                int viewport = readerScroll.getHeight();
+                if (viewport <= 0) return;
+                int y = top - (int) (viewport * 0.38f);
+                View child = readerScroll.getChildAt(0);
+                int maxY = child == null ? y : Math.max(0, child.getHeight() - viewport);
                 if (y < 0) y = 0;
-                readerScroll.smoothScrollTo(0, y);
+                if (y > maxY) y = maxY;
+                if (Math.abs(y - readerScroll.getScrollY()) <= 2) return;
+                final int targetY = y;
+                ttsFollowTargetY = targetY;
+                ttsFollowScrolling = true;
+                readerScroll.smoothScrollTo(0, targetY);
+                // 目标因内容高度变化到不了时，超时解除跟随标记，避免永久吞掉人工同步。
+                mHandler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (ttsFollowTargetY == targetY) ttsFollowScrolling = false;
+                    }
+                }, 900);
             }
         });
     }
 
     private void stopTTS() {
         isAutoReading = false;
+        pendingStartTTS = false;
+        ttsGeneration++;
+        ttsManualScrollActive = false;
+        ttsFollowScrolling = false;
+        if (mHandler != null && ttsSyncRunnable != null) mHandler.removeCallbacks(ttsSyncRunnable);
+        clearHighlight();
         if (tts != null) tts.stop();
         try { if (wakeLock != null && wakeLock.isHeld()) { wakeLock.release(); } } catch (Exception e) {}
         updateTTSUI();
@@ -1622,6 +1735,7 @@ public class NovelUiManager {
         readerSpannable = null;
         segmentRanges.clear();
         currentHighlightSpan = null;
+        currentHighlightTextSpan = null;
 
         if (wrapper != null) {
             ViewGroup parent = (ViewGroup) wrapper.getParent();

@@ -11,8 +11,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Bundle;
 import android.text.SpannableString;
+import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.TextUtils;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -527,7 +531,11 @@ public class SpiderDetailActivity extends Activity {
             descSection.setVisibility(View.VISIBLE);
             // 第 11 期 fix11：简介先去 HTML 标签再显示（有些站给的是
             // "<p>&nbsp;一个虔诚的…</p>"，直接显示会把标签原样露出来）。
-            tvDesc.setText(SpiderHelper.stripHtml(v.vod_content));
+            SpannableStringBuilder desc = new SpannableStringBuilder();
+            appendLinkSegs(desc, SpiderHelper.stripHtml(v.vod_content));
+            tvDesc.setText(desc);
+            tvDesc.setMovementMethod(LinkMovementMethod.getInstance());
+            tvDesc.setHighlightColor(0x00000000);
             tvDesc.setMaxLines(3);
             descExpanded = false;
             btnDescToggle.setText("展开简介");
@@ -1022,16 +1030,56 @@ public class SpiderDetailActivity extends Activity {
             tv.setVisibility(View.GONE);
             return;
         }
-        String text = label + "  " + val.trim();
-        SpannableString ss = new SpannableString(text);
         int labelColor = theme.isDark() ? 0x99FFFFFF : theme.textSub;
         int valueColor = theme.isDark() ? 0xE6FFFFFF : theme.text;
+        SpannableStringBuilder ss = new SpannableStringBuilder();
+        ss.append(label).append("  ");
         ss.setSpan(new ForegroundColorSpan(labelColor), 0, label.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        ss.setSpan(new ForegroundColorSpan(valueColor), label.length(), text.length(),
+        int valueStart = ss.length();
+        appendLinkSegs(ss, val.trim());
+        ss.setSpan(new ForegroundColorSpan(valueColor), valueStart, ss.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         tv.setText(ss);
+        tv.setMovementMethod(LinkMovementMethod.getInstance());
+        tv.setHighlightColor(0x00000000);
         tv.setVisibility(View.VISIBLE);
+    }
+
+    /** vod-link-fix1：TVBox a=cr 跳转链接只显示名字、名字可点，
+     * 点击以 id 为 tid 打开分类列表（如 UP 主空间稿件）。 */
+    private void appendLinkSegs(SpannableStringBuilder ss, String val) {
+        int links = 0;
+        for (final SpiderHelper.LinkSeg seg : SpiderHelper.parseLinkSegs(val)) {
+            int start = ss.length();
+            ss.append(seg.text);
+            if (seg.typeId != null && seg.typeId.length() > 0) {
+                links++;
+                ss.setSpan(new ClickableSpan() {
+                    @Override
+                    public void onClick(View widget) {
+                        openVodLink(seg.typeId,
+                                seg.typeName.length() > 0 ? seg.typeName : seg.text);
+                    }
+
+                    @Override
+                    public void updateDrawState(TextPaint ds) {
+                        ds.setColor(theme.accent);
+                        ds.setUnderlineText(true);
+                    }
+                }, start, ss.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        if (links > 0) SpiderLog.log("vod-link-fix1 detail links=" + links);
+    }
+
+    private void openVodLink(String tid, String name) {
+        SpiderLog.log("vod-link-fix1 open tid=" + tid + " name=" + name);
+        Intent in = new Intent(this, SpiderHomeActivity.class);
+        in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        in.putExtra("openTid", tid);
+        in.putExtra("openTidName", name);
+        startActivity(in);
     }
 
     /** 进播放页：默认用 Media3 播（SpiderMpvPlayerActivity 解析完直链就交给

@@ -41,7 +41,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.TextUtils;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
 import android.util.Rational;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -3497,7 +3502,42 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void addInfoRow(LinearLayout parent, String label, String val) {
         if (val == null || val.length() == 0) return;
         TextView tv = new TextView(this);
-        tv.setText(label + "：" + val);
+        // vod-link-fix1：a=cr 跳转链接只显示名字、名字可点（导演/演员）。
+        SpannableStringBuilder ss = new SpannableStringBuilder();
+        ss.append(label).append("：");
+        int links = 0;
+        for (final SpiderHelper.LinkSeg seg : SpiderHelper.parseLinkSegs(val)) {
+            int start = ss.length();
+            ss.append(seg.text);
+            if (seg.typeId != null && seg.typeId.length() > 0) {
+                links++;
+                ss.setSpan(new ClickableSpan() {
+                    @Override
+                    public void onClick(View widget) {
+                        SpiderLog.log("vod-link-fix1 player open tid=" + seg.typeId
+                                + " name=" + seg.typeName);
+                        Intent in = new Intent(SpiderMpvPlayerActivity.this,
+                                SpiderHomeActivity.class);
+                        in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        in.putExtra("openTid", seg.typeId);
+                        in.putExtra("openTidName", seg.typeName.length() > 0
+                                ? seg.typeName : seg.text);
+                        startActivity(in);
+                    }
+
+                    @Override
+                    public void updateDrawState(TextPaint ds) {
+                        ds.setColor(theme.accent);
+                        ds.setUnderlineText(true);
+                    }
+                }, start, ss.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        if (links > 0) SpiderLog.log("vod-link-fix1 player links=" + links);
+        tv.setText(ss);
+        tv.setMovementMethod(LinkMovementMethod.getInstance());
+        tv.setHighlightColor(0x00000000);
         tv.setTextSize(13);
         tv.setTextColor(theme.textSub);
         tv.setPadding(0, dp(2), 0, dp(2));

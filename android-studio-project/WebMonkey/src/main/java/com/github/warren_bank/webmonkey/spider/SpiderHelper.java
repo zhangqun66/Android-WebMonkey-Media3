@@ -12,6 +12,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * SpiderHelper：第 5 期原生界面的共享小帮手。
@@ -64,6 +66,68 @@ public class SpiderHelper {
         sharedApi = api;
         SpiderLog.log("native setApi: " + (api == null ? "null"
                 : ("sites=" + (api.getConfig() == null ? "?" : api.getConfig().getSites().size()))));
+    }
+
+
+    /** TVBox 跳转链接协议（FongMi Sniffer.CLICKER）：字段文本里嵌
+     * [a=cr:{"id":"3546913932577658/{pg}","name":"虾小头动画馆"}/]虾小头动画馆[/a]，
+     * 显示只留名字，点击以 id 为 tid、name 为标题打开分类列表
+     * （id 带 /{pg} 是分类模板，如 UP 主空间稿件）。目标 JSON 字段
+     * id/name 为现行形态，type_id/type_name 为兼容形态。 */
+    public static class LinkSeg {
+        public String text = "";
+        public String typeId = "";
+        public String typeName = "";
+    }
+
+    private static final Pattern VOD_LINK =
+            Pattern.compile("\\[a=cr:(\\{.*?\\})/\\](.*?)\\[/a\\]");
+
+    public static List<LinkSeg> parseLinkSegs(String s) {
+        List<LinkSeg> out = new ArrayList<LinkSeg>();
+        if (s == null || s.length() == 0) return out;
+        Matcher m = VOD_LINK.matcher(s);
+        int last = 0;
+        while (m.find()) {
+            if (m.start() > last) {
+                LinkSeg seg = new LinkSeg();
+                seg.text = s.substring(last, m.start());
+                out.add(seg);
+            }
+            LinkSeg seg = new LinkSeg();
+            seg.text = m.group(2) == null ? "" : m.group(2).trim();
+            try {
+                JSONObject o = new JSONObject(m.group(1));
+                seg.typeId = o.optString("id", o.optString("type_id", ""));
+                seg.typeName = o.optString("name", o.optString("type_name", seg.text));
+            } catch (Exception ignored) {}
+            if (seg.text.length() > 0) out.add(seg);
+            last = m.end();
+        }
+        if (last < s.length()) {
+            LinkSeg seg = new LinkSeg();
+            seg.text = s.substring(last);
+            out.add(seg);
+        }
+        if (out.isEmpty()) {
+            LinkSeg seg = new LinkSeg();
+            seg.text = s;
+            out.add(seg);
+        }
+        return out;
+    }
+
+    public static boolean hasVodLink(String s) {
+        return s != null && VOD_LINK.matcher(s).find();
+    }
+
+    /** 只留显示名（播放页信息区等不做点击的地方用）。 */
+    public static String stripVodLinks(String s) {
+        if (s == null) return "";
+        if (!hasVodLink(s)) return s;
+        StringBuilder sb = new StringBuilder();
+        for (LinkSeg seg : parseLinkSegs(s)) sb.append(seg.text);
+        return sb.toString();
     }
 
     /**

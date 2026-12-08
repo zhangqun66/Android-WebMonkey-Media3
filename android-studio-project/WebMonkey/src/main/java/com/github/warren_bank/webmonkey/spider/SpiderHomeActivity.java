@@ -135,6 +135,9 @@ public class SpiderHomeActivity extends Activity {
     /** 详情页相关推荐点击带来的待搜片名：主页还没加载完时先存着，
      * loadHome 完成（api/当前源就绪）后再触发 doSearch。 */
     private String pendingSearchKeyword = null;
+    /** vod-link-fix1：详情/播放页 a=cr 链接带来的待开分类（tid+标题）。 */
+    private String pendingOpenTid = null;
+    private String pendingOpenTidName = null;
 
     private int homeSeq = 0;
     private int catSeq = 0;
@@ -457,6 +460,10 @@ public class SpiderHomeActivity extends Activity {
         String kw = getIntent() == null ? null
                 : getIntent().getStringExtra("searchKeyword");
         if (kw != null && kw.trim().length() > 0) pendingSearchKeyword = kw.trim();
+        if (getIntent() != null) {
+            pendingOpenTid = getIntent().getStringExtra("openTid");
+            pendingOpenTidName = getIntent().getStringExtra("openTidName");
+        }
         loadHome();
     }
 
@@ -466,6 +473,17 @@ public class SpiderHomeActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        String openTid = intent == null ? null : intent.getStringExtra("openTid");
+        if (openTid != null && openTid.trim().length() > 0) {
+            String openName = intent.getStringExtra("openTidName");
+            if (api == null) {
+                pendingOpenTid = openTid.trim();
+                pendingOpenTidName = openName;
+                return;
+            }
+            openLinkCategory(openTid.trim(), openName);
+            return;
+        }
         String kw = intent == null ? null : intent.getStringExtra("searchKeyword");
         if (kw == null || kw.trim().length() == 0) return;
         kw = kw.trim();
@@ -787,7 +805,13 @@ public class SpiderHomeActivity extends Activity {
                             // 第 11 期 fix7：__search__ 是伪分类不是蜘蛛分类，loadHome 完成
                             // 时如果当前停在搜索 tab（比如同源重选），当成没分类、回到第一
                             // 个真实分类，绝不能把 __search__ 发给蜘蛛。
-                            if (pendingSearchKeyword != null) {
+                            if (pendingOpenTid != null && pendingOpenTid.length() > 0) {
+                                String tid = pendingOpenTid;
+                                String name = pendingOpenTidName;
+                                pendingOpenTid = null;
+                                pendingOpenTidName = null;
+                                openLinkCategory(tid, name);
+                            } else if (pendingSearchKeyword != null) {
                                 String kw = pendingSearchKeyword;
                                 pendingSearchKeyword = null;
                                 etSearch.setText(kw);
@@ -1532,6 +1556,19 @@ public class SpiderHomeActivity extends Activity {
     /** 点 vod_tag="folder" 的条目：把当前分类压栈，用它的 vod_id 再调一次分类列表。
      * 搜索结果里点文件夹也走同一条路：先退出搜索模式（恢复栏目条/筛选区），
      * 再进文件夹，这样进文件夹后的分页、筛选都按分类列表走。 */
+    /** vod-link-fix1：a=cr 链接点击，以 id 为 tid 打开分类列表
+     * （如 UP 主空间稿件 mid/{pg}），返回栈与文件夹同一条路。 */
+    private void openLinkCategory(String tid, String name) {
+        if (tid == null || tid.length() == 0) return;
+        String[] back = searchPrevTid != null
+                ? new String[]{searchPrevTid, searchPrevTidName}
+                : new String[]{currentTid, currentTidName};
+        if (back[0] != null && !tid.equals(back[0])) folderStack.add(back);
+        if (searchMode) exitSearchModeUi();
+        SpiderLog.log("vod-link-fix1 home open tid=" + tid + " name=" + name);
+        loadCategory(tid, name == null || name.length() == 0 ? tid : name, true);
+    }
+
     private void openFolder(SpiderHelper.Vod v) {
         // 第 11 期 fix7：搜索结果里点文件夹，返回栈里不能是 __search__ 伪分类，
         // 要压进搜索前那个真实分类。

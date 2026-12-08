@@ -159,7 +159,7 @@
                         android:text="播放"
                         android:textSize="16sp"
                         android:textStyle="bold"
-                        android:allCaps="false" />
+                        android:textAllCaps="false" />
                 </LinearLayout>
             </FrameLayout>
 

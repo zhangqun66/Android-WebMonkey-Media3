@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
+index 59cdc2a..a2276e0 100644
+--- a/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
++++ b/android-studio-project/WebMonkey/src/main/res/layout/activity_spider_detail.xml
+@@ -159,7 +159,7 @@
+                         android:text="播放"
+                         android:textSize="16sp"
+                         android:textStyle="bold"
+-                        android:allCaps="false" />
++                        android:textAllCaps="false" />
+                 </LinearLayout>
+             </FrameLayout>
+ 

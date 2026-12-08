@@ -1,0 +1,21 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/aiwrite/AiSourceWriter.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/aiwrite/AiSourceWriter.java
+index 0f492f9..adc448c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/aiwrite/AiSourceWriter.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/aiwrite/AiSourceWriter.java
+@@ -611,6 +611,16 @@ public class AiSourceWriter {
+             sb.append("   - **核心死因**：不带 Referer 请求流媒体，CDN 会返回 403 导致 TVBox 提示“解析失败”！\n");
+             sb.append("   - 必须请求播放页，用正则提取 `var player_aaaa = ({.*?});`，解密出 `url`，并附带包含 `Referer: self.siteUrl + '/'` 的 Headers，走直链播放！\n\n");
+ 
++            sb.append("5. **需要人工点击/交互的特殊格式（宿主已支持，写法必须照抄）**：\n");
++            sb.append("   - 导演/演员/简介跳转链接：`[a=cr:{\"id\":\"分类id/{pg}\",\"name\":\"名字\"}/]名字[/a]`，用户点名字宿主以 id 为 tid 调 categoryContent 打开列表；id 可带 `/{pg}` 分页模板。普通人名不要套此格式。\n");
++            sb.append("   - 文件夹项：列表项加 `\"vod_tag\":\"folder\"`，vod_id 放分类 id，用户点击宿主走 categoryContent(tid=vod_id) 不进详情；适合 UP主/专题/合集入口。\n");
++            sb.append("   - 弹框输入（验证码/账号/选项）：py 源可用 `self.dialog({\"title\":\"标题\",\"message\":\"说明\",\"input\":[{\"key\":\"code\",\"type\":\"text\",\"label\":\"验证码\"}],\"buttons\":[\"确定\",\"取消\"]})`，返回 dict 含按钮与输入值；只在确需人工输入时用，不要每集都弹。注意 JS 源 this.dialog 是桩，AI 写源只写 py，不要生成 JS dialog 代码。\n");
++            sb.append("   - 播放返回：直链 `{\"parse\":0,\"url\":直链,\"header\":headers}`；网页嗅探 `{\"parse\":1,\"url\":播放页,\"header\":headers}`（宿主开 WebView 嗅探媒体地址）；DASH/HLS 清单加 `\"format\":\"application/dash+xml\"` 或 `\"application/vnd.apple.mpegurl\"`；base64 data 清单 `data:application/dash+xml;base64,...` 可直接放 url。\n");
++            sb.append("   - 清晰度多档：url 用数组 `[\"1080P\", 地址1, \"720P\", 地址2]`，宿主在清晰度菜单列档切换；单档就用字符串，不要编造不存在的档位。\n");
++            sb.append("   - 本地代理：需要改写分片/清单时用 `self.proxyUrl({\"type\":\"mpd\", ...})` 生成代理地址并实现 `def proxy(self, params)` 返回 `[状态码, \"application/dash+xml\", 内容]`；不要手写 127.0.0.1:9978 地址，端口由宿主分配。\n");
++            sb.append("   - 字幕/歌词：playerContent 可带 `\"subs\":[{\"name\":\"中文\",\"url\":字幕地址}]`（宿主取第一条）或内联 `\"lrc\":\"[00:01.00]歌词\"`，没有就不要编。弹幕字段宿主暂不渲染，不要生成 danmaku 代码。\n");
++            sb.append("   - 登录/验证码/扫码：优先用 self.dialog 让用户输验证码/账号后带 cookie 请求，cookie 存 self.local 复用；不要假设能打开登录网页让用户扫码，宿主没有给 py 源的登录 WebView 入口。\n\n");
++
+             if (!TextUtils.isEmpty(templateContent)) sb.append("【参考工程模板】:\n").append(templateContent).append("\n\n");
+             sb.append("【真实抓取数据与完整特征对照表】:\n");
+             if (!chain.stepHome.isEmpty()) sb.append("▶ 首页主分类与推荐特征: \n").append(chain.stepHome).append("\n\n");

@@ -1,5 +1,7 @@
 package com.github.warren_bank.webmonkey.spider;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -186,6 +188,18 @@ public class ProxyHttpServer {
                 if (colon <= 0) continue;
                 headers.put(line.substring(0, colon).trim(), line.substring(colon + 1).trim());
             }
+            // bili-host-fix1：FongMi 本地服务有 /file/<path> 路由（Local
+            // process），把共享存储根下的文件原样回。哔哩 ext 指向
+            // http://127.0.0.1:9978/file/lz/bilibili.txt，native 蜘蛛
+            // init 时走 http 拉这个地址读 class/filters/cookie；我们
+            // 之前只有 /proxy 路由、/file 一律 404，且 9978 被占时我们
+            // 绑 9979，蜘蛛拉的还是 9978（多半是 TVBox 后台在服务，
+            // TVBox 一关就断）。补齐 /file 路由，SiteApi 把 ext 里的
+            // 9978 改写到自有端口，蜘蛛读的一直是自家服务。
+            if (path.startsWith("/file/")) {
+                serveLocalFile(out, path);
+                return;
+            }
             if (!path.startsWith("/proxy")) {
                 writeError(out, 404, "not found");
                 return;
@@ -259,6 +273,31 @@ public class ProxyHttpServer {
                 off += n;
             }
             return buf;
+        }
+
+        /** bili-host-fix1：/file/<path> 回共享存储根下的文件（照 FongMi Local）。 */
+        private void serveLocalFile(OutputStream out, String path) throws IOException {
+            String rel = path.substring("/file/".length());
+            try {
+                rel = URLDecoder.decode(rel, "UTF-8");
+            } catch (Throwable ignored) {
+            }
+            File root = new File("/storage/emulated/0");
+            File file = new File(root, rel);
+            String rootPath = root.getCanonicalPath();
+            String filePath = file.getCanonicalPath();
+            if (!filePath.startsWith(rootPath + File.separator) || !file.isFile()) {
+                SpiderLog.log("bili-host-fix1 file not found path=" + path);
+                writeError(out, 404, "file not found");
+                return;
+            }
+            String type = "text/plain; charset=utf-8";
+            String lower = filePath.toLowerCase(java.util.Locale.US);
+            if (lower.endsWith(".json")) type = "application/json; charset=utf-8";
+            SpiderLog.log("bili-host-fix1 file served path=" + path
+                    + " len=" + file.length());
+            writeResult(out, new Object[]{Integer.valueOf(200), type,
+                    new FileInputStream(file)});
         }
 
         private void writeError(OutputStream out, int status, String message) throws IOException {

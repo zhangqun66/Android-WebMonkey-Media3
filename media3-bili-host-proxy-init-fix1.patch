@@ -1,0 +1,124 @@
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -214,6 +214,12 @@
+         // 换路线：ext 原样传，init 前把 ext 指向文件里的 cookie 写进
+         // 蜘蛛缓存文件 Path.tv("bilibili")，让 setCookie 兜底读到。
+         prepareCookieCache(site, ext);
++        // bili-host-fix1：ext 指向 127.0.0.1:9978/file/... 时，若自有
++        // 代理没绑上 9978（被 TVBox 等占用，我们在 9979），把端口改写
++        // 到自有代理，蜘蛛拉 txt 读 class/filters/cookie 走自家 /file
++        // 路由，不依赖别的 App 后台服务。ext 仍是纯字符串地址形态，
++        // 不改蜘蛛解析路径（fix3 改对象形态把 class 42 弄成 4）。
++        ext = rewriteLocalFileExt(site, ext);
+         spider = jarLoader.getSpider(site.getKey(), api, ext);
+         spiders.put(site.getKey(), spider);
+         spiderExts.put(site.getKey(), site.getExt() == null ? "" : site.getExt());
+@@ -248,6 +254,33 @@
+     }
+ 
+     /**
++     * bili-host-fix1：把 ext 里 127.0.0.1:9978/file/ 的端口改写到
++     * 自有代理端口（自有代理已补 /file 路由）。只改纯字符串形态且
++     * 自有端口不是 9978 时；其余原样返回。日志打改写结果。
++     */
++    private String rewriteLocalFileExt(Site site, String ext) {
++        try {
++            if (ext == null) return ext;
++            String trimmed = ext.trim();
++            int port = SpiderProxyServer.getPort();
++            SpiderLog.log("bili-host-fix1 site=" + site.getKey()
++                    + " proxyPort=" + port
++                    + " extLocal9978=" + trimmed.contains("127.0.0.1:9978/file/"));
++            if (port <= 0 || port == 9978) return ext;
++            if (!trimmed.contains("127.0.0.1:9978/file/")) return ext;
++            String rewritten = trimmed.replace("127.0.0.1:9978/file/",
++                    "127.0.0.1:" + port + "/file/");
++            SpiderLog.log("bili-host-fix1 site=" + site.getKey()
++                    + " ext rewritten 9978->" + port);
++            return rewritten;
++        } catch (Throwable e) {
++            SpiderLog.log("bili-host-fix1 rewrite fail site=" + site.getKey()
++                    + " err=" + e);
++            return ext;
++        }
++    }
++
++    /**
+      * bili-ext-fix4：ext 原样传给蜘蛛（fix3 改写 ext 把 sojar 版
+      * csp_Bilibili 的 class/filters 弄丢了，class 42→4）。改为
+      * init 前从 ext 指向的 txt/json 文件里取出 cookie，写入蜘蛛
+@@ -520,6 +553,13 @@
+                         + " extendEmpty=" + extend.isEmpty()
+                         + " raw=" + raw + " rebuild spider and retry once");
+                 try {
++                    // bili-host-fix1：空多半是搜索接口风控（-412），立刻
++                    // 重建再打一次只会加剧。退避 2 秒再重试一次。
++                    try {
++                        Thread.sleep(2000);
++                    } catch (InterruptedException ignored) {
++                        Thread.currentThread().interrupt();
++                    }
+                     synchronized (this) {
+                         spiders.remove(siteKey);
+                         spiderExts.remove(siteKey);
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java
+@@ -1,5 +1,7 @@
+ package com.github.warren_bank.webmonkey.spider;
+ 
++import java.io.File;
++import java.io.FileInputStream;
+ import java.io.IOException;
+ import java.io.InputStream;
+ import java.io.OutputStream;
+@@ -186,6 +188,18 @@
+                 if (colon <= 0) continue;
+                 headers.put(line.substring(0, colon).trim(), line.substring(colon + 1).trim());
+             }
++            // bili-host-fix1：FongMi 本地服务有 /file/<path> 路由（Local
++            // process），把共享存储根下的文件原样回。哔哩 ext 指向
++            // http://127.0.0.1:9978/file/lz/bilibili.txt，native 蜘蛛
++            // init 时走 http 拉这个地址读 class/filters/cookie；我们
++            // 之前只有 /proxy 路由、/file 一律 404，且 9978 被占时我们
++            // 绑 9979，蜘蛛拉的还是 9978（多半是 TVBox 后台在服务，
++            // TVBox 一关就断）。补齐 /file 路由，SiteApi 把 ext 里的
++            // 9978 改写到自有端口，蜘蛛读的一直是自家服务。
++            if (path.startsWith("/file/")) {
++                serveLocalFile(out, path);
++                return;
++            }
+             if (!path.startsWith("/proxy")) {
+                 writeError(out, 404, "not found");
+                 return;
+@@ -261,6 +275,31 @@
+             return buf;
+         }
+ 
++        /** bili-host-fix1：/file/<path> 回共享存储根下的文件（照 FongMi Local）。 */
++        private void serveLocalFile(OutputStream out, String path) throws IOException {
++            String rel = path.substring("/file/".length());
++            try {
++                rel = URLDecoder.decode(rel, "UTF-8");
++            } catch (Throwable ignored) {
++            }
++            File root = new File("/storage/emulated/0");
++            File file = new File(root, rel);
++            String rootPath = root.getCanonicalPath();
++            String filePath = file.getCanonicalPath();
++            if (!filePath.startsWith(rootPath + File.separator) || !file.isFile()) {
++                SpiderLog.log("bili-host-fix1 file not found path=" + path);
++                writeError(out, 404, "file not found");
++                return;
++            }
++            String type = "text/plain; charset=utf-8";
++            String lower = filePath.toLowerCase(java.util.Locale.US);
++            if (lower.endsWith(".json")) type = "application/json; charset=utf-8";
++            SpiderLog.log("bili-host-fix1 file served path=" + path
++                    + " len=" + file.length());
++            writeResult(out, new Object[]{Integer.valueOf(200), type,
++                    new FileInputStream(file)});
++        }
++
+         private void writeError(OutputStream out, int status, String message) throws IOException {
+             byte[] body = (message == null ? "" : message).getBytes("UTF-8");
+             String head = "HTTP/1.1 " + status + " " + reason(status) + "\r\n"

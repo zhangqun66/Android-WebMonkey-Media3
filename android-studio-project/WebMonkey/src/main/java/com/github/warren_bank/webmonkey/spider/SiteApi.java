@@ -214,6 +214,12 @@ public class SiteApi {
         // 换路线：ext 原样传，init 前把 ext 指向文件里的 cookie 写进
         // 蜘蛛缓存文件 Path.tv("bilibili")，让 setCookie 兜底读到。
         prepareCookieCache(site, ext);
+        // bili-host-fix1：ext 指向 127.0.0.1:9978/file/... 时，若自有
+        // 代理没绑上 9978（被 TVBox 等占用，我们在 9979），把端口改写
+        // 到自有代理，蜘蛛拉 txt 读 class/filters/cookie 走自家 /file
+        // 路由，不依赖别的 App 后台服务。ext 仍是纯字符串地址形态，
+        // 不改蜘蛛解析路径（fix3 改对象形态把 class 42 弄成 4）。
+        ext = rewriteLocalFileExt(site, ext);
         spider = jarLoader.getSpider(site.getKey(), api, ext);
         spiders.put(site.getKey(), spider);
         spiderExts.put(site.getKey(), site.getExt() == null ? "" : site.getExt());
@@ -244,6 +250,33 @@ public class SiteApi {
             return obj.toString();
         } catch (Throwable e) {
             return resolvedPath;
+        }
+    }
+
+    /**
+     * bili-host-fix1：把 ext 里 127.0.0.1:9978/file/ 的端口改写到
+     * 自有代理端口（自有代理已补 /file 路由）。只改纯字符串形态且
+     * 自有端口不是 9978 时；其余原样返回。日志打改写结果。
+     */
+    private String rewriteLocalFileExt(Site site, String ext) {
+        try {
+            if (ext == null) return ext;
+            String trimmed = ext.trim();
+            int port = SpiderProxyServer.getPort();
+            SpiderLog.log("bili-host-fix1 site=" + site.getKey()
+                    + " proxyPort=" + port
+                    + " extLocal9978=" + trimmed.contains("127.0.0.1:9978/file/"));
+            if (port <= 0 || port == 9978) return ext;
+            if (!trimmed.contains("127.0.0.1:9978/file/")) return ext;
+            String rewritten = trimmed.replace("127.0.0.1:9978/file/",
+                    "127.0.0.1:" + port + "/file/");
+            SpiderLog.log("bili-host-fix1 site=" + site.getKey()
+                    + " ext rewritten 9978->" + port);
+            return rewritten;
+        } catch (Throwable e) {
+            SpiderLog.log("bili-host-fix1 rewrite fail site=" + site.getKey()
+                    + " err=" + e);
+            return ext;
         }
     }
 
@@ -520,6 +553,13 @@ public class SiteApi {
                         + " extendEmpty=" + extend.isEmpty()
                         + " raw=" + raw + " rebuild spider and retry once");
                 try {
+                    // bili-host-fix1：空多半是搜索接口风控（-412），立刻
+                    // 重建再打一次只会加剧。退避 2 秒再重试一次。
+                    try {
+                        Thread.sleep(2000);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
                     synchronized (this) {
                         spiders.remove(siteKey);
                         spiderExts.remove(siteKey);

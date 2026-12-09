@@ -1,0 +1,46 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index d786c34..0a289c4 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -949,11 +949,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         if (spinner != null) spinner.setVisibility(View.GONE);
+     }
+ 
+-    // fix80g：是不是蜘蛛的本地代理地址（127.0.0.1，比如汽水 41863/audio/xxx）。
++    // fix80g/sniff-guard-fix1：是不是蜘蛛的本地代理地址
++    // （127.0.0.1/localhost，比如汽水 41863/audio/xxx、华视影院
++    // /proxy?do=py&type=m3u8）。探活、mime 判定、嗅探守卫共用
++    // 这一处，勿再新增同名方法（#184/#185 重复定义编译失败）。
+     private static boolean isLocalProxyUrl(String url) {
+         if (url == null || url.length() == 0) return false;
+-        return url.startsWith("http://127.0.0.1:")
+-                || url.startsWith("https://127.0.0.1:");
++        String lower = url.toLowerCase(Locale.US);
++        return lower.startsWith("http://127.0.0.1:")
++                || lower.startsWith("https://127.0.0.1:")
++                || lower.startsWith("http://localhost:")
++                || lower.startsWith("https://localhost:");
+     }
+ 
+     // fix80g：探一下本地代理 token 是不是活的。只取第 1 个字节（Range 0-0），
+@@ -1628,20 +1634,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         return url != null && effectiveManifestMime(url) != null;
+     }
+ 
+-    // sniff-guard-fix1：本地代理地址（127.0.0.1/localhost 的 /proxy）
+-    // 是蜘蛛已解析出的媒体通道，失败是代理/蜘蛛问题，进 WebView
+-    // 嗅探只会空转。type=m3u8/mpd 在查询串里，后缀判定认不出，
+-    // 华视影院 500 后误入嗅探就是漏了这一类。
+-    private static boolean isLocalProxyUrl(String url) {
+-        if (url == null) return false;
+-        String lower = url.toLowerCase(Locale.US);
+-        return (lower.startsWith("http://127.0.0.1")
+-                || lower.startsWith("http://localhost")
+-                || lower.startsWith("https://127.0.0.1")
+-                || lower.startsWith("https://localhost"))
+-                && lower.contains("/proxy");
+-    }
+-
+     private boolean isSniffableUrl(String url) {
+         if (url == null || url.length() == 0) return false;
+         String lower = url.toLowerCase(Locale.US);

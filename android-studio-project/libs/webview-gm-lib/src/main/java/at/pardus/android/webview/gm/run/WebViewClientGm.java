@@ -31,12 +31,30 @@ import android.util.Log;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
+
 /**
  * A user script enabled WebViewClient to be used by WebViewGm.
  */
 public class WebViewClientGm extends WebViewClient {
 
   private static final String TAG = WebViewClientGm.class.getName();
+
+  // browser-plugin-fix1：按 WebView 压脚本注入（无痕标签默认不跑插件）。
+  private static final Map<WebView, Boolean> SCRIPTS_SUPPRESSED =
+      Collections.synchronizedMap(new WeakHashMap<WebView, Boolean>());
+
+  public static void setScriptsSuppressed(WebView view, boolean suppressed) {
+    if (view == null) return;
+    if (suppressed) SCRIPTS_SUPPRESSED.put(view, Boolean.TRUE);
+    else SCRIPTS_SUPPRESSED.remove(view);
+  }
+
+  private static boolean scriptsSuppressed(WebView view) {
+    return view != null && Boolean.TRUE.equals(SCRIPTS_SUPPRESSED.get(view));
+  }
 
   private static final String EMULATE_ON_PAGE_FINISHED_JS_FUNCTION = "WebViewGM_ON_PAGE_FINISHED";
 
@@ -132,6 +150,7 @@ public class WebViewClientGm extends WebViewClient {
    *                  otherwise both run after `onPageFinished`
    */
   protected void runMatchingScripts(WebView view, String url, String jsBeforeScript, String jsAfterScript, String readyState) {
+    if (scriptsSuppressed(view)) return;
     if ((readyState == null) || !(readyState.equals(Script.RUNATSTART) || readyState.equals(Script.RUNATEND) || readyState.equals(Script.RUNATIDLE))) return;
     if (!emulateOnPageFinished && readyState.equals(Script.RUNATIDLE)) return; // combine both when RUNATEND
 

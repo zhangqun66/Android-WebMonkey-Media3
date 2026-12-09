@@ -80,6 +80,10 @@
         android:title="@string/menu_reader">
     </item>
     <item
+        android:id="@+id/menu_plugins"
+        android:title="@string/menu_plugins">
+    </item>
+    <item
         android:id="@+id/menu_translate_page"
         android:title="@string/menu_translate_page">
     </item>

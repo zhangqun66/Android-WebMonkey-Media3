@@ -284,6 +284,20 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     return tab != null && tab.incognito;
   }
 
+  /** 插件管理页用的脚本库（browser-plugin-fix1）：没开就开，
+   * 和父类 openScriptList 同一实例，启停即时对新页面生效。 */
+  at.pardus.android.webview.gm.store.ScriptStore getPluginScriptStore() {
+    try {
+      if (scriptStore == null) {
+        scriptStore = new at.pardus.android.webview.gm.store.ScriptStoreSQLite(this);
+      }
+      scriptStore.open();
+      return scriptStore;
+    } catch (Throwable e) {
+      return null;
+    }
+  }
+
   /**
    * Cookie 接受开关按当前标签切（无痕近似隔离，P1-2）：CookieManager
    * 是进程全局单例，没有按 WebView 隔离的 API（项目无 androidx.webkit
@@ -1264,6 +1278,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_translate_page) {
       translateWholePage();
       return true;
+    } else if (item.getItemId() == R.id.menu_plugins) {
+      // 插件管理（browser-plugin-fix1）：油猴脚本列表/开关/安装，
+      // 内置划词翻译插件默认关闭在这里开启。
+      BrowserPlugins.show(BrowserActivity_Base.this);
+      return true;
     } else if (item.getItemId() == R.id.menu_extract_cookie) {
       showCookieDialog();
       return true;
@@ -1524,6 +1543,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         public void onClick(View v) {
           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, v);
           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
+          // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
+          try {
+            MenuItem browseItem = popup.getMenu().findItem(R.id.menu_browse);
+            if (browseItem != null) browseItem.setVisible(false);
+            MenuItem listItem = popup.getMenu().findItem(R.id.menu_list);
+            if (listItem != null) listItem.setVisible(false);
+          } catch (Throwable ignored) {}
           // 桌面版开关的勾选状态每次打开菜单时现刷（菜单每次新建，
           // 状态以偏好为准，重启应用也对）。
           try {
@@ -2232,6 +2258,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   @Override
   public void onActivityResult(int requestCode, int resultCode, Intent data) {
     boolean handled;
+
+    handled = BrowserPlugins.onFileResult(BrowserActivity_Base.this, requestCode, resultCode, data);
+    if (handled) return;
 
     handled = BackupRestoreHelper.onActivityResult(BrowserActivity_Base.this, scriptStore, requestCode, resultCode, data);
     if (handled) return;

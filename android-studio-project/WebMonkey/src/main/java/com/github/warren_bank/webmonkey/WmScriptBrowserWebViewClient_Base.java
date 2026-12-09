@@ -58,6 +58,19 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     SettingsUtils.getPrefs(context).registerOnSharedPreferenceChangeListener(this);
   }
 
+  // 插件无痕门控（browser-plugin-fix1）：无痕标签默认不跑油猴插件，
+  // 插件页可开。只压脚本注入，导航/嗅探照常。
+  private void applyPluginIncognitoGate(WebView view) {
+    try {
+      boolean suppress = false;
+      if (context instanceof BrowserActivity_Base) {
+        suppress = ((BrowserActivity_Base) context).isIncognitoWebView(view)
+            && !BrowserPlugins.runInIncognito(context);
+      }
+      WebViewClientGm.setScriptsSuppressed(view, suppress);
+    } catch (Throwable ignored) {}
+  }
+
   private void updateRunAtDocumentEndImplementation() {
     SettingsUtils.DocumentEndImplementation runAtDocumentEndImplementation = SettingsUtils.getRunAtDocumentEndImplementation(context);
 
@@ -70,6 +83,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   // 注入本身包了 try/catch，失败也不影响页面。
   @Override
   public void onPageStarted(WebView view, String url, Bitmap favicon) {
+    applyPluginIncognitoGate(view);
     super.onPageStarted(view, url, favicon);
     // 浏览器嗅探列表：进新页就清空本标签的，列表里只留当前页抓到的
     // 地址（按 WebView 分键，后台标签进新页不会清掉当前标签的列表）。
@@ -86,6 +100,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
 
   @Override
   public void onPageFinished(WebView view, String url) {
+    applyPluginIncognitoGate(view);
     super.onPageFinished(view, url);
     injectAntiWebdriver(view);
     // Media3：DOM 就绪后再注一次（幂等），单页应用跳转也覆盖。

@@ -1261,6 +1261,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_reader) {
       openReaderMode();
       return true;
+    } else if (item.getItemId() == R.id.menu_translate_page) {
+      translateWholePage();
+      return true;
     } else if (item.getItemId() == R.id.menu_extract_cookie) {
       showCookieDialog();
       return true;
@@ -3818,6 +3821,104 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             return;
           }
           showReaderPage(url, incognito, json);
+        }
+      });
+    } catch (Throwable e) {
+      Toast.makeText(this, "这页没抽到正文", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  // ---- 翻译（browser-translate-fix1）：划词 + 整页 ----
+
+  private Runnable openAiSettings() {
+    return new Runnable() {
+      @Override
+      public void run() {
+        startActivity(new Intent(BrowserActivity_Base.this,
+                SettingsActivity.class));
+      }
+    };
+  }
+
+  /** 网页选中文字的系统选区菜单里加“翻译”。 */
+  @Override
+  public void onActionModeStarted(android.view.ActionMode mode) {
+    super.onActionModeStarted(mode);
+    try {
+      Menu menu = mode.getMenu();
+      if (menu.findItem(991001) == null) {
+        MenuItem item = menu.add(Menu.NONE, 991001, Menu.NONE, "翻译");
+        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        item.setOnMenuItemClickListener(
+                new MenuItem.OnMenuItemClickListener() {
+          @Override
+          public boolean onMenuItemClick(MenuItem mi) {
+            BrowserTab current = currentTab();
+            if (current != null) {
+              BrowserTranslate.translateSelection(
+                      BrowserActivity_Base.this, current.webView,
+                      current.incognito, openAiSettings());
+            }
+            return true;
+          }
+        });
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  /** 整页翻译（⋮ 菜单）：复用阅读模式抽取，译完在新标签显示，
+   * 原文/译文可切换；无痕继承。 */
+  private void translateWholePage() {
+    final BrowserTab current = currentTab();
+    final String url = currentUrl();
+    if (current == null || url == null
+            || !(url.startsWith("http://") || url.startsWith("https://"))) {
+      Toast.makeText(this, "当前页不能整页翻译", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    final boolean incognito = current.incognito;
+    try {
+      current.webView.evaluateJavascript(READER_JS,
+              new android.webkit.ValueCallback<String>() {
+        @Override
+        public void onReceiveValue(String value) {
+          if (isFinishing()) return;
+          String json = null;
+          try {
+            Object parsed = new org.json.JSONTokener(
+                    value == null ? "null" : value).nextValue();
+            if (parsed instanceof String) json = (String) parsed;
+          } catch (Throwable ignored) {}
+          if (json == null || json.length() == 0) {
+            Toast.makeText(BrowserActivity_Base.this,
+                    "这页没抽到正文", Toast.LENGTH_SHORT).show();
+            return;
+          }
+          org.json.JSONObject readerJson;
+          try {
+            readerJson = new org.json.JSONObject(json);
+          } catch (Throwable e) {
+            Toast.makeText(BrowserActivity_Base.this,
+                    "这页没抽到正文", Toast.LENGTH_SHORT).show();
+            return;
+          }
+          BrowserTranslate.translatePage(BrowserActivity_Base.this,
+                  readerJson, url, incognito, openAiSettings(),
+                  new BrowserTranslate.PageCallback() {
+            @Override
+            public void onHtml(String html) {
+              if (isFinishing() || html == null) return;
+              if (!openNewTab("about:blank", true, incognito)) return;
+              BrowserTab reader = currentTab();
+              if (reader == null) return;
+              try {
+                reader.scriptBrowser.loadDataWithBaseURL(url, html);
+              } catch (Throwable e) {
+                Toast.makeText(BrowserActivity_Base.this,
+                        "整页翻译打开失败", Toast.LENGTH_SHORT).show();
+              }
+            }
+          });
         }
       });
     } catch (Throwable e) {

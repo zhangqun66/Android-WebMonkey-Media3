@@ -109,6 +109,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     notifyNavBar(view);
     // 历史记录：页面加载完记一条，标题这时一般已经到了。
     recordHistory(view, url, true);
+    injectPluginLibraryInstallButton(view, url);
   }
 
   @Override
@@ -347,6 +348,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
 
   @Override
   public boolean shouldOverrideUrlLoading(WebView view, String url) {
+    if (interceptPluginInstall(url)) return true;
     if (handOffNavigation(view, url)) return true;
     return super.shouldOverrideUrlLoading(view, url);
   }
@@ -354,9 +356,47 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   @Override
   public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
     if (request != null && request.getUrl() != null) {
+      if (interceptPluginInstall(request.getUrl().toString())) return true;
       if (handOffNavigation(view, request.getUrl().toString())) return true;
     }
     return super.shouldOverrideUrlLoading(view, request);
+  }
+
+
+  // browser-plugin-fix3：.user.js 链接拦截弹安装确认（名称/版本/匹配/权限），
+  // 不再走父类无确认直接入库。带查询串的安装链接也认。
+  private boolean interceptPluginInstall(String url) {
+    if (url == null) return false;
+    String lower = url.toLowerCase(java.util.Locale.US);
+    int cut = lower.indexOf('?');
+    if (cut < 0) cut = lower.indexOf('#');
+    String path = cut >= 0 ? lower.substring(0, cut) : lower;
+    if (!path.endsWith(".user.js")) return false;
+    if (!(context instanceof BrowserActivity_Base)) return false;
+    BrowserPlugins.installFromUrl((BrowserActivity_Base) context, url);
+    return true;
+  }
+
+  // browser-plugin-fix3：插件库详情页注入醒目安装按钮，复用 .user.js 拦截确认。
+  private void injectPluginLibraryInstallButton(WebView view, String url) {
+    try {
+      if (view == null || url == null) return;
+      String lower = url.toLowerCase(java.util.Locale.US);
+      if (!lower.contains("greasyfork.org") && !lower.contains("openuserjs.org")) return;
+      String js = "(function(){"
+          + "if(document.getElementById('wm-plugin-install'))return;"
+          + "var a=document.querySelector('a[href$=\".user.js\"],a[href*=\".user.js?\"]');"
+          + "if(!a)return;"
+          + "var b=document.createElement('a');"
+          + "b.id='wm-plugin-install';b.href=a.href;"
+          + "b.textContent='安装此插件';"
+          + "b.style.cssText='position:fixed;right:16px;bottom:72px;z-index:99999;"
+          + "background:#1a73e8;color:#fff;padding:12px 20px;border-radius:24px;"
+          + "font-size:16px;text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.35)';"
+          + "document.body.appendChild(b);"
+          + "})()";
+      view.evaluateJavascript(js, null);
+    } catch (Throwable ignored) {}
   }
 
   private boolean handOffNavigation(WebView view, String url) {

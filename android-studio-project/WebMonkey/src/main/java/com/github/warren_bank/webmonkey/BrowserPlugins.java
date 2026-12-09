@@ -9,6 +9,9 @@ import at.pardus.android.webview.gm.store.ScriptStore;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.text.InputType;
@@ -87,9 +90,28 @@ public class BrowserPlugins {
     ensureBuiltin(activity, store);
     Script[] scripts = store.getAll();
     if (scripts == null) scripts = new Script[0];
-    final Script[] list = scripts;
-    String[] items = new String[list.length + 1];
-    items[0] = "无痕标签运行插件：" + (runInIncognito(activity) ? "开" : "关（默认）");
+    showList(activity, store, scripts, null);
+  }
+
+  private static void showList(final BrowserActivity_Base activity,
+                               final ScriptStore store, Script[] scripts,
+                               final String keyword) {
+    java.util.ArrayList<Script> filtered = new java.util.ArrayList<Script>();
+    for (int i = 0; i < scripts.length; i++) {
+      if (keyword == null || keyword.length() == 0
+          || (scripts[i].getName() != null
+              && scripts[i].getName().toLowerCase(java.util.Locale.US)
+                  .contains(keyword.toLowerCase(java.util.Locale.US)))) {
+        filtered.add(scripts[i]);
+      }
+    }
+    final Script[] list = filtered.toArray(new Script[filtered.size()]);
+    final int header = 4;
+    String[] items = new String[list.length + header];
+    items[0] = "插件库（Greasy Fork / OpenUserJS）▸";
+    items[1] = "搜索已装插件" + (keyword == null ? "" : "：" + keyword);
+    items[2] = "备份：导出 / 导入全部脚本";
+    items[3] = "无痕标签运行插件：" + (runInIncognito(activity) ? "开" : "关（默认）");
     for (int i = 0; i < list.length; i++) {
       Script s = list[i];
       StringBuilder sb = new StringBuilder();
@@ -98,15 +120,30 @@ public class BrowserPlugins {
       if (s.getVersion() != null && s.getVersion().length() > 0) {
         sb.append("  v").append(s.getVersion());
       }
+      sb.append("\n").append(sourceSummary(s));
       sb.append("\n").append(matchSummary(s));
-      items[i + 1] = sb.toString();
+      items[i + header] = sb.toString();
     }
     new AlertDialog.Builder(activity)
-        .setTitle("插件（" + list.length + "）")
+        .setTitle("插件管理（" + list.length + "）")
         .setItems(items, new DialogInterface.OnClickListener() {
           @Override
           public void onClick(DialogInterface dialog, int which) {
             if (which == 0) {
+              showLibrary(activity);
+            } else if (which == 1) {
+              promptText(activity, "搜索已装插件", "输入名称关键词", false,
+                  new TextCallback() {
+                    @Override
+                    public void onText(String text) {
+                      Script[] all = store.getAll();
+                      showList(activity, store,
+                          all == null ? new Script[0] : all, text.trim());
+                    }
+                  });
+            } else if (which == 2) {
+              showBackup(activity, store);
+            } else if (which == 3) {
               boolean now = !runInIncognito(activity);
               SettingsUtils.getPrefs(activity).edit()
                   .putBoolean(PREF_INCOGNITO, now).apply();
@@ -116,7 +153,7 @@ public class BrowserPlugins {
                   Toast.LENGTH_SHORT).show();
               show(activity);
             } else {
-              showActions(activity, store, list[which - 1]);
+              showActions(activity, store, list[which - header]);
             }
           }
         })
@@ -153,11 +190,13 @@ public class BrowserPlugins {
         script.isEnabled() ? "禁用" : "启用",
         "查看源码",
         "编辑",
+        "检查更新",
+        "导出此脚本（剪贴板）",
         "删除"
     };
     new AlertDialog.Builder(activity)
         .setTitle(script.getName())
-        .setMessage(matchSummary(script)
+        .setMessage(sourceSummary(script) + "\n" + matchSummary(script)
             + (script.getDescription() == null || script.getDescription().length() == 0
                 ? "" : "\n" + script.getDescription()))
         .setItems(actions, new DialogInterface.OnClickListener() {
@@ -176,6 +215,11 @@ public class BrowserPlugins {
             } else if (which == 2) {
               activity.openScriptEditor(script);
             } else if (which == 3) {
+              checkUpdate(activity, store, script);
+            } else if (which == 4) {
+              copyToClipboard(activity, script.getContent());
+              Toast.makeText(activity, "脚本已复制到剪贴板", Toast.LENGTH_SHORT).show();
+            } else if (which == 5) {
               new AlertDialog.Builder(activity)
                   .setTitle("删除插件")
                   .setMessage("确定删除「" + script.getName() + "」？")
@@ -405,6 +449,9 @@ public class BrowserPlugins {
       msg.append("版本：").append(script.getVersion()).append("\n");
     }
     msg.append(matchSummary(script)).append("\n");
+    String grants = grantSummary(code);
+    if (grants.length() > 0) msg.append("权限：").append(grants).append("\n");
+    if (url != null && url.length() > 0) msg.append("来源：").append(url).append("\n");
     if (script.getDescription() != null && script.getDescription().length() > 0) {
       msg.append(script.getDescription()).append("\n");
     }
@@ -425,5 +472,254 @@ public class BrowserPlugins {
         })
         .setNegativeButton("取消", null)
         .show();
+  }
+
+  // ===== browser-plugin-fix3：插件库 + 管理补齐 =====
+
+  private static void showLibrary(final BrowserActivity_Base activity) {
+    final String[] names = new String[] {
+        "Greasy Fork（油叉）脚本库",
+        "OpenUserJS 脚本库"
+    };
+    final String[] urls = new String[] {
+        "https://greasyfork.org/zh-CN/scripts",
+        "https://openuserjs.org/"
+    };
+    new AlertDialog.Builder(activity)
+        .setTitle("插件库")
+        .setMessage("在新标签打开脚本库，点脚本页的安装按钮即可安装，"
+            + "安装前会弹确认。只装可信脚本。")
+        .setItems(names, new DialogInterface.OnClickListener() {
+          @Override
+          public void onClick(DialogInterface dialog, int which) {
+            SpiderLog.log("browser-plugin-fix3 library open " + urls[which]);
+            activity.openNewTab(urls[which], true);
+          }
+        })
+        .setNegativeButton("返回", new DialogInterface.OnClickListener() {
+          @Override
+          public void onClick(DialogInterface dialog, int which) {
+            show(activity);
+          }
+        })
+        .show();
+  }
+
+  /** 页面点 .user.js 链接时走这里：下载后弹安装确认，不直接入库。 */
+  public static void installFromUrl(final BrowserActivity_Base activity,
+                                    final String url) {
+    final ScriptStore store = activity.getPluginScriptStore();
+    if (store == null) return;
+    SpiderLog.log("browser-plugin-fix3 install link " + url);
+    downloadAndConfirm(activity, store, url);
+  }
+
+  private static String sourceSummary(Script s) {
+    String url = firstNonEmpty(s.getInstallurl(), s.getDownloadurl(), s.getUpdateurl());
+    if (url == null) return "来源：本地/粘贴";
+    try {
+      String host = new URL(url).getHost();
+      return "来源：" + (host == null ? url : host);
+    } catch (Throwable e) {
+      return "来源：" + url;
+    }
+  }
+
+  private static String firstNonEmpty(String... values) {
+    for (int i = 0; i < values.length; i++) {
+      if (values[i] != null && values[i].length() > 0) return values[i];
+    }
+    return null;
+  }
+
+  private static String grantSummary(String code) {
+    if (code == null) return "";
+    StringBuilder sb = new StringBuilder();
+    String[] lines = code.split("\n");
+    for (int i = 0; i < lines.length; i++) {
+      String line = lines[i].trim();
+      if (line.startsWith("// @grant")) {
+        String grant = line.substring(9).trim();
+        if (grant.length() > 0 && !"none".equals(grant)) {
+          if (sb.length() > 0) sb.append("、");
+          sb.append(grant);
+        }
+      }
+      if (line.contains("==/UserScript==")) break;
+    }
+    return sb.toString();
+  }
+
+  private static void checkUpdate(final BrowserActivity_Base activity,
+                                  final ScriptStore store, final Script script) {
+    final String url = firstNonEmpty(script.getUpdateurl(),
+        script.getDownloadurl(), script.getInstallurl());
+    if (url == null) {
+      Toast.makeText(activity, "此脚本没有更新地址", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    Toast.makeText(activity, "正在检查更新…", Toast.LENGTH_SHORT).show();
+    new Thread(new Runnable() {
+      @Override
+      public void run() {
+        String code = null;
+        String error = null;
+        HttpURLConnection conn = null;
+        try {
+          conn = (HttpURLConnection) new URL(url).openConnection();
+          conn.setConnectTimeout(15000);
+          conn.setReadTimeout(30000);
+          conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile)");
+          int status = conn.getResponseCode();
+          if (status < 200 || status >= 300) error = "检查更新失败 HTTP " + status;
+          else code = readAll(conn.getInputStream());
+        } catch (Throwable e) {
+          error = "检查更新失败：" + e.getMessage();
+        } finally {
+          if (conn != null) conn.disconnect();
+        }
+        final String finalCode = code;
+        final String finalError = error;
+        activity.runOnUiThread(new Runnable() {
+          @Override
+          public void run() {
+            if (finalCode == null) {
+              Toast.makeText(activity, finalError, Toast.LENGTH_LONG).show();
+              return;
+            }
+            Script fresh = null;
+            try { fresh = Script.parse(finalCode, url); } catch (Throwable ignored) {}
+            if (fresh == null) {
+              Toast.makeText(activity, "更新包解析失败", Toast.LENGTH_LONG).show();
+              return;
+            }
+            String oldVer = script.getVersion() == null ? "" : script.getVersion();
+            String newVer = fresh.getVersion() == null ? "" : fresh.getVersion();
+            SpiderLog.log("browser-plugin-fix3 update check " + script.getName()
+                + " " + oldVer + " -> " + newVer);
+            if (newVer.equals(oldVer)) {
+              Toast.makeText(activity, "已是最新版 v" + oldVer,
+                  Toast.LENGTH_SHORT).show();
+            } else {
+              confirmInstall(activity, store, finalCode, url);
+            }
+          }
+        });
+      }
+    }).start();
+  }
+
+  private static void showBackup(final BrowserActivity_Base activity,
+                                 final ScriptStore store) {
+    String[] ways = new String[] {
+        "导出全部到剪贴板",
+        "分享导出全部",
+        "从剪贴板导入",
+        "粘贴备份导入"
+    };
+    new AlertDialog.Builder(activity)
+        .setTitle("插件备份")
+        .setItems(ways, new DialogInterface.OnClickListener() {
+          @Override
+          public void onClick(DialogInterface dialog, int which) {
+            if (which == 0) {
+              copyToClipboard(activity, exportAll(store));
+              Toast.makeText(activity, "全部脚本已复制到剪贴板",
+                  Toast.LENGTH_SHORT).show();
+            } else if (which == 1) {
+              Intent in = new Intent(Intent.ACTION_SEND);
+              in.setType("text/plain");
+              in.putExtra(Intent.EXTRA_TEXT, exportAll(store));
+              try {
+                activity.startActivity(Intent.createChooser(in, "导出插件备份"));
+              } catch (Throwable e) {
+                Toast.makeText(activity, "没有可分享的应用", Toast.LENGTH_SHORT).show();
+              }
+            } else if (which == 2) {
+              String text = readClipboard(activity);
+              if (text == null || text.trim().length() == 0) {
+                Toast.makeText(activity, "剪贴板为空", Toast.LENGTH_SHORT).show();
+              } else {
+                importBackup(activity, store, text);
+              }
+            } else {
+              promptText(activity, "粘贴插件备份", "// ==UserScript== …", true,
+                  new TextCallback() {
+                    @Override
+                    public void onText(String text) {
+                      importBackup(activity, store, text);
+                    }
+                  });
+            }
+          }
+        })
+        .setNegativeButton("返回", new DialogInterface.OnClickListener() {
+          @Override
+          public void onClick(DialogInterface dialog, int which) {
+            show(activity);
+          }
+        })
+        .show();
+  }
+
+  private static String exportAll(ScriptStore store) {
+    StringBuilder sb = new StringBuilder();
+    Script[] scripts = store.getAll();
+    if (scripts != null) {
+      for (int i = 0; i < scripts.length; i++) {
+        if (scripts[i].getContent() == null) continue;
+        sb.append(scripts[i].getContent()).append("\n\n");
+      }
+    }
+    SpiderLog.log("browser-plugin-fix3 export count="
+        + (scripts == null ? 0 : scripts.length));
+    return sb.toString();
+  }
+
+  private static void importBackup(final BrowserActivity_Base activity,
+                                   final ScriptStore store, String text) {
+    int ok = 0;
+    int fail = 0;
+    String[] chunks = text.split("(?=// ==UserScript==)");
+    for (int i = 0; i < chunks.length; i++) {
+      String chunk = chunks[i].trim();
+      if (!chunk.startsWith("// ==UserScript==")) continue;
+      try {
+        Script script = Script.parse(chunk, null);
+        if (script != null && script.getName() != null) {
+          store.add(script);
+          ok++;
+        } else {
+          fail++;
+        }
+      } catch (Throwable e) {
+        fail++;
+      }
+    }
+    SpiderLog.log("browser-plugin-fix3 import ok=" + ok + " fail=" + fail);
+    Toast.makeText(activity, "导入完成：成功 " + ok + "，失败 " + fail,
+        Toast.LENGTH_LONG).show();
+    show(activity);
+  }
+
+  private static void copyToClipboard(Context context, String text) {
+    try {
+      ClipboardManager cm = (ClipboardManager)
+          context.getSystemService(Context.CLIPBOARD_SERVICE);
+      if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("plugins", text));
+    } catch (Throwable ignored) {}
+  }
+
+  private static String readClipboard(Context context) {
+    try {
+      ClipboardManager cm = (ClipboardManager)
+          context.getSystemService(Context.CLIPBOARD_SERVICE);
+      if (cm != null && cm.hasPrimaryClip()
+          && cm.getPrimaryClip().getItemCount() > 0) {
+        CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(context);
+        return cs == null ? null : cs.toString();
+      }
+    } catch (Throwable ignored) {}
+    return null;
   }
 }

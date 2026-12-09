@@ -2,6 +2,7 @@ package com.github.warren_bank.webmonkey.spider;
 
 import android.content.Context;
 import com.github.catvod.crawler.Spider;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
@@ -163,25 +164,42 @@ public class WmPySpider extends Spider {
     }
 
     private String callPythonMethod(String funcName, Object... args) {
-        if (pyModule == null) return "";
+        if (pyModule == null) {
+            SpiderLog.log("py-return-fix1 " + funcName + " pyModule null");
+            return "";
+        }
         try {
             Object resultObj = safeCallAttr(pyModule, funcName, args);
-            if (resultObj == null) return "";
-
-            String resultStr;
-            try {
-                if (jsonModule != null) {
-                    Object jsonStrObj = callAttrMethod.invoke(jsonModule, "dumps", new Object[]{resultObj});
-                    resultStr = (String) toStringMethod.invoke(jsonStrObj);
-                } else {
-                    resultStr = (String) toStringMethod.invoke(resultObj);
-                }
-            } catch (Exception e) {
-                resultStr = (String) toStringMethod.invoke(resultObj);
+            if (resultObj == null) {
+                SpiderLog.log("py-return-fix1 " + funcName + " returned null");
+                return "";
             }
-
-            return resultStr;
-        } catch (Exception e) {
+            // dict/list 自动 json.dumps；已经是 JSON 字符串的原样返回，
+            // 不再二次编码成带引号的字符串。
+            try {
+                Object builtins = getModuleMethod.invoke(pythonInstance, "builtins");
+                Object typeObj = safeCallAttr(builtins, "type", resultObj);
+                String typeName = String.valueOf(safeCallAttr(typeObj, "__getattribute__", "__name__"));
+                if ("str".equals(typeName)) {
+                    return (String) toStringMethod.invoke(resultObj);
+                }
+                SpiderLog.log("py-return-fix1 " + funcName + " type=" + typeName);
+            } catch (Throwable ignored) {
+            }
+            if (jsonModule != null) {
+                Object jsonStrObj = callAttrMethod.invoke(jsonModule, "dumps", new Object[]{resultObj});
+                return (String) toStringMethod.invoke(jsonStrObj);
+            }
+            return (String) toStringMethod.invoke(resultObj);
+        } catch (Throwable e) {
+            // 以前这里静默 return ""，py 侧抛错和返回空串分不清，
+            // playerContent len=0 查无可查。把异常打进日志再返回空。
+            Throwable cause = (e instanceof java.lang.reflect.InvocationTargetException
+                    && ((java.lang.reflect.InvocationTargetException) e).getTargetException() != null)
+                    ? ((java.lang.reflect.InvocationTargetException) e).getTargetException() : e;
+            String msg = String.valueOf(cause);
+            if (msg.length() > 500) msg = msg.substring(0, 500);
+            SpiderLog.log("py-return-fix1 " + funcName + " fail: " + msg);
             return "";
         }
     }
@@ -274,8 +292,10 @@ public class WmPySpider extends Spider {
         
         try {
             // 【核心修复】：通过 json.loads 传给 Python 原生 list，杜绝生成 jarray 包装对象
+            JSONArray arr = new JSONArray();
+            for (String id : ids) arr.put(id);
             Object pyIds = (jsonModule != null)
-                    ? safeCallAttr(jsonModule, "loads", "[\"" + videoId + "\"]")
+                    ? safeCallAttr(jsonModule, "loads", arr.toString())
                     : new String[]{ videoId };
 
             return callPythonMethod("detailContent", pyIds);
@@ -302,7 +322,21 @@ public class WmPySpider extends Spider {
 
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) {
-        Object[] vipFlagsArray = (vipFlags != null) ? vipFlags.toArray() : new Object[0];
-        return callPythonMethod("playerContent", flag, id, vipFlagsArray);
+        // vipFlags 以前以 Java Object[] 直传 Chaquopy，是 playerContent
+        // 唯一异于其他接口的参数转换面；改走 json.loads 给 Python 原生
+        // list，和 detailContent 的 ids 同一规矩。
+        Object pyVipFlags;
+        try {
+            JSONArray arr = new JSONArray();
+            if (vipFlags != null) {
+                for (String v : vipFlags) arr.put(v);
+            }
+            pyVipFlags = (jsonModule != null)
+                    ? safeCallAttr(jsonModule, "loads", arr.toString())
+                    : new Object[0];
+        } catch (Throwable e) {
+            pyVipFlags = new Object[0];
+        }
+        return callPythonMethod("playerContent", flag, id, pyVipFlags);
     }
 }

@@ -1,0 +1,324 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
+index 4753e55..af923ca 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
+@@ -115,57 +115,126 @@ public class BrowserPlugins {
+       }
+     }
+     final Script[] list = filtered.toArray(new Script[filtered.size()]);
+-    final int header = 4;
+-    String[] items = new String[list.length + header];
+-    items[0] = "插件库（Greasy Fork / OpenUserJS）▸";
+-    items[1] = "搜索已装插件" + (keyword == null ? "" : "：" + keyword);
+-    items[2] = "备份：导出 / 导入全部脚本";
+-    items[3] = "无痕标签运行插件：" + (runInIncognito(activity) ? "开" : "关（默认）");
++    // browser-plugin-fix5：列表行右侧直接放「删除」按钮，不再藏进二级弹窗最后一项。
++    SpiderLog.log("browser-plugin-fix5 list shown count=" + list.length
++        + " delete entry visible");
++    final SpiderTheme theme = SpiderTheme.load(activity);
++    int pad = dpPx(activity, 16);
++    LinearLayout root = new LinearLayout(activity);
++    root.setOrientation(LinearLayout.VERTICAL);
++    root.setPadding(pad, dpPx(activity, 8), pad, dpPx(activity, 8));
++    final AlertDialog[] holder = new AlertDialog[1];
++    String[] headers = new String[] {
++        "插件库（Greasy Fork / OpenUserJS）▸",
++        "搜索已装插件" + (keyword == null ? "" : "：" + keyword),
++        "备份：导出 / 导入全部脚本",
++        "无痕标签运行插件：" + (runInIncognito(activity) ? "开" : "关（默认）")
++    };
++    for (int i = 0; i < headers.length; i++) {
++      final int which = i;
++      TextView tv = new TextView(activity);
++      tv.setText(headers[i]);
++      tv.setTextSize(16);
++      tv.setTextColor(theme.text);
++      tv.setPadding(0, dpPx(activity, 12), 0, dpPx(activity, 12));
++      tv.setOnClickListener(new View.OnClickListener() {
++        @Override
++        public void onClick(View v) {
++          if (holder[0] != null) holder[0].dismiss();
++          if (which == 0) {
++            showLibrary(activity, store);
++          } else if (which == 1) {
++            promptText(activity, "搜索已装插件", "输入名称关键词", false,
++                new TextCallback() {
++                  @Override
++                  public void onText(String text) {
++                    Script[] all = store.getAll();
++                    showList(activity, store,
++                        all == null ? new Script[0] : all, text.trim());
++                  }
++                });
++          } else if (which == 2) {
++            showBackup(activity, store);
++          } else {
++            boolean now = !runInIncognito(activity);
++            SettingsUtils.getPrefs(activity).edit()
++                .putBoolean(PREF_INCOGNITO, now).apply();
++            SpiderLog.log("browser-plugin-fix1 incognito plugins=" + now);
++            Toast.makeText(activity,
++                "无痕标签运行插件已" + (now ? "开启" : "关闭") + "，新页面生效",
++                Toast.LENGTH_SHORT).show();
++            show(activity);
++          }
++        }
++      });
++      root.addView(tv);
++    }
++    if (list.length == 0) {
++      TextView tvEmpty = new TextView(activity);
++      tvEmpty.setText("暂无已装插件");
++      tvEmpty.setTextSize(14);
++      tvEmpty.setTextColor(theme.textSub);
++      tvEmpty.setPadding(0, dpPx(activity, 12), 0, dpPx(activity, 12));
++      root.addView(tvEmpty);
++    }
+     for (int i = 0; i < list.length; i++) {
+-      Script s = list[i];
++      final Script script = list[i];
++      LinearLayout row = new LinearLayout(activity);
++      row.setOrientation(LinearLayout.HORIZONTAL);
++      row.setGravity(android.view.Gravity.CENTER_VERTICAL);
++      row.setPadding(0, dpPx(activity, 8), 0, dpPx(activity, 8));
+       StringBuilder sb = new StringBuilder();
+-      sb.append(s.isEnabled() ? "● " : "○ ");
+-      sb.append(s.getName());
+-      if (s.getVersion() != null && s.getVersion().length() > 0) {
+-        sb.append("  v").append(s.getVersion());
++      sb.append(script.isEnabled() ? "● " : "○ ");
++      sb.append(script.getName());
++      if (script.getVersion() != null && script.getVersion().length() > 0) {
++        sb.append("  v").append(script.getVersion());
+       }
+-      sb.append("\n").append(sourceSummary(s));
+-      sb.append("\n").append(matchSummary(s));
+-      items[i + header] = sb.toString();
++      sb.append("\n").append(sourceSummary(script));
++      sb.append("\n").append(matchSummary(script));
++      TextView tv = new TextView(activity);
++      tv.setText(sb.toString());
++      tv.setTextSize(15);
++      tv.setTextColor(theme.text);
++      LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(
++          0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
++      row.addView(tv, tvLp);
++      TextView tvDelete = new TextView(activity);
++      tvDelete.setText("删除");
++      tvDelete.setTextSize(15);
++      tvDelete.setTextColor(0xFFD32F2F);
++      tvDelete.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
++      tvDelete.setPadding(dpPx(activity, 16), dpPx(activity, 12),
++          dpPx(activity, 4), dpPx(activity, 12));
++      tvDelete.setOnClickListener(new View.OnClickListener() {
++        @Override
++        public void onClick(View v) {
++          if (holder[0] != null) holder[0].dismiss();
++          confirmDelete(activity, store, script);
++        }
++      });
++      row.addView(tvDelete);
++      row.setOnClickListener(new View.OnClickListener() {
++        @Override
++        public void onClick(View v) {
++          if (holder[0] != null) holder[0].dismiss();
++          showActions(activity, store, script);
++        }
++      });
++      row.setOnLongClickListener(new View.OnLongClickListener() {
++        @Override
++        public boolean onLongClick(View v) {
++          if (holder[0] != null) holder[0].dismiss();
++          confirmDelete(activity, store, script);
++          return true;
++        }
++      });
++      root.addView(row);
+     }
+-    new ThemedBuilder(activity)
++    ScrollView sv = new ScrollView(activity);
++    sv.addView(root);
++    holder[0] = new ThemedBuilder(activity)
+         .setTitle("插件管理（" + list.length + "）")
+-        .setItems(items, new DialogInterface.OnClickListener() {
+-          @Override
+-          public void onClick(DialogInterface dialog, int which) {
+-            if (which == 0) {
+-              showLibrary(activity, store);
+-            } else if (which == 1) {
+-              promptText(activity, "搜索已装插件", "输入名称关键词", false,
+-                  new TextCallback() {
+-                    @Override
+-                    public void onText(String text) {
+-                      Script[] all = store.getAll();
+-                      showList(activity, store,
+-                          all == null ? new Script[0] : all, text.trim());
+-                    }
+-                  });
+-            } else if (which == 2) {
+-              showBackup(activity, store);
+-            } else if (which == 3) {
+-              boolean now = !runInIncognito(activity);
+-              SettingsUtils.getPrefs(activity).edit()
+-                  .putBoolean(PREF_INCOGNITO, now).apply();
+-              SpiderLog.log("browser-plugin-fix1 incognito plugins=" + now);
+-              Toast.makeText(activity,
+-                  "无痕标签运行插件已" + (now ? "开启" : "关闭") + "，新页面生效",
+-                  Toast.LENGTH_SHORT).show();
+-              show(activity);
+-            } else {
+-              showActions(activity, store, list[which - header]);
+-            }
+-          }
+-        })
++        .setView(sv)
+         .setPositiveButton("安装插件", new DialogInterface.OnClickListener() {
+           @Override
+           public void onClick(DialogInterface dialog, int which) {
+@@ -195,59 +264,105 @@ public class BrowserPlugins {
+ 
+   private static void showActions(final BrowserActivity_Base activity,
+                                   final ScriptStore store, final Script script) {
++    // browser-plugin-fix5：原 setMessage + setItems 同用时长说明把列表挤出屏外，
++    // 「删除」又在最后一项，用户看不见。改自定义视图：说明在上，操作行在下，
++    // 「删除」第二行红色粗体，长按/列表行按钮也可直达。
++    SpiderLog.log("browser-plugin-fix5 actions shown " + script.getName());
++    final SpiderTheme theme = SpiderTheme.load(activity);
++    int pad = dpPx(activity, 16);
++    LinearLayout root = new LinearLayout(activity);
++    root.setOrientation(LinearLayout.VERTICAL);
++    root.setPadding(pad, dpPx(activity, 8), pad, dpPx(activity, 8));
++    TextView tvSummary = new TextView(activity);
++    tvSummary.setText(sourceSummary(script) + "\n" + matchSummary(script)
++        + (script.getDescription() == null || script.getDescription().length() == 0
++            ? "" : "\n" + script.getDescription()));
++    tvSummary.setTextSize(13);
++    tvSummary.setTextColor(theme.textSub);
++    tvSummary.setPadding(0, dpPx(activity, 4), 0, dpPx(activity, 8));
++    root.addView(tvSummary);
+     final String[] actions = new String[] {
+         script.isEnabled() ? "禁用" : "启用",
++        "删除",
+         "查看源码",
+         "编辑",
+         "检查更新",
+-        "导出此脚本（剪贴板）",
+-        "删除"
++        "导出此脚本（剪贴板）"
+     };
+-    new ThemedBuilder(activity)
++    final AlertDialog[] holder = new AlertDialog[1];
++    for (int i = 0; i < actions.length; i++) {
++      final int which = i;
++      TextView tv = new TextView(activity);
++      tv.setText(actions[i]);
++      tv.setTextSize(16);
++      if (which == 1) {
++        tv.setTextColor(0xFFD32F2F);
++        tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
++      } else {
++        tv.setTextColor(theme.text);
++      }
++      tv.setPadding(0, dpPx(activity, 12), 0, dpPx(activity, 12));
++      tv.setOnClickListener(new View.OnClickListener() {
++        @Override
++        public void onClick(View v) {
++          if (holder[0] != null) holder[0].dismiss();
++          if (which == 0) {
++            if (script.isEnabled()) store.disable(script);
++            else store.enable(script);
++            SpiderLog.log("browser-plugin-fix1 toggle " + script.getName()
++                + " enabled=" + !script.isEnabled());
++            Toast.makeText(activity, "已" + (script.isEnabled() ? "禁用" : "启用")
++                + "，新页面生效", Toast.LENGTH_SHORT).show();
++            show(activity);
++          } else if (which == 1) {
++            confirmDelete(activity, store, script);
++          } else if (which == 2) {
++            showSource(activity, script);
++          } else if (which == 3) {
++            activity.openScriptEditor(script);
++          } else if (which == 4) {
++            checkUpdate(activity, store, script);
++          } else {
++            copyToClipboard(activity, script.getContent());
++            Toast.makeText(activity, "脚本已复制到剪贴板", Toast.LENGTH_SHORT).show();
++          }
++        }
++      });
++      root.addView(tv);
++    }
++    ScrollView sv = new ScrollView(activity);
++    sv.addView(root);
++    holder[0] = new ThemedBuilder(activity)
+         .setTitle(script.getName())
+-        .setMessage(sourceSummary(script) + "\n" + matchSummary(script)
+-            + (script.getDescription() == null || script.getDescription().length() == 0
+-                ? "" : "\n" + script.getDescription()))
+-        .setItems(actions, new DialogInterface.OnClickListener() {
++        .setView(sv)
++        .setNegativeButton("返回", new DialogInterface.OnClickListener() {
+           @Override
+           public void onClick(DialogInterface dialog, int which) {
+-            if (which == 0) {
+-              if (script.isEnabled()) store.disable(script);
+-              else store.enable(script);
+-              SpiderLog.log("browser-plugin-fix1 toggle " + script.getName()
+-                  + " enabled=" + !script.isEnabled());
+-              Toast.makeText(activity, "已" + (script.isEnabled() ? "禁用" : "启用")
+-                  + "，新页面生效", Toast.LENGTH_SHORT).show();
+-              show(activity);
+-            } else if (which == 1) {
+-              showSource(activity, script);
+-            } else if (which == 2) {
+-              activity.openScriptEditor(script);
+-            } else if (which == 3) {
+-              checkUpdate(activity, store, script);
+-            } else if (which == 4) {
+-              copyToClipboard(activity, script.getContent());
+-              Toast.makeText(activity, "脚本已复制到剪贴板", Toast.LENGTH_SHORT).show();
+-            } else if (which == 5) {
+-              new ThemedBuilder(activity)
+-                  .setTitle("删除插件")
+-                  .setMessage("确定删除「" + script.getName() + "」？")
+-                  .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+-                    @Override
+-                    public void onClick(DialogInterface d, int w) {
+-                      store.delete(script);
+-                      SpiderLog.log("browser-plugin-fix1 deleted " + script.getName());
+-                      show(activity);
+-                    }
+-                  })
+-                  .setNegativeButton("取消", null)
+-                  .show();
+-            }
++            show(activity);
+           }
+         })
+-        .setNegativeButton("返回", new DialogInterface.OnClickListener() {
++        .show();
++  }
++
++  /** browser-plugin-fix5：删除二次确认，列表行按钮/长按/操作弹窗共用。 */
++  private static void confirmDelete(final BrowserActivity_Base activity,
++                                    final ScriptStore store, final Script script) {
++    new ThemedBuilder(activity)
++        .setTitle("删除插件")
++        .setMessage("确定删除「" + script.getName() + "」？")
++        .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+           @Override
+-          public void onClick(DialogInterface dialog, int which) {
++          public void onClick(DialogInterface d, int w) {
++            store.delete(script);
++            SpiderLog.log("browser-plugin-fix5 deleted " + script.getName());
++            Toast.makeText(activity, "已删除「" + script.getName() + "」",
++                Toast.LENGTH_SHORT).show();
++            show(activity);
++          }
++        })
++        .setNegativeButton("取消", new DialogInterface.OnClickListener() {
++          @Override
++          public void onClick(DialogInterface d, int w) {
+             show(activity);
+           }
+         })

@@ -24,6 +24,7 @@
   <string name="menu_add_home">添加到主屏幕</string>
   <string name="menu_print">打印/存 PDF</string>
   <string name="menu_reader">阅读模式</string>
+  <string name="menu_translate_selection">划词翻译</string>
   <string name="menu_translate_page">整页翻译</string>
   <string name="menu_plugins">插件</string>
   <string name="menu_extract_cookie">提取Cookie</string>

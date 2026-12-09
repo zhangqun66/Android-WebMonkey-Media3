@@ -37,7 +37,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 浏览器翻译（browser-translate-fix2）：划词翻译 + 整页翻译。
+ * 浏览器翻译（browser-translate-fix3）：划词翻译 + 整页翻译。
  * 引擎用 Google 翻译免费端点（translate_a/single client=gtx），
  * 无需 key，不再用 AI 接口（限流）。无痕标签可用但不落缓存。
  */
@@ -97,18 +97,26 @@ public final class BrowserTranslate {
     String error;
   }
 
-  /** Google 免费端点单段翻译；429/503 退避重试，超时重试一次。 */
+  private static final String[] GOOGLE_HOSTS = {
+      "translate.googleapis.com", "translate.google.com"};
+
+  /** Google 免费端点单段翻译：POST 传 q（GET 长 q 编码后超 URL 长度回 500），
+   * 双端点轮换，429/503/500 退避重试。 */
   private static TrResult callGoogle(String text, String lang) {
     TrResult r = new TrResult();
     String tl = LANG_GOOGLE[langIndex(lang)];
     long backoff = 1000;
-    for (int attempt = 0; attempt < 3; attempt++) {
+    for (int attempt = 0; attempt < 4; attempt++) {
       HttpURLConnection conn = null;
       try {
-        String url = "https://translate.googleapis.com/translate_a/single"
-                + "?client=gtx&sl=auto&tl=" + tl + "&dt=t&q="
-                + URLEncoder.encode(text, "UTF-8");
+        String host = GOOGLE_HOSTS[attempt % GOOGLE_HOSTS.length];
+        String url = "https://" + host + "/translate_a/single"
+                + "?client=gtx&sl=auto&tl=" + tl + "&dt=t";
+        byte[] body = ("q=" + URLEncoder.encode(text, "UTF-8"))
+                .getBytes("UTF-8");
         conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(20000);
         conn.setRequestProperty("User-Agent",
@@ -116,11 +124,20 @@ public final class BrowserTranslate {
                         + "AppleWebKit/537.36 (KHTML, like Gecko) "
                         + "Chrome/120.0.0.0 Mobile Safari/537.36");
         conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("Content-Type",
+                "application/x-www-form-urlencoded; charset=UTF-8");
+        conn.setRequestProperty("Content-Length",
+                String.valueOf(body.length));
+        java.io.OutputStream os = conn.getOutputStream();
+        os.write(body);
+        os.flush();
+        try { os.close(); } catch (Throwable ignored) {}
         int code = conn.getResponseCode();
-        if (code == 429 || code == 503) {
-          SpiderLog.log("browser-translate-fix2 google code=" + code
+        if (code == 429 || code == 503 || code == 500) {
+          SpiderLog.log("browser-translate-fix3 google code=" + code
+                  + " host=" + host + " len=" + text.length()
                   + " attempt=" + attempt);
-          if (attempt < 2) {
+          if (attempt < 3) {
             try { Thread.sleep(backoff); } catch (InterruptedException ie) {
               Thread.currentThread().interrupt();
               r.error = "翻译已取消";
@@ -133,7 +150,8 @@ public final class BrowserTranslate {
           return r;
         }
         if (code != 200) {
-          SpiderLog.log("browser-translate-fix2 google code=" + code);
+          SpiderLog.log("browser-translate-fix3 google code=" + code
+                  + " host=" + host + " len=" + text.length());
           r.error = "谷歌翻译返回 " + code + "，检查网络或代理";
           return r;
         }
@@ -143,7 +161,6 @@ public final class BrowserTranslate {
         int n;
         while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
         try { in.close(); } catch (Throwable ignored) {}
-        // 返回形态：[[["译文","原文",...],...],null,"en",...]
         JSONArray root = new JSONArray(new String(buf.toByteArray(), "UTF-8"));
         JSONArray segs = root.optJSONArray(0);
         StringBuilder out = new StringBuilder();
@@ -164,7 +181,9 @@ public final class BrowserTranslate {
         r.error = "翻译超时，检查网络或代理后重试";
         return r;
       } catch (Throwable e) {
-        SpiderLog.log("browser-translate-fix2 google fail: " + e);
+        SpiderLog.log("browser-translate-fix3 google fail len="
+                + text.length() + ": " + e);
+        if (attempt < 1) continue;
         r.error = "翻译失败，检查网络或代理：" + e.getMessage();
         return r;
       } finally {
@@ -177,7 +196,7 @@ public final class BrowserTranslate {
     return r;
   }
 
-  /** 单段翻译（带缓存）；长文本按 1000 字分段顺序译（URL 长度限制）。后台线程调用。 */
+  /** 单段翻译（带缓存）；长文本按 800 字分段顺序译。后台线程调用。 */
   private static TrResult translateText(Context ctx, String text,
                                         String lang, boolean incognito) {
     String cacheKey = lang + "\n" + text;
@@ -194,7 +213,7 @@ public final class BrowserTranslate {
     StringBuilder out = new StringBuilder();
     int pos = 0;
     while (pos < text.length()) {
-      int end = Math.min(text.length(), pos + 1000);
+      int end = Math.min(text.length(), pos + 800);
       if (end < text.length()) {
         int br = text.lastIndexOf('\n', end);
         if (br > pos + 300) end = br;
@@ -324,7 +343,7 @@ public final class BrowserTranslate {
       langRow.addView(b);
     }
     dialog.show();
-    SpiderLog.log("browser-translate-fix2 selection len=" + original.length()
+    SpiderLog.log("browser-translate-fix3 selection len=" + original.length()
             + " lang=" + lang + " incognito=" + incognito);
     runSelectionTranslate(act, original, lang, incognito, resultView);
   }
@@ -444,24 +463,61 @@ public final class BrowserTranslate {
             .setCancelable(false)
             .create();
     dialog.show();
-    SpiderLog.log("browser-translate-fix2 page blocks=" + textIdx.size()
+    SpiderLog.log("browser-translate-fix3 page blocks=" + textIdx.size()
             + " lang=" + lang + " incognito=" + incognito);
     new Thread(new Runnable() {
       @Override
       public void run() {
         String error = null;
         int done = 0;
-        // 逐段翻译（带缓存）：谷歌端点不保证分隔标记原样保留，
-        // 逐段译防串段；段间小间隔降限流概率。
-        for (int idx : textIdx) {
+        int failed = 0;
+        // 相邻短段合并成一批（分隔标记）减少请求数：382 段逐段
+        // 请求必撞限流/500。标记对不上时逐段补译；单段失败跳过
+        // 保留原文，不整页失败。
+        int cursor = 0;
+        while (cursor < textIdx.size()) {
           if (cancelled[0]) break;
-          String x = blocks.optJSONObject(idx).optString("x", "");
-          TrResult r = translateText(act, x, lang, incognito);
-          if (r.error != null) { error = r.error; break; }
-          try {
-            blocks.optJSONObject(idx).put("tr", r.text);
-          } catch (Throwable ignored) {}
-          done++;
+          List<Integer> batch = new ArrayList<Integer>();
+          StringBuilder joined = new StringBuilder();
+          while (cursor < textIdx.size()) {
+            int idx = textIdx.get(cursor);
+            String x = blocks.optJSONObject(idx).optString("x", "");
+            if (batch.size() > 0 && joined.length() + x.length() > 700) break;
+            if (batch.size() > 0) joined.append("\n@@@\n");
+            joined.append(x);
+            batch.add(idx);
+            cursor++;
+            if (x.length() > 700) break;
+          }
+          TrResult r = translateText(act, joined.toString(), lang, incognito);
+          String[] parts = null;
+          if (r.error == null && batch.size() > 1) {
+            parts = r.text.split("\\s*@@@\\s*");
+            if (parts.length != batch.size()) parts = null;
+          }
+          for (int k = 0; k < batch.size(); k++) {
+            int idx = batch.get(k);
+            String x = blocks.optJSONObject(idx).optString("x", "");
+            String tr = null;
+            if (parts != null) tr = parts[k].trim();
+            else if (r.error == null && batch.size() == 1) tr = r.text;
+            else {
+              TrResult one = translateText(act, x, lang, incognito);
+              if (one.error == null) tr = one.text;
+              else {
+                failed++;
+                SpiderLog.log("browser-translate-fix3 page segment skip len="
+                        + x.length() + " err=" + one.error);
+              }
+            }
+            try {
+              blocks.optJSONObject(idx).put("tr", tr != null ? tr : x);
+            } catch (Throwable ignored) {}
+            done++;
+          }
+          if (done >= textIdx.size() && failed == textIdx.size()) {
+            error = "整页翻译失败，检查网络或代理后重试";
+          }
           final int shown = done;
           new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override
@@ -471,7 +527,7 @@ public final class BrowserTranslate {
                       + textIdx.size() + " 段…");
             }
           });
-          try { Thread.sleep(120); } catch (InterruptedException ie) {
+          try { Thread.sleep(250); } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             break;
           }

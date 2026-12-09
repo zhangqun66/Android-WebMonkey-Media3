@@ -48,17 +48,30 @@ public class BrowserPlugins {
   }
 
   /** 内置翻译插件只预置一次（默认关闭）；用户删掉后不再塞回来。 */
-  private static void ensureBuiltin(BrowserActivity_Base activity, ScriptStore store) {
+  public static void ensureBuiltin(BrowserActivity_Base activity, ScriptStore store) {
     try {
       SharedPreferences prefs = SettingsUtils.getPrefs(activity);
-      if (prefs.getBoolean(PREF_SEEDED, false)) return;
       Script script = Script.parse(BUILTIN_TRANSLATE_JS, null);
-      if (script != null && store.get(script) == null) {
-        store.add(script);
-        store.disable(script);
-        SpiderLog.log("browser-plugin-fix1 builtin translate seeded disabled");
+      if (script == null) return;
+      if (!prefs.getBoolean(PREF_SEEDED, false)) {
+        if (store.get(script) == null) {
+          store.add(script);
+          SpiderLog.log("browser-translate-fix3 builtin translate seeded enabled");
+        }
+        prefs.edit().putBoolean(PREF_SEEDED, true)
+                .putBoolean("browser_translate_plugin_on_v2", true).apply();
+        return;
       }
-      prefs.edit().putBoolean(PREF_SEEDED, true).apply();
+      // fix3 一次性迁移：旧版默认关闭导致划不来词，开启一次；
+      // 之后用户在插件页关掉不再强开。
+      if (!prefs.getBoolean("browser_translate_plugin_on_v2", false)) {
+        Script existing = store.get(script);
+        if (existing != null && !existing.isEnabled()) {
+          store.enable(existing);
+          SpiderLog.log("browser-translate-fix3 builtin translate enabled once");
+        }
+        prefs.edit().putBoolean("browser_translate_plugin_on_v2", true).apply();
+      }
     } catch (Throwable e) {
       SpiderLog.log("browser-plugin-fix1 builtin seed fail: " + e);
     }
@@ -417,7 +430,7 @@ public class BrowserPlugins {
       "// ==UserScript==\n"
       + "// @name         " + BUILTIN_NAME + "\n"
       + "// @namespace    " + BUILTIN_NAMESPACE + "\n"
-      + "// @version      1.0\n"
+      + "// @version      1.1\n"
       + "// @description  选中文字出现浮动翻译按钮，调谷歌翻译显示中文译文\n"
       + "// @match        *://*/*\n"
       + "// @grant        GM_xmlhttpRequest\n"

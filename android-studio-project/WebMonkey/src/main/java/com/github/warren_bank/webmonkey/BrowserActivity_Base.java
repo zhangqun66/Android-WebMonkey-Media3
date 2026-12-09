@@ -162,6 +162,14 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
     registerFileUriRouter();
 
+    // 内置划词翻译插件预置/一次性开启（browser-translate-fix3）：
+    // 启动即做，不等用户打开插件页，否则划词浮动按钮不出现。
+    try {
+      at.pardus.android.webview.gm.store.ScriptStore store =
+              getPluginScriptStore();
+      if (store != null) BrowserPlugins.ensureBuiltin(this, store);
+    } catch (Throwable ignored) {}
+
     // 首个标签：父类 openScriptBrowser 已建好 scriptBrowser 并
     // setContentView（主页加载的 250ms 防抖还没到），登记成
     // tab[0] 并接线，跟单标签时同一套接线、同一时机。
@@ -1274,6 +1282,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       return true;
     } else if (item.getItemId() == R.id.menu_reader) {
       openReaderMode();
+      return true;
+    } else if (item.getItemId() == R.id.menu_translate_selection) {
+      BrowserTab current = currentTab();
+      if (current != null) {
+        BrowserTranslate.translateSelection(this, current.webView,
+                current.incognito, openAiSettings());
+      }
       return true;
     } else if (item.getItemId() == R.id.menu_translate_page) {
       translateWholePage();
@@ -3875,9 +3890,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     super.onActionModeStarted(mode);
     try {
       Menu menu = mode.getMenu();
+      SpiderLog.log("browser-translate-fix3 actionMode type=" + mode.getType()
+              + " items=" + menu.size());
       if (menu.findItem(991001) == null) {
-        MenuItem item = menu.add(Menu.NONE, 991001, Menu.NONE, "翻译");
-        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        MenuItem item = menu.add(Menu.NONE, 991001, 0, "翻译");
+        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
         item.setOnMenuItemClickListener(
                 new MenuItem.OnMenuItemClickListener() {
           @Override
@@ -3891,8 +3908,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             return true;
           }
         });
+        // 浮动选区工具栏菜单已生成，后加的项须 invalidate 才显示。
+        mode.invalidate();
       }
-    } catch (Throwable ignored) {}
+    } catch (Throwable e) {
+      SpiderLog.log("browser-translate-fix3 actionMode fail: " + e);
+    }
   }
 
   /** 整页翻译（⋮ 菜单）：复用阅读模式抽取，译完在新标签显示，

@@ -1,0 +1,346 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 159eecd..d5e55c0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -162,6 +162,14 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
+     registerFileUriRouter();
+ 
++    // 内置划词翻译插件预置/一次性开启（browser-translate-fix3）：
++    // 启动即做，不等用户打开插件页，否则划词浮动按钮不出现。
++    try {
++      at.pardus.android.webview.gm.store.ScriptStore store =
++              getPluginScriptStore();
++      if (store != null) BrowserPlugins.ensureBuiltin(this, store);
++    } catch (Throwable ignored) {}
++
+     // 首个标签：父类 openScriptBrowser 已建好 scriptBrowser 并
+     // setContentView（主页加载的 250ms 防抖还没到），登记成
+     // tab[0] 并接线，跟单标签时同一套接线、同一时机。
+@@ -1275,6 +1283,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_reader) {
+       openReaderMode();
+       return true;
++    } else if (item.getItemId() == R.id.menu_translate_selection) {
++      BrowserTab current = currentTab();
++      if (current != null) {
++        BrowserTranslate.translateSelection(this, current.webView,
++                current.incognito, openAiSettings());
++      }
++      return true;
+     } else if (item.getItemId() == R.id.menu_translate_page) {
+       translateWholePage();
+       return true;
+@@ -3875,9 +3890,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     super.onActionModeStarted(mode);
+     try {
+       Menu menu = mode.getMenu();
++      SpiderLog.log("browser-translate-fix3 actionMode type=" + mode.getType()
++              + " items=" + menu.size());
+       if (menu.findItem(991001) == null) {
+-        MenuItem item = menu.add(Menu.NONE, 991001, Menu.NONE, "翻译");
+-        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
++        MenuItem item = menu.add(Menu.NONE, 991001, 0, "翻译");
++        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+         item.setOnMenuItemClickListener(
+                 new MenuItem.OnMenuItemClickListener() {
+           @Override
+@@ -3891,8 +3908,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+             return true;
+           }
+         });
++        // 浮动选区工具栏菜单已生成，后加的项须 invalidate 才显示。
++        mode.invalidate();
+       }
+-    } catch (Throwable ignored) {}
++    } catch (Throwable e) {
++      SpiderLog.log("browser-translate-fix3 actionMode fail: " + e);
++    }
+   }
+ 
+   /** 整页翻译（⋮ 菜单）：复用阅读模式抽取，译完在新标签显示，
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
+index 6b970a5..e5467ab 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
+@@ -48,17 +48,30 @@ public class BrowserPlugins {
+   }
+ 
+   /** 内置翻译插件只预置一次（默认关闭）；用户删掉后不再塞回来。 */
+-  private static void ensureBuiltin(BrowserActivity_Base activity, ScriptStore store) {
++  public static void ensureBuiltin(BrowserActivity_Base activity, ScriptStore store) {
+     try {
+       SharedPreferences prefs = SettingsUtils.getPrefs(activity);
+-      if (prefs.getBoolean(PREF_SEEDED, false)) return;
+       Script script = Script.parse(BUILTIN_TRANSLATE_JS, null);
+-      if (script != null && store.get(script) == null) {
+-        store.add(script);
+-        store.disable(script);
+-        SpiderLog.log("browser-plugin-fix1 builtin translate seeded disabled");
++      if (script == null) return;
++      if (!prefs.getBoolean(PREF_SEEDED, false)) {
++        if (store.get(script) == null) {
++          store.add(script);
++          SpiderLog.log("browser-translate-fix3 builtin translate seeded enabled");
++        }
++        prefs.edit().putBoolean(PREF_SEEDED, true)
++                .putBoolean("browser_translate_plugin_on_v2", true).apply();
++        return;
++      }
++      // fix3 一次性迁移：旧版默认关闭导致划不来词，开启一次；
++      // 之后用户在插件页关掉不再强开。
++      if (!prefs.getBoolean("browser_translate_plugin_on_v2", false)) {
++        Script existing = store.get(script);
++        if (existing != null && !existing.isEnabled()) {
++          store.enable(existing);
++          SpiderLog.log("browser-translate-fix3 builtin translate enabled once");
++        }
++        prefs.edit().putBoolean("browser_translate_plugin_on_v2", true).apply();
+       }
+-      prefs.edit().putBoolean(PREF_SEEDED, true).apply();
+     } catch (Throwable e) {
+       SpiderLog.log("browser-plugin-fix1 builtin seed fail: " + e);
+     }
+@@ -417,7 +430,7 @@ public class BrowserPlugins {
+       "// ==UserScript==\n"
+       + "// @name         " + BUILTIN_NAME + "\n"
+       + "// @namespace    " + BUILTIN_NAMESPACE + "\n"
+-      + "// @version      1.0\n"
++      + "// @version      1.1\n"
+       + "// @description  选中文字出现浮动翻译按钮，调谷歌翻译显示中文译文\n"
+       + "// @match        *://*/*\n"
+       + "// @grant        GM_xmlhttpRequest\n"
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
+index 14c0d14..f31b158 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
+@@ -37,7 +37,7 @@ import java.util.Locale;
+ import java.util.Map;
+ 
+ /**
+- * 浏览器翻译（browser-translate-fix2）：划词翻译 + 整页翻译。
++ * 浏览器翻译（browser-translate-fix3）：划词翻译 + 整页翻译。
+  * 引擎用 Google 翻译免费端点（translate_a/single client=gtx），
+  * 无需 key，不再用 AI 接口（限流）。无痕标签可用但不落缓存。
+  */
+@@ -97,18 +97,26 @@ public final class BrowserTranslate {
+     String error;
+   }
+ 
+-  /** Google 免费端点单段翻译；429/503 退避重试，超时重试一次。 */
++  private static final String[] GOOGLE_HOSTS = {
++      "translate.googleapis.com", "translate.google.com"};
++
++  /** Google 免费端点单段翻译：POST 传 q（GET 长 q 编码后超 URL 长度回 500），
++   * 双端点轮换，429/503/500 退避重试。 */
+   private static TrResult callGoogle(String text, String lang) {
+     TrResult r = new TrResult();
+     String tl = LANG_GOOGLE[langIndex(lang)];
+     long backoff = 1000;
+-    for (int attempt = 0; attempt < 3; attempt++) {
++    for (int attempt = 0; attempt < 4; attempt++) {
+       HttpURLConnection conn = null;
+       try {
+-        String url = "https://translate.googleapis.com/translate_a/single"
+-                + "?client=gtx&sl=auto&tl=" + tl + "&dt=t&q="
+-                + URLEncoder.encode(text, "UTF-8");
++        String host = GOOGLE_HOSTS[attempt % GOOGLE_HOSTS.length];
++        String url = "https://" + host + "/translate_a/single"
++                + "?client=gtx&sl=auto&tl=" + tl + "&dt=t";
++        byte[] body = ("q=" + URLEncoder.encode(text, "UTF-8"))
++                .getBytes("UTF-8");
+         conn = (HttpURLConnection) new URL(url).openConnection();
++        conn.setRequestMethod("POST");
++        conn.setDoOutput(true);
+         conn.setConnectTimeout(10000);
+         conn.setReadTimeout(20000);
+         conn.setRequestProperty("User-Agent",
+@@ -116,11 +124,20 @@ public final class BrowserTranslate {
+                         + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                         + "Chrome/120.0.0.0 Mobile Safari/537.36");
+         conn.setRequestProperty("Accept", "application/json");
++        conn.setRequestProperty("Content-Type",
++                "application/x-www-form-urlencoded; charset=UTF-8");
++        conn.setRequestProperty("Content-Length",
++                String.valueOf(body.length));
++        java.io.OutputStream os = conn.getOutputStream();
++        os.write(body);
++        os.flush();
++        try { os.close(); } catch (Throwable ignored) {}
+         int code = conn.getResponseCode();
+-        if (code == 429 || code == 503) {
+-          SpiderLog.log("browser-translate-fix2 google code=" + code
++        if (code == 429 || code == 503 || code == 500) {
++          SpiderLog.log("browser-translate-fix3 google code=" + code
++                  + " host=" + host + " len=" + text.length()
+                   + " attempt=" + attempt);
+-          if (attempt < 2) {
++          if (attempt < 3) {
+             try { Thread.sleep(backoff); } catch (InterruptedException ie) {
+               Thread.currentThread().interrupt();
+               r.error = "翻译已取消";
+@@ -133,7 +150,8 @@ public final class BrowserTranslate {
+           return r;
+         }
+         if (code != 200) {
+-          SpiderLog.log("browser-translate-fix2 google code=" + code);
++          SpiderLog.log("browser-translate-fix3 google code=" + code
++                  + " host=" + host + " len=" + text.length());
+           r.error = "谷歌翻译返回 " + code + "，检查网络或代理";
+           return r;
+         }
+@@ -143,7 +161,6 @@ public final class BrowserTranslate {
+         int n;
+         while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
+         try { in.close(); } catch (Throwable ignored) {}
+-        // 返回形态：[[["译文","原文",...],...],null,"en",...]
+         JSONArray root = new JSONArray(new String(buf.toByteArray(), "UTF-8"));
+         JSONArray segs = root.optJSONArray(0);
+         StringBuilder out = new StringBuilder();
+@@ -164,7 +181,9 @@ public final class BrowserTranslate {
+         r.error = "翻译超时，检查网络或代理后重试";
+         return r;
+       } catch (Throwable e) {
+-        SpiderLog.log("browser-translate-fix2 google fail: " + e);
++        SpiderLog.log("browser-translate-fix3 google fail len="
++                + text.length() + ": " + e);
++        if (attempt < 1) continue;
+         r.error = "翻译失败，检查网络或代理：" + e.getMessage();
+         return r;
+       } finally {
+@@ -177,7 +196,7 @@ public final class BrowserTranslate {
+     return r;
+   }
+ 
+-  /** 单段翻译（带缓存）；长文本按 1000 字分段顺序译（URL 长度限制）。后台线程调用。 */
++  /** 单段翻译（带缓存）；长文本按 800 字分段顺序译。后台线程调用。 */
+   private static TrResult translateText(Context ctx, String text,
+                                         String lang, boolean incognito) {
+     String cacheKey = lang + "\n" + text;
+@@ -194,7 +213,7 @@ public final class BrowserTranslate {
+     StringBuilder out = new StringBuilder();
+     int pos = 0;
+     while (pos < text.length()) {
+-      int end = Math.min(text.length(), pos + 1000);
++      int end = Math.min(text.length(), pos + 800);
+       if (end < text.length()) {
+         int br = text.lastIndexOf('\n', end);
+         if (br > pos + 300) end = br;
+@@ -324,7 +343,7 @@ public final class BrowserTranslate {
+       langRow.addView(b);
+     }
+     dialog.show();
+-    SpiderLog.log("browser-translate-fix2 selection len=" + original.length()
++    SpiderLog.log("browser-translate-fix3 selection len=" + original.length()
+             + " lang=" + lang + " incognito=" + incognito);
+     runSelectionTranslate(act, original, lang, incognito, resultView);
+   }
+@@ -444,24 +463,61 @@ public final class BrowserTranslate {
+             .setCancelable(false)
+             .create();
+     dialog.show();
+-    SpiderLog.log("browser-translate-fix2 page blocks=" + textIdx.size()
++    SpiderLog.log("browser-translate-fix3 page blocks=" + textIdx.size()
+             + " lang=" + lang + " incognito=" + incognito);
+     new Thread(new Runnable() {
+       @Override
+       public void run() {
+         String error = null;
+         int done = 0;
+-        // 逐段翻译（带缓存）：谷歌端点不保证分隔标记原样保留，
+-        // 逐段译防串段；段间小间隔降限流概率。
+-        for (int idx : textIdx) {
++        int failed = 0;
++        // 相邻短段合并成一批（分隔标记）减少请求数：382 段逐段
++        // 请求必撞限流/500。标记对不上时逐段补译；单段失败跳过
++        // 保留原文，不整页失败。
++        int cursor = 0;
++        while (cursor < textIdx.size()) {
+           if (cancelled[0]) break;
+-          String x = blocks.optJSONObject(idx).optString("x", "");
+-          TrResult r = translateText(act, x, lang, incognito);
+-          if (r.error != null) { error = r.error; break; }
+-          try {
+-            blocks.optJSONObject(idx).put("tr", r.text);
+-          } catch (Throwable ignored) {}
+-          done++;
++          List<Integer> batch = new ArrayList<Integer>();
++          StringBuilder joined = new StringBuilder();
++          while (cursor < textIdx.size()) {
++            int idx = textIdx.get(cursor);
++            String x = blocks.optJSONObject(idx).optString("x", "");
++            if (batch.size() > 0 && joined.length() + x.length() > 700) break;
++            if (batch.size() > 0) joined.append("\n@@@\n");
++            joined.append(x);
++            batch.add(idx);
++            cursor++;
++            if (x.length() > 700) break;
++          }
++          TrResult r = translateText(act, joined.toString(), lang, incognito);
++          String[] parts = null;
++          if (r.error == null && batch.size() > 1) {
++            parts = r.text.split("\\s*@@@\\s*");
++            if (parts.length != batch.size()) parts = null;
++          }
++          for (int k = 0; k < batch.size(); k++) {
++            int idx = batch.get(k);
++            String x = blocks.optJSONObject(idx).optString("x", "");
++            String tr = null;
++            if (parts != null) tr = parts[k].trim();
++            else if (r.error == null && batch.size() == 1) tr = r.text;
++            else {
++              TrResult one = translateText(act, x, lang, incognito);
++              if (one.error == null) tr = one.text;
++              else {
++                failed++;
++                SpiderLog.log("browser-translate-fix3 page segment skip len="
++                        + x.length() + " err=" + one.error);
++              }
++            }
++            try {
++              blocks.optJSONObject(idx).put("tr", tr != null ? tr : x);
++            } catch (Throwable ignored) {}
++            done++;
++          }
++          if (done >= textIdx.size() && failed == textIdx.size()) {
++            error = "整页翻译失败，检查网络或代理后重试";
++          }
+           final int shown = done;
+           new Handler(Looper.getMainLooper()).post(new Runnable() {
+             @Override
+@@ -471,7 +527,7 @@ public final class BrowserTranslate {
+                       + textIdx.size() + " 段…");
+             }
+           });
+-          try { Thread.sleep(120); } catch (InterruptedException ie) {
++          try { Thread.sleep(250); } catch (InterruptedException ie) {
+             Thread.currentThread().interrupt();
+             break;
+           }
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 56462c7..626ffd8 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -83,6 +83,10 @@
+         android:id="@+id/menu_plugins"
+         android:title="@string/menu_plugins">
+     </item>
++    <item
++        android:id="@+id/menu_translate_selection"
++        android:title="@string/menu_translate_selection">
++    </item>
+     <item
+         android:id="@+id/menu_translate_page"
+         android:title="@string/menu_translate_page">
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 1f9f8eb..d740d8c 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -24,6 +24,7 @@
+   <string name="menu_add_home">添加到主屏幕</string>
+   <string name="menu_print">打印/存 PDF</string>
+   <string name="menu_reader">阅读模式</string>
++  <string name="menu_translate_selection">划词翻译</string>
+   <string name="menu_translate_page">整页翻译</string>
+   <string name="menu_plugins">插件</string>
+   <string name="menu_extract_cookie">提取Cookie</string>

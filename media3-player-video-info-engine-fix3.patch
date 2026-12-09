@@ -1,0 +1,81 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 0a289c4..0234734 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1154,13 +1154,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+         // 停掉 mpv（如果它在播），避免双声；画面切到 PlayerView。
+         stopMpvPlayback();
+-        exoEngineActive = true;
+         if (surfaceView != null) surfaceView.setVisibility(View.GONE);
+         if (exoPlayerView != null) exoPlayerView.setVisibility(View.VISIBLE);
+         // 每集的头可能不一样（换源/换线路），播之前用当前 playHeaders
+         // 重建一次播放器（ExoPlayer 的 MediaSourceFactory 只能在 Builder
+         // 里设，建好后改不了；重建也顺带清掉上一集的状态）。
+         recreateExoPlayer();
++        // playinfo-fix3：实际引擎标记必须在重建之后置位。以前先置 true
++        // 再 recreateExoPlayer，里面 releaseExoPlayer 又清成 false，
++        // Media3 在播却恒判 mpv：信息框标 mpv 读空属性全 —，seek/暂停
++        // 也误走 mpv。单一事实源就是 exoEngineActive，起播/回退/切换
++        // 都只改它，弹窗名称与字段查询都读它。
++        exoEngineActive = true;
++        updateEngineButton();
+         // 把保存的比例档位同步到 PlayerView（mpv 切过来时 PlayerView 还是默认 FIT）。
+         applyAspectMode();
+         fileLoaded = false;
+@@ -1868,6 +1874,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     /** mpv 接管时停掉 ExoPlayer（如果它在播），避免双声；不释放实例，下次 Media3 还能用。 */
+     private void stopExoPlayback() {
+         exoEngineActive = false;
++        updateEngineButton();
+         if (exoPlayer == null) return;
+         try {
+             exoPlayer.setPlayWhenReady(false);
+@@ -1891,7 +1898,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     /** 顶部条的播放器按钮：显示当前引擎；点一下切到另一个引擎播本集。 */
+     private void updateEngineButton() {
+         if (btnEngine == null) return;
+-        btnEngine.setText(SpiderPlayerPrefs.isMedia3(this) ? "Media3" : "mpv");
++        // playinfo-fix3：按钮显示实际在播引擎（回退 mpv 时偏好还是
++        // Media3，只看偏好会标错）；还没起播才显示偏好。
++        boolean showExo = fileLoaded ? exoEngineActive
++                : SpiderPlayerPrefs.isMedia3(this);
++        btnEngine.setText(showExo ? "Media3" : "mpv");
+     }
+ 
+     private void switchEngine() {
+@@ -5777,9 +5788,31 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // 播放时 mpv 没加载，编码/格式/帧率/硬解/码率全是问号；现在
+         // Media3 读 ExoPlayer 选中轨道的 Format，mpv 读 mpv 属性，
+         // 取不到显示 — 不留问号。弹窗每次打开现取，切清晰度后自动更新。
+-        boolean exo = isExoActive();
+-        Format vFmt = exo ? selectedTrackFormat(C.TRACK_TYPE_VIDEO) : null;
+-        Format aFmt = exo ? selectedTrackFormat(C.TRACK_TYPE_AUDIO) : null;
++        // playinfo-fix3：弹窗按实际引擎查，不加 fileLoaded 门控（轨道
++        // 就绪比 STATE_READY 早）；标记与实况对不上时按另一引擎兜底
++        // 读一次并打日志，不再标一个引擎查另一个引擎的空属性。
++        boolean exo = exoEngineActive && exoPlayer != null;
++        Format vFmt = selectedTrackFormat(C.TRACK_TYPE_VIDEO);
++        Format aFmt = selectedTrackFormat(C.TRACK_TYPE_AUDIO);
++        String mpvCodec = prop("video-codec");
++        boolean mpvHas = mpvCodec != null && mpvCodec.length() > 0
++                && !"?".equals(mpvCodec);
++        if (exo && vFmt == null && aFmt == null && mpvHas) {
++            SpiderLog.log("playinfo-fix3 marked media3 but tracks empty,"
++                    + " fallback read mpv");
++            exo = false;
++        } else if (!exo && !mpvHas && (vFmt != null || aFmt != null)) {
++            SpiderLog.log("playinfo-fix3 marked mpv but props empty,"
++                    + " fallback read media3");
++            exo = true;
++        }
++        SpiderLog.log("playinfo-fix3 actualEngine=" + (exo ? "media3" : "mpv")
++                + " exoEngineActive=" + exoEngineActive
++                + " fileLoaded=" + fileLoaded);
++        if (!exo) {
++            vFmt = null;
++            aFmt = null;
++        }
+         String res = "\u2014";
+         String vCodec = "\u2014";
+         String container = "\u2014";

@@ -2,6 +2,7 @@ package com.github.warren_bank.webmonkey;
 
 import com.github.warren_bank.webmonkey.settings.SettingsUtils;
 import com.github.warren_bank.webmonkey.spider.SpiderLog;
+import com.github.warren_bank.webmonkey.spider.SpiderTheme;
 
 import at.pardus.android.webview.gm.model.Script;
 import at.pardus.android.webview.gm.store.ScriptStore;
@@ -16,9 +17,17 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.text.InputType;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Button;
+import android.widget.ListView;
 import android.widget.Toast;
+import android.view.View;
+import android.widget.AdapterView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -124,13 +133,13 @@ public class BrowserPlugins {
       sb.append("\n").append(matchSummary(s));
       items[i + header] = sb.toString();
     }
-    new AlertDialog.Builder(activity)
+    new ThemedBuilder(activity)
         .setTitle("插件管理（" + list.length + "）")
         .setItems(items, new DialogInterface.OnClickListener() {
           @Override
           public void onClick(DialogInterface dialog, int which) {
             if (which == 0) {
-              showLibrary(activity);
+              showLibrary(activity, store);
             } else if (which == 1) {
               promptText(activity, "搜索已装插件", "输入名称关键词", false,
                   new TextCallback() {
@@ -194,7 +203,7 @@ public class BrowserPlugins {
         "导出此脚本（剪贴板）",
         "删除"
     };
-    new AlertDialog.Builder(activity)
+    new ThemedBuilder(activity)
         .setTitle(script.getName())
         .setMessage(sourceSummary(script) + "\n" + matchSummary(script)
             + (script.getDescription() == null || script.getDescription().length() == 0
@@ -220,7 +229,7 @@ public class BrowserPlugins {
               copyToClipboard(activity, script.getContent());
               Toast.makeText(activity, "脚本已复制到剪贴板", Toast.LENGTH_SHORT).show();
             } else if (which == 5) {
-              new AlertDialog.Builder(activity)
+              new ThemedBuilder(activity)
                   .setTitle("删除插件")
                   .setMessage("确定删除「" + script.getName() + "」？")
                   .setPositiveButton("删除", new DialogInterface.OnClickListener() {
@@ -254,7 +263,7 @@ public class BrowserPlugins {
     tv.setPadding(p, p, p, p);
     ScrollView sv = new ScrollView(activity);
     sv.addView(tv);
-    new AlertDialog.Builder(activity)
+    new ThemedBuilder(activity)
         .setTitle(script.getName())
         .setView(sv)
         .setPositiveButton("关闭", null)
@@ -264,7 +273,7 @@ public class BrowserPlugins {
   private static void showInstall(final BrowserActivity_Base activity,
                                   final ScriptStore store) {
     String[] ways = new String[] {"粘贴脚本 URL", "选择本地 .user.js 文件", "粘贴代码"};
-    new AlertDialog.Builder(activity)
+    new ThemedBuilder(activity)
         .setTitle("安装插件")
         .setItems(ways, new DialogInterface.OnClickListener() {
           @Override
@@ -318,7 +327,7 @@ public class BrowserPlugins {
       et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
       et.setSingleLine(true);
     }
-    new AlertDialog.Builder(activity)
+    new ThemedBuilder(activity)
         .setTitle(title)
         .setView(et)
         .setPositiveButton("下一步", new DialogInterface.OnClickListener() {
@@ -457,7 +466,7 @@ public class BrowserPlugins {
     }
     if (exists) msg.append("已装同名插件，安装将覆盖。\n");
     msg.append("插件能在匹配页面运行脚本，只装可信来源。");
-    new AlertDialog.Builder(activity)
+    new ThemedBuilder(activity)
         .setTitle("确认安装插件")
         .setMessage(msg.toString())
         .setPositiveButton("安装", new DialogInterface.OnClickListener() {
@@ -476,33 +485,595 @@ public class BrowserPlugins {
 
   // ===== browser-plugin-fix3：插件库 + 管理补齐 =====
 
-  private static void showLibrary(final BrowserActivity_Base activity) {
-    final String[] names = new String[] {
-        "Greasy Fork（油叉）脚本库",
-        "OpenUserJS 脚本库"
-    };
-    final String[] urls = new String[] {
-        "https://greasyfork.org/zh-CN/scripts",
-        "https://openuserjs.org/"
-    };
-    new AlertDialog.Builder(activity)
+  // ===== browser-plugin-fix4：原生插件库浏览界面 =====
+  // 界面窗体与浏览器设置/历史页同一套 SpiderTheme：主题底色、
+  // 顶栏（‹ 返回 accent + 20sp 粗标题）、胶囊搜索框、chip 切换、
+  // 卡片行（card 底 + border + 12dp 圆角 + 涟漪），不自创格式。
+
+  private static int dpPx(Context ctx, int v) {
+    return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+  }
+
+  /** 窗体样式以翻译弹窗为标准：AlertDialog 原生窗体/标题/按钮，不自创格式。 */
+  private static void styleDialog(final BrowserActivity_Base activity,
+                                  final AlertDialog dialog) {
+    // 与 BrowserTranslate 划词弹窗一致：不改窗体背景与按钮颜色。
+  }
+
+  private static class ThemedBuilder extends AlertDialog.Builder {
+    private final BrowserActivity_Base activity;
+    ThemedBuilder(BrowserActivity_Base activity) {
+      super(activity);
+      this.activity = activity;
+    }
+    @Override
+    public AlertDialog show() {
+      AlertDialog dialog = create();
+      styleDialog(activity, dialog);
+      dialog.show();
+      return dialog;
+    }
+  }
+
+  private static AlertDialog themedDialog(BrowserActivity_Base activity,
+                                          AlertDialog.Builder builder) {
+    AlertDialog dialog = builder.create();
+    styleDialog(activity, dialog);
+    dialog.show();
+    return dialog;
+  }
+
+  private static class LibItem {
+    String name;
+    String desc;
+    String version;
+    String meta;
+    String codeUrl;
+    String pageUrl;
+  }
+
+  private static class LibState {
+    int source; // 0=Greasy Fork 1=OpenUserJS
+    String query = "";
+    int page = 1;
+    boolean loading;
+    boolean ended;
+    final java.util.ArrayList<LibItem> items = new java.util.ArrayList<LibItem>();
+  }
+
+  private static void showLibrary(final BrowserActivity_Base activity,
+                                  final ScriptStore store) {
+    final SpiderTheme theme = SpiderTheme.load(activity);
+    final LibState state = new LibState();
+    int pad = dpPx(activity, 16);
+
+    LinearLayout root = new LinearLayout(activity);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setBackgroundColor(theme.bg);
+    root.setPadding(pad, pad, pad, 0);
+
+    final TextView tvCount = new TextView(activity);
+    tvCount.setTextSize(13);
+    tvCount.setTextColor(theme.textSub);
+
+    // 搜索框：胶囊（与历史页一致）
+    final EditText etSearch = new EditText(activity);
+    etSearch.setHint("搜索插件，如 adblock / 下载 / 翻译");
+    etSearch.setSingleLine(true);
+    etSearch.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+    etSearch.setTextSize(15);
+    etSearch.setTextColor(theme.text);
+    etSearch.setHintTextColor(theme.textSub);
+    etSearch.setBackground(SpiderTheme.roundedStroke(
+        activity, theme.inputBg, theme.border, 20));
+    etSearch.setPadding(dpPx(activity, 16), dpPx(activity, 12),
+        dpPx(activity, 16), dpPx(activity, 12));
+    LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT);
+    searchLp.setMargins(0, dpPx(activity, 12), 0, 0);
+    etSearch.setLayoutParams(searchLp);
+    root.addView(etSearch);
+
+    // 库切换 chip + 网页版
+    LinearLayout chipRow = new LinearLayout(activity);
+    chipRow.setOrientation(LinearLayout.HORIZONTAL);
+    chipRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+    LinearLayout.LayoutParams chipRowLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT);
+    chipRowLp.setMargins(0, dpPx(activity, 12), 0, 0);
+    chipRow.setLayoutParams(chipRowLp);
+    final TextView chipGf = libChip(activity, theme, "Greasy Fork");
+    final TextView chipOu = libChip(activity, theme, "OpenUserJS");
+    final TextView tvWeb = new TextView(activity);
+    tvWeb.setText("网页版");
+    tvWeb.setTextSize(14);
+    tvWeb.setTextColor(theme.accent);
+    tvWeb.setPadding(dpPx(activity, 16), dpPx(activity, 8), 0, dpPx(activity, 8));
+    tvWeb.setForeground(SpiderTheme.ripple(activity, true));
+    chipRow.addView(chipGf);
+    chipRow.addView(chipOu);
+    LinearLayout.LayoutParams webLp = new LinearLayout.LayoutParams(
+        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+    TextView spacer = new TextView(activity);
+    spacer.setLayoutParams(webLp);
+    chipRow.addView(spacer);
+    chipRow.addView(tvWeb);
+    root.addView(chipRow);
+
+    final TextView tvStatus = new TextView(activity);
+    tvStatus.setTextSize(12);
+    tvStatus.setTextColor(theme.textSub);
+    LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT);
+    statusLp.setMargins(0, dpPx(activity, 8), 0, 0);
+    tvStatus.setLayoutParams(statusLp);
+    root.addView(tvStatus);
+
+    final ListView listView = new ListView(activity);
+    listView.setDivider(new android.graphics.drawable.ColorDrawable(0));
+    listView.setDividerHeight(dpPx(activity, 8));
+    listView.setSelector(android.R.color.transparent);
+    LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, dpPx(activity, 420));
+    lvLp.setMargins(0, dpPx(activity, 12), 0, 0);
+    listView.setLayoutParams(lvLp);
+    root.addView(listView);
+
+    final TextView tvMore = new TextView(activity);
+    tvMore.setText("加载更多");
+    tvMore.setTextSize(15);
+    tvMore.setGravity(android.view.Gravity.CENTER);
+    tvMore.setTextColor(theme.accentText);
+    tvMore.setBackground(SpiderTheme.btnPrimary(activity, theme));
+    tvMore.setForeground(SpiderTheme.ripple(activity, true));
+    tvMore.setPadding(0, dpPx(activity, 12), 0, dpPx(activity, 12));
+    LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT);
+    moreLp.setMargins(0, dpPx(activity, 12), 0, 0);
+    tvMore.setLayoutParams(moreLp);
+    root.addView(tvMore);
+
+    final LibAdapter adapter = new LibAdapter(activity, theme, store, state);
+    listView.setAdapter(adapter);
+
+    final AlertDialog dialog = new ThemedBuilder(activity)
         .setTitle("插件库")
-        .setMessage("在新标签打开脚本库，点脚本页的安装按钮即可安装，"
-            + "安装前会弹确认。只装可信脚本。")
-        .setItems(names, new DialogInterface.OnClickListener() {
-          @Override
-          public void onClick(DialogInterface dialog, int which) {
-            SpiderLog.log("browser-plugin-fix3 library open " + urls[which]);
-            activity.openNewTab(urls[which], true);
-          }
-        })
+        .setView(root)
         .setNegativeButton("返回", new DialogInterface.OnClickListener() {
           @Override
-          public void onClick(DialogInterface dialog, int which) {
+          public void onClick(DialogInterface d, int which) {
             show(activity);
           }
         })
-        .show();
+        .create();
+    styleDialog(activity, dialog);
+
+    final Runnable refreshChips = new Runnable() {
+      @Override
+      public void run() {
+        paintChip(activity, theme, chipGf, state.source == 0);
+        paintChip(activity, theme, chipOu, state.source == 1);
+        tvCount.setText(state.items.size() > 0 ? state.items.size() + " 个" : "");
+      }
+    };
+
+    final Runnable loadPage = new Runnable() {
+      @Override
+      public void run() {
+        loadLibraryPage(activity, store, state, adapter, tvStatus, tvMore,
+            refreshChips);
+      }
+    };
+
+    etSearch.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+      @Override
+      public boolean onEditorAction(TextView v, int actionId,
+                                    android.view.KeyEvent event) {
+        state.query = etSearch.getText() == null
+            ? "" : etSearch.getText().toString().trim();
+        state.page = 1;
+        state.ended = false;
+        state.items.clear();
+        adapter.notifyDataSetChanged();
+        refreshChips.run();
+        loadPage.run();
+        return true;
+      }
+    });
+    chipGf.setOnClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        if (state.source == 0) return;
+        state.source = 0;
+        state.page = 1;
+        state.ended = false;
+        state.items.clear();
+        adapter.notifyDataSetChanged();
+        refreshChips.run();
+        loadPage.run();
+      }
+    });
+    chipOu.setOnClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        if (state.source == 1) return;
+        state.source = 1;
+        state.page = 1;
+        state.ended = false;
+        state.items.clear();
+        adapter.notifyDataSetChanged();
+        refreshChips.run();
+        loadPage.run();
+      }
+    });
+    tvWeb.setOnClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        String url = state.source == 0
+            ? "https://greasyfork.org/zh-CN/scripts"
+            : "https://openuserjs.org/";
+        SpiderLog.log("browser-plugin-fix4 library web open " + url);
+        dialog.dismiss();
+        activity.openNewTab(url, true);
+      }
+    });
+    tvMore.setOnClickListener(new View.OnClickListener() {
+      @Override
+      public void onClick(View v) {
+        if (state.loading) return;
+        if (state.ended) {
+          Toast.makeText(activity, "没有更多了", Toast.LENGTH_SHORT).show();
+          return;
+        }
+        state.page++;
+        loadPage.run();
+      }
+    });
+    listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+      @Override
+      public void onItemClick(AdapterView<?> parent, View view,
+                              int position, long id) {
+        if (position < 0 || position >= state.items.size()) return;
+        showLibraryDetail(activity, store, state.items.get(position),
+            new Runnable() {
+              @Override
+              public void run() {
+                adapter.notifyDataSetChanged();
+              }
+            });
+      }
+    });
+
+    dialog.show();
+    refreshChips.run();
+    SpiderLog.log("browser-plugin-fix4 library ui open");
+    loadPage.run();
+  }
+
+  private static TextView libChip(BrowserActivity_Base activity,
+                                  SpiderTheme theme, String text) {
+    TextView chip = new TextView(activity);
+    chip.setText(text);
+    chip.setTextSize(14);
+    chip.setGravity(android.view.Gravity.CENTER);
+    chip.setPadding(dpPx(activity, 16), dpPx(activity, 8),
+        dpPx(activity, 16), dpPx(activity, 8));
+    chip.setForeground(SpiderTheme.ripple(activity, true));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT);
+    lp.setMargins(0, 0, dpPx(activity, 8), 0);
+    chip.setLayoutParams(lp);
+    return chip;
+  }
+
+  private static void paintChip(BrowserActivity_Base activity,
+                                SpiderTheme theme, TextView chip, boolean on) {
+    chip.setBackground(on ? SpiderTheme.chipOn(activity, theme)
+        : SpiderTheme.chipOff(activity, theme));
+    chip.setTextColor(on ? theme.accentText : theme.text);
+  }
+
+  /** 卡片行与历史页一致：card 底 + border + 12dp 圆角 + 涟漪。 */
+  private static class LibAdapter extends android.widget.BaseAdapter {
+    private final BrowserActivity_Base activity;
+    private final SpiderTheme theme;
+    private final ScriptStore store;
+    private final LibState state;
+
+    LibAdapter(BrowserActivity_Base activity, SpiderTheme theme,
+               ScriptStore store, LibState state) {
+      this.activity = activity;
+      this.theme = theme;
+      this.store = store;
+      this.state = state;
+    }
+
+    @Override public int getCount() { return state.items.size(); }
+    @Override public Object getItem(int position) { return state.items.get(position); }
+    @Override public long getItemId(int position) { return position; }
+
+    @Override
+    public View getView(int position, View convertView, android.view.ViewGroup parent) {
+      LinearLayout row;
+      TextView tvName;
+      TextView tvDesc;
+      TextView tvMeta;
+      if (convertView instanceof LinearLayout) {
+        row = (LinearLayout) convertView;
+        tvName = (TextView) row.getChildAt(0);
+        tvDesc = (TextView) row.getChildAt(1);
+        tvMeta = (TextView) row.getChildAt(2);
+      } else {
+        row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackground(SpiderTheme.card(activity, theme, 12));
+        row.setForeground(SpiderTheme.ripple(activity, true));
+        int p = dpPx(activity, 14);
+        row.setPadding(p, p, p, p);
+        tvName = new TextView(activity);
+        tvName.setTextSize(16);
+        tvName.setTextColor(theme.text);
+        tvName.getPaint().setFakeBoldText(true);
+        tvName.setSingleLine(true);
+        tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(tvName);
+        tvDesc = new TextView(activity);
+        tvDesc.setTextSize(13);
+        tvDesc.setTextColor(theme.textSub);
+        tvDesc.setMaxLines(2);
+        tvDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT);
+        descLp.setMargins(0, dpPx(activity, 4), 0, 0);
+        tvDesc.setLayoutParams(descLp);
+        row.addView(tvDesc);
+        tvMeta = new TextView(activity);
+        tvMeta.setTextSize(12);
+        tvMeta.setTextColor(theme.textSub);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT);
+        metaLp.setMargins(0, dpPx(activity, 2), 0, 0);
+        tvMeta.setLayoutParams(metaLp);
+        row.addView(tvMeta);
+      }
+      LibItem item = state.items.get(position);
+      String installed = installedVersion(store, item);
+      tvName.setText(item.name
+          + (installed == null ? ""
+              : installed.equals(item.version) ? "  ✓已安装" : "  可更新"));
+      tvDesc.setText(item.desc == null ? "" : item.desc);
+      tvMeta.setText(item.meta == null ? "" : item.meta);
+      return row;
+    }
+  }
+
+  /** 已装同名/同来源脚本的版本，没装返回 null。 */
+  private static String installedVersion(ScriptStore store, LibItem item) {
+    try {
+      Script[] scripts = store.getAll();
+      if (scripts == null) return null;
+      for (int i = 0; i < scripts.length; i++) {
+        Script s = scripts[i];
+        if (s == null) continue;
+        boolean sameName = item.name != null && item.name.equals(s.getName());
+        String src = firstNonEmpty(s.getInstallurl(), s.getDownloadurl(),
+            s.getUpdateurl());
+        boolean sameSrc = src != null && item.codeUrl != null
+            && src.equals(item.codeUrl);
+        if (sameName || sameSrc) {
+          return s.getVersion() == null ? "" : s.getVersion();
+        }
+      }
+    } catch (Throwable ignored) {}
+    return null;
+  }
+
+  private static void loadLibraryPage(final BrowserActivity_Base activity,
+                                      final ScriptStore store,
+                                      final LibState state,
+                                      final LibAdapter adapter,
+                                      final TextView tvStatus,
+                                      final TextView tvMore,
+                                      final Runnable refreshChips) {
+    if (state.loading) return;
+    state.loading = true;
+    tvStatus.setText("正在加载"
+        + (state.source == 0 ? " Greasy Fork" : " OpenUserJS")
+        + " 第 " + state.page + " 页…");
+    tvMore.setText("加载中…");
+    final int source = state.source;
+    final String query = state.query;
+    final int page = state.page;
+    new Thread(new Runnable() {
+      @Override
+      public void run() {
+        java.util.ArrayList<LibItem> fetched = null;
+        String error = null;
+        try {
+          fetched = source == 0
+              ? fetchGreasyFork(query, page)
+              : fetchOpenUserJs(query, page);
+        } catch (Throwable e) {
+          error = e.getMessage();
+        }
+        final java.util.ArrayList<LibItem> finalFetched = fetched;
+        final String finalError = error;
+        activity.runOnUiThread(new Runnable() {
+          @Override
+          public void run() {
+            state.loading = false;
+            tvMore.setText("加载更多");
+            if (finalFetched == null) {
+              if (state.page > 1) state.page--;
+              tvStatus.setText("加载失败：" + finalError + "（点加载更多重试）");
+              SpiderLog.log("browser-plugin-fix4 library load fail source="
+                  + source + " page=" + page + " err=" + finalError);
+              return;
+            }
+            if (finalFetched.size() == 0) {
+              state.ended = true;
+              tvStatus.setText(state.items.size() == 0
+                  ? "没有找到插件，换个关键词试试" : "已经到底了");
+            } else {
+              state.items.addAll(finalFetched);
+              tvStatus.setText((source == 0 ? "Greasy Fork" : "OpenUserJS")
+                  + (query.length() == 0 ? " 热门" : " 搜索「" + query + "」")
+                  + " · 点条目看详情安装");
+            }
+            adapter.notifyDataSetChanged();
+            refreshChips.run();
+            SpiderLog.log("browser-plugin-fix4 library loaded source=" + source
+                + " page=" + page + " count=" + finalFetched.size()
+                + " total=" + state.items.size());
+          }
+        });
+      }
+    }).start();
+  }
+
+  private static String httpGet(String url) throws Exception {
+    HttpURLConnection conn = null;
+    try {
+      conn = (HttpURLConnection) new URL(url).openConnection();
+      conn.setConnectTimeout(15000);
+      conn.setReadTimeout(30000);
+      conn.setRequestProperty("User-Agent",
+          "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36"
+              + " (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+      conn.setRequestProperty("Accept", "application/json,text/html,*/*");
+      int status = conn.getResponseCode();
+      if (status < 200 || status >= 300) {
+        throw new Exception("HTTP " + status);
+      }
+      return readAll(conn.getInputStream());
+    } finally {
+      if (conn != null) conn.disconnect();
+    }
+  }
+
+  /** Greasy Fork 公开 JSON：api.greasyfork.org/zh-CN/scripts.json */
+  private static java.util.ArrayList<LibItem> fetchGreasyFork(String query, int page)
+      throws Exception {
+    StringBuilder url = new StringBuilder(
+        "https://api.greasyfork.org/zh-CN/scripts.json?per_page=30&page=");
+    url.append(page);
+    if (query != null && query.length() > 0) {
+      url.append("&q=").append(java.net.URLEncoder.encode(query, "UTF-8"));
+    }
+    String text = httpGet(url.toString());
+    JSONArray arr = new JSONArray(text);
+    java.util.ArrayList<LibItem> out = new java.util.ArrayList<LibItem>();
+    for (int i = 0; i < arr.length(); i++) {
+      JSONObject o = arr.optJSONObject(i);
+      if (o == null) continue;
+      LibItem item = new LibItem();
+      item.name = o.optString("name", "");
+      item.desc = o.optString("description", "");
+      item.version = o.optString("version", "");
+      item.codeUrl = o.optString("code_url", "");
+      item.pageUrl = o.optString("url", "");
+      String updated = o.optString("code_updated_at", "");
+      if (updated.length() > 10) updated = updated.substring(0, 10);
+      item.meta = "v" + item.version
+          + " · 安装 " + o.optLong("total_installs", 0)
+          + " · 好评 " + o.optLong("good_ratings", 0)
+          + (updated.length() > 0 ? " · 更新 " + updated : "");
+      if (item.name.length() > 0 && item.codeUrl.length() > 0) out.add(item);
+    }
+    return out;
+  }
+
+  /** OpenUserJS 无官方 API，解析搜索页列表行。 */
+  private static java.util.ArrayList<LibItem> fetchOpenUserJs(String query, int page)
+      throws Exception {
+    StringBuilder url = new StringBuilder("https://openuserjs.org/?");
+    if (query != null && query.length() > 0) {
+      url.append("q=").append(java.net.URLEncoder.encode(query, "UTF-8"))
+          .append("&");
+    }
+    url.append("page=").append(page);
+    String html = httpGet(url.toString());
+    java.util.ArrayList<LibItem> out = new java.util.ArrayList<LibItem>();
+    java.util.regex.Pattern rowPattern = java.util.regex.Pattern.compile(
+        "<a href=\"(/scripts/([^\"]+?)/([^\"]+?))\" class=\"tr-link-a\">"
+            + "<b>(.*?)</b></a>\\s*"
+            + "<span class=\"script-version[^\"]*\">(.*?)</span>"
+            + ".*?<p>(.*?)</p>",
+        java.util.regex.Pattern.DOTALL);
+    java.util.regex.Matcher m = rowPattern.matcher(html);
+    while (m.find()) {
+      LibItem item = new LibItem();
+      item.pageUrl = "https://openuserjs.org" + m.group(1);
+      item.name = stripHtml(m.group(4));
+      item.version = stripHtml(m.group(5));
+      item.desc = stripHtml(m.group(6));
+      item.codeUrl = "https://openuserjs.org/install/"
+          + m.group(2) + "/" + m.group(3) + ".user.js";
+      item.meta = "v" + item.version + " · 作者 " + m.group(2) + " · OpenUserJS";
+      if (item.name.length() > 0) out.add(item);
+    }
+    return out;
+  }
+
+  private static String stripHtml(String text) {
+    if (text == null) return "";
+    String out = text.replaceAll("<[^>]+>", "");
+    out = out.replace("&amp;", "&").replace("&lt;", "<")
+        .replace("&gt;", ">").replace("&quot;", "\"")
+        .replace("&#39;", "'").replace("&nbsp;", " ");
+    return out.trim();
+  }
+
+  private static void showLibraryDetail(final BrowserActivity_Base activity,
+                                        final ScriptStore store,
+                                        final LibItem item,
+                                        final Runnable onInstalled) {
+    String installed = installedVersion(store, item);
+    StringBuilder msg = new StringBuilder();
+    if (item.desc != null && item.desc.length() > 0) {
+      msg.append(item.desc).append("\n\n");
+    }
+    msg.append(item.meta == null ? "" : item.meta).append("\n");
+    if (installed != null) {
+      msg.append(installed.equals(item.version)
+          ? "状态：已安装 v" + installed
+          : "状态：已装 v" + installed + "，可更新到 v" + item.version);
+      msg.append("\n");
+    }
+    msg.append("点安装后会再弹确认（匹配范围/权限），只装可信脚本。");
+    AlertDialog dialog = new ThemedBuilder(activity)
+        .setTitle(item.name)
+        .setMessage(msg.toString())
+        .setPositiveButton(installed == null ? "安装"
+            : installed.equals(item.version) ? "重新安装" : "更新",
+            new DialogInterface.OnClickListener() {
+              @Override
+              public void onClick(DialogInterface dialog, int which) {
+                SpiderLog.log("browser-plugin-fix4 library install "
+                    + item.name + " " + item.codeUrl);
+                downloadAndConfirm(activity, store, item.codeUrl);
+                if (onInstalled != null) onInstalled.run();
+              }
+            })
+        .setNeutralButton("网页打开", new DialogInterface.OnClickListener() {
+          @Override
+          public void onClick(DialogInterface dialog, int which) {
+            if (item.pageUrl != null && item.pageUrl.length() > 0) {
+              activity.openNewTab(item.pageUrl, true);
+            }
+          }
+        })
+        .setNegativeButton("返回列表", null)
+        .create();
+    styleDialog(activity, dialog);
+    dialog.show();
   }
 
   /** 页面点 .user.js 链接时走这里：下载后弹安装确认，不直接入库。 */
@@ -617,7 +1188,7 @@ public class BrowserPlugins {
         "从剪贴板导入",
         "粘贴备份导入"
     };
-    new AlertDialog.Builder(activity)
+    new ThemedBuilder(activity)
         .setTitle("插件备份")
         .setItems(ways, new DialogInterface.OnClickListener() {
           @Override

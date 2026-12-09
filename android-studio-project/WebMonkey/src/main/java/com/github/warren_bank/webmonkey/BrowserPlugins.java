@@ -122,6 +122,7 @@ public class BrowserPlugins {
     int pad = dpPx(activity, 16);
     LinearLayout root = new LinearLayout(activity);
     root.setOrientation(LinearLayout.VERTICAL);
+    root.setBackgroundColor(theme.bg);
     root.setPadding(pad, dpPx(activity, 8), pad, dpPx(activity, 8));
     final AlertDialog[] holder = new AlertDialog[1];
     String[] headers = new String[] {
@@ -201,7 +202,7 @@ public class BrowserPlugins {
       TextView tvDelete = new TextView(activity);
       tvDelete.setText("删除");
       tvDelete.setTextSize(15);
-      tvDelete.setTextColor(0xFFD32F2F);
+      tvDelete.setTextColor(deleteColor(theme));
       tvDelete.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
       tvDelete.setPadding(dpPx(activity, 16), dpPx(activity, 12),
           dpPx(activity, 4), dpPx(activity, 12));
@@ -272,6 +273,7 @@ public class BrowserPlugins {
     int pad = dpPx(activity, 16);
     LinearLayout root = new LinearLayout(activity);
     root.setOrientation(LinearLayout.VERTICAL);
+    root.setBackgroundColor(theme.bg);
     root.setPadding(pad, dpPx(activity, 8), pad, dpPx(activity, 8));
     TextView tvSummary = new TextView(activity);
     tvSummary.setText(sourceSummary(script) + "\n" + matchSummary(script)
@@ -296,7 +298,7 @@ public class BrowserPlugins {
       tv.setText(actions[i]);
       tv.setTextSize(16);
       if (which == 1) {
-        tv.setTextColor(0xFFD32F2F);
+        tv.setTextColor(deleteColor(theme));
         tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
       } else {
         tv.setTextColor(theme.text);
@@ -370,8 +372,11 @@ public class BrowserPlugins {
   }
 
   private static void showSource(BrowserActivity_Base activity, Script script) {
+    SpiderTheme theme = SpiderTheme.load(activity);
     TextView tv = new TextView(activity);
     tv.setText(script.getContent());
+    tv.setTextColor(theme.text);
+    tv.setBackgroundColor(theme.bg);
     tv.setTextSize(12);
     tv.setTextIsSelectable(true);
     int p = (int) (16 * activity.getResources().getDisplayMetrics().density + 0.5f);
@@ -388,9 +393,8 @@ public class BrowserPlugins {
   private static void showInstall(final BrowserActivity_Base activity,
                                   final ScriptStore store) {
     String[] ways = new String[] {"粘贴脚本 URL", "选择本地 .user.js 文件", "粘贴代码"};
-    new ThemedBuilder(activity)
-        .setTitle("安装插件")
-        .setItems(ways, new DialogInterface.OnClickListener() {
+    showChoice(activity, "安装插件", ways, "取消",
+        new DialogInterface.OnClickListener() {
           @Override
           public void onClick(DialogInterface dialog, int which) {
             if (which == 0) {
@@ -420,9 +424,7 @@ public class BrowserPlugins {
                   });
             }
           }
-        })
-        .setNegativeButton("取消", null)
-        .show();
+        }, null);
   }
 
   private interface TextCallback {
@@ -432,8 +434,15 @@ public class BrowserPlugins {
   private static void promptText(final BrowserActivity_Base activity, String title,
                                  String hint, boolean multiline,
                                  final TextCallback callback) {
+    SpiderTheme theme = SpiderTheme.load(activity);
     final EditText et = new EditText(activity);
     et.setHint(hint);
+    et.setTextColor(theme.text);
+    et.setHintTextColor(theme.textSub);
+    et.setBackground(SpiderTheme.roundedStroke(
+        activity, theme.inputBg, theme.border, 12));
+    et.setPadding(dpPx(activity, 14), dpPx(activity, 12),
+        dpPx(activity, 14), dpPx(activity, 12));
     if (multiline) {
       et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
       et.setMinLines(6);
@@ -444,7 +453,7 @@ public class BrowserPlugins {
     }
     new ThemedBuilder(activity)
         .setTitle(title)
-        .setView(et)
+        .setView(wrapPadded(activity, theme, et))
         .setPositiveButton("下一步", new DialogInterface.OnClickListener() {
           @Override
           public void onClick(DialogInterface dialog, int which) {
@@ -609,10 +618,102 @@ public class BrowserPlugins {
     return Math.round(v * ctx.getResources().getDisplayMetrics().density);
   }
 
-  /** 窗体样式以翻译弹窗为标准：AlertDialog 原生窗体/标题/按钮，不自创格式。 */
+  /**
+   * browser-plugin-fix7：窗体形状/标题/按钮仍是翻译弹窗同款原生
+   * AlertDialog，但窗体底色必须跟 SpiderTheme 走。原先 styleDialog
+   * 是空的：10/11 主题是深色白字，系统弹窗却是浅底，白字落在
+   * 浅底上看不清（对比度约 1:1）。刷主题底后主字 13-20:1、
+   * 次要字 4.9-8.5:1、按钮 accent 4.9-14.3:1（11 主题实算）。
+   * 须在 dialog.show() 之后调用，按钮/标题/正文才已创建。
+   */
   private static void styleDialog(final BrowserActivity_Base activity,
                                   final AlertDialog dialog) {
-    // 与 BrowserTranslate 划词弹窗一致：不改窗体背景与按钮颜色。
+    try {
+      SpiderTheme theme = SpiderTheme.load(activity);
+      if (dialog.getWindow() != null) {
+        dialog.getWindow().setBackgroundDrawable(
+            SpiderTheme.rounded(activity, theme.bg, 16));
+      }
+      int titleId = activity.getResources().getIdentifier(
+          "alertTitle", "id", "android");
+      View title = titleId == 0 ? null : dialog.findViewById(titleId);
+      if (title instanceof TextView) {
+        ((TextView) title).setTextColor(theme.text);
+      }
+      View message = dialog.findViewById(android.R.id.message);
+      if (message instanceof TextView) {
+        ((TextView) message).setTextColor(theme.text);
+      }
+      int[] which = new int[] {AlertDialog.BUTTON_POSITIVE,
+          AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL};
+      for (int i = 0; i < which.length; i++) {
+        Button b = dialog.getButton(which[i]);
+        if (b != null) b.setTextColor(theme.accent);
+      }
+      SpiderLog.log("browser-plugin-fix7 dialog styled dark="
+          + theme.isDark());
+    } catch (Throwable ignored) {}
+  }
+
+  /** 删除红：深色主题用亮红（4.9-7.2:1），浅色用深红（4.7:1）。 */
+  private static int deleteColor(SpiderTheme theme) {
+    return theme.isDark() ? 0xFFFF6B6B : 0xFFD32F2F;
+  }
+
+  /** 输入框外包一层主题底 + 内边距，避免贴边。 */
+  private static View wrapPadded(BrowserActivity_Base activity,
+                                 SpiderTheme theme, View inner) {
+    LinearLayout wrap = new LinearLayout(activity);
+    wrap.setOrientation(LinearLayout.VERTICAL);
+    wrap.setBackgroundColor(theme.bg);
+    int pad = dpPx(activity, 16);
+    wrap.setPadding(pad, dpPx(activity, 8), pad, dpPx(activity, 8));
+    wrap.addView(inner, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT));
+    return wrap;
+  }
+
+  /**
+   * browser-plugin-fix7：替代 setItems——系统列表行是系统文字色，
+   * 刷了主题底后深色主题下黑字落在深底上同样看不清。改自定义行，
+   * 文字色与管理列表一致。
+   */
+  private static void showChoice(final BrowserActivity_Base activity,
+                                 String title, final String[] items,
+                                 String negativeLabel,
+                                 final DialogInterface.OnClickListener listener,
+                                 final DialogInterface.OnClickListener negative) {
+    SpiderTheme theme = SpiderTheme.load(activity);
+    int pad = dpPx(activity, 16);
+    LinearLayout root = new LinearLayout(activity);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setBackgroundColor(theme.bg);
+    root.setPadding(pad, dpPx(activity, 8), pad, dpPx(activity, 8));
+    final AlertDialog[] holder = new AlertDialog[1];
+    for (int i = 0; i < items.length; i++) {
+      final int which = i;
+      TextView tv = new TextView(activity);
+      tv.setText(items[i]);
+      tv.setTextSize(16);
+      tv.setTextColor(theme.text);
+      tv.setPadding(0, dpPx(activity, 12), 0, dpPx(activity, 12));
+      tv.setOnClickListener(new View.OnClickListener() {
+        @Override
+        public void onClick(View v) {
+          if (holder[0] != null) holder[0].dismiss();
+          listener.onClick(holder[0], which);
+        }
+      });
+      root.addView(tv);
+    }
+    ScrollView sv = new ScrollView(activity);
+    sv.addView(root);
+    holder[0] = new ThemedBuilder(activity)
+        .setTitle(title)
+        .setView(sv)
+        .setNegativeButton(negativeLabel, negative)
+        .show();
   }
 
   private static class ThemedBuilder extends AlertDialog.Builder {
@@ -624,8 +725,8 @@ public class BrowserPlugins {
     @Override
     public AlertDialog show() {
       AlertDialog dialog = create();
-      styleDialog(activity, dialog);
       dialog.show();
+      styleDialog(activity, dialog);
       return dialog;
     }
   }
@@ -633,8 +734,8 @@ public class BrowserPlugins {
   private static AlertDialog themedDialog(BrowserActivity_Base activity,
                                           AlertDialog.Builder builder) {
     AlertDialog dialog = builder.create();
-    styleDialog(activity, dialog);
     dialog.show();
+    styleDialog(activity, dialog);
     return dialog;
   }
 
@@ -765,8 +866,6 @@ public class BrowserPlugins {
           }
         })
         .create();
-    styleDialog(activity, dialog);
-
     final Runnable refreshChips = new Runnable() {
       @Override
       public void run() {
@@ -864,6 +963,7 @@ public class BrowserPlugins {
     });
 
     dialog.show();
+    styleDialog(activity, dialog);
     refreshChips.run();
     SpiderLog.log("browser-plugin-fix4 library ui open");
     loadPage.run();
@@ -1227,8 +1327,8 @@ public class BrowserPlugins {
         })
         .setNegativeButton("返回列表", null)
         .create();
-    styleDialog(activity, dialog);
     dialog.show();
+    styleDialog(activity, dialog);
   }
 
   /** 页面点 .user.js 链接时走这里：下载后弹安装确认，不直接入库。 */
@@ -1343,9 +1443,8 @@ public class BrowserPlugins {
         "从剪贴板导入",
         "粘贴备份导入"
     };
-    new ThemedBuilder(activity)
-        .setTitle("插件备份")
-        .setItems(ways, new DialogInterface.OnClickListener() {
+    showChoice(activity, "插件备份", ways, "返回",
+        new DialogInterface.OnClickListener() {
           @Override
           public void onClick(DialogInterface dialog, int which) {
             if (which == 0) {
@@ -1378,14 +1477,12 @@ public class BrowserPlugins {
                   });
             }
           }
-        })
-        .setNegativeButton("返回", new DialogInterface.OnClickListener() {
+        }, new DialogInterface.OnClickListener() {
           @Override
           public void onClick(DialogInterface dialog, int which) {
             show(activity);
           }
-        })
-        .show();
+        });
   }
 
   private static String exportAll(ScriptStore store) {

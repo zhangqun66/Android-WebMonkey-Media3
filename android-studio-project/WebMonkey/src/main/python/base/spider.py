@@ -20,7 +20,12 @@ class Spider:
         # __init__ 在实例化时跑，jar 的两次 injectProxy 都在它之后，且注入
         # 只碰 getProxyUrl/proxyUrl，不动 net/js，所以绑在这里能活下来。
         # 样例的 init() 不调 super().init()，不能指望 init 里再绑。
-        self._proxy_url = None
+        # py-compat-fix1: storage name must not collide with subclass
+        # methods. Classic spiders define _proxy_url(self, typ, **kw);
+        # an instance attr _proxy_url=None shadowed it, so every
+        # self._proxy_url(...) raised TypeError in this host only
+        # (huavod detail-live/player returned len=0, TVBox played).
+        self._wm_proxy_url = None
         self.siteKey = ""
         self.net = NetAdapter()
         self.js = JsAdapter()
@@ -53,11 +58,11 @@ class Spider:
             except Exception:
                 url = None
             if isinstance(url, str) and url:
-                object.__setattr__(self, "_proxy_url", url)
+                object.__setattr__(self, "_wm_proxy_url", url)
             return
         if name == "proxyUrl":
             if isinstance(value, str) and value:
-                object.__setattr__(self, "_proxy_url", value)
+                object.__setattr__(self, "_wm_proxy_url", value)
             return
         object.__setattr__(self, name, value)
 
@@ -258,7 +263,7 @@ class Spider:
             raise TypeError("getProxyUrl requires a dict of string params or a boolean")
         if params is not None and any(not isinstance(key, str) or not isinstance(value, str) for key, value in params.items()):
             raise TypeError("getProxyUrl requires a dict with string keys and values")
-        base = getattr(self, "_proxy_url", None) or str(Proxy.getUrl(local))
+        base = getattr(self, "_wm_proxy_url", None) or str(Proxy.getUrl(local))
         base = base.split("?", 1)[0]
         if params:
             if "do" in params or "siteKey" in params:

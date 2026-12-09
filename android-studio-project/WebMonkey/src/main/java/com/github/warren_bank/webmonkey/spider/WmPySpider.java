@@ -181,16 +181,16 @@ public class WmPySpider extends Spider {
                 Object typeObj = safeCallAttr(builtins, "type", resultObj);
                 String typeName = String.valueOf(safeCallAttr(typeObj, "__getattribute__", "__name__"));
                 if ("str".equals(typeName)) {
-                    return (String) toStringMethod.invoke(resultObj);
+                    return rewriteProxyPort((String) toStringMethod.invoke(resultObj));
                 }
                 SpiderLog.log("py-return-fix1 " + funcName + " type=" + typeName);
             } catch (Throwable ignored) {
             }
             if (jsonModule != null) {
                 Object jsonStrObj = callAttrMethod.invoke(jsonModule, "dumps", new Object[]{resultObj});
-                return (String) toStringMethod.invoke(jsonStrObj);
+                return rewriteProxyPort((String) toStringMethod.invoke(jsonStrObj));
             }
-            return (String) toStringMethod.invoke(resultObj);
+            return rewriteProxyPort((String) toStringMethod.invoke(resultObj));
         } catch (Throwable e) {
             // 以前这里静默 return ""，py 侧抛错和返回空串分不清，
             // playerContent len=0 查无可查。把异常打进日志再返回空。
@@ -202,6 +202,22 @@ public class WmPySpider extends Spider {
             SpiderLog.log("py-return-fix1 " + funcName + " fail: " + msg);
             return "";
         }
+    }
+
+    // py-compat-fix1: classic spiders hand-write 127.0.0.1:9978/proxy
+    // URLs (TVBox always binds 9978 first). Our proxy scans 9978..9998
+    // and may land on 9979 when TVBox holds 9978, so rewrite the port
+    // in py results to the port we actually bound.
+    private String rewriteProxyPort(String result) {
+        if (result == null || result.length() == 0) return result;
+        int port = SpiderProxyServer.getPort();
+        if (port <= 0 || port == 9978) return result;
+        String out = result.replace("127.0.0.1:9978/proxy", "127.0.0.1:" + port + "/proxy")
+                .replace("localhost:9978/proxy", "localhost:" + port + "/proxy");
+        if (!out.equals(result)) {
+            SpiderLog.log("py-compat-fix1 proxy port 9978->" + port);
+        }
+        return out;
     }
 
     // ========== 健全的 TVBox 代理机制核心实现 ==========
@@ -316,8 +332,15 @@ public class WmPySpider extends Spider {
     // 有 pg 参数，默认 "1"）。JS 源同病，见 WmJsSpider。
     @Override
     public String searchContent(String key, boolean quick, String pg) {
-        return callPythonMethod("searchContent", key, quick,
+        String result = callPythonMethod("searchContent", key, quick,
                 (pg == null || pg.length() == 0) ? "1" : pg);
+        if (result == null || result.length() == 0) {
+            // py-compat-fix1: classic spiders define searchContent(key,
+            // quick) only (TVBox calls the 2-arg form); the 3-arg call
+            // raises TypeError and used to surface as empty search.
+            result = callPythonMethod("searchContent", key, quick);
+        }
+        return result;
     }
 
     @Override

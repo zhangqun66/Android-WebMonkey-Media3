@@ -118,14 +118,47 @@ public class SpiderProxyServer {
         }
 
         private Object[] dispatchSpider(Map<String, String> params) throws Exception {
-            String siteKey = params.get("siteKey");
-            if (siteKey == null || siteKey.length() == 0) {
-                throw new IllegalArgumentException("proxy missing siteKey");
-            }
             SiteApi api = siteApi;
             if (api == null) throw new IllegalStateException("proxy server has no SiteApi");
-            Site site = api.getConfig().getSite(siteKey);
-            if (site == null) throw new IllegalArgumentException("proxy site not found: " + siteKey);
+            String siteKey = params.get("siteKey");
+            Site site = null;
+            if (siteKey != null && siteKey.length() > 0) {
+                site = api.getConfig().getSite(siteKey);
+            }
+            if (site == null) {
+                // py-compat-fix1: classic spiders hand-write
+                // 127.0.0.1:9978/proxy?do=py&type=..&sp=<file>.py with no
+                // siteKey (TVBox routes those by sp / last spider). Route by
+                // sp filename against site key/api/ext so unmodified
+                // TVBox py sources play here too.
+                String sp = params.get("sp");
+                if (sp != null && sp.length() > 0) {
+                    // Local py/js scan sites live in the dynamic cache, not
+                    // in config; their key is the absolute file path.
+                    site = SpiderSources.findDynamicSite(SpiderSources.PY_DIR + sp);
+                    if (site == null) {
+                        site = SpiderSources.findDynamicSite(SpiderSources.JS_DIR + sp);
+                    }
+                }
+                if (site == null && sp != null && sp.length() > 0 && api.getConfig().getSites() != null) {
+                    for (Site candidate : api.getConfig().getSites()) {
+                        if (candidate == null) continue;
+                        if (endsWithSp(candidate.getKey(), sp)
+                                || endsWithSp(candidate.getApi(), sp)
+                                || endsWithSp(candidate.getExt(), sp)) {
+                            site = candidate;
+                            break;
+                        }
+                    }
+                }
+                if (site != null) {
+                    siteKey = site.getKey();
+                    SpiderLog.log("py-compat-fix1 proxy routed by sp=" + sp + " site=" + siteKey);
+                }
+            }
+            if (site == null) {
+                throw new IllegalArgumentException("proxy missing siteKey");
+            }
             Spider spider = api.getSpider(site);
             if (spider == null) throw new IllegalStateException("proxy spider is null: " + siteKey);
             Object[] rs = spider.proxyLocal(params);
@@ -133,6 +166,11 @@ public class SpiderProxyServer {
                 throw new IllegalStateException("proxyLocal returned null, site=" + siteKey + " do=" + params.get("do"));
             }
             return rs;
+        }
+
+        private boolean endsWithSp(String value, String sp) {
+            return value != null && (value.equals(sp) || value.endsWith("/" + sp)
+                    || value.endsWith("\\" + sp));
         }
     }
 }

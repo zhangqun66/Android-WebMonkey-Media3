@@ -1,0 +1,173 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index bb43fa3..3edaa02 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -118,14 +118,47 @@ public class SpiderProxyServer {
+         }
+ 
+         private Object[] dispatchSpider(Map<String, String> params) throws Exception {
++            SiteApi api = siteApi;
++            if (api == null) throw new IllegalStateException("proxy server has no SiteApi");
+             String siteKey = params.get("siteKey");
+-            if (siteKey == null || siteKey.length() == 0) {
++            Site site = null;
++            if (siteKey != null && siteKey.length() > 0) {
++                site = api.getConfig().getSite(siteKey);
++            }
++            if (site == null) {
++                // py-compat-fix1: classic spiders hand-write
++                // 127.0.0.1:9978/proxy?do=py&type=..&sp=<file>.py with no
++                // siteKey (TVBox routes those by sp / last spider). Route by
++                // sp filename against site key/api/ext so unmodified
++                // TVBox py sources play here too.
++                String sp = params.get("sp");
++                if (sp != null && sp.length() > 0) {
++                    // Local py/js scan sites live in the dynamic cache, not
++                    // in config; their key is the absolute file path.
++                    site = SpiderSources.findDynamicSite(SpiderSources.PY_DIR + sp);
++                    if (site == null) {
++                        site = SpiderSources.findDynamicSite(SpiderSources.JS_DIR + sp);
++                    }
++                }
++                if (site == null && sp != null && sp.length() > 0 && api.getConfig().getSites() != null) {
++                    for (Site candidate : api.getConfig().getSites()) {
++                        if (candidate == null) continue;
++                        if (endsWithSp(candidate.getKey(), sp)
++                                || endsWithSp(candidate.getApi(), sp)
++                                || endsWithSp(candidate.getExt(), sp)) {
++                            site = candidate;
++                            break;
++                        }
++                    }
++                }
++                if (site != null) {
++                    siteKey = site.getKey();
++                    SpiderLog.log("py-compat-fix1 proxy routed by sp=" + sp + " site=" + siteKey);
++                }
++            }
++            if (site == null) {
+                 throw new IllegalArgumentException("proxy missing siteKey");
+             }
+-            SiteApi api = siteApi;
+-            if (api == null) throw new IllegalStateException("proxy server has no SiteApi");
+-            Site site = api.getConfig().getSite(siteKey);
+-            if (site == null) throw new IllegalArgumentException("proxy site not found: " + siteKey);
+             Spider spider = api.getSpider(site);
+             if (spider == null) throw new IllegalStateException("proxy spider is null: " + siteKey);
+             Object[] rs = spider.proxyLocal(params);
+@@ -134,5 +167,10 @@ public class SpiderProxyServer {
+             }
+             return rs;
+         }
++
++        private boolean endsWithSp(String value, String sp) {
++            return value != null && (value.equals(sp) || value.endsWith("/" + sp)
++                    || value.endsWith("\\" + sp));
++        }
+     }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index cb38bf1..9bb5a23 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -181,16 +181,16 @@ public class WmPySpider extends Spider {
+                 Object typeObj = safeCallAttr(builtins, "type", resultObj);
+                 String typeName = String.valueOf(safeCallAttr(typeObj, "__getattribute__", "__name__"));
+                 if ("str".equals(typeName)) {
+-                    return (String) toStringMethod.invoke(resultObj);
++                    return rewriteProxyPort((String) toStringMethod.invoke(resultObj));
+                 }
+                 SpiderLog.log("py-return-fix1 " + funcName + " type=" + typeName);
+             } catch (Throwable ignored) {
+             }
+             if (jsonModule != null) {
+                 Object jsonStrObj = callAttrMethod.invoke(jsonModule, "dumps", new Object[]{resultObj});
+-                return (String) toStringMethod.invoke(jsonStrObj);
++                return rewriteProxyPort((String) toStringMethod.invoke(jsonStrObj));
+             }
+-            return (String) toStringMethod.invoke(resultObj);
++            return rewriteProxyPort((String) toStringMethod.invoke(resultObj));
+         } catch (Throwable e) {
+             // 以前这里静默 return ""，py 侧抛错和返回空串分不清，
+             // playerContent len=0 查无可查。把异常打进日志再返回空。
+@@ -204,6 +204,22 @@ public class WmPySpider extends Spider {
+         }
+     }
+ 
++    // py-compat-fix1: classic spiders hand-write 127.0.0.1:9978/proxy
++    // URLs (TVBox always binds 9978 first). Our proxy scans 9978..9998
++    // and may land on 9979 when TVBox holds 9978, so rewrite the port
++    // in py results to the port we actually bound.
++    private String rewriteProxyPort(String result) {
++        if (result == null || result.length() == 0) return result;
++        int port = SpiderProxyServer.getPort();
++        if (port <= 0 || port == 9978) return result;
++        String out = result.replace("127.0.0.1:9978/proxy", "127.0.0.1:" + port + "/proxy")
++                .replace("localhost:9978/proxy", "localhost:" + port + "/proxy");
++        if (!out.equals(result)) {
++            SpiderLog.log("py-compat-fix1 proxy port 9978->" + port);
++        }
++        return out;
++    }
++
+     // ========== 健全的 TVBox 代理机制核心实现 ==========
+ 
+     @Override
+@@ -316,8 +332,15 @@ public class WmPySpider extends Spider {
+     // 有 pg 参数，默认 "1"）。JS 源同病，见 WmJsSpider。
+     @Override
+     public String searchContent(String key, boolean quick, String pg) {
+-        return callPythonMethod("searchContent", key, quick,
++        String result = callPythonMethod("searchContent", key, quick,
+                 (pg == null || pg.length() == 0) ? "1" : pg);
++        if (result == null || result.length() == 0) {
++            // py-compat-fix1: classic spiders define searchContent(key,
++            // quick) only (TVBox calls the 2-arg form); the 3-arg call
++            // raises TypeError and used to surface as empty search.
++            result = callPythonMethod("searchContent", key, quick);
++        }
++        return result;
+     }
+ 
+     @Override
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/spider.py b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+index 178f9b0..7b7dba5 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/spider.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+@@ -20,7 +20,12 @@ class Spider:
+         # __init__ 在实例化时跑，jar 的两次 injectProxy 都在它之后，且注入
+         # 只碰 getProxyUrl/proxyUrl，不动 net/js，所以绑在这里能活下来。
+         # 样例的 init() 不调 super().init()，不能指望 init 里再绑。
+-        self._proxy_url = None
++        # py-compat-fix1: storage name must not collide with subclass
++        # methods. Classic spiders define _proxy_url(self, typ, **kw);
++        # an instance attr _proxy_url=None shadowed it, so every
++        # self._proxy_url(...) raised TypeError in this host only
++        # (huavod detail-live/player returned len=0, TVBox played).
++        self._wm_proxy_url = None
+         self.siteKey = ""
+         self.net = NetAdapter()
+         self.js = JsAdapter()
+@@ -53,11 +58,11 @@ class Spider:
+             except Exception:
+                 url = None
+             if isinstance(url, str) and url:
+-                object.__setattr__(self, "_proxy_url", url)
++                object.__setattr__(self, "_wm_proxy_url", url)
+             return
+         if name == "proxyUrl":
+             if isinstance(value, str) and value:
+-                object.__setattr__(self, "_proxy_url", value)
++                object.__setattr__(self, "_wm_proxy_url", value)
+             return
+         object.__setattr__(self, name, value)
+ 
+@@ -258,7 +263,7 @@ class Spider:
+             raise TypeError("getProxyUrl requires a dict of string params or a boolean")
+         if params is not None and any(not isinstance(key, str) or not isinstance(value, str) for key, value in params.items()):
+             raise TypeError("getProxyUrl requires a dict with string keys and values")
+-        base = getattr(self, "_proxy_url", None) or str(Proxy.getUrl(local))
++        base = getattr(self, "_wm_proxy_url", None) or str(Proxy.getUrl(local))
+         base = base.split("?", 1)[0]
+         if params:
+             if "do" in params or "siteKey" in params:

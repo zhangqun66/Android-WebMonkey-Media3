@@ -1,0 +1,87 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 2506eb0..e07d92b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -467,6 +467,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     // 第 7 期 fix8：本集是否已经 -13 重试嗅探过一次（只重试一次，不循环）。
+     // observer 线程写、UI 线程读（重置），用 volatile。
+     private volatile boolean retrySniffed = false;
++    // sniff-guard-fix1：当前候选地址的 parse 标记。失败重试嗅探只给
++    // parse=1 网页地址；parse=0 直链/本地代理失败嗅探无意义。
++    private volatile int currentPlayParse = 0;
+     // fix80f：本集因本地代理 404 已重新解析的次数（按集号记，最多 3 次）。
+     // 之前用 boolean，resolve 成功就清零，等于每解析一次就又能重试，
+     // 死 token 多的时候会一直循环。改成按集号计数，换集才清零。
+@@ -1575,6 +1578,30 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         return url != null && effectiveManifestMime(url) != null;
+     }
+ 
++    // sniff-guard-fix1：本地代理地址（127.0.0.1/localhost 的 /proxy）
++    // 是蜘蛛已解析出的媒体通道，失败是代理/蜘蛛问题，进 WebView
++    // 嗅探只会空转。type=m3u8/mpd 在查询串里，后缀判定认不出，
++    // 华视影院 500 后误入嗅探就是漏了这一类。
++    private static boolean isLocalProxyUrl(String url) {
++        if (url == null) return false;
++        String lower = url.toLowerCase(Locale.US);
++        return (lower.startsWith("http://127.0.0.1")
++                || lower.startsWith("http://localhost")
++                || lower.startsWith("https://127.0.0.1")
++                || lower.startsWith("https://localhost"))
++                && lower.contains("/proxy");
++    }
++
++    private boolean isSniffableUrl(String url) {
++        if (url == null || url.length() == 0) return false;
++        String lower = url.toLowerCase(Locale.US);
++        if (lower.startsWith("data:") || lower.startsWith("proxy://")
++                || lower.startsWith("file://")) return false;
++        if (isLocalProxyUrl(url) || isManifestUrl(url)
++                || SpiderSniffer.isMediaUrl(url)) return false;
++        return true;
++    }
++
+     /**
+      * bili-dash-fix2：把哔哩式 MPD 规范化成 ExoPlayer 常规形态。
+      * 原清单每个编码一个 AdaptationSet（avc/hevc/av1 各一套、audio 两套），
+@@ -2137,6 +2164,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             }
+         }
+         sniffed = false;
++        currentPlayParse = parse;
+         // bili-dash-fix2：清单（data: 内联或 format 声明 DASH/HLS）永远
+         // 不进嗅探——fix1 实测 data: 清单被 retry sniff 在 WebView 里
+         // 空转 40 秒。data: 清单先规范化落本地文件再喂 Media3（绕开
+@@ -2202,10 +2230,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     /** 启动内置 WebView 嗅探：1px 隐形 WebView 加载解析页，拦截其中的媒体地址。 */
+     private void startSniff(String url) {
+         // bili-dash-fix2：data:/清单绝不进嗅探，直接失败框。
+-        if (url != null && (url.toLowerCase(Locale.US).startsWith("data:")
+-                || isManifestUrl(url))) {
+-            SpiderLog.log("bili-dash-fix2 sniff blocked manifest/data url");
+-            showFailDialog("清单类地址播放失败，已停止重试。\n可换线路或换集再试。");
++        // sniff-guard-fix1：本地代理/明确媒体地址同样不进嗅探。
++        if (!isSniffableUrl(url)) {
++            SpiderLog.log("sniff-guard-fix1 sniff blocked parse="
++                    + currentPlayParse + " localProxy=" + isLocalProxyUrl(url)
++                    + " media=" + SpiderSniffer.isMediaUrl(url));
++            showFailDialog("播放失败，已停止重试。\n可换线路或换集再试。");
+             return;
+         }
+         destroySniffer();
+@@ -2468,11 +2498,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         // 第 7 期 fix8：第一次失败先不弹框，启动一次嗅探重试
+                         //（嗅探会抓浏览器实际请求头，合并进 header 再试一次）；
+                         // 嗅不到或第二次失败再弹框。最多重试一次，不循环。
+-                        if (!retrySniffed && currentPlayUrl != null
+-                                && currentPlayUrl.length() > 0
+-                                && !currentPlayUrl.toLowerCase(Locale.US)
+-                                        .startsWith("data:")
+-                                && !isManifestUrl(currentPlayUrl)) {
++                        // sniff-guard-fix1：只有 parse=1 网页地址失败才
++                        // 重试嗅探；parse=0 直链/本地代理/媒体后缀/data:/
++                        // 清单失败直接弹框（代理 500 嗅探救不了）。
++                        if (!retrySniffed && currentPlayParse == 1
++                                && isSniffableUrl(currentPlayUrl)) {
+                             retrySniffed = true;
+                             String u = currentPlayUrl.length() > 120
+                                     ? currentPlayUrl.substring(0, 120) : currentPlayUrl;

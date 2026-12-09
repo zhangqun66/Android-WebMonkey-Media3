@@ -277,7 +277,9 @@ return info;
 }
 
 private static String imageUrl(String path, String size) {
-if (path == null || path.length() == 0) return "";
+// proxy-mime-fix1：TMDB profile_path/backdrop_path 为 JSON null 时
+// optString 返回字符串 "null"，拼出 w185null/w780null 反复 404。
+if (path == null || path.length() == 0 || "null".equals(path)) return "";
 return IMG + size + path;
 }
 

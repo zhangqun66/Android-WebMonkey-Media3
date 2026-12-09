@@ -1571,7 +1571,57 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (url != null && url.contains("/proxy?") && url.contains("type=mpd")) {
             return MimeTypes.APPLICATION_MPD;
         }
+        // proxy-mime-fix1：本地代理 HLS（华视影院原版 py 手写
+        // /proxy?do=py&type=m3u8&sp=..&src=<base64 m3u8>）路径是
+        // /proxy 无后缀，media3 认不出 HLS 先失败才回退 mpv。
+        // type=m3u8/mpd 查询参数、src 解码后后缀任一命中即给 mime。
+        if (url != null && isLocalProxyUrl(url)) {
+            String lower = url.toLowerCase(Locale.US);
+            if (lower.contains("type=m3u8") || lower.contains("type=hls")) {
+                SpiderLog.log("proxy-mime-fix1 local proxy type=m3u8 -> HLS");
+                return MimeTypes.APPLICATION_M3U8;
+            }
+            if (lower.contains("type=mpd") || lower.contains("type=dash")) {
+                SpiderLog.log("proxy-mime-fix1 local proxy type=mpd -> DASH");
+                return MimeTypes.APPLICATION_MPD;
+            }
+            String srcMime = proxySrcMime(url);
+            if (srcMime != null) {
+                SpiderLog.log("proxy-mime-fix1 local proxy src -> " + srcMime);
+                return srcMime;
+            }
+        }
         return manifestMimeType(url);
+    }
+
+    // proxy-mime-fix1：本地代理 src 参数常是 base64 编码的真实
+    // 清单地址，解码看后缀；也兼容 src 直接是明文地址。
+    private static String proxySrcMime(String url) {
+        try {
+            int i = url.indexOf("src=");
+            if (i < 0) return null;
+            String src = url.substring(i + 4);
+            int amp = src.indexOf('&');
+            if (amp >= 0) src = src.substring(0, amp);
+            src = java.net.URLDecoder.decode(src, "UTF-8");
+            String decoded = src;
+            try {
+                byte[] bytes = android.util.Base64.decode(src,
+                        android.util.Base64.DEFAULT);
+                String text = new String(bytes, "UTF-8").trim();
+                if (text.startsWith("http://") || text.startsWith("https://")) {
+                    decoded = text;
+                }
+            } catch (Throwable ignored) {
+            }
+            String lower = decoded.toLowerCase(Locale.US);
+            int q = lower.indexOf('?');
+            if (q >= 0) lower = lower.substring(0, q);
+            if (lower.endsWith(".m3u8")) return MimeTypes.APPLICATION_M3U8;
+            if (lower.endsWith(".mpd")) return MimeTypes.APPLICATION_MPD;
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private boolean isManifestUrl(String url) {

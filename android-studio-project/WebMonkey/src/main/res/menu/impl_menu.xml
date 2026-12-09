@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- browser-menu-fix1: 一级高频 + 二级归类子菜单，旧功能一个不丢 -->
+<!-- browser-menu-fix2: 每个子菜单顶部加返回一级 -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
         android:id="@+id/menu_new_tab"
@@ -26,6 +27,9 @@
         android:id="@+id/menu_group_page"
         android:title="@string/menu_group_page">
         <menu>
+            <item
+                android:id="@+id/menu_back_page"
+                android:title="@string/menu_back_to_main" />
             <item
                 android:id="@+id/menu_bookmark_add"
                 android:title="@string/menu_bookmark_add" />
@@ -67,6 +71,9 @@
         android:title="@string/menu_group_privacy">
         <menu>
             <item
+                android:id="@+id/menu_back_privacy"
+                android:title="@string/menu_back_to_main" />
+            <item
                 android:id="@+id/menu_clear_data"
                 android:title="@string/menu_clear_data" />
             <item
@@ -94,6 +101,9 @@
         android:title="@string/menu_group_display">
         <menu>
             <item
+                android:id="@+id/menu_back_display"
+                android:title="@string/menu_back_to_main" />
+            <item
                 android:id="@+id/menu_night_mode"
                 android:title="@string/menu_night_mode"
                 android:checkable="true" />
@@ -107,6 +117,9 @@
         android:id="@+id/menu_group_tools"
         android:title="@string/menu_group_tools">
         <menu>
+            <item
+                android:id="@+id/menu_back_tools"
+                android:title="@string/menu_back_to_main" />
             <item
                 android:id="@+id/menu_media3_sniff_list"
                 android:title="@string/menu_media3_sniff_list" />

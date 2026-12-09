@@ -1556,7 +1556,17 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       btnMenu.setOnClickListener(new View.OnClickListener() {
         @Override
         public void onClick(View v) {
-          android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, v);
+          showBrowserMenu(v);
+        }
+      });
+    } catch (Throwable ignored) {}
+  }
+
+  // browser-menu-fix2: 一级菜单弹出抽成方法，子菜单「← 返回」点击后
+  // 关掉子菜单再以同一锚点重弹一级，开关勾选状态照常现刷。
+  private void showBrowserMenu(final View anchor) {
+    try {
+          android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
           SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
           // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
@@ -1600,12 +1610,23 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           popup.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
+              int id = item.getItemId();
+              if (id == R.id.menu_back_page || id == R.id.menu_back_privacy
+                      || id == R.id.menu_back_display || id == R.id.menu_back_tools) {
+                SpiderLog.log("browser-menu-fix2 submenu back to main");
+                // 点击后子菜单自动关闭，下一帧重弹一级菜单。
+                anchor.post(new Runnable() {
+                  @Override
+                  public void run() {
+                    showBrowserMenu(anchor);
+                  }
+                });
+                return true;
+              }
               return onOptionsItemSelected(item);
             }
           });
           popup.show();
-        }
-      });
     } catch (Throwable ignored) {}
   }
 

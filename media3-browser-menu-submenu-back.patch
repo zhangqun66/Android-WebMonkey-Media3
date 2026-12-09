@@ -1,0 +1,112 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 20846e1..18f0098 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1556,7 +1556,17 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       btnMenu.setOnClickListener(new View.OnClickListener() {
+         @Override
+         public void onClick(View v) {
+-          android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, v);
++          showBrowserMenu(v);
++        }
++      });
++    } catch (Throwable ignored) {}
++  }
++
++  // browser-menu-fix2: 一级菜单弹出抽成方法，子菜单「← 返回」点击后
++  // 关掉子菜单再以同一锚点重弹一级，开关勾选状态照常现刷。
++  private void showBrowserMenu(final View anchor) {
++    try {
++          android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
+           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
+           SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
+           // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
+@@ -1600,12 +1610,23 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+           popup.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
+             @Override
+             public boolean onMenuItemClick(MenuItem item) {
++              int id = item.getItemId();
++              if (id == R.id.menu_back_page || id == R.id.menu_back_privacy
++                      || id == R.id.menu_back_display || id == R.id.menu_back_tools) {
++                SpiderLog.log("browser-menu-fix2 submenu back to main");
++                // 点击后子菜单自动关闭，下一帧重弹一级菜单。
++                anchor.post(new Runnable() {
++                  @Override
++                  public void run() {
++                    showBrowserMenu(anchor);
++                  }
++                });
++                return true;
++              }
+               return onOptionsItemSelected(item);
+             }
+           });
+           popup.show();
+-        }
+-      });
+     } catch (Throwable ignored) {}
+   }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 741bbe2..fd5df03 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -1,5 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <!-- browser-menu-fix1: 一级高频 + 二级归类子菜单，旧功能一个不丢 -->
++<!-- browser-menu-fix2: 每个子菜单顶部加返回一级 -->
+ <menu xmlns:android="http://schemas.android.com/apk/res/android">
+     <item
+         android:id="@+id/menu_new_tab"
+@@ -26,6 +27,9 @@
+         android:id="@+id/menu_group_page"
+         android:title="@string/menu_group_page">
+         <menu>
++            <item
++                android:id="@+id/menu_back_page"
++                android:title="@string/menu_back_to_main" />
+             <item
+                 android:id="@+id/menu_bookmark_add"
+                 android:title="@string/menu_bookmark_add" />
+@@ -66,6 +70,9 @@
+         android:id="@+id/menu_group_privacy"
+         android:title="@string/menu_group_privacy">
+         <menu>
++            <item
++                android:id="@+id/menu_back_privacy"
++                android:title="@string/menu_back_to_main" />
+             <item
+                 android:id="@+id/menu_clear_data"
+                 android:title="@string/menu_clear_data" />
+@@ -93,6 +100,9 @@
+         android:id="@+id/menu_group_display"
+         android:title="@string/menu_group_display">
+         <menu>
++            <item
++                android:id="@+id/menu_back_display"
++                android:title="@string/menu_back_to_main" />
+             <item
+                 android:id="@+id/menu_night_mode"
+                 android:title="@string/menu_night_mode"
+@@ -107,6 +117,9 @@
+         android:id="@+id/menu_group_tools"
+         android:title="@string/menu_group_tools">
+         <menu>
++            <item
++                android:id="@+id/menu_back_tools"
++                android:title="@string/menu_back_to_main" />
+             <item
+                 android:id="@+id/menu_media3_sniff_list"
+                 android:title="@string/menu_media3_sniff_list" />
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 0be5114..fc1e20e 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -31,6 +31,7 @@
+   <string name="menu_group_privacy">隐私与数据</string>
+   <string name="menu_group_display">显示与手势</string>
+   <string name="menu_group_tools">更多工具</string>
++  <string name="menu_back_to_main">← 返回</string>
+   <string name="menu_extract_cookie">提取Cookie</string>
+   <string name="menu_copy_url">复制网址</string>
+   <string name="menu_share">分享</string>

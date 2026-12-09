@@ -1,0 +1,393 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
+index f31b158..b183d56 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
+@@ -37,9 +37,10 @@ import java.util.Locale;
+ import java.util.Map;
+ 
+ /**
+- * 浏览器翻译（browser-translate-fix3）：划词翻译 + 整页翻译。
+- * 引擎用 Google 翻译免费端点（translate_a/single client=gtx），
+- * 无需 key，不再用 AI 接口（限流）。无痕标签可用但不落缓存。
++ * 浏览器翻译（browser-translate-fix4）：划词翻译 + 整页翻译。
++ * 多引擎顺序兜底：微软 -> MyMemory -> LibreTranslate -> 谷歌，
++ * 任一成功即用并记住可用引擎。不用 AI 接口（限流）。
++ * 无痕标签可用但不落缓存。
+  */
+ public final class BrowserTranslate {
+ 
+@@ -90,109 +91,260 @@ public final class BrowserTranslate {
+     return 0;
+   }
+ 
+-  // ---- Google 翻译调用（后台线程） ----
++  // ---- 多引擎翻译调用（后台线程） ----
+ 
+   private static class TrResult {
+     String text;
+     String error;
+   }
+ 
+-  private static final String[] GOOGLE_HOSTS = {
+-      "translate.googleapis.com", "translate.google.com"};
++  // 目标语言各引擎代码：zh/en/ja/ko
++  private static final String[] LANG_MS = {"zh-Hans", "en", "ja", "ko"};
++  private static final String[] LANG_MYMEMORY = {"zh-CN", "en", "ja", "ko"};
++  private static final String[] LANG_LIBRE = {"zh", "en", "ja", "ko"};
+ 
+-  /** Google 免费端点单段翻译：POST 传 q（GET 长 q 编码后超 URL 长度回 500），
+-   * 双端点轮换，429/503/500 退避重试。 */
+-  private static TrResult callGoogle(String text, String lang) {
+-    TrResult r = new TrResult();
+-    String tl = LANG_GOOGLE[langIndex(lang)];
+-    long backoff = 1000;
+-    for (int attempt = 0; attempt < 4; attempt++) {
+-      HttpURLConnection conn = null;
+-      try {
+-        String host = GOOGLE_HOSTS[attempt % GOOGLE_HOSTS.length];
+-        String url = "https://" + host + "/translate_a/single"
+-                + "?client=gtx&sl=auto&tl=" + tl + "&dt=t";
+-        byte[] body = ("q=" + URLEncoder.encode(text, "UTF-8"))
+-                .getBytes("UTF-8");
+-        conn = (HttpURLConnection) new URL(url).openConnection();
+-        conn.setRequestMethod("POST");
++  private static final String UA =
++          "Mozilla/5.0 (Linux; Android 13; Mobile) "
++                  + "AppleWebKit/537.36 (KHTML, like Gecko) "
++                  + "Chrome/120.0.0.0 Mobile Safari/537.36";
++
++  // 记住上次成功的引擎，整页逐段不重复试死引擎；-1 未定。
++  private static volatile int preferredEngine = -1;
++  private static String msToken;
++  private static long msTokenAt;
++
++  private static class HttpOut {
++    int code;
++    String body;
++    String fail;
++  }
++
++  private static HttpOut http(String method, String url, byte[] body,
++                              String contentType, String auth) {
++    HttpOut o = new HttpOut();
++    HttpURLConnection conn = null;
++    try {
++      conn = (HttpURLConnection) new URL(url).openConnection();
++      conn.setRequestMethod(method);
++      conn.setConnectTimeout(6000);
++      conn.setReadTimeout(10000);
++      conn.setRequestProperty("User-Agent", UA);
++      conn.setRequestProperty("Accept", "application/json");
++      if (contentType != null) {
++        conn.setRequestProperty("Content-Type", contentType);
++      }
++      if (auth != null) conn.setRequestProperty("Authorization", auth);
++      if (body != null) {
+         conn.setDoOutput(true);
+-        conn.setConnectTimeout(10000);
+-        conn.setReadTimeout(20000);
+-        conn.setRequestProperty("User-Agent",
+-                "Mozilla/5.0 (Linux; Android 13; Mobile) "
+-                        + "AppleWebKit/537.36 (KHTML, like Gecko) "
+-                        + "Chrome/120.0.0.0 Mobile Safari/537.36");
+-        conn.setRequestProperty("Accept", "application/json");
+-        conn.setRequestProperty("Content-Type",
+-                "application/x-www-form-urlencoded; charset=UTF-8");
+         conn.setRequestProperty("Content-Length",
+                 String.valueOf(body.length));
+         java.io.OutputStream os = conn.getOutputStream();
+         os.write(body);
+         os.flush();
+         try { os.close(); } catch (Throwable ignored) {}
+-        int code = conn.getResponseCode();
+-        if (code == 429 || code == 503 || code == 500) {
+-          SpiderLog.log("browser-translate-fix3 google code=" + code
+-                  + " host=" + host + " len=" + text.length()
+-                  + " attempt=" + attempt);
+-          if (attempt < 3) {
+-            try { Thread.sleep(backoff); } catch (InterruptedException ie) {
+-              Thread.currentThread().interrupt();
+-              r.error = "翻译已取消";
+-              return r;
+-            }
+-            backoff *= 2;
+-            continue;
+-          }
+-          r.error = "谷歌翻译限流（" + code + "），稍后再试";
+-          return r;
+-        }
+-        if (code != 200) {
+-          SpiderLog.log("browser-translate-fix3 google code=" + code
+-                  + " host=" + host + " len=" + text.length());
+-          r.error = "谷歌翻译返回 " + code + "，检查网络或代理";
+-          return r;
+-        }
+-        InputStream in = conn.getInputStream();
++      }
++      o.code = conn.getResponseCode();
++      InputStream in = o.code >= 200 && o.code < 300
++              ? conn.getInputStream() : conn.getErrorStream();
++      if (in != null) {
+         ByteArrayOutputStream buf = new ByteArrayOutputStream();
+         byte[] tmp = new byte[8192];
+         int n;
+         while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
+         try { in.close(); } catch (Throwable ignored) {}
+-        JSONArray root = new JSONArray(new String(buf.toByteArray(), "UTF-8"));
+-        JSONArray segs = root.optJSONArray(0);
+-        StringBuilder out = new StringBuilder();
+-        if (segs != null) {
+-          for (int i = 0; i < segs.length(); i++) {
+-            JSONArray seg = segs.optJSONArray(i);
+-            if (seg != null && !seg.isNull(0)) out.append(seg.optString(0, ""));
+-          }
+-        }
+-        if (out.length() > 0) {
+-          r.text = out.toString();
++        o.body = new String(buf.toByteArray(), "UTF-8");
++      }
++    } catch (Throwable e) {
++      o.code = -1;
++      o.fail = String.valueOf(e.getMessage());
++    } finally {
++      if (conn != null) {
++        try { conn.disconnect(); } catch (Throwable ignored) {}
++      }
++    }
++    return o;
++  }
++
++  private static String msToken() {
++    if (msToken != null
++            && System.currentTimeMillis() - msTokenAt < 8 * 60 * 1000) {
++      return msToken;
++    }
++    HttpOut o = http("GET", "https://edge.microsoft.com/translate/auth",
++            null, null, null);
++    SpiderLog.log("browser-translate-fix4 engine=microsoft-token code="
++            + o.code);
++    if (o.code == 200 && o.body != null && o.body.trim().length() > 20) {
++      msToken = o.body.trim();
++      msTokenAt = System.currentTimeMillis();
++      return msToken;
++    }
++    return null;
++  }
++
++  private static TrResult callMicrosoft(String text, String lang) {
++    TrResult r = new TrResult();
++    String tok = msToken();
++    if (tok == null) { r.error = "microsoft token fail"; return r; }
++    try {
++      String to = LANG_MS[langIndex(lang)];
++      JSONArray arr = new JSONArray();
++      arr.put(new JSONObject().put("Text", text));
++      HttpOut o = http("POST",
++              "https://api-edge.cognitive.microsofttranslator.com"
++                      + "/translate?api-version=3.0&to=" + to,
++              arr.toString().getBytes("UTF-8"),
++              "application/json; charset=UTF-8", "Bearer " + tok);
++      SpiderLog.log("browser-translate-fix4 engine=microsoft code=" + o.code
++              + " len=" + text.length());
++      if (o.code == 401 || o.code == 403) msToken = null;
++      if (o.code == 200 && o.body != null) {
++        JSONArray root = new JSONArray(o.body);
++        String t = root.getJSONObject(0).getJSONArray("translations")
++                .getJSONObject(0).optString("text", "");
++        if (t.length() > 0) { r.text = t; return r; }
++      }
++      r.error = "microsoft " + o.code;
++    } catch (Throwable e) {
++      r.error = "microsoft " + e.getMessage();
++    }
++    return r;
++  }
++
++  private static TrResult callMyMemory(String text, String lang) {
++    TrResult r = new TrResult();
++    try {
++      String to = LANG_MYMEMORY[langIndex(lang)];
++      // MyMemory 需源语言，auto 不认；非目标语言常见源按 en 试，
++      // 译文与原文相同视为失败切下一引擎。
++      String from = "zh".equals(lang) ? "en" : "zh-CN";
++      String url = "https://api.mymemory.translated.net/get?q="
++              + URLEncoder.encode(text, "UTF-8")
++              + "&langpair=" + from + "|" + to;
++      HttpOut o = http("GET", url, null, null, null);
++      SpiderLog.log("browser-translate-fix4 engine=mymemory code=" + o.code
++              + " len=" + text.length());
++      if (o.code == 200 && o.body != null) {
++        JSONObject root = new JSONObject(o.body);
++        String t = root.optJSONObject("responseData") == null ? ""
++                : root.optJSONObject("responseData")
++                        .optString("translatedText", "");
++        if (t.length() > 0 && !t.startsWith("MYMEMORY WARNING")
++                && !t.equals(text)) {
++          r.text = t;
+           return r;
+         }
+-        r.error = "谷歌翻译没返回译文";
+-        return r;
+-      } catch (java.net.SocketTimeoutException e) {
+-        if (attempt < 1) continue;
+-        r.error = "翻译超时，检查网络或代理后重试";
+-        return r;
++      }
++      r.error = "mymemory " + o.code;
++    } catch (Throwable e) {
++      r.error = "mymemory " + e.getMessage();
++    }
++    return r;
++  }
++
++  private static final String[] LIBRE_HOSTS = {
++      "https://libretranslate.com/translate",
++      "https://translate.argosopentech.com/translate"};
++
++  private static TrResult callLibre(String text, String lang) {
++    TrResult r = new TrResult();
++    String to = LANG_LIBRE[langIndex(lang)];
++    for (String host : LIBRE_HOSTS) {
++      try {
++        JSONObject req = new JSONObject();
++        req.put("q", text);
++        req.put("source", "auto");
++        req.put("target", to);
++        req.put("format", "text");
++        HttpOut o = http("POST", host,
++                req.toString().getBytes("UTF-8"),
++                "application/json; charset=UTF-8", null);
++        SpiderLog.log("browser-translate-fix4 engine=libre code=" + o.code
++                + " host=" + host + " len=" + text.length());
++        if (o.code == 200 && o.body != null) {
++          String t = new JSONObject(o.body)
++                  .optString("translatedText", "");
++          if (t.length() > 0) { r.text = t; return r; }
++        }
++        r.error = "libre " + o.code;
+       } catch (Throwable e) {
+-        SpiderLog.log("browser-translate-fix3 google fail len="
+-                + text.length() + ": " + e);
+-        if (attempt < 1) continue;
+-        r.error = "翻译失败，检查网络或代理：" + e.getMessage();
+-        return r;
+-      } finally {
+-        if (conn != null) {
+-          try { conn.disconnect(); } catch (Throwable ignored) {}
++        r.error = "libre " + e.getMessage();
++      }
++    }
++    return r;
++  }
++
++  private static final String[] GOOGLE_HOSTS = {
++      "translate.googleapis.com", "translate.google.com"};
++
++  private static TrResult callGoogle(String text, String lang) {
++    TrResult r = new TrResult();
++    String tl = LANG_GOOGLE[langIndex(lang)];
++    for (String host : GOOGLE_HOSTS) {
++      try {
++        byte[] body = ("q=" + URLEncoder.encode(text, "UTF-8"))
++                .getBytes("UTF-8");
++        HttpOut o = http("POST",
++                "https://" + host + "/translate_a/single"
++                        + "?client=gtx&sl=auto&tl=" + tl + "&dt=t",
++                body, "application/x-www-form-urlencoded; charset=UTF-8",
++                null);
++        SpiderLog.log("browser-translate-fix4 engine=google code=" + o.code
++                + " host=" + host + " len=" + text.length());
++        if (o.code == 200 && o.body != null) {
++          JSONArray segs = new JSONArray(o.body).optJSONArray(0);
++          StringBuilder out = new StringBuilder();
++          if (segs != null) {
++            for (int i = 0; i < segs.length(); i++) {
++              JSONArray seg = segs.optJSONArray(i);
++              if (seg != null && !seg.isNull(0)) {
++                out.append(seg.optString(0, ""));
++              }
++            }
++          }
++          if (out.length() > 0) { r.text = out.toString(); return r; }
+         }
++        r.error = "google " + o.code;
++      } catch (Throwable e) {
++        r.error = "google " + e.getMessage();
+       }
+     }
+-    r.error = "翻译失败，稍后再试";
++    return r;
++  }
++
++  private static TrResult callEngine(int idx, String text, String lang) {
++    if (idx == 0) return callMicrosoft(text, lang);
++    if (idx == 1) return callMyMemory(text, lang);
++    if (idx == 2) return callLibre(text, lang);
++    return callGoogle(text, lang);
++  }
++
++  private static final String[] ENGINE_NAMES = {
++      "microsoft", "mymemory", "libre", "google"};
++
++  /** 多引擎顺序兜底：上次成功引擎优先，任一成功即用。 */
++  private static TrResult callTranslate(String text, String lang) {
++    StringBuilder errs = new StringBuilder();
++    int first = preferredEngine;
++    for (int k = 0; k < 4; k++) {
++      int idx = first >= 0 && k == 0 ? first
++              : (first >= 0 && k <= first ? k - 1 : k);
++      if (first < 0) idx = k;
++      TrResult r = callEngine(idx, text, lang);
++      if (r.text != null && r.text.length() > 0) {
++        if (preferredEngine != idx) {
++          preferredEngine = idx;
++          SpiderLog.log("browser-translate-fix4 engine ok="
++                  + ENGINE_NAMES[idx]);
++        }
++        return r;
++      }
++      if (errs.length() > 0) errs.append(", ");
++      errs.append(r.error == null ? ENGINE_NAMES[idx] : r.error);
++    }
++    TrResult r = new TrResult();
++    r.error = "翻译失败（" + errs + "），检查网络或代理";
++    SpiderLog.log("browser-translate-fix4 all engines fail: " + errs);
+     return r;
+   }
+ 
+@@ -218,7 +370,7 @@ public final class BrowserTranslate {
+         int br = text.lastIndexOf('\n', end);
+         if (br > pos + 300) end = br;
+       }
+-      TrResult part = callGoogle(text.substring(pos, end), lang);
++      TrResult part = callTranslate(text.substring(pos, end), lang);
+       if (part.error != null) return part;
+       if (out.length() > 0) out.append('\n');
+       out.append(part.text);
+@@ -343,7 +495,7 @@ public final class BrowserTranslate {
+       langRow.addView(b);
+     }
+     dialog.show();
+-    SpiderLog.log("browser-translate-fix3 selection len=" + original.length()
++    SpiderLog.log("browser-translate-fix4 selection len=" + original.length()
+             + " lang=" + lang + " incognito=" + incognito);
+     runSelectionTranslate(act, original, lang, incognito, resultView);
+   }
+@@ -463,7 +615,7 @@ public final class BrowserTranslate {
+             .setCancelable(false)
+             .create();
+     dialog.show();
+-    SpiderLog.log("browser-translate-fix3 page blocks=" + textIdx.size()
++    SpiderLog.log("browser-translate-fix4 page blocks=" + textIdx.size()
+             + " lang=" + lang + " incognito=" + incognito);
+     new Thread(new Runnable() {
+       @Override
+@@ -506,7 +658,7 @@ public final class BrowserTranslate {
+               if (one.error == null) tr = one.text;
+               else {
+                 failed++;
+-                SpiderLog.log("browser-translate-fix3 page segment skip len="
++                SpiderLog.log("browser-translate-fix4 page segment skip len="
+                         + x.length() + " err=" + one.error);
+               }
+             }

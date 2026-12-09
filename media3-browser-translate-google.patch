@@ -1,0 +1,414 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
+index c89ee51..14c0d14 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserTranslate.java
+@@ -27,9 +27,9 @@ import org.json.JSONObject;
+ 
+ import java.io.ByteArrayOutputStream;
+ import java.io.InputStream;
+-import java.io.OutputStream;
+ import java.net.HttpURLConnection;
+ import java.net.URL;
++import java.net.URLEncoder;
+ import java.util.ArrayList;
+ import java.util.LinkedHashMap;
+ import java.util.List;
+@@ -37,9 +37,9 @@ import java.util.Locale;
+ import java.util.Map;
+ 
+ /**
+- * 浏览器翻译（browser-translate-fix1）：划词翻译 + 整页翻译。
+- * 引擎复用设置“影视与 AI”的 stt_ai_* 配置（OpenAI 兼容
+- * chat 接口），不新增 key。无痕标签可用但不落缓存。
++ * 浏览器翻译（browser-translate-fix2）：划词翻译 + 整页翻译。
++ * 引擎用 Google 翻译免费端点（translate_a/single client=gtx），
++ * 无需 key，不再用 AI 接口（限流）。无痕标签可用但不落缓存。
+  */
+ public final class BrowserTranslate {
+ 
+@@ -51,8 +51,8 @@ public final class BrowserTranslate {
+ 
+   private static final String[] LANG_CODES = {"zh", "en", "ja", "ko"};
+   private static final String[] LANG_NAMES = {"中文", "English", "日本語", "한국어"};
+-  private static final String[] LANG_PROMPT = {
+-      "简体中文", "English", "日本語", "한국어"};
++  // Google tl 代码：zh -> zh-CN，其余同名。
++  private static final String[] LANG_GOOGLE = {"zh-CN", "en", "ja", "ko"};
+ 
+   // 译文缓存：同段同目标语言不重复请求；无痕不进缓存。
+   private static final Map<String, String> CACHE =
+@@ -90,157 +90,123 @@ public final class BrowserTranslate {
+     return 0;
+   }
+ 
+-  /** AI 配置是否可用；不可用时提示并返回 false。 */
+-  private static boolean checkConfig(final Activity act,
+-                                     final Runnable openSettings) {
+-    String key = "";
+-    try {
+-      key = act.getSharedPreferences(SpiderTheme.PREFS, Context.MODE_PRIVATE)
+-              .getString("stt_ai_key", "");
+-    } catch (Throwable ignored) {}
+-    if (key != null && key.trim().length() > 0) return true;
+-    new AlertDialog.Builder(act)
+-            .setTitle("翻译")
+-            .setMessage("还没配置 AI 接口。去浏览器菜单「设置」→「影视与 AI」填 AI 地址、Key 和模型，翻译和语音纠错共用这一份。")
+-            .setPositiveButton("去设置", new DialogInterface.OnClickListener() {
+-              @Override
+-              public void onClick(DialogInterface d, int w) {
+-                if (openSettings != null) openSettings.run();
+-              }
+-            })
+-            .setNegativeButton("取消", null)
+-            .show();
+-    return false;
+-  }
+-
+-  // ---- AI 调用（后台线程） ----
++  // ---- Google 翻译调用（后台线程） ----
+ 
+-  private static class AiResult {
++  private static class TrResult {
+     String text;
+     String error;
+   }
+ 
+-  private static AiResult callAi(Context ctx, String system, String user) {
+-    AiResult r = new AiResult();
+-    HttpURLConnection conn = null;
+-    try {
+-      SharedPreferences p = ctx.getSharedPreferences(
+-              SpiderTheme.PREFS, Context.MODE_PRIVATE);
+-      String baseUrl = p.getString("stt_ai_base_url",
+-              "https://apihub.agnes-ai.com/v1");
+-      if (baseUrl == null || baseUrl.length() == 0) {
+-        baseUrl = "https://apihub.agnes-ai.com/v1";
+-      }
+-      String key = p.getString("stt_ai_key", "");
+-      String model = p.getString("stt_ai_model", "agnes-3.0-flash");
+-      if (model == null || model.length() == 0) model = "agnes-3.0-flash";
+-      String url = baseUrl.trim();
+-      if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+-      if (!url.endsWith("/chat/completions")) url = url + "/chat/completions";
+-      JSONObject req = new JSONObject();
+-      req.put("model", model);
+-      req.put("temperature", 0.2);
+-      JSONArray msgs = new JSONArray();
+-      JSONObject sys = new JSONObject();
+-      sys.put("role", "system");
+-      sys.put("content", system);
+-      msgs.put(sys);
+-      JSONObject usr = new JSONObject();
+-      usr.put("role", "user");
+-      usr.put("content", user);
+-      msgs.put(usr);
+-      req.put("messages", msgs);
+-      byte[] body = req.toString().getBytes("UTF-8");
+-      conn = (HttpURLConnection) new URL(url).openConnection();
+-      conn.setConnectTimeout(10000);
+-      conn.setReadTimeout(60000);
+-      conn.setRequestMethod("POST");
+-      conn.setDoOutput(true);
+-      conn.setRequestProperty("Content-Type", "application/json");
+-      conn.setRequestProperty("Authorization", "Bearer " + key);
+-      conn.setRequestProperty("Accept", "application/json");
+-      OutputStream os = conn.getOutputStream();
+-      try { os.write(body); } finally {
+-        try { os.close(); } catch (Throwable ignored) {}
+-      }
+-      int code = conn.getResponseCode();
+-      if (code != 200) {
+-        SpiderLog.log("browser-translate-fix1 ai code=" + code);
+-        if (code == 401 || code == 403) {
+-          r.error = "AI 接口鉴权失败（" + code + "），检查设置里的 Key";
+-        } else if (code == 429) {
+-          r.error = "AI 接口限流（429），稍后再试";
+-        } else {
+-          r.error = "AI 接口返回 " + code;
++  /** Google 免费端点单段翻译；429/503 退避重试，超时重试一次。 */
++  private static TrResult callGoogle(String text, String lang) {
++    TrResult r = new TrResult();
++    String tl = LANG_GOOGLE[langIndex(lang)];
++    long backoff = 1000;
++    for (int attempt = 0; attempt < 3; attempt++) {
++      HttpURLConnection conn = null;
++      try {
++        String url = "https://translate.googleapis.com/translate_a/single"
++                + "?client=gtx&sl=auto&tl=" + tl + "&dt=t&q="
++                + URLEncoder.encode(text, "UTF-8");
++        conn = (HttpURLConnection) new URL(url).openConnection();
++        conn.setConnectTimeout(10000);
++        conn.setReadTimeout(20000);
++        conn.setRequestProperty("User-Agent",
++                "Mozilla/5.0 (Linux; Android 13; Mobile) "
++                        + "AppleWebKit/537.36 (KHTML, like Gecko) "
++                        + "Chrome/120.0.0.0 Mobile Safari/537.36");
++        conn.setRequestProperty("Accept", "application/json");
++        int code = conn.getResponseCode();
++        if (code == 429 || code == 503) {
++          SpiderLog.log("browser-translate-fix2 google code=" + code
++                  + " attempt=" + attempt);
++          if (attempt < 2) {
++            try { Thread.sleep(backoff); } catch (InterruptedException ie) {
++              Thread.currentThread().interrupt();
++              r.error = "翻译已取消";
++              return r;
++            }
++            backoff *= 2;
++            continue;
++          }
++          r.error = "谷歌翻译限流（" + code + "），稍后再试";
++          return r;
+         }
+-        return r;
+-      }
+-      InputStream in = conn.getInputStream();
+-      ByteArrayOutputStream buf = new ByteArrayOutputStream();
+-      byte[] tmp = new byte[8192];
+-      int n;
+-      while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
+-      try { in.close(); } catch (Throwable ignored) {}
+-      JSONObject obj = new JSONObject(new String(buf.toByteArray(), "UTF-8"));
+-      JSONArray choices = obj.optJSONArray("choices");
+-      if (choices != null && choices.length() > 0) {
+-        JSONObject msg = choices.optJSONObject(0) == null ? null
+-                : choices.optJSONObject(0).optJSONObject("message");
+-        if (msg != null) {
+-          String c = msg.optString("content", "");
+-          if (c != null && c.trim().length() > 0) {
+-            r.text = c.trim();
+-            return r;
++        if (code != 200) {
++          SpiderLog.log("browser-translate-fix2 google code=" + code);
++          r.error = "谷歌翻译返回 " + code + "，检查网络或代理";
++          return r;
++        }
++        InputStream in = conn.getInputStream();
++        ByteArrayOutputStream buf = new ByteArrayOutputStream();
++        byte[] tmp = new byte[8192];
++        int n;
++        while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
++        try { in.close(); } catch (Throwable ignored) {}
++        // 返回形态：[[["译文","原文",...],...],null,"en",...]
++        JSONArray root = new JSONArray(new String(buf.toByteArray(), "UTF-8"));
++        JSONArray segs = root.optJSONArray(0);
++        StringBuilder out = new StringBuilder();
++        if (segs != null) {
++          for (int i = 0; i < segs.length(); i++) {
++            JSONArray seg = segs.optJSONArray(i);
++            if (seg != null && !seg.isNull(0)) out.append(seg.optString(0, ""));
+           }
+         }
+-      }
+-      r.error = "AI 接口没返回译文";
+-    } catch (java.net.SocketTimeoutException e) {
+-      r.error = "翻译超时，网络慢或接口忙，稍后再试";
+-    } catch (Throwable e) {
+-      SpiderLog.log("browser-translate-fix1 ai fail: " + e);
+-      r.error = "翻译失败：" + e.getMessage();
+-    } finally {
+-      if (conn != null) {
+-        try { conn.disconnect(); } catch (Throwable ignored) {}
++        if (out.length() > 0) {
++          r.text = out.toString();
++          return r;
++        }
++        r.error = "谷歌翻译没返回译文";
++        return r;
++      } catch (java.net.SocketTimeoutException e) {
++        if (attempt < 1) continue;
++        r.error = "翻译超时，检查网络或代理后重试";
++        return r;
++      } catch (Throwable e) {
++        SpiderLog.log("browser-translate-fix2 google fail: " + e);
++        r.error = "翻译失败，检查网络或代理：" + e.getMessage();
++        return r;
++      } finally {
++        if (conn != null) {
++          try { conn.disconnect(); } catch (Throwable ignored) {}
++        }
+       }
+     }
++    r.error = "翻译失败，稍后再试";
+     return r;
+   }
+ 
+-  /** 单段翻译（带缓存）；长文本按 1500 字分段顺序译。后台线程调用。 */
+-  private static AiResult translateText(Context ctx, String text,
++  /** 单段翻译（带缓存）；长文本按 1000 字分段顺序译（URL 长度限制）。后台线程调用。 */
++  private static TrResult translateText(Context ctx, String text,
+                                         String lang, boolean incognito) {
+     String cacheKey = lang + "\n" + text;
+     if (!incognito) {
+       synchronized (CACHE) {
+         String hit = CACHE.get(cacheKey);
+         if (hit != null) {
+-          AiResult r = new AiResult();
++          TrResult r = new TrResult();
+           r.text = hit;
+           return r;
+         }
+       }
+     }
+-    String system = "你是一个翻译助手。把用户给出的文本翻译成"
+-            + LANG_PROMPT[langIndex(lang)]
+-            + "。只输出译文，不要解释、不要加引号或标题。保留原文的段落和换行；专有名词、代码、网址原样保留。";
+     StringBuilder out = new StringBuilder();
+     int pos = 0;
+     while (pos < text.length()) {
+-      int end = Math.min(text.length(), pos + 1500);
++      int end = Math.min(text.length(), pos + 1000);
+       if (end < text.length()) {
+         int br = text.lastIndexOf('\n', end);
+-        if (br > pos + 500) end = br;
++        if (br > pos + 300) end = br;
+       }
+-      AiResult part = callAi(ctx, system, text.substring(pos, end));
++      TrResult part = callGoogle(text.substring(pos, end), lang);
+       if (part.error != null) return part;
+       if (out.length() > 0) out.append('\n');
+       out.append(part.text);
+       pos = end;
+       while (pos < text.length() && text.charAt(pos) == '\n') pos++;
+     }
+-    AiResult r = new AiResult();
++    TrResult r = new TrResult();
+     r.text = out.toString();
+     if (!incognito) {
+       synchronized (CACHE) { CACHE.put(cacheKey, r.text); }
+@@ -254,7 +220,6 @@ public final class BrowserTranslate {
+                                         final boolean incognito,
+                                         final Runnable openSettings) {
+     if (act == null || webView == null) return;
+-    if (!checkConfig(act, openSettings)) return;
+     try {
+       webView.evaluateJavascript(
+               "(function(){try{var s=window.getSelection();"
+@@ -359,7 +324,7 @@ public final class BrowserTranslate {
+       langRow.addView(b);
+     }
+     dialog.show();
+-    SpiderLog.log("browser-translate-fix1 selection len=" + original.length()
++    SpiderLog.log("browser-translate-fix2 selection len=" + original.length()
+             + " lang=" + lang + " incognito=" + incognito);
+     runSelectionTranslate(act, original, lang, incognito, resultView);
+   }
+@@ -373,7 +338,7 @@ public final class BrowserTranslate {
+     new Thread(new Runnable() {
+       @Override
+       public void run() {
+-        final AiResult r = translateText(act, original, lang, incognito);
++        final TrResult r = translateText(act, original, lang, incognito);
+         new Handler(Looper.getMainLooper()).post(new Runnable() {
+           @Override
+           public void run() {
+@@ -436,7 +401,6 @@ public final class BrowserTranslate {
+                                    final Runnable openSettings,
+                                    final PageCallback callback) {
+     if (act == null || readerJson == null || callback == null) return;
+-    if (!checkConfig(act, openSettings)) return;
+     final String lang = targetLang(act);
+     final JSONArray blocks = readerJson.optJSONArray("blocks");
+     if (blocks == null || blocks.length() == 0) {
+@@ -480,79 +444,24 @@ public final class BrowserTranslate {
+             .setCancelable(false)
+             .create();
+     dialog.show();
+-    SpiderLog.log("browser-translate-fix1 page blocks=" + textIdx.size()
++    SpiderLog.log("browser-translate-fix2 page blocks=" + textIdx.size()
+             + " lang=" + lang + " incognito=" + incognito);
+     new Thread(new Runnable() {
+       @Override
+       public void run() {
+         String error = null;
+         int done = 0;
+-        // 按约 3000 字一批，段间用标记分隔，一次请求译多段。
+-        int cursor = 0;
+-        while (cursor < textIdx.size() && !cancelled[0]) {
+-          List<Integer> batch = new ArrayList<Integer>();
+-          StringBuilder joined = new StringBuilder();
+-          while (cursor < textIdx.size()) {
+-            int idx = textIdx.get(cursor);
+-            String x = blocks.optJSONObject(idx).optString("x", "");
+-            if (joined.length() > 0 && joined.length() + x.length() > 3000) {
+-              break;
+-            }
+-            if (joined.length() > 0) joined.append("\n@@@\n");
+-            joined.append(x);
+-            batch.add(idx);
+-            cursor++;
+-            if (joined.length() >= 3000) break;
+-          }
+-          AiResult r;
+-          if (batch.size() == 1) {
+-            int idx = batch.get(0);
+-            r = translateText(act,
+-                    blocks.optJSONObject(idx).optString("x", ""),
+-                    lang, incognito);
+-            if (r.error == null) {
+-              try {
+-                blocks.optJSONObject(idx).put("tr", r.text);
+-              } catch (Throwable ignored) {}
+-            }
+-          } else {
+-            String system = "你是一个翻译助手。用户文本由多段组成，段与段之间用单独一行的 @@@ 分隔。"
+-                    + "把每段翻译成" + LANG_PROMPT[langIndex(lang)]
+-                    + "，译文保持同样的段数和 @@@ 分隔行，只输出译文，不要解释。";
+-            r = callAi(act, system, joined.toString());
+-            if (r.error == null) {
+-              String[] parts = r.text.split("\n@@@\n|@@@");
+-              if (parts.length == batch.size()) {
+-                for (int i = 0; i < batch.size(); i++) {
+-                  try {
+-                    blocks.optJSONObject(batch.get(i))
+-                            .put("tr", parts[i].trim());
+-                  } catch (Throwable ignored) {}
+-                  if (!incognito) {
+-                    synchronized (CACHE) {
+-                      CACHE.put(lang + "\n" + blocks
+-                              .optJSONObject(batch.get(i)).optString("x", ""),
+-                              parts[i].trim());
+-                    }
+-                  }
+-                }
+-              } else {
+-                // 段数对不上就逐段补译，保证不串段。
+-                for (int idx : batch) {
+-                  if (cancelled[0]) break;
+-                  AiResult one = translateText(act,
+-                          blocks.optJSONObject(idx).optString("x", ""),
+-                          lang, incognito);
+-                  if (one.error != null) { r = one; break; }
+-                  try {
+-                    blocks.optJSONObject(idx).put("tr", one.text);
+-                  } catch (Throwable ignored) {}
+-                }
+-              }
+-            }
+-          }
++        // 逐段翻译（带缓存）：谷歌端点不保证分隔标记原样保留，
++        // 逐段译防串段；段间小间隔降限流概率。
++        for (int idx : textIdx) {
++          if (cancelled[0]) break;
++          String x = blocks.optJSONObject(idx).optString("x", "");
++          TrResult r = translateText(act, x, lang, incognito);
+           if (r.error != null) { error = r.error; break; }
+-          done += batch.size();
++          try {
++            blocks.optJSONObject(idx).put("tr", r.text);
++          } catch (Throwable ignored) {}
++          done++;
+           final int shown = done;
+           new Handler(Looper.getMainLooper()).post(new Runnable() {
+             @Override
+@@ -562,6 +471,10 @@ public final class BrowserTranslate {
+                       + textIdx.size() + " 段…");
+             }
+           });
++          try { Thread.sleep(120); } catch (InterruptedException ie) {
++            Thread.currentThread().interrupt();
++            break;
++          }
+         }
+         final String finalError = error;
+         final boolean wasCancelled = cancelled[0];

@@ -27,6 +27,10 @@
   <string name="menu_translate_selection">划词翻译</string>
   <string name="menu_translate_page">整页翻译</string>
   <string name="menu_plugins">插件</string>
+  <string name="menu_group_page">页面</string>
+  <string name="menu_group_privacy">隐私与数据</string>
+  <string name="menu_group_display">显示与手势</string>
+  <string name="menu_group_tools">更多工具</string>
   <string name="menu_extract_cookie">提取Cookie</string>
   <string name="menu_copy_url">复制网址</string>
   <string name="menu_share">分享</string>

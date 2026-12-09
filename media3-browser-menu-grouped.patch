@@ -1,0 +1,344 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index d5e55c0..20846e1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1558,6 +1558,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+         public void onClick(View v) {
+           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, v);
+           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
++          SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
+           // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
+           try {
+             MenuItem browseItem = popup.getMenu().findItem(R.id.menu_browse);
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 626ffd8..741bbe2 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -1,171 +1,154 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<menu xmlns:android="http://schemas.android.com/apk/res/android" >
+-
+-    <item
+-        android:id="@+id/menu_browse"
+-        android:title="@string/browse">
+-    </item>
+-    <item
+-        android:id="@+id/menu_list"
+-        android:title="@string/list_scripts">
+-    </item>
+-    <item
+-        android:id="@+id/menu_bookmark_add"
+-        android:title="@string/menu_bookmark_add">
+-    </item>
+-    <item
+-        android:id="@+id/menu_bookmarks"
+-        android:title="@string/menu_bookmarks">
+-    </item>
+-    <item
+-        android:id="@+id/menu_history"
+-        android:title="@string/menu_history">
+-    </item>
+-    <item
+-        android:id="@+id/menu_downloads"
+-        android:title="@string/menu_downloads">
+-    </item>
++<!-- browser-menu-fix1: 一级高频 + 二级归类子菜单，旧功能一个不丢 -->
++<menu xmlns:android="http://schemas.android.com/apk/res/android">
+     <item
+         android:id="@+id/menu_new_tab"
+-        android:title="@string/menu_new_tab">
+-    </item>
++        android:title="@string/menu_new_tab" />
+     <item
+         android:id="@+id/menu_new_incognito_tab"
+-        android:title="@string/menu_new_incognito_tab">
+-    </item>
+-    <item
+-        android:id="@+id/menu_find"
+-        android:title="@string/menu_find">
+-    </item>
+-    <item
+-        android:id="@+id/menu_desktop"
+-        android:title="@string/menu_desktop"
+-        android:checkable="true">
+-    </item>
+-    <item
+-        android:id="@+id/menu_night_mode"
+-        android:title="@string/menu_night_mode"
+-        android:checkable="true">
+-    </item>
+-    <item
+-        android:id="@+id/menu_textzoom"
+-        android:title="@string/menu_textzoom">
+-    </item>
+-    <item
+-        android:id="@+id/menu_search_engine"
+-        android:title="@string/menu_search_engine">
+-    </item>
+-    <item
+-        android:id="@+id/menu_extract_cookie"
+-        android:title="@string/menu_extract_cookie">
+-    </item>
+-    <item
+-        android:id="@+id/menu_copy_url"
+-        android:title="@string/menu_copy_url">
+-    </item>
+-    <item
+-        android:id="@+id/menu_share"
+-        android:title="@string/menu_share">
+-    </item>
+-    <item
+-        android:id="@+id/menu_add_home"
+-        android:title="@string/menu_add_home">
+-    </item>
++        android:title="@string/menu_new_incognito_tab" />
+     <item
+-        android:id="@+id/menu_print"
+-        android:title="@string/menu_print">
+-    </item>
+-    <item
+-        android:id="@+id/menu_reader"
+-        android:title="@string/menu_reader">
+-    </item>
++        android:id="@+id/menu_history"
++        android:title="@string/menu_history" />
+     <item
+-        android:id="@+id/menu_plugins"
+-        android:title="@string/menu_plugins">
+-    </item>
++        android:id="@+id/menu_bookmarks"
++        android:title="@string/menu_bookmarks" />
+     <item
+-        android:id="@+id/menu_translate_selection"
+-        android:title="@string/menu_translate_selection">
+-    </item>
++        android:id="@+id/menu_downloads"
++        android:title="@string/menu_downloads" />
+     <item
+         android:id="@+id/menu_translate_page"
+-        android:title="@string/menu_translate_page">
+-    </item>
+-    <item
+-        android:id="@+id/menu_select_line"
+-        android:title="@string/menu_select_line">
+-    </item>
+-    <item
+-        android:id="@+id/menu_open_in_browser"
+-        android:title="@string/menu_open_in_browser">
+-    </item>
+-    <item
+-        android:id="@+id/menu_ai_writer"
+-        android:title="@string/menu_ai_writer">
+-    </item>
+-    <item
+-        android:id="@+id/menu_update_scripts"
+-        android:title="@string/menu_update_scripts">
+-    </item>
+-    <item
+-        android:id="@+id/menu_remove_cookies"
+-        android:title="@string/menu_remove_cookies">
+-    </item>
++        android:title="@string/menu_translate_page" />
+     <item
+-        android:id="@+id/menu_clear_data"
+-        android:title="@string/menu_clear_data">
+-    </item>
+-    <item
+-        android:id="@+id/menu_adblock"
+-        android:title="@string/menu_adblock"
+-        android:checkable="true">
+-    </item>
+-    <item
+-        android:id="@+id/menu_adblock_whitelist"
+-        android:title="@string/menu_adblock_whitelist"
+-        android:checkable="true">
+-    </item>
+-    <item
+-        android:id="@+id/menu_edge_gesture"
+-        android:title="@string/menu_edge_gesture"
+-        android:checkable="true">
+-    </item>
+-    <item
+-        android:id="@+id/menu_restore_session"
+-        android:title="@string/menu_restore_session"
+-        android:checkable="true">
+-    </item>
+-    <item
+-        android:id="@+id/menu_media3_play"
+-        android:title="@string/menu_media3_play">
+-    </item>
+-    <item
+-        android:id="@+id/menu_media3_sniff_list"
+-        android:title="@string/menu_media3_sniff_list">
++        android:id="@+id/menu_plugins"
++        android:title="@string/menu_plugins" />
++    <item
++        android:id="@+id/menu_group_page"
++        android:title="@string/menu_group_page">
++        <menu>
++            <item
++                android:id="@+id/menu_bookmark_add"
++                android:title="@string/menu_bookmark_add" />
++            <item
++                android:id="@+id/menu_find"
++                android:title="@string/menu_find" />
++            <item
++                android:id="@+id/menu_reader"
++                android:title="@string/menu_reader" />
++            <item
++                android:id="@+id/menu_translate_selection"
++                android:title="@string/menu_translate_selection" />
++            <item
++                android:id="@+id/menu_desktop"
++                android:title="@string/menu_desktop"
++                android:checkable="true" />
++            <item
++                android:id="@+id/menu_textzoom"
++                android:title="@string/menu_textzoom" />
++            <item
++                android:id="@+id/menu_share"
++                android:title="@string/menu_share" />
++            <item
++                android:id="@+id/menu_copy_url"
++                android:title="@string/menu_copy_url" />
++            <item
++                android:id="@+id/menu_add_home"
++                android:title="@string/menu_add_home" />
++            <item
++                android:id="@+id/menu_print"
++                android:title="@string/menu_print" />
++            <item
++                android:id="@+id/menu_open_in_browser"
++                android:title="@string/menu_open_in_browser" />
++        </menu>
++    </item>
++    <item
++        android:id="@+id/menu_group_privacy"
++        android:title="@string/menu_group_privacy">
++        <menu>
++            <item
++                android:id="@+id/menu_clear_data"
++                android:title="@string/menu_clear_data" />
++            <item
++                android:id="@+id/menu_adblock"
++                android:title="@string/menu_adblock"
++                android:checkable="true" />
++            <item
++                android:id="@+id/menu_adblock_whitelist"
++                android:title="@string/menu_adblock_whitelist"
++                android:checkable="true" />
++            <item
++                android:id="@+id/menu_restore_session"
++                android:title="@string/menu_restore_session"
++                android:checkable="true" />
++            <item
++                android:id="@+id/menu_extract_cookie"
++                android:title="@string/menu_extract_cookie" />
++            <item
++                android:id="@+id/menu_remove_cookies"
++                android:title="@string/menu_remove_cookies" />
++        </menu>
++    </item>
++    <item
++        android:id="@+id/menu_group_display"
++        android:title="@string/menu_group_display">
++        <menu>
++            <item
++                android:id="@+id/menu_night_mode"
++                android:title="@string/menu_night_mode"
++                android:checkable="true" />
++            <item
++                android:id="@+id/menu_edge_gesture"
++                android:title="@string/menu_edge_gesture"
++                android:checkable="true" />
++        </menu>
++    </item>
++    <item
++        android:id="@+id/menu_group_tools"
++        android:title="@string/menu_group_tools">
++        <menu>
++            <item
++                android:id="@+id/menu_media3_sniff_list"
++                android:title="@string/menu_media3_sniff_list" />
++            <item
++                android:id="@+id/menu_media3_play"
++                android:title="@string/menu_media3_play" />
++            <item
++                android:id="@+id/menu_select_line"
++                android:title="@string/menu_select_line" />
++            <item
++                android:id="@+id/menu_ai_writer"
++                android:title="@string/menu_ai_writer" />
++            <item
++                android:id="@+id/menu_search_engine"
++                android:title="@string/menu_search_engine" />
++            <item
++                android:id="@+id/menu_update_scripts"
++                android:title="@string/menu_update_scripts" />
++            <item
++                android:id="@+id/menu_pip"
++                android:title="@string/menu_pip" />
++            <item
++                android:id="@+id/menu_database_backup"
++                android:title="@string/menu_database_backup" />
++            <item
++                android:id="@+id/menu_database_restore"
++                android:title="@string/menu_database_restore" />
++            <item
++                android:id="@+id/menu_test_pattern"
++                android:title="@string/menu_test_pattern" />
++            <item
++                android:id="@+id/menu_browse"
++                android:title="@string/browse" />
++            <item
++                android:id="@+id/menu_list"
++                android:title="@string/list_scripts" />
++            <item
++                android:id="@+id/menu_exit"
++                android:title="@string/menu_exit" />
++        </menu>
+     </item>
+     <item
+         android:id="@+id/menu_settings"
+-        android:title="@string/menu_settings">
+-    </item>
+-    <item
+-        android:id="@+id/menu_database_backup"
+-        android:title="@string/menu_database_backup">
+-    </item>
+-    <item
+-        android:id="@+id/menu_database_restore"
+-        android:title="@string/menu_database_restore">
+-    </item>
+-    <item
+-        android:id="@+id/menu_test_pattern"
+-        android:title="@string/menu_test_pattern">
+-    </item>
+-    <item
+-        android:id="@+id/menu_pip"
+-        android:title="@string/menu_pip">
+-    </item>
+-    <item
+-        android:id="@+id/menu_exit"
+-        android:title="@string/menu_exit">
+-    </item>
+-
+-</menu>
+\ No newline at end of file
++        android:title="@string/menu_settings" />
++</menu>
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index d740d8c..0be5114 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -27,6 +27,10 @@
+   <string name="menu_translate_selection">划词翻译</string>
+   <string name="menu_translate_page">整页翻译</string>
+   <string name="menu_plugins">插件</string>
++  <string name="menu_group_page">页面</string>
++  <string name="menu_group_privacy">隐私与数据</string>
++  <string name="menu_group_display">显示与手势</string>
++  <string name="menu_group_tools">更多工具</string>
+   <string name="menu_extract_cookie">提取Cookie</string>
+   <string name="menu_copy_url">复制网址</string>
+   <string name="menu_share">分享</string>

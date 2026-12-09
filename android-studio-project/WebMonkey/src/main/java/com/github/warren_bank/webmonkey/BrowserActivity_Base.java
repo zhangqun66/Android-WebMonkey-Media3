@@ -1558,6 +1558,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         public void onClick(View v) {
           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, v);
           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
+          SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
           // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
           try {
             MenuItem browseItem = popup.getMenu().findItem(R.id.menu_browse);

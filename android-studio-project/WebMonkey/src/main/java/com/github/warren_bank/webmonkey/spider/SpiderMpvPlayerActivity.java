@@ -11,6 +11,7 @@ import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Context;
+import android.os.PowerManager;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -355,6 +356,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private boolean seekDragging = false;
     private double lastDuration = -1;
     private boolean bgMode = false;
+    // player-bg-next-fix1：后台保活（前台 Service + WakeLock）与后台
+    // 切集失败跳过计数。以前后台只是 moveTaskToBack + 普通通知，
+    // 进程进缓存后 OPPO 易冻结，EOF 回调/下一集解析跑不起来。
+    private PowerManager.WakeLock bgWakeLock = null;
+    private int bgSkipCount = 0;
     private static final double[] SPEEDS = new double[]{0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
     private static final String[] SPEED_LABELS =
             new String[]{"0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"};
@@ -1304,6 +1310,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     // 记尺寸、藏转圈、同步按钮、按比例改窗口、纯音频显示封面。
                     if (!fileLoaded) {
                         fileLoaded = true;
+                        bgSkipCount = 0;
                         VideoSize vs = exoPlayer.getVideoSize();
                         if (vs != null) {
                             videoW = vs.width;
@@ -1340,7 +1347,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         });
                     }
                 } else if (state == Player.STATE_ENDED) {
-                    SpiderLog.log("native mpvplayer media3 eof, auto next");
+                    SpiderLog.log("player-bg-next-fix1 media3 eof bgMode=" + bgMode + " auto next");
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
@@ -2267,6 +2274,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     paused = false;
                     updatePlayBtn();
                     mpv.command(new String[]{"loadfile", currentLoadUrl});
+                    if (bgMode) {
+                        try { mpv.setPropertyBoolean("pause", false); }
+                        catch (Throwable ignored) { }
+                    }
                 } catch (Throwable e) {
                     SpiderLog.log("native mpvplayer fail loadfile " + e);
                     dumpMpvLog();
@@ -2396,6 +2407,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 public void event(int eventId) {
                     if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) {
                         fileLoaded = true;
+                        bgSkipCount = 0;
                         SpiderLog.log("native mpvplayer started");
                         if (pendingSeekMs > 3000) {
                             try {
@@ -2506,7 +2518,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     // ERROR，播完就停住了。手动切集时 loadfile 会让旧文件以 STOP
                     // 结束，不是 EOF，所以不会多跳一集；小窗里也不屏蔽。
                     if (reason == MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF) {
-                        SpiderLog.log("native mpvplayer eof, auto next");
+                        SpiderLog.log("player-bg-next-fix1 mpv eof bgMode=" + bgMode + " auto next");
                         // observer 回调不在主线程，playNext 碰 UI（Toast/标题/选集）
                         // 必须 post 到主线程；最后一集/没有选集列表时 playNext
                         // 自己会弹提示，不用在这里特殊处理。
@@ -5700,13 +5712,21 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     /** 下一集：同源下一集，没有就提示；切集走 playEpisode。 */
     private void playNext() {
         if (eps == null || eps.size() == 0) {
-            Toast.makeText(this, "没有选集列表", Toast.LENGTH_SHORT).show();
+            if (!bgMode) Toast.makeText(this, "没有选集列表", Toast.LENGTH_SHORT).show();
+            else SpiderLog.log("player-bg-next-fix1 no eps in bg, stop");
             return;
         }
         if (epIndex + 1 >= eps.size()) {
-            Toast.makeText(this, "已经是最后一集", Toast.LENGTH_SHORT).show();
+            if (!bgMode) {
+                Toast.makeText(this, "已经是最后一集", Toast.LENGTH_SHORT).show();
+            } else {
+                SpiderLog.log("player-bg-next-fix1 last ep in bg, stop");
+                updateBgNotification("已播完最后一集");
+            }
             return;
         }
+        SpiderLog.log("player-bg-next-fix1 playNext bgMode=" + bgMode
+                + " from=" + epIndex + " to=" + (epIndex + 1));
         playEpisode(epIndex + 1);
     }
 
@@ -5739,6 +5759,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         updateTitle();
         renderEpsGrid();
         SpiderLog.log("native mpvplayer jump idx=" + index + " ep=" + epName);
+        if (bgMode) updateBgNotification("正在后台播放，点此回到播放");
         // 预取命中：直接用缓存的地址，照常走 playCandidateUrl。
         if (prefetchedEpIndex == index && prefetchedPlayInfo != null
                 && prefetchedPlayInfo.url != null && prefetchedPlayInfo.url.length() > 0) {
@@ -5771,6 +5792,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** 失败时弹一次：内置播放 / 网页播放 / 外部播放器 / 知道了。选完关本页。 */
     private void showFailDialog(final String reason) {
+        // player-bg-next-fix1：后台不能弹框（Activity 已 stopped，弹框
+        // 会抛 BadToken 或卡住切集）。后台失败自动跳下一集，最多跳
+        // 3 集；还不行就停并更新通知，回前台再处理。
+        if (bgMode) {
+            SpiderLog.log("player-bg-next-fix1 bg fail skip=" + bgSkipCount
+                    + " reason=" + reason);
+            hideSpinner();
+            resolving = false;
+            if (bgSkipCount < 3 && eps != null && epIndex + 1 < eps.size()) {
+                bgSkipCount++;
+                playEpisode(epIndex + 1);
+            } else {
+                updateBgNotification("后台播放失败，点此回到播放");
+            }
+            return;
+        }
         hideSpinner();
         showPlayerChoiceDialog("MPV 播不了", reason + "\n换个播放器试试？", true);
     }
@@ -7511,10 +7548,72 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             return;
         }
         bgMode = true;
+        bgSkipCount = 0;
+        startBgKeepAlive();
         showBgNotification();
         moveTaskToBack(true);
         Toast.makeText(this, "已切后台播放，从最近任务回来继续看", Toast.LENGTH_LONG).show();
         SpiderLog.log("native mpvplayer background on");
+    }
+
+    /** player-bg-next-fix1：后台保活——前台 Service 防进程被冻结/回收，
+     *  WakeLock 防息屏 CPU 睡死，EOF 回调和下一集解析才能跑完。 */
+    private void startBgKeepAlive() {
+        try {
+            Intent in = new Intent(this, SpiderBgKeepAliveService.class);
+            in.putExtra("title", title == null ? "" : title);
+            in.putExtra("ep", epName == null ? "" : epName);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(in);
+            } else {
+                startService(in);
+            }
+        } catch (Throwable e) {
+            SpiderLog.log("player-bg-next-fix1 keepalive start fail " + e);
+        }
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && (bgWakeLock == null || !bgWakeLock.isHeld())) {
+                bgWakeLock = pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK, "webmonkey:bg-next");
+                bgWakeLock.setReferenceCounted(false);
+                bgWakeLock.acquire(4 * 60 * 60 * 1000L);
+            }
+        } catch (Throwable e) {
+            SpiderLog.log("player-bg-next-fix1 wakelock fail " + e);
+        }
+        SpiderLog.log("player-bg-next-fix1 keepalive on");
+    }
+
+    private void stopBgKeepAlive() {
+        try {
+            stopService(new Intent(this, SpiderBgKeepAliveService.class));
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (bgWakeLock != null && bgWakeLock.isHeld()) bgWakeLock.release();
+        } catch (Throwable ignored) {
+        }
+        bgWakeLock = null;
+    }
+
+    /** 后台切集/播完/失败时更新通知集名（保活 Service 在跑就发 intent 刷新）。 */
+    private void updateBgNotification(String text) {
+        try {
+            Intent in = new Intent(this, SpiderBgKeepAliveService.class);
+            in.putExtra("title", title == null ? "" : title);
+            in.putExtra("ep", epName == null ? "" : epName);
+            in.putExtra("text", text == null ? "" : text);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(in);
+            } else {
+                startService(in);
+            }
+            SpiderLog.log("player-bg-next-fix1 notif ep=" + epName);
+        } catch (Throwable e) {
+            SpiderLog.log("player-bg-next-fix1 notif fail " + e);
+            showBgNotification();
+        }
     }
 
     /** 后台通知：点此回到播放（照搬 SpiderPlaybackService 的渠道写法，Activity 直接发）。 */
@@ -7696,8 +7795,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 第 8 期：从后台回来，清掉后台模式、撤掉通知。
         if (bgMode) {
             bgMode = false;
+            stopBgKeepAlive();
             cancelBgNotification();
-            SpiderLog.log("native mpvplayer background off, resumed");
+            // 回前台同步后台期间切到的集（标题/选集高亮/按钮）。
+            updateTitle();
+            renderEpsGrid();
+            updatePlayBtn();
+            SpiderLog.log("player-bg-next-fix1 background off, resumed ep="
+                    + epName + " idx=" + epIndex);
         }
         if (pausedByLifecycle) {
             if (isExoActive()) {
@@ -7806,6 +7911,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
         stt = null;
         sttRunning = false;
+        stopBgKeepAlive();
         cancelBgNotification();
         destroySniffer();
         releaseExoPlayer();

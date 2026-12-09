@@ -9,6 +9,7 @@
        Android 14+ 还要求 FOREGROUND_SERVICE_MEDIA_PLAYBACK） -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
 
   <!-- 第 1 期：读 /storage/emulated/0/lz/sojar.jar 需要所有文件访问权限（Android 11+） -->
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -170,6 +171,12 @@
     <!-- 第 6 期：后台播放服务（前台 Service，mediaPlayback 类型，不导出） -->
     <service
       android:name=".spider.SpiderPlaybackService"
+      android:foregroundServiceType="mediaPlayback"
+      android:exported="false" />
+
+    <!-- player-bg-next-fix1：影视后台播放保活（防冻结，保 EOF 连续下一集） -->
+    <service
+      android:name=".spider.SpiderBgKeepAliveService"
       android:foregroundServiceType="mediaPlayback"
       android:exported="false" />
 

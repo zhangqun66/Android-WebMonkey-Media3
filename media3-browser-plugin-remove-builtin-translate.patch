@@ -1,0 +1,151 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
+index e5467ab..f174a5f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserPlugins.java
+@@ -26,13 +26,14 @@ import java.net.URL;
+  * 浏览器插件（油猴用户脚本）管理：browser-plugin-fix1。
+  * 底层就是已有的 GM 脚本库（ScriptStore），这里补一个中文入口：
+  * 列表/开关/删除/看源码/编辑，安装支持 URL、本地文件、粘贴代码，
+- * 安装前先确认名称与匹配范围。内置划词翻译插件预置但默认关闭。
++ * 安装前先确认名称与匹配范围。原生划词/整页翻译在 BrowserTranslate，
++ * 不再预置内置划词翻译插件（browser-plugin-fix2）。
+  */
+ public class BrowserPlugins {
+ 
+   public static final int REQUEST_CODE_PLUGIN_FILE = 7201;
+ 
+-  private static final String PREF_SEEDED = "browser_plugin_seeded_v1";
++  private static final String PREF_BUILTIN_REMOVED = "browser_plugin_builtin_removed_v1";
+   private static final String PREF_INCOGNITO = "browser_plugin_incognito";
+ 
+   private static final String BUILTIN_NAME = "划词翻译（内置）";
+@@ -47,33 +48,33 @@ public class BrowserPlugins {
+     }
+   }
+ 
+-  /** 内置翻译插件只预置一次（默认关闭）；用户删掉后不再塞回来。 */
++  /**
++   * browser-plugin-fix2：内置划词翻译插件与原生划词翻译重复且常报网络问题，
++   * 已移除预置与自动开启。升级后一次性删除已装机的内置脚本
++   * （按名称 + namespace 标记识别），用户自装脚本不动。
++   * 方法名保留 ensureBuiltin，调用点（启动/插件页）不变。
++   */
+   public static void ensureBuiltin(BrowserActivity_Base activity, ScriptStore store) {
+     try {
+       SharedPreferences prefs = SettingsUtils.getPrefs(activity);
+-      Script script = Script.parse(BUILTIN_TRANSLATE_JS, null);
+-      if (script == null) return;
+-      if (!prefs.getBoolean(PREF_SEEDED, false)) {
+-        if (store.get(script) == null) {
+-          store.add(script);
+-          SpiderLog.log("browser-translate-fix3 builtin translate seeded enabled");
+-        }
+-        prefs.edit().putBoolean(PREF_SEEDED, true)
+-                .putBoolean("browser_translate_plugin_on_v2", true).apply();
+-        return;
+-      }
+-      // fix3 一次性迁移：旧版默认关闭导致划不来词，开启一次；
+-      // 之后用户在插件页关掉不再强开。
+-      if (!prefs.getBoolean("browser_translate_plugin_on_v2", false)) {
+-        Script existing = store.get(script);
+-        if (existing != null && !existing.isEnabled()) {
+-          store.enable(existing);
+-          SpiderLog.log("browser-translate-fix3 builtin translate enabled once");
++      if (prefs.getBoolean(PREF_BUILTIN_REMOVED, false)) return;
++      Script[] scripts = store.getAll();
++      int removed = 0;
++      if (scripts != null) {
++        for (int i = 0; i < scripts.length; i++) {
++          Script script = scripts[i];
++          if (script != null
++              && BUILTIN_NAME.equals(script.getName())
++              && BUILTIN_NAMESPACE.equals(script.getNamespace())) {
++            store.delete(script);
++            removed++;
++          }
+         }
+-        prefs.edit().putBoolean("browser_translate_plugin_on_v2", true).apply();
+       }
++      prefs.edit().putBoolean(PREF_BUILTIN_REMOVED, true).apply();
++      SpiderLog.log("browser-plugin-fix2 builtin translate removed count=" + removed);
+     } catch (Throwable e) {
+-      SpiderLog.log("browser-plugin-fix1 builtin seed fail: " + e);
++      SpiderLog.log("browser-plugin-fix2 builtin remove fail: " + e);
+     }
+   }
+ 
+@@ -425,74 +426,4 @@ public class BrowserPlugins {
+         .setNegativeButton("取消", null)
+         .show();
+   }
+-
+-  private static final String BUILTIN_TRANSLATE_JS =
+-      "// ==UserScript==\n"
+-      + "// @name         " + BUILTIN_NAME + "\n"
+-      + "// @namespace    " + BUILTIN_NAMESPACE + "\n"
+-      + "// @version      1.1\n"
+-      + "// @description  选中文字出现浮动翻译按钮，调谷歌翻译显示中文译文\n"
+-      + "// @match        *://*/*\n"
+-      + "// @grant        GM_xmlhttpRequest\n"
+-      + "// @connect      translate.googleapis.com\n"
+-      + "// @run-at       document-idle\n"
+-      + "// ==/UserScript==\n"
+-      + "(function(){\n"
+-      + "  if (window.__wmTranslatePlugin) return;\n"
+-      + "  window.__wmTranslatePlugin = true;\n"
+-      + "  var btn = null, box = null;\n"
+-      + "  function hide(){\n"
+-      + "    if (btn) { btn.remove(); btn = null; }\n"
+-      + "    if (box) { box.remove(); box = null; }\n"
+-      + "  }\n"
+-      + "  function showBox(text){\n"
+-      + "    if (box) box.remove();\n"
+-      + "    box = document.createElement('div');\n"
+-      + "    box.textContent = text;\n"
+-      + "    box.style.cssText = 'position:fixed;left:12px;right:12px;bottom:24px;z-index:2147483647;'"
+-      + "      + 'background:#fff;color:#111;border:1px solid #ccc;border-radius:12px;'"
+-      + "      + 'padding:14px;font-size:16px;line-height:1.5;box-shadow:0 4px 24px rgba(0,0,0,.25);'"
+-      + "      + 'max-height:40vh;overflow:auto;white-space:pre-wrap;word-break:break-word;';\n"
+-      + "    box.addEventListener('click', function(){ box.remove(); box = null; });\n"
+-      + "    document.body.appendChild(box);\n"
+-      + "  }\n"
+-      + "  function translate(text){\n"
+-      + "    showBox('翻译中…');\n"
+-      + "    var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q='"
+-      + "      + encodeURIComponent(text.slice(0, 1500));\n"
+-      + "    function done(raw){\n"
+-      + "      try {\n"
+-      + "        var data = JSON.parse(raw), out = '';\n"
+-      + "        for (var i = 0; i < data[0].length; i++) out += data[0][i][0];\n"
+-      + "        showBox(out || '没有译文');\n"
+-      + "      } catch (e) { showBox('翻译失败'); }\n"
+-      + "    }\n"
+-      + "    if (typeof GM_xmlhttpRequest === 'function') {\n"
+-      + "      GM_xmlhttpRequest({method:'GET', url:url,\n"
+-      + "        onload:function(r){ done(r.responseText); },\n"
+-      + "        onerror:function(){ showBox('翻译失败，检查网络'); }});\n"
+-      + "    } else {\n"
+-      + "      fetch(url).then(function(r){ return r.text(); }).then(done)\n"
+-      + "        .catch(function(){ showBox('翻译失败，检查网络'); });\n"
+-      + "    }\n"
+-      + "  }\n"
+-      + "  document.addEventListener('selectionchange', function(){\n"
+-      + "    var sel = window.getSelection();\n"
+-      + "    var text = sel ? String(sel).trim() : '';\n"
+-      + "    if (!text || text.length < 2) { if (btn) { btn.remove(); btn = null; } return; }\n"
+-      + "    if (btn) return;\n"
+-      + "    btn = document.createElement('button');\n"
+-      + "    btn.textContent = '翻译';\n"
+-      + "    btn.style.cssText = 'position:fixed;right:16px;bottom:96px;z-index:2147483647;'"
+-      + "      + 'background:#1a73e8;color:#fff;border:none;border-radius:999px;'"
+-      + "      + 'padding:10px 18px;font-size:15px;box-shadow:0 2px 12px rgba(0,0,0,.3);';\n"
+-      + "    btn.addEventListener('click', function(ev){\n"
+-      + "      ev.preventDefault(); ev.stopPropagation();\n"
+-      + "      var t = String(window.getSelection()).trim();\n"
+-      + "      if (btn) { btn.remove(); btn = null; }\n"
+-      + "      if (t) translate(t);\n"
+-      + "    });\n"
+-      + "    document.body.appendChild(btn);\n"
+-      + "  });\n"
+-      + "})();\n";
+ }

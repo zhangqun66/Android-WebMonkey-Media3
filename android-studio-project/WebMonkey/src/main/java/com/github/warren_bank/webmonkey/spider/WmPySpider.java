@@ -16,6 +16,15 @@ import java.util.Map;
 public class WmPySpider extends Spider {
 
     private Object pyModule = null;
+    // py-compat-fix2: dynamic py site key (absolute script path).
+    // SiteApi sets it before init; without it base Spider.siteKey
+    // stays empty and self.proxyUrl() builds siteKey= URLs that
+    // the local proxy cannot route (huavod probe 500).
+    private String siteKey = "";
+
+    public void setSiteKey(String key) {
+        siteKey = key == null ? "" : key;
+    }
     private Object jsonModule = null; 
 
     private Class<?> pythonClass;
@@ -42,6 +51,7 @@ public class WmPySpider extends Spider {
             
             if (scriptFile.exists()) {
                 loadExternalScript(extend);
+                injectSiteKey();
                 // 注入 TVBox 壳的代理能力给 Python
                 injectProxyCapability();
                 callPythonMethod("init", extend);
@@ -132,6 +142,18 @@ public class WmPySpider extends Spider {
             }
         } catch (Exception e) {
             pyModule = loadedModule;
+        }
+    }
+
+    // py-compat-fix2: push the site key into the Python spider so
+    // base proxyUrl()/getProxyUrl() emit a routable siteKey.
+    private void injectSiteKey() {
+        if (pyModule == null || siteKey.length() == 0) return;
+        try {
+            safeCallAttr(pyModule, "__setattr__", "siteKey", siteKey);
+            SpiderLog.log("py-compat-fix2 siteKey injected " + siteKey);
+        } catch (Throwable e) {
+            SpiderLog.log("py-compat-fix2 siteKey inject fail: " + e);
         }
     }
 
@@ -259,7 +281,7 @@ public class WmPySpider extends Spider {
             return new Object[] { code, mime, inputStream };
 
         } catch (Throwable e) {
-            e.printStackTrace();
+            SpiderLog.log("py-compat-fix2 proxyLocal fail site=" + siteKey + " err=" + e);
             return null;
         }
     }

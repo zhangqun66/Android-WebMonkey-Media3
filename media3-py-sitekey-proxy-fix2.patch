@@ -1,0 +1,183 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index 1b916d5..913220d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -157,6 +157,15 @@ public class SiteApi {
+             String lower = name.toLowerCase(java.util.Locale.US);
+             if (lower.endsWith(".py") || lower.endsWith(".js")) {
+                 Spider direct = lower.endsWith(".py") ? new WmPySpider() : new WmJsSpider();
++                // py-compat-fix2: dynamic site key is the absolute
++                // script path; hand it to the py spider before init
++                // so self.proxyUrl() carries a routable siteKey, and
++                // make sure the local proxy is up even when no jar
++                // site was opened first.
++                if (direct instanceof WmPySpider) {
++                    ((WmPySpider) direct).setSiteKey(site.getKey());
++                }
++                SpiderProxyServer.start(this);
+                 direct.init(appContext, ext);
+                 spiders.put(site.getKey(), direct);
+                 SpiderLog.log("native py/js direct run: " + site.getKey() + " -> "
+@@ -637,6 +646,10 @@ public class SiteApi {
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
++            // py-compat-fix2: remember for proxy fallback routing
++            // when a spider hand-writes a proxy URL with no
++            // siteKey and no sp (TVBox routes by last spider).
++            SpiderProxyServer.notePlayerSite(site);
+             List<String> vipFlags = new ArrayList<String>();
+             if (vipFlagsJson != null && vipFlagsJson.length() > 0) {
+                 JSONArray arr = new JSONArray(vipFlagsJson);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 3edaa02..2e6926f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -67,6 +67,14 @@ public class SpiderProxyServer {
+     private static final AtomicBoolean started = new AtomicBoolean(false);
+     private static volatile SiteApi siteApi;
+     private static volatile ProxyHttpServer server;
++    // py-compat-fix2: last site that ran playerContent, for
++    // TVBox-style fallback routing of proxy URLs that carry
++    // neither siteKey nor sp.
++    private static volatile Site lastPlayerSite;
++
++    public static void notePlayerSite(Site site) {
++        if (site != null) lastPlayerSite = site;
++    }
+ 
+     /** SiteApi.getSpider 里调：jar 已加载，SiteApi 已就绪。 */
+     public static void start(SiteApi api) {
+@@ -124,6 +132,15 @@ public class SpiderProxyServer {
+             Site site = null;
+             if (siteKey != null && siteKey.length() > 0) {
+                 site = api.getConfig().getSite(siteKey);
++                if (site == null) {
++                    // py-compat-fix2: dynamic py/js sites are keyed
++                    // by absolute path and may not be merged into
++                    // config yet; look in the dynamic cache too.
++                    site = SpiderSources.findDynamicSite(siteKey);
++                }
++                if (site == null) {
++                    SpiderLog.log("py-compat-fix2 proxy site not found siteKey=" + siteKey);
++                }
+             }
+             if (site == null) {
+                 // py-compat-fix1: classic spiders hand-write
+@@ -156,7 +173,18 @@ public class SpiderProxyServer {
+                     SpiderLog.log("py-compat-fix1 proxy routed by sp=" + sp + " site=" + siteKey);
+                 }
+             }
++            if (site == null && lastPlayerSite != null) {
++                // py-compat-fix2: no siteKey, no sp (or sp matched
++                // nothing): route to the spider that most recently
++                // produced a play URL, like TVBox PyLoader.
++                site = lastPlayerSite;
++                siteKey = site.getKey();
++                SpiderLog.log("py-compat-fix2 proxy routed by last player site=" + siteKey
++                        + " do=" + params.get("do") + " type=" + params.get("type"));
++            }
+             if (site == null) {
++                SpiderLog.log("py-compat-fix2 proxy 500 reason=no siteKey, no sp match, no last player site"
++                        + " do=" + params.get("do") + " type=" + params.get("type"));
+                 throw new IllegalArgumentException("proxy missing siteKey");
+             }
+             Spider spider = api.getSpider(site);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index 9bb5a23..ce7d3f6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -16,6 +16,15 @@ import java.util.Map;
+ public class WmPySpider extends Spider {
+ 
+     private Object pyModule = null;
++    // py-compat-fix2: dynamic py site key (absolute script path).
++    // SiteApi sets it before init; without it base Spider.siteKey
++    // stays empty and self.proxyUrl() builds siteKey= URLs that
++    // the local proxy cannot route (huavod probe 500).
++    private String siteKey = "";
++
++    public void setSiteKey(String key) {
++        siteKey = key == null ? "" : key;
++    }
+     private Object jsonModule = null; 
+ 
+     private Class<?> pythonClass;
+@@ -42,6 +51,7 @@ public class WmPySpider extends Spider {
+             
+             if (scriptFile.exists()) {
+                 loadExternalScript(extend);
++                injectSiteKey();
+                 // 注入 TVBox 壳的代理能力给 Python
+                 injectProxyCapability();
+                 callPythonMethod("init", extend);
+@@ -135,6 +145,18 @@ public class WmPySpider extends Spider {
+         }
+     }
+ 
++    // py-compat-fix2: push the site key into the Python spider so
++    // base proxyUrl()/getProxyUrl() emit a routable siteKey.
++    private void injectSiteKey() {
++        if (pyModule == null || siteKey.length() == 0) return;
++        try {
++            safeCallAttr(pyModule, "__setattr__", "siteKey", siteKey);
++            SpiderLog.log("py-compat-fix2 siteKey injected " + siteKey);
++        } catch (Throwable e) {
++            SpiderLog.log("py-compat-fix2 siteKey inject fail: " + e);
++        }
++    }
++
+     /**
+      * 向 Python 注入 getProxyUrl 方法，激活 hongguo.py 中的原生代理分支
+      */
+@@ -259,7 +281,7 @@ public class WmPySpider extends Spider {
+             return new Object[] { code, mime, inputStream };
+ 
+         } catch (Throwable e) {
+-            e.printStackTrace();
++            SpiderLog.log("py-compat-fix2 proxyLocal fail site=" + siteKey + " err=" + e);
+             return null;
+         }
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/spider.py b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+index 7b7dba5..e213505 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/spider.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+@@ -202,6 +202,19 @@ class Spider:
+                 return module
+         raise ImportError("loadModule: no module named " + name)
+ 
++    def _wm_site_key(self):
++        # py-compat-fix2: host injects siteKey for dynamic py
++        # sites; if it is still empty, fall back to the script
++        # path in extend (dynamic sites are keyed by that path)
++        # so proxy URLs never carry an unroutable siteKey=.
++        key = getattr(self, "siteKey", "") or ""
++        if key:
++            return key
++        ext = getattr(self, "extend", "") or ""
++        if isinstance(ext, str) and ext.endswith(".py"):
++            return ext
++        return key
++
+     def proxyUrl(self, params=None, local=True):
+         params = {} if params is None else params
+         if not isinstance(params, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in params.items()):
+@@ -211,7 +224,7 @@ class Spider:
+         if "do" in params or "siteKey" in params:
+             raise ValueError("Reserved proxy parameter")
+         url = str(Proxy.getUrl(local))
+-        query = urlencode({"do": "py", "siteKey": self.siteKey, **params})
++        query = urlencode({"do": "py", "siteKey": self._wm_site_key(), **params})
+         return url + "?" + query
+ 
+     def danmakuUrl(self, id):
+@@ -268,7 +281,7 @@ class Spider:
+         if params:
+             if "do" in params or "siteKey" in params:
+                 raise ValueError("Reserved proxy parameter")
+-            query = urlencode({"do": "py", "siteKey": getattr(self, "siteKey", ""), **params})
++            query = urlencode({"do": "py", "siteKey": self._wm_site_key(), **params})
+             return base + "?" + query
+         return base + "?do=py"
+ 

@@ -157,6 +157,15 @@ public class SiteApi {
             String lower = name.toLowerCase(java.util.Locale.US);
             if (lower.endsWith(".py") || lower.endsWith(".js")) {
                 Spider direct = lower.endsWith(".py") ? new WmPySpider() : new WmJsSpider();
+                // py-compat-fix2: dynamic site key is the absolute
+                // script path; hand it to the py spider before init
+                // so self.proxyUrl() carries a routable siteKey, and
+                // make sure the local proxy is up even when no jar
+                // site was opened first.
+                if (direct instanceof WmPySpider) {
+                    ((WmPySpider) direct).setSiteKey(site.getKey());
+                }
+                SpiderProxyServer.start(this);
                 direct.init(appContext, ext);
                 spiders.put(site.getKey(), direct);
                 SpiderLog.log("native py/js direct run: " + site.getKey() + " -> "
@@ -637,6 +646,10 @@ public class SiteApi {
                 return "{}";
             }
             Spider spider = getSpider(site);
+            // py-compat-fix2: remember for proxy fallback routing
+            // when a spider hand-writes a proxy URL with no
+            // siteKey and no sp (TVBox routes by last spider).
+            SpiderProxyServer.notePlayerSite(site);
             List<String> vipFlags = new ArrayList<String>();
             if (vipFlagsJson != null && vipFlagsJson.length() > 0) {
                 JSONArray arr = new JSONArray(vipFlagsJson);

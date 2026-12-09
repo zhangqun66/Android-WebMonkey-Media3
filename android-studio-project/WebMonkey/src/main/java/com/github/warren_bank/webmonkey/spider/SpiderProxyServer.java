@@ -67,6 +67,14 @@ public class SpiderProxyServer {
     private static final AtomicBoolean started = new AtomicBoolean(false);
     private static volatile SiteApi siteApi;
     private static volatile ProxyHttpServer server;
+    // py-compat-fix2: last site that ran playerContent, for
+    // TVBox-style fallback routing of proxy URLs that carry
+    // neither siteKey nor sp.
+    private static volatile Site lastPlayerSite;
+
+    public static void notePlayerSite(Site site) {
+        if (site != null) lastPlayerSite = site;
+    }
 
     /** SiteApi.getSpider 里调：jar 已加载，SiteApi 已就绪。 */
     public static void start(SiteApi api) {
@@ -124,6 +132,15 @@ public class SpiderProxyServer {
             Site site = null;
             if (siteKey != null && siteKey.length() > 0) {
                 site = api.getConfig().getSite(siteKey);
+                if (site == null) {
+                    // py-compat-fix2: dynamic py/js sites are keyed
+                    // by absolute path and may not be merged into
+                    // config yet; look in the dynamic cache too.
+                    site = SpiderSources.findDynamicSite(siteKey);
+                }
+                if (site == null) {
+                    SpiderLog.log("py-compat-fix2 proxy site not found siteKey=" + siteKey);
+                }
             }
             if (site == null) {
                 // py-compat-fix1: classic spiders hand-write
@@ -156,7 +173,18 @@ public class SpiderProxyServer {
                     SpiderLog.log("py-compat-fix1 proxy routed by sp=" + sp + " site=" + siteKey);
                 }
             }
+            if (site == null && lastPlayerSite != null) {
+                // py-compat-fix2: no siteKey, no sp (or sp matched
+                // nothing): route to the spider that most recently
+                // produced a play URL, like TVBox PyLoader.
+                site = lastPlayerSite;
+                siteKey = site.getKey();
+                SpiderLog.log("py-compat-fix2 proxy routed by last player site=" + siteKey
+                        + " do=" + params.get("do") + " type=" + params.get("type"));
+            }
             if (site == null) {
+                SpiderLog.log("py-compat-fix2 proxy 500 reason=no siteKey, no sp match, no last player site"
+                        + " do=" + params.get("do") + " type=" + params.get("type"));
                 throw new IllegalArgumentException("proxy missing siteKey");
             }
             Spider spider = api.getSpider(site);

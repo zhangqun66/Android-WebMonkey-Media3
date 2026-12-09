@@ -202,6 +202,19 @@ class Spider:
                 return module
         raise ImportError("loadModule: no module named " + name)
 
+    def _wm_site_key(self):
+        # py-compat-fix2: host injects siteKey for dynamic py
+        # sites; if it is still empty, fall back to the script
+        # path in extend (dynamic sites are keyed by that path)
+        # so proxy URLs never carry an unroutable siteKey=.
+        key = getattr(self, "siteKey", "") or ""
+        if key:
+            return key
+        ext = getattr(self, "extend", "") or ""
+        if isinstance(ext, str) and ext.endswith(".py"):
+            return ext
+        return key
+
     def proxyUrl(self, params=None, local=True):
         params = {} if params is None else params
         if not isinstance(params, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in params.items()):
@@ -211,7 +224,7 @@ class Spider:
         if "do" in params or "siteKey" in params:
             raise ValueError("Reserved proxy parameter")
         url = str(Proxy.getUrl(local))
-        query = urlencode({"do": "py", "siteKey": self.siteKey, **params})
+        query = urlencode({"do": "py", "siteKey": self._wm_site_key(), **params})
         return url + "?" + query
 
     def danmakuUrl(self, id):
@@ -268,7 +281,7 @@ class Spider:
         if params:
             if "do" in params or "siteKey" in params:
                 raise ValueError("Reserved proxy parameter")
-            query = urlencode({"do": "py", "siteKey": getattr(self, "siteKey", ""), **params})
+            query = urlencode({"do": "py", "siteKey": self._wm_site_key(), **params})
             return base + "?" + query
         return base + "?do=py"
 

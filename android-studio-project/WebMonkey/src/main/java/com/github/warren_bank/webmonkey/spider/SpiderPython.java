@@ -44,6 +44,7 @@ public class SpiderPython {
             if (Python.isStarted()) {
                 SpiderLog.log("native python prestart already");
                 addSysPaths();
+                installLogBridge();
                 return;
             }
             if (context == null) {
@@ -53,6 +54,7 @@ public class SpiderPython {
             Python.start(new AndroidPlatform(context.getApplicationContext()));
             SpiderLog.log("native python prestart started");
             addSysPaths();
+            installLogBridge();
         } catch (Throwable e) {
             SpiderLog.log("native python prestart failed " + e);
         }
@@ -87,6 +89,76 @@ public class SpiderPython {
             SpiderLog.log("native python sys.path added /lz/py /lz/py/sy");
         } catch (Throwable e) {
             SpiderLog.log("native python sys.path failed " + e);
+        }
+    }
+
+    /**
+     * py-log-fix1：Python stdout/stderr 转 SpiderLog。
+     * base spider.log() 只是 print()，Chaquopy 的 print 只进 logcat，
+     * 手机 Termux 读不到别的 App 的 logcat，py 源日志全丢、直链失败
+     * 无从定位（华视影院 2026-12-09）。这里把 sys.stdout/sys.stderr
+     * 换成行缓冲转发器：整行加 "py "/"py-err " 前缀进 spider-debug.txt，
+     * 同时透传原流不破坏 logcat。单行截断 500 字、每分钟最多 300 行
+     * 防刷屏。幂等：重复安装是空操作。失败只记一行，不影响 Python。
+     */
+    private static void installLogBridge() {
+        try {
+            String code = "import sys as _sys, time as _time\n"
+                    + "if not getattr(_sys, '_wm_log_installed', False):\n"
+                    + "    from java import jclass as _jclass\n"
+                    + "    _SpiderLog = _jclass('com.github.warren_bank.webmonkey.spider.SpiderLog')\n"
+                    + "    class _WmLogStream:\n"
+                    + "        encoding = 'utf-8'\n"
+                    + "        def __init__(self, orig, prefix):\n"
+                    + "            self._orig = orig\n"
+                    + "            self._prefix = prefix\n"
+                    + "            self._buf = ''\n"
+                    + "            self._win = 0\n"
+                    + "            self._cnt = 0\n"
+                    + "        def write(self, s):\n"
+                    + "            try:\n"
+                    + "                if self._orig is not None:\n"
+                    + "                    self._orig.write(s)\n"
+                    + "            except Exception:\n"
+                    + "                pass\n"
+                    + "            try:\n"
+                    + "                self._buf += str(s)\n"
+                    + "                while '\\n' in self._buf:\n"
+                    + "                    _line, self._buf = self._buf.split('\\n', 1)\n"
+                    + "                    _line = _line.rstrip('\\r')\n"
+                    + "                    if not _line.strip():\n"
+                    + "                        continue\n"
+                    + "                    _now = int(_time.time()) // 60\n"
+                    + "                    if _now != self._win:\n"
+                    + "                        self._win = _now\n"
+                    + "                        self._cnt = 0\n"
+                    + "                    self._cnt += 1\n"
+                    + "                    if self._cnt > 300:\n"
+                    + "                        continue\n"
+                    + "                    _SpiderLog.log(self._prefix + _line[:500])\n"
+                    + "            except Exception:\n"
+                    + "                pass\n"
+                    + "            return len(s) if s else 0\n"
+                    + "        def writelines(self, lines):\n"
+                    + "            for _l in lines:\n"
+                    + "                self.write(_l)\n"
+                    + "        def flush(self):\n"
+                    + "            try:\n"
+                    + "                if self._orig is not None:\n"
+                    + "                    self._orig.flush()\n"
+                    + "            except Exception:\n"
+                    + "                pass\n"
+                    + "        def isatty(self):\n"
+                    + "            return False\n"
+                    + "    _sys.stdout = _WmLogStream(_sys.stdout, 'py ')\n"
+                    + "    _sys.stderr = _WmLogStream(_sys.stderr, 'py-err ')\n"
+                    + "    _sys._wm_log_installed = True\n";
+            PyObject builtins = Python.getInstance().getModule("builtins");
+            PyObject globals = builtins.callAttr("dict");
+            builtins.callAttr("exec", code, globals);
+            SpiderLog.log("py-log-fix1 stdout/stderr bridge installed");
+        } catch (Throwable e) {
+            SpiderLog.log("py-log-fix1 bridge failed " + e);
         }
     }
 }

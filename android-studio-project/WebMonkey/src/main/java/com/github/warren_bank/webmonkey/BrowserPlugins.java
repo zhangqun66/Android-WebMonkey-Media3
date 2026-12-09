@@ -830,7 +830,7 @@ public class BrowserPlugins {
       public void onClick(View v) {
         String url = state.source == 0
             ? "https://greasyfork.org/zh-CN/scripts"
-            : "https://openuserjs.org/";
+            : "https://openuserjs.org/?orderBy=installs&orderDir=desc";
         SpiderLog.log("browser-plugin-fix4 library web open " + url);
         dialog.dismiss();
         activity.openNewTab(url, true);
@@ -1063,7 +1063,13 @@ public class BrowserPlugins {
           "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36"
               + " (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
       conn.setRequestProperty("Accept", "application/json,text/html,*/*");
-      int status = conn.getResponseCode();
+      conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+      int status;
+      try {
+        status = conn.getResponseCode();
+      } catch (java.net.SocketTimeoutException e) {
+        throw new Exception("连接超时，站点响应慢");
+      }
       if (status < 200 || status >= 300) {
         throw new Exception("HTTP " + status);
       }
@@ -1105,34 +1111,68 @@ public class BrowserPlugins {
     return out;
   }
 
-  /** OpenUserJS 无官方 API，解析搜索页列表行。 */
+  /**
+   * OpenUserJS 无官方 API，解析搜索页列表行（browser-plugin-fix6）。
+   * 实测：无关键词默认页服务器生成要 30-40 秒，超读超时打不开；
+   * 按安装量排序页约 1 秒。分页参数是 p 不是 page（page 会被忽略、
+   * 每页重复第一页）。部分行没有版本号 span，解析须容忍缺失。
+   */
   private static java.util.ArrayList<LibItem> fetchOpenUserJs(String query, int page)
       throws Exception {
     StringBuilder url = new StringBuilder("https://openuserjs.org/?");
     if (query != null && query.length() > 0) {
       url.append("q=").append(java.net.URLEncoder.encode(query, "UTF-8"))
           .append("&");
+    } else {
+      url.append("orderBy=installs&orderDir=desc&");
     }
-    url.append("page=").append(page);
-    String html = httpGet(url.toString());
+    url.append("p=").append(page);
+    String html = null;
+    Exception lastError = null;
+    for (int attempt = 0; attempt < 2 && html == null; attempt++) {
+      try {
+        html = httpGet(url.toString());
+      } catch (Exception e) {
+        lastError = e;
+        SpiderLog.log("browser-plugin-fix6 openuserjs attempt=" + attempt
+            + " err=" + e.getMessage());
+      }
+    }
+    if (html == null) {
+      throw new Exception("OpenUserJS "
+          + (lastError == null ? "加载失败" : lastError.getMessage()));
+    }
     java.util.ArrayList<LibItem> out = new java.util.ArrayList<LibItem>();
+    java.util.HashSet<String> seen = new java.util.HashSet<String>();
     java.util.regex.Pattern rowPattern = java.util.regex.Pattern.compile(
         "<a href=\"(/scripts/([^\"]+?)/([^\"]+?))\" class=\"tr-link-a\">"
-            + "<b>(.*?)</b></a>\\s*"
-            + "<span class=\"script-version[^\"]*\">(.*?)</span>"
-            + ".*?<p>(.*?)</p>",
+            + "<b>(.*?)</b></a>(.*?)</td>",
         java.util.regex.Pattern.DOTALL);
+    java.util.regex.Pattern versionPattern = java.util.regex.Pattern.compile(
+        "<span class=\"script-version[^\"]*\">(.*?)</span>",
+        java.util.regex.Pattern.DOTALL);
+    java.util.regex.Pattern descPattern = java.util.regex.Pattern.compile(
+        "<p>(.*?)</p>", java.util.regex.Pattern.DOTALL);
     java.util.regex.Matcher m = rowPattern.matcher(html);
     while (m.find()) {
       LibItem item = new LibItem();
       item.pageUrl = "https://openuserjs.org" + m.group(1);
       item.name = stripHtml(m.group(4));
-      item.version = stripHtml(m.group(5));
-      item.desc = stripHtml(m.group(6));
+      String rest = m.group(5) == null ? "" : m.group(5);
+      java.util.regex.Matcher vm = versionPattern.matcher(rest);
+      item.version = vm.find() ? stripHtml(vm.group(1)) : "";
+      java.util.regex.Matcher dm = descPattern.matcher(rest);
+      item.desc = dm.find() ? stripHtml(dm.group(1)) : "";
       item.codeUrl = "https://openuserjs.org/install/"
           + m.group(2) + "/" + m.group(3) + ".user.js";
-      item.meta = "v" + item.version + " · 作者 " + m.group(2) + " · OpenUserJS";
-      if (item.name.length() > 0) out.add(item);
+      item.meta = (item.version.length() > 0 ? "v" + item.version + " · " : "")
+          + "作者 " + m.group(2) + " · OpenUserJS";
+      if (item.name.length() > 0 && seen.add(item.codeUrl)) out.add(item);
+    }
+    SpiderLog.log("browser-plugin-fix6 openuserjs page=" + page
+        + " parsed=" + out.size() + " htmlLen=" + html.length());
+    if (out.size() == 0 && page == 1) {
+      throw new Exception("OpenUserJS 未解析到插件（页面结构可能已变化）");
     }
     return out;
   }

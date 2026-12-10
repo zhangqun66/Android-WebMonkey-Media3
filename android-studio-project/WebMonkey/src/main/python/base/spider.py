@@ -1,7 +1,10 @@
 import json
 import re
 import sys
+import threading
+
 import requests
+from requests.adapters import HTTPAdapter
 from lxml import etree
 from urllib.parse import urlencode
 
@@ -62,6 +65,48 @@ def _wm_install_print_bridge():
 
 
 _wm_install_print_bridge()
+
+# py-proxy-fix12: classic spiders call requests.get/post (or
+# self.fetch) once per playlist/segment. Bare requests.get
+# builds a throwaway Session per call, discarding the urllib3
+# connection pool, so every segment re-pays DNS+TCP+TLS to the
+# CDN and the body is buffered whole before localProxy returns.
+# Route the module-level API through a per-thread pooled
+# keep-alive session (thread-local: Session cookie state is not
+# thread-safe, the pool itself is). Semantics otherwise match
+# requests.api.request; stream=True callers get the live
+# response and can iter_content it as a generator body.
+_wm_tls = threading.local()
+
+
+def _wm_pooled_session():
+    session = getattr(_wm_tls, "session", None)
+    if session is None:
+        session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16,
+                              max_retries=0)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        _wm_tls.session = session
+    return session
+
+
+def _wm_install_requests_pool():
+    try:
+        import requests.api as _api
+        if getattr(_api.request, "_wm_pooled", False):
+            return
+
+        def _request(method, url, **kwargs):
+            return _wm_pooled_session().request(method, url, **kwargs)
+
+        _request._wm_pooled = True
+        _api.request = _request
+    except Exception:
+        pass
+
+
+_wm_install_requests_pool()
 
 
 class Spider:
@@ -166,7 +211,7 @@ class Spider:
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA
         kwargs.setdefault("timeout", 10)
-        rsp = requests.get(url, headers=headers, **kwargs)
+        rsp = _wm_pooled_session().get(url, headers=headers, **kwargs)
         rsp.encoding = "utf-8"
         return rsp
 
@@ -179,7 +224,7 @@ class Spider:
         headers = dict(headers or {})
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA
-        rsp = requests.post(url, params=params, data=data, json=json, cookies=cookies, headers=headers,
+        rsp = _wm_pooled_session().post(url, params=params, data=data, json=json, cookies=cookies, headers=headers,
                             timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
         rsp.encoding = 'utf-8'
         return rsp
@@ -188,7 +233,7 @@ class Spider:
         headers = dict(headers or {})
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA
-        rsp = requests.get(url, params=params, cookies=cookies, headers=headers,
+        rsp = _wm_pooled_session().get(url, params=params, cookies=cookies, headers=headers,
                            timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
         rsp.encoding = 'utf-8'
         return rsp

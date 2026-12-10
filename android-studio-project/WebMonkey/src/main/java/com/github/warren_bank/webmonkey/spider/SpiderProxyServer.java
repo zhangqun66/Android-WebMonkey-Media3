@@ -239,7 +239,10 @@ public class SpiderProxyServer {
         // the live playlist refresh is never queued behind a
         // segment, and upstream sees one call at a time like
         // TVBox's loader rhythm.
-        private static final int GATE_LIMIT = 1;
+        // py-proxy-fix12: one segment at a time (fix9), but a
+        // playlist call may run beside it; serialising the
+        // playlist behind a 13s segment made segments expire.
+        private static final int GATE_LIMIT = 2;
         private static final long PLAYLIST_CACHE_MS = 1500;
         private static final long SEGMENT_CACHE_MS = 180000;
         private static final long CACHE_MAX_BYTES = 40L * 1024 * 1024;
@@ -255,6 +258,7 @@ public class SpiderProxyServer {
 
         private static class Gate {
             int active = 0;
+            int activeSegments = 0;
             int playlistWaiting = 0;
         }
 
@@ -366,7 +370,7 @@ public class SpiderProxyServer {
                 }
                 return rs;
             } finally {
-                release(gate);
+                release(gate, playlist);
             }
         }
 
@@ -614,6 +618,7 @@ public class SpiderProxyServer {
                 if (playlist) gate.playlistWaiting++;
                 try {
                     while (gate.active >= GATE_LIMIT
+                            || (!playlist && gate.activeSegments >= 1)
                             || (!playlist && gate.playlistWaiting > 0)) {
                         long wait = deadline - System.currentTimeMillis();
                         if (wait <= 0) break;
@@ -626,12 +631,14 @@ public class SpiderProxyServer {
                     if (playlist) gate.playlistWaiting--;
                 }
                 gate.active++;
+                if (!playlist) gate.activeSegments++;
             }
         }
 
-        private void release(Gate gate) {
+        private void release(Gate gate, boolean playlist) {
             synchronized (gate) {
                 if (gate.active > 0) gate.active--;
+                if (!playlist && gate.activeSegments > 0) gate.activeSegments--;
                 gate.notifyAll();
             }
         }

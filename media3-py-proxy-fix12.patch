@@ -1,0 +1,323 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 9d4d985..2849769 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -239,7 +239,10 @@ public class SpiderProxyServer {
+         // the live playlist refresh is never queued behind a
+         // segment, and upstream sees one call at a time like
+         // TVBox's loader rhythm.
+-        private static final int GATE_LIMIT = 1;
++        // py-proxy-fix12: one segment at a time (fix9), but a
++        // playlist call may run beside it; serialising the
++        // playlist behind a 13s segment made segments expire.
++        private static final int GATE_LIMIT = 2;
+         private static final long PLAYLIST_CACHE_MS = 1500;
+         private static final long SEGMENT_CACHE_MS = 180000;
+         private static final long CACHE_MAX_BYTES = 40L * 1024 * 1024;
+@@ -255,6 +258,7 @@ public class SpiderProxyServer {
+ 
+         private static class Gate {
+             int active = 0;
++            int activeSegments = 0;
+             int playlistWaiting = 0;
+         }
+ 
+@@ -366,7 +370,7 @@ public class SpiderProxyServer {
+                 }
+                 return rs;
+             } finally {
+-                release(gate);
++                release(gate, playlist);
+             }
+         }
+ 
+@@ -614,6 +618,7 @@ public class SpiderProxyServer {
+                 if (playlist) gate.playlistWaiting++;
+                 try {
+                     while (gate.active >= GATE_LIMIT
++                            || (!playlist && gate.activeSegments >= 1)
+                             || (!playlist && gate.playlistWaiting > 0)) {
+                         long wait = deadline - System.currentTimeMillis();
+                         if (wait <= 0) break;
+@@ -626,12 +631,14 @@ public class SpiderProxyServer {
+                     if (playlist) gate.playlistWaiting--;
+                 }
+                 gate.active++;
++                if (!playlist) gate.activeSegments++;
+             }
+         }
+ 
+-        private void release(Gate gate) {
++        private void release(Gate gate, boolean playlist) {
+             synchronized (gate) {
+                 if (gate.active > 0) gate.active--;
++                if (!playlist && gate.activeSegments > 0) gate.activeSegments--;
+                 gate.notifyAll();
+             }
+         }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index 829228a..695b64f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -560,6 +560,8 @@ public class WmPySpider extends Spider {
+         private int pos = 0;
+         private boolean done = false;
+         private long total = 0;
++        private final long startMs = System.currentTimeMillis();
++        private long firstByteMs = -1;
+ 
+         PyChunkInputStream(Object body) {
+             Object it = body;
+@@ -579,7 +581,10 @@ public class WmPySpider extends Spider {
+                 } catch (Throwable e) {
+                     if (causeText(e).contains("StopIteration")) {
+                         done = true;
+-                        SpiderLog.log("py-proxy-fix4 stream done bytes=" + total);
++                        SpiderLog.log("py-proxy-fix12 stream done bytes=" + total
++                                    + " firstByteMs=" + firstByteMs
++                                    + " totalMs=" + (System.currentTimeMillis() - startMs)
++                                    + " site=" + siteKey);
+                         return false;
+                     }
+                     throw new IOException(causeText(e));
+@@ -595,6 +600,11 @@ public class WmPySpider extends Spider {
+                 }
+                 pos = 0;
+                 total += current.length;
++                if (firstByteMs < 0 && current.length > 0) {
++                    firstByteMs = System.currentTimeMillis() - startMs;
++                    SpiderLog.log("py-proxy-fix12 stream firstByteMs="
++                            + firstByteMs + " site=" + siteKey);
++                }
+             }
+             return true;
+         }
+@@ -625,6 +635,10 @@ public class WmPySpider extends Spider {
+         }
+     }
+ 
++    private String typeOfBody(Object body) {
++        return body == null ? "" : pyTypeName(body);
++    }
++
+     private boolean isPyIterator(Object body) {
+         if (body == null) return false;
+         try {
+@@ -662,7 +676,7 @@ public class WmPySpider extends Spider {
+             if ("dict".equals(type)) {
+                 codeObj = pyDictGet(resultObj, "code", "status");
+                 mimeObj = pyDictGet(resultObj, "type", "contentType", "content-type", "mime");
+-                bodyObj = pyDictGet(resultObj, "content", "body", "data");
++                bodyObj = pyDictGet(resultObj, "content", "body", "data", "stream");
+                 headersObj = pyDictGet(resultObj, "headers", "header");
+                 if (bodyObj == null && codeObj == null) {
+                     SpiderLog.log("py-proxy-fix3 " + via + " returned empty dict, trying next");
+@@ -707,7 +721,28 @@ public class WmPySpider extends Spider {
+             Map<String, String> headers = convertProxyHeaders(headersObj);
+             Object bodyStream;
+             long byteCount;
+-            if (isPyIterator(bodyObj)) {
++            // py-proxy-fix12: a requests/urllib response handed
++            // back as the body streams via iter_content instead
++            // of convertProxyBody buffering it whole.
++            Object iterContent = null;
++            if (!isPyIterator(bodyObj) && bodyObj != null
++                    && !("bytes".equals(typeOfBody(bodyObj)))
++                    && !("str".equals(typeOfBody(bodyObj)))) {
++                try {
++                    Object has = safeCallAttr(
++                            getModuleMethod.invoke(pythonInstance, "builtins"),
++                            "hasattr", bodyObj, "iter_content");
++                    Boolean ok = (Boolean) toJavaMethod.invoke(has, Boolean.class);
++                    if (ok != null && ok.booleanValue()) {
++                        iterContent = safeCallAttr(bodyObj, "iter_content", 65536);
++                    }
++                } catch (Throwable ignored) {
++                }
++            }
++            if (iterContent != null) {
++                bodyStream = new PyChunkInputStream(iterContent);
++                byteCount = -1;
++            } else if (isPyIterator(bodyObj)) {
+                 bodyStream = new PyChunkInputStream(bodyObj);
+                 byteCount = -1;
+             } else {
+@@ -781,6 +816,7 @@ public class WmPySpider extends Spider {
+             String[] candidates = new String[]{"localProxy", "proxy"};
+             for (String name : candidates) {
+                 Object resultObj;
++                long callStart = System.currentTimeMillis();
+                 try {
+                     resultObj = safeCallAttr(pyModule, name, pyParams);
+                 } catch (Throwable e) {
+@@ -789,7 +825,13 @@ public class WmPySpider extends Spider {
+                     continue;
+                 }
+                 Object[] normalized = normalizeProxyResult(resultObj, name);
+-                if (normalized != null) return normalized;
++                if (normalized != null) {
++                    SpiderLog.log("py-proxy-fix12 proxyLocal callMs="
++                            + (System.currentTimeMillis() - callStart)
++                            + " type=" + params.get("type")
++                            + " site=" + siteKey);
++                    return normalized;
++                }
+             }
+             SpiderLog.log("py-proxy-fix3 proxyLocal no usable result site=" + siteKey
+                     + " type=" + params.get("type"));
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/net.py b/android-studio-project/WebMonkey/src/main/python/base/net.py
+index a75d960..0591e5a 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/net.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/net.py
+@@ -43,6 +43,21 @@ from http.cookies import SimpleCookie
+ from urllib.parse import urlsplit
+ 
+ import requests
++from requests.adapters import HTTPAdapter
++
++
++def _wm_session():
++    # py-proxy-fix12: pooled keep-alive session. A fresh
++    # requests.get() per segment discards the urllib3 pool, so
++    # every playlist/segment pays DNS+TCP+TLS to a far CDN;
++    # TVBox's loader rhythm reuses connections. Pool 16 covers
++    # playlist + segment + signing calls in parallel.
++    session = requests.Session()
++    adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16,
++                          max_retries=0)
++    session.mount("http://", adapter)
++    session.mount("https://", adapter)
++    return session
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -274,7 +289,7 @@ class SocketAdapter:
+ 
+ class NetAdapter:
+     def __init__(self):
+-        self._session = requests.Session()
++        self._session = _wm_session()
+         self._cache = {}  # key -> (json_text, expire_monotonic_seconds)
+ 
+     # -- 基础请求 -----------------------------------------------------------
+@@ -283,6 +298,8 @@ class NetAdapter:
+         """发一次请求。默认走本 session（自动带 Cookie、自动存 Set-Cookie）；
+         options cookie: False 时走一次性的 requests.request（不带也不存
+         Cookie，隔离请求）。"""
++        if options.get("stream"):
++            kwargs["stream"] = True
+         if options.get("cookie") is False:
+             return requests.request(**kwargs)
+         return self._session.request(**kwargs)
+@@ -299,6 +316,20 @@ class NetAdapter:
+             #（带 error、code 0），而不是抛出来。
+             return {"code": 0, "headers": {}, "contentType": "", "content": "", "error": str(error)}
+         content_type = rsp.headers.get("Content-Type", "")
++        if options.get("stream"):
++            # py-proxy-fix12: stream=True returns an iter_content
++            # generator as content, so a localProxy can hand it
++            # straight to the host and the player gets the first
++            # chunk without waiting for the whole segment.
++            def _chunks(response=rsp):
++                try:
++                    for chunk in response.iter_content(chunk_size=65536):
++                        if chunk:
++                            yield chunk
++                finally:
++                    response.close()
++            return {"code": rsp.status_code, "headers": dict(rsp.headers),
++                    "contentType": content_type, "content": _chunks()}
+         buffer = options.get("buffer")
+         if buffer is not None:
+             if isinstance(buffer, bool) or not isinstance(buffer, int) or not 0 <= buffer <= 3:
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/spider.py b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+index de46fd4..24f4ed4 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/spider.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+@@ -1,7 +1,10 @@
+ import json
+ import re
+ import sys
++import threading
++
+ import requests
++from requests.adapters import HTTPAdapter
+ from lxml import etree
+ from urllib.parse import urlencode
+ 
+@@ -63,6 +66,48 @@ def _wm_install_print_bridge():
+ 
+ _wm_install_print_bridge()
+ 
++# py-proxy-fix12: classic spiders call requests.get/post (or
++# self.fetch) once per playlist/segment. Bare requests.get
++# builds a throwaway Session per call, discarding the urllib3
++# connection pool, so every segment re-pays DNS+TCP+TLS to the
++# CDN and the body is buffered whole before localProxy returns.
++# Route the module-level API through a per-thread pooled
++# keep-alive session (thread-local: Session cookie state is not
++# thread-safe, the pool itself is). Semantics otherwise match
++# requests.api.request; stream=True callers get the live
++# response and can iter_content it as a generator body.
++_wm_tls = threading.local()
++
++
++def _wm_pooled_session():
++    session = getattr(_wm_tls, "session", None)
++    if session is None:
++        session = requests.Session()
++        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16,
++                              max_retries=0)
++        session.mount("http://", adapter)
++        session.mount("https://", adapter)
++        _wm_tls.session = session
++    return session
++
++
++def _wm_install_requests_pool():
++    try:
++        import requests.api as _api
++        if getattr(_api.request, "_wm_pooled", False):
++            return
++
++        def _request(method, url, **kwargs):
++            return _wm_pooled_session().request(method, url, **kwargs)
++
++        _request._wm_pooled = True
++        _api.request = _request
++    except Exception:
++        pass
++
++
++_wm_install_requests_pool()
++
+ 
+ class Spider:
+     # host-compat-audit1: no singleton. The old __new__ returned one
+@@ -166,7 +211,7 @@ class Spider:
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+         kwargs.setdefault("timeout", 10)
+-        rsp = requests.get(url, headers=headers, **kwargs)
++        rsp = _wm_pooled_session().get(url, headers=headers, **kwargs)
+         rsp.encoding = "utf-8"
+         return rsp
+ 
+@@ -179,7 +224,7 @@ class Spider:
+         headers = dict(headers or {})
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+-        rsp = requests.post(url, params=params, data=data, json=json, cookies=cookies, headers=headers,
++        rsp = _wm_pooled_session().post(url, params=params, data=data, json=json, cookies=cookies, headers=headers,
+                             timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+         rsp.encoding = 'utf-8'
+         return rsp
+@@ -188,7 +233,7 @@ class Spider:
+         headers = dict(headers or {})
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+-        rsp = requests.get(url, params=params, cookies=cookies, headers=headers,
++        rsp = _wm_pooled_session().get(url, params=params, cookies=cookies, headers=headers,
+                            timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+         rsp.encoding = 'utf-8'
+         return rsp

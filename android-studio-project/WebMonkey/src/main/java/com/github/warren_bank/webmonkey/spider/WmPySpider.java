@@ -560,6 +560,8 @@ public class WmPySpider extends Spider {
         private int pos = 0;
         private boolean done = false;
         private long total = 0;
+        private final long startMs = System.currentTimeMillis();
+        private long firstByteMs = -1;
 
         PyChunkInputStream(Object body) {
             Object it = body;
@@ -579,7 +581,10 @@ public class WmPySpider extends Spider {
                 } catch (Throwable e) {
                     if (causeText(e).contains("StopIteration")) {
                         done = true;
-                        SpiderLog.log("py-proxy-fix4 stream done bytes=" + total);
+                        SpiderLog.log("py-proxy-fix12 stream done bytes=" + total
+                                    + " firstByteMs=" + firstByteMs
+                                    + " totalMs=" + (System.currentTimeMillis() - startMs)
+                                    + " site=" + siteKey);
                         return false;
                     }
                     throw new IOException(causeText(e));
@@ -595,6 +600,11 @@ public class WmPySpider extends Spider {
                 }
                 pos = 0;
                 total += current.length;
+                if (firstByteMs < 0 && current.length > 0) {
+                    firstByteMs = System.currentTimeMillis() - startMs;
+                    SpiderLog.log("py-proxy-fix12 stream firstByteMs="
+                            + firstByteMs + " site=" + siteKey);
+                }
             }
             return true;
         }
@@ -623,6 +633,10 @@ public class WmPySpider extends Spider {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    private String typeOfBody(Object body) {
+        return body == null ? "" : pyTypeName(body);
     }
 
     private boolean isPyIterator(Object body) {
@@ -662,7 +676,7 @@ public class WmPySpider extends Spider {
             if ("dict".equals(type)) {
                 codeObj = pyDictGet(resultObj, "code", "status");
                 mimeObj = pyDictGet(resultObj, "type", "contentType", "content-type", "mime");
-                bodyObj = pyDictGet(resultObj, "content", "body", "data");
+                bodyObj = pyDictGet(resultObj, "content", "body", "data", "stream");
                 headersObj = pyDictGet(resultObj, "headers", "header");
                 if (bodyObj == null && codeObj == null) {
                     SpiderLog.log("py-proxy-fix3 " + via + " returned empty dict, trying next");
@@ -707,7 +721,28 @@ public class WmPySpider extends Spider {
             Map<String, String> headers = convertProxyHeaders(headersObj);
             Object bodyStream;
             long byteCount;
-            if (isPyIterator(bodyObj)) {
+            // py-proxy-fix12: a requests/urllib response handed
+            // back as the body streams via iter_content instead
+            // of convertProxyBody buffering it whole.
+            Object iterContent = null;
+            if (!isPyIterator(bodyObj) && bodyObj != null
+                    && !("bytes".equals(typeOfBody(bodyObj)))
+                    && !("str".equals(typeOfBody(bodyObj)))) {
+                try {
+                    Object has = safeCallAttr(
+                            getModuleMethod.invoke(pythonInstance, "builtins"),
+                            "hasattr", bodyObj, "iter_content");
+                    Boolean ok = (Boolean) toJavaMethod.invoke(has, Boolean.class);
+                    if (ok != null && ok.booleanValue()) {
+                        iterContent = safeCallAttr(bodyObj, "iter_content", 65536);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (iterContent != null) {
+                bodyStream = new PyChunkInputStream(iterContent);
+                byteCount = -1;
+            } else if (isPyIterator(bodyObj)) {
                 bodyStream = new PyChunkInputStream(bodyObj);
                 byteCount = -1;
             } else {
@@ -781,6 +816,7 @@ public class WmPySpider extends Spider {
             String[] candidates = new String[]{"localProxy", "proxy"};
             for (String name : candidates) {
                 Object resultObj;
+                long callStart = System.currentTimeMillis();
                 try {
                     resultObj = safeCallAttr(pyModule, name, pyParams);
                 } catch (Throwable e) {
@@ -789,7 +825,13 @@ public class WmPySpider extends Spider {
                     continue;
                 }
                 Object[] normalized = normalizeProxyResult(resultObj, name);
-                if (normalized != null) return normalized;
+                if (normalized != null) {
+                    SpiderLog.log("py-proxy-fix12 proxyLocal callMs="
+                            + (System.currentTimeMillis() - callStart)
+                            + " type=" + params.get("type")
+                            + " site=" + siteKey);
+                    return normalized;
+                }
             }
             SpiderLog.log("py-proxy-fix3 proxyLocal no usable result site=" + siteKey
                     + " type=" + params.get("type"));

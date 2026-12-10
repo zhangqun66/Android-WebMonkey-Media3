@@ -43,6 +43,21 @@ from http.cookies import SimpleCookie
 from urllib.parse import urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
+
+
+def _wm_session():
+    # py-proxy-fix12: pooled keep-alive session. A fresh
+    # requests.get() per segment discards the urllib3 pool, so
+    # every playlist/segment pays DNS+TCP+TLS to a far CDN;
+    # TVBox's loader rhythm reuses connections. Pool 16 covers
+    # playlist + segment + signing calls in parallel.
+    session = requests.Session()
+    adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16,
+                          max_retries=0)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +289,7 @@ class SocketAdapter:
 
 class NetAdapter:
     def __init__(self):
-        self._session = requests.Session()
+        self._session = _wm_session()
         self._cache = {}  # key -> (json_text, expire_monotonic_seconds)
 
     # -- 基础请求 -----------------------------------------------------------
@@ -283,6 +298,8 @@ class NetAdapter:
         """发一次请求。默认走本 session（自动带 Cookie、自动存 Set-Cookie）；
         options cookie: False 时走一次性的 requests.request（不带也不存
         Cookie，隔离请求）。"""
+        if options.get("stream"):
+            kwargs["stream"] = True
         if options.get("cookie") is False:
             return requests.request(**kwargs)
         return self._session.request(**kwargs)
@@ -299,6 +316,20 @@ class NetAdapter:
             #（带 error、code 0），而不是抛出来。
             return {"code": 0, "headers": {}, "contentType": "", "content": "", "error": str(error)}
         content_type = rsp.headers.get("Content-Type", "")
+        if options.get("stream"):
+            # py-proxy-fix12: stream=True returns an iter_content
+            # generator as content, so a localProxy can hand it
+            # straight to the host and the player gets the first
+            # chunk without waiting for the whole segment.
+            def _chunks(response=rsp):
+                try:
+                    for chunk in response.iter_content(chunk_size=65536):
+                        if chunk:
+                            yield chunk
+                finally:
+                    response.close()
+            return {"code": rsp.status_code, "headers": dict(rsp.headers),
+                    "contentType": content_type, "content": _chunks()}
         buffer = options.get("buffer")
         if buffer is not None:
             if isinstance(buffer, bool) or not isinstance(buffer, int) or not 0 <= buffer <= 3:

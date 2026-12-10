@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
 import android.util.Rational;
@@ -35,6 +37,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
@@ -47,6 +50,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.TrackSelectionDialogBuilder;
@@ -117,6 +121,42 @@ public class Media3PlayerActivity extends Activity {
   // (mid-GOP start, slow segments) -> retry once preferring software.
   private boolean preferSoftwareDecoder = false;
   private boolean decoderRetried = false;
+  // sniff-live-videofix: audio plays but no picture (hw decoder black
+  // screen with no error, or video track never selected). Watch for
+  // the first rendered frame; on timeout retry software once.
+  private boolean firstFrameRendered = false;
+  private boolean videoWatchdogArmed = false;
+  private final Handler videoHandler = new Handler(Looper.getMainLooper());
+  private final Runnable videoWatchdog = new Runnable() {
+    @Override
+    public void run() {
+      videoWatchdogArmed = false;
+      if (firstFrameRendered || player == null) return;
+      if (!player.isPlaying()) return;
+      boolean hasVideo = false;
+      try {
+        Tracks tracks = player.getCurrentTracks();
+        for (Tracks.Group group : tracks.getGroups()) {
+          if (group.getType() == C.TRACK_TYPE_VIDEO && group.isSelected()) {
+            hasVideo = true;
+            break;
+          }
+        }
+      } catch (Throwable ignored) {
+      }
+      SpiderLog.log("sniff-live-videofix no first frame hasVideo=" + hasVideo
+          + " soft=" + preferSoftwareDecoder);
+      if (!decoderRetried) {
+        decoderRetried = true;
+        preferSoftwareDecoder = true;
+        firstFrameRendered = false;
+        releasePlayer();
+        initPlayer();
+      } else {
+        showStatus("有声音没画面：软解也未出画\n点一下重试，按返回键退出");
+      }
+    }
+  };
 
   // 从蜘蛛播放页交过来时为 true（带了 siteKey + epUrl），右上角出现“用 mpv 播放”。
   private boolean fromSpider = false;
@@ -236,6 +276,9 @@ public class Media3PlayerActivity extends Activity {
     playerView.setUseController(true);
     playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
     playerView.setKeepContentOnPlayerReset(true);
+    // sniff-live-videofix: SurfaceView goes black on some devices for
+    // sniffed live HLS while audio plays; TextureView renders reliably.
+    playerView.setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW);
     playerView.setResizeMode(resizeMode);
     playerView.setFocusable(true);
     // 控制条右下角的全屏按钮：点一下智能全屏（按视频横竖屏 + 铺满），
@@ -955,7 +998,15 @@ public class Media3PlayerActivity extends Activity {
       .setBufferDurationsMs(30000, 90000, 3000, 6000)
       .setPrioritizeTimeOverSizeThresholds(true)
       .build();
+    // sniff-live-videofix: never let adaptive selection settle on an
+    // audio-only variant for slow sniffed live streams.
+    DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
+    trackSelector.setParameters(trackSelector.buildUponParameters()
+      .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+      .setForceHighestSupportedBitrate(false)
+      .build());
     player = new ExoPlayer.Builder(this)
+      .setTrackSelector(trackSelector)
       .setLoadControl(loadControl)
       .setRenderersFactory(renderersFactory)
       .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
@@ -976,6 +1027,34 @@ public class Media3PlayerActivity extends Activity {
       public void onPlaybackStateChanged(int state) {
         if (state == Player.STATE_READY) {
           hideStatus();
+          armVideoWatchdog();
+        }
+      }
+
+      @Override
+      public void onRenderedFirstFrame() {
+        firstFrameRendered = true;
+        videoHandler.removeCallbacks(videoWatchdog);
+        videoWatchdogArmed = false;
+        try {
+          VideoSize vs = player != null ? player.getVideoSize() : null;
+          SpiderLog.log("sniff-live-videofix first frame "
+              + (vs != null ? vs.width + "x" + vs.height : "?")
+              + " soft=" + preferSoftwareDecoder);
+        } catch (Throwable ignored) {
+        }
+      }
+
+      @Override
+      public void onTracksChanged(Tracks tracks) {
+        try {
+          for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() == C.TRACK_TYPE_VIDEO) {
+              SpiderLog.log("sniff-live-videofix video track selected="
+                  + group.isSelected() + " supported=" + group.isSupported());
+            }
+          }
+        } catch (Throwable ignored) {
         }
       }
 
@@ -1011,6 +1090,13 @@ public class Media3PlayerActivity extends Activity {
     player.setMediaItem(item, startPositionMs);
     player.prepare();
     player.play();
+  }
+
+  private void armVideoWatchdog() {
+    if (firstFrameRendered || videoWatchdogArmed) return;
+    videoWatchdogArmed = true;
+    videoHandler.removeCallbacks(videoWatchdog);
+    videoHandler.postDelayed(videoWatchdog, 8000);
   }
 
   private MediaItem buildMediaItem() {
@@ -1203,6 +1289,8 @@ public class Media3PlayerActivity extends Activity {
   }
 
   private void releasePlayer() {
+    videoHandler.removeCallbacks(videoWatchdog);
+    videoWatchdogArmed = false;
     if (player != null) {
       try {
         startPositionMs = player.getCurrentPosition();

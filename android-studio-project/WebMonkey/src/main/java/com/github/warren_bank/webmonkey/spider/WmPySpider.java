@@ -10,6 +10,8 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -326,33 +328,169 @@ public class WmPySpider extends Spider {
         return out.toByteArray();
     }
 
-    // Headers element may be dict or list of [name, value] pairs.
+    // py-proxy-fix4: headers element may be dict, dict_items
+    // (spider returns headers.items(), yangshipin case), list of
+    // [name, value] pairs or tuple pairs. dict_items has no
+    // __getitem__, so asList() throws; iterate via __iter__/__next__
+    // which every one of these shapes supports.
+    private java.util.List<Object> pyIterate(Object obj) {
+        java.util.List<Object> out = new java.util.ArrayList<Object>();
+        if (obj == null) return out;
+        Object iterator = obj;
+        try {
+            iterator = safeCallAttr(obj, "__iter__");
+        } catch (Throwable ignored) {
+        }
+        if (iterator == null) iterator = obj;
+        while (true) {
+            Object item;
+            try {
+                item = safeCallAttr(iterator, "__next__");
+            } catch (Throwable e) {
+                if (causeText(e).contains("StopIteration")) break;
+                throw e instanceof RuntimeException ? (RuntimeException) e
+                        : new RuntimeException(causeText(e));
+            }
+            if (item == null) break;
+            out.add(item);
+            if (out.size() > 512) break;
+        }
+        return out;
+    }
+
+    private String pyToString(Object obj) {
+        if (obj == null) return "";
+        try {
+            String text = (String) toJavaMethod.invoke(obj, String.class);
+            if (text != null) return text;
+        } catch (Throwable ignored) {
+        }
+        return String.valueOf(obj);
+    }
+
     private Map<String, String> convertProxyHeaders(Object headers) {
         Map<String, String> map = new LinkedHashMap<String, String>();
         if (headers == null) return map;
         try {
             Object items = headers;
+            // dict -> items view; dict_items/list already iterable.
             try {
                 items = safeCallAttr(headers, "items");
             } catch (Throwable ignored) {
+                items = headers;
             }
-            List<?> pairs = (List<?>) asListMethod.invoke(items);
-            if (pairs == null) return map;
-            for (Object pair : pairs) {
+            for (Object pair : pyIterate(items)) {
                 try {
-                    List<?> kv = (List<?>) asListMethod.invoke(pair);
-                    if (kv != null && kv.size() >= 2) {
-                        String k = String.valueOf(toJavaMethod.invoke(kv.get(0), String.class));
-                        String v = String.valueOf(toJavaMethod.invoke(kv.get(1), String.class));
+                    if ("str".equals(pyTypeName(pair))) {
+                        String line = pyToString(pair);
+                        int colon = line.indexOf(':');
+                        if (colon > 0) {
+                            map.put(line.substring(0, colon).trim(),
+                                    line.substring(colon + 1).trim());
+                        }
+                        continue;
+                    }
+                    java.util.List<Object> kv = pyIterate(pair);
+                    if (kv.size() >= 2) {
+                        String k = pyToString(kv.get(0)).trim();
+                        String v = pyToString(kv.get(1));
                         if (k.length() > 0 && !"null".equals(k)) map.put(k, v);
                     }
                 } catch (Throwable ignored) {
                 }
             }
         } catch (Throwable e) {
-            SpiderLog.log("py-proxy-fix3 headers convert fail: " + causeText(e));
+            SpiderLog.log("py-proxy-fix4 headers convert fail: " + causeText(e));
         }
         return map;
+    }
+
+    // py-proxy-fix4: stream generator bodies chunk by chunk instead
+    // of buffering the whole segment before the first byte reaches
+    // the player. Buffering a 2-3MB live TS segment (plus Chaquopy
+    // GIL serialising playlist fetches behind it) made live
+    // playlists lag until segment URLs expired upstream (503).
+    private class PyChunkInputStream extends InputStream {
+        private final Object iterator;
+        private byte[] current = new byte[0];
+        private int pos = 0;
+        private boolean done = false;
+        private long total = 0;
+
+        PyChunkInputStream(Object body) {
+            Object it = body;
+            try {
+                it = safeCallAttr(body, "__iter__");
+            } catch (Throwable ignored) {
+            }
+            iterator = it == null ? body : it;
+        }
+
+        private boolean fill() throws IOException {
+            while (pos >= current.length) {
+                if (done) return false;
+                Object chunk;
+                try {
+                    chunk = safeCallAttr(iterator, "__next__");
+                } catch (Throwable e) {
+                    if (causeText(e).contains("StopIteration")) {
+                        done = true;
+                        SpiderLog.log("py-proxy-fix4 stream done bytes=" + total);
+                        return false;
+                    }
+                    throw new IOException(causeText(e));
+                }
+                if (chunk == null) {
+                    done = true;
+                    return false;
+                }
+                try {
+                    current = convertProxyBody(chunk);
+                } catch (Exception e) {
+                    throw new IOException(causeText(e));
+                }
+                pos = 0;
+                total += current.length;
+            }
+            return true;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (!fill()) return -1;
+            return current[pos++] & 0xff;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (len == 0) return 0;
+            if (!fill()) return -1;
+            int n = Math.min(len, current.length - pos);
+            System.arraycopy(current, pos, b, off, n);
+            pos += n;
+            return n;
+        }
+
+        @Override
+        public void close() {
+            done = true;
+            try {
+                safeCallAttr(iterator, "close");
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private boolean isPyIterator(Object body) {
+        if (body == null) return false;
+        try {
+            Object builtins = getModuleMethod.invoke(pythonInstance, "builtins");
+            Object has = safeCallAttr(builtins, "hasattr", body, "__next__");
+            Boolean value = (Boolean) toJavaMethod.invoke(has, Boolean.class);
+            return value != null && value.booleanValue();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private Object pyDictGet(Object dict, String... keys) {
@@ -422,13 +560,21 @@ public class WmPySpider extends Spider {
                 } catch (Throwable ignored) {
                 }
             }
-            byte[] data = convertProxyBody(bodyObj);
             Map<String, String> headers = convertProxyHeaders(headersObj);
-            SpiderLog.log("py-proxy-fix3 proxyLocal ok via=" + via + " code=" + code
-                    + " mime=" + mime + " bytes=" + data.length
+            Object bodyStream;
+            long byteCount;
+            if (isPyIterator(bodyObj)) {
+                bodyStream = new PyChunkInputStream(bodyObj);
+                byteCount = -1;
+            } else {
+                byte[] data = convertProxyBody(bodyObj);
+                bodyStream = new ByteArrayInputStream(data);
+                byteCount = data.length;
+            }
+            SpiderLog.log("py-proxy-fix4 proxyLocal ok via=" + via + " code=" + code
+                    + " mime=" + mime + " bytes=" + byteCount
                     + " headers=" + headers.size() + " site=" + siteKey);
-            return new Object[]{Integer.valueOf(code), mime,
-                    new ByteArrayInputStream(data), headers};
+            return new Object[]{Integer.valueOf(code), mime, bodyStream, headers};
         } catch (Throwable e) {
             SpiderLog.log("py-proxy-fix3 " + via + " normalize fail: " + causeText(e));
             return null;

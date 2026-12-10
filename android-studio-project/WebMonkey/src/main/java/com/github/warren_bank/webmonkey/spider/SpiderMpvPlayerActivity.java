@@ -976,10 +976,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
+            // py-proxy-fix4: cold py proxy first fetch can take
+            // over 3s (yangshipin probe SocketTimeout, then a
+            // pointless re-resolve); 8s read. No Range header:
+            // probing an m3u8 proxy with Range bytes=0-0 forwards
+            // range semantics upstream for no benefit.
             conn.setConnectTimeout(3000);
-            conn.setReadTimeout(3000);
+            conn.setReadTimeout(8000);
             conn.setRequestMethod("GET");
-            conn.setRequestProperty("Range", "bytes=0-0");
             if (headers != null) {
                 for (Map.Entry<String, String> e : headers.entrySet()) {
                     if (e.getKey() == null || e.getValue() == null) continue;

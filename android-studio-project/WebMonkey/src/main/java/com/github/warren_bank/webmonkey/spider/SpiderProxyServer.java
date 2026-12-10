@@ -190,6 +190,23 @@ public class SpiderProxyServer {
             Spider spider = api.getSpider(site);
             if (spider == null) throw new IllegalStateException("proxy spider is null: " + siteKey);
             Object[] rs = spider.proxyLocal(params);
+            // py-proxy-fix4: live segment proxies (yangshipin)
+            // intermittently return their own 503 for one segment;
+            // TVBox player retries the segment, media3 treats 503
+            // as fatal and falls back. Retry the spider call once
+            // here so a transient upstream 503 does not kill live
+            // playback. Body stream of the failed attempt is unread.
+            if (rs != null && rs.length > 0 && rs[0] instanceof Number
+                    && ((Number) rs[0]).intValue() == 503) {
+                SpiderLog.log("py-proxy-fix4 proxy 503 retry type=" + params.get("type")
+                        + " site=" + siteKey);
+                try {
+                    Thread.sleep(400);
+                } catch (InterruptedException ignored) {
+                }
+                Object[] retry = spider.proxyLocal(params);
+                if (retry != null) rs = retry;
+            }
             if (rs == null) {
                 throw new IllegalStateException("proxyLocal returned null, site=" + siteKey + " do=" + params.get("do"));
             }

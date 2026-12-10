@@ -205,9 +205,18 @@ public class ProxyHttpServer {
                 return;
             }
             // 参数合并（原版顺序）：query → headers → POST 表单体。
+            // py-proxy-fix4: NanoHTTPD (TVBox) lowercases header
+            // names in params; spiders read params["range"] /
+            // ["user-agent"] / ["referer"]. We preserved wire case
+            // (Range/User-Agent), so those lookups missed and the
+            // spider forwarded no headers upstream. Lowercase header
+            // names like TVBox, and let query keys win over headers
+            // so a header can never clobber do/type/url.
             Map<String, String> params = new LinkedHashMap<String, String>();
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                params.put(e.getKey().toLowerCase(java.util.Locale.US), e.getValue());
+            }
             params.putAll(parseQuery(query));
-            params.putAll(headers);
             if ("POST".equals(method)) {
                 String contentType = getHeaderIgnoreCase(headers, "content-type");
                 String contentLength = getHeaderIgnoreCase(headers, "content-length");

@@ -60,6 +60,12 @@ public class WmPySpider extends Spider {
     // (vs legitimately returning empty), so searchContent only falls
     // back to the 2-arg form on a real TypeError, not on empty hits.
     private volatile boolean lastCallFailed = false;
+    // py-proxy-fix10: cfg the py init() last received, kept so a
+    // 403 from the proxy path can re-init once with the exact
+    // same extend (dynamic py: the script path, cfgLen=42 for
+    // yangshipin.py -- unchanged by host-compat-audit1) and retry.
+    private volatile String lastInitCfg = null;
+    private volatile long lastReinitMs = 0;
     private Object jsonModule = null; 
 
     private Class<?> pythonClass;
@@ -125,6 +131,7 @@ public class WmPySpider extends Spider {
                 SpiderLog.log("host-compat-audit1 py extend inject fail: " + e);
             }
             injectProxyCapability();
+            lastInitCfg = cfg;
             callPythonMethod("init", cfg);
             SpiderLog.log("host-compat-audit1 py init done site=" + siteKey
                     + " cfgLen=" + (cfg == null ? -1 : cfg.length())
@@ -721,6 +728,45 @@ public class WmPySpider extends Spider {
 
     @Override
     public Object[] proxyLocal(Map<String, String> params) {
+        Object[] result = proxyLocalOnce(params);
+        // py-proxy-fix10: upstream 403 wrapped in the spider's
+        // 503 body (yangshipin "bk playlist HTTP 403") usually
+        // means stale login/token state. Re-init once with the
+        // same extend and retry the playlist; cooldown stops a
+        // 403 loop from re-signing on every segment.
+        if (result != null && result.length > 2
+                && result[0] instanceof Integer
+                && ((Integer) result[0]).intValue() >= 500
+                && result[2] instanceof ByteArrayInputStream
+                && lastInitCfg != null
+                && System.currentTimeMillis() - lastReinitMs > 60000) {
+            try {
+                ByteArrayInputStream in = (ByteArrayInputStream) result[2];
+                byte[] body = new byte[in.available()];
+                int read = in.read(body);
+                String text = read > 0
+                        ? new String(body, 0, read, StandardCharsets.UTF_8)
+                        : "";
+                result[2] = new ByteArrayInputStream(body, 0,
+                        Math.max(read, 0));
+                if (text.contains("403")) {
+                    lastReinitMs = System.currentTimeMillis();
+                    SpiderLog.log("py-proxy-fix10 proxy 403 body, "
+                            + "re-init with same extend and retry site="
+                            + siteKey);
+                    callPythonMethod("init", lastInitCfg);
+                    Object[] retry = proxyLocalOnce(params);
+                    if (retry != null) return retry;
+                }
+            } catch (Throwable e) {
+                SpiderLog.log("py-proxy-fix10 re-init retry fail site="
+                        + siteKey + " cause=" + causeText(e));
+            }
+        }
+        return result;
+    }
+
+    private Object[] proxyLocalOnce(Map<String, String> params) {
         if (pyModule == null || params == null) return null;
         try {
             // TVBox/FongMi contract: params is a dict of strings

@@ -1365,8 +1365,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 2.5s, resume after rebuffer at 5s, prioritize time over
         // size so slow segments ride on buffered media instead
         // of erroring out to the mpv fallback.
+        // py-proxy-fix11: playback start threshold 2.5s -> 0.8s
+        // (first frame first; rebuffer resume stays 5s). The
+        // 20-90s hold is unchanged, so a slow first segment no
+        // longer waits for 2.5s of media before showing video.
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20000, 90000, 2500, 5000)
+                .setBufferDurationsMs(20000, 90000, 800, 5000)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         exoPlayer = new ExoPlayer.Builder(this)

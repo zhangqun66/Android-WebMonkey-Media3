@@ -128,7 +128,20 @@ class Spider:
             # self.local was bound to the shared "default" store for
             # every site. Rebind to this site's own store.
             try:
-                object.__setattr__(self, "local", LocalAdapter(value))
+                old_local = getattr(self, "local", None)
+                new_local = LocalAdapter(value)
+                # py-proxy-fix10: carry in-memory state over when
+                # the per-site store starts empty but the shared
+                # default store already holds this spider's data.
+                if (old_local is not None
+                        and not getattr(new_local, "_data", None)
+                        and getattr(old_local, "_data", None)):
+                    new_local._data = dict(old_local._data)
+                    try:
+                        new_local._save()
+                    except Exception:
+                        pass
+                object.__setattr__(self, "local", new_local)
             except Exception:
                 pass
 

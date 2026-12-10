@@ -147,6 +147,7 @@ public class ProxyHttpServer {
             InputStream in = null;
             OutputStream out = null;
             try {
+                try { socket.setTcpNoDelay(true); } catch (Throwable ignored) {}
                 in = socket.getInputStream();
                 out = socket.getOutputStream();
                 handle(in, out);
@@ -546,6 +547,9 @@ public class ProxyHttpServer {
             head.append("Content-Length: ").append(length).append("\r\n");
             head.append("Connection: close\r\n\r\n");
             out.write(head.toString().getBytes("ISO-8859-1"));
+            // py-proxy-fix11: headers out immediately, body follows
+            // in flushed chunks below instead of one big write.
+            out.flush();
             if (headOnly || length == 0) return;
             FileInputStream fis = new FileInputStream(file);
             try {
@@ -685,6 +689,9 @@ public class ProxyHttpServer {
             }
             head.append("Connection: close\r\n\r\n");
             out.write(head.toString().getBytes("ISO-8859-1"));
+            // py-proxy-fix11: headers out immediately, body follows
+            // in flushed chunks below instead of one big write.
+            out.flush();
             if (noBody) {
                 if (stream != null) {
                     try { stream.close(); } catch (IOException ignored) {}
@@ -718,7 +725,18 @@ public class ProxyHttpServer {
                     }
                 }
             } else {
-                out.write(bytes);
+                // py-proxy-fix11: materialised segment bodies
+                // (1.3-6MB from py sources) go out in 64KB flushed
+                // chunks so the player starts decoding the head of
+                // the segment while the tail is still being written,
+                // instead of one multi-MB write the socket buffers.
+                int off = 0;
+                while (off < bytes.length) {
+                    int n = Math.min(65536, bytes.length - off);
+                    out.write(bytes, off, n);
+                    out.flush();
+                    off += n;
+                }
             }
         }
 

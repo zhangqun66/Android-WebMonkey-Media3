@@ -1,0 +1,340 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java
+index ed1d492..2e88c36 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java
+@@ -147,6 +147,7 @@ public class ProxyHttpServer {
+             InputStream in = null;
+             OutputStream out = null;
+             try {
++                try { socket.setTcpNoDelay(true); } catch (Throwable ignored) {}
+                 in = socket.getInputStream();
+                 out = socket.getOutputStream();
+                 handle(in, out);
+@@ -546,6 +547,9 @@ public class ProxyHttpServer {
+             head.append("Content-Length: ").append(length).append("\r\n");
+             head.append("Connection: close\r\n\r\n");
+             out.write(head.toString().getBytes("ISO-8859-1"));
++            // py-proxy-fix11: headers out immediately, body follows
++            // in flushed chunks below instead of one big write.
++            out.flush();
+             if (headOnly || length == 0) return;
+             FileInputStream fis = new FileInputStream(file);
+             try {
+@@ -685,6 +689,9 @@ public class ProxyHttpServer {
+             }
+             head.append("Connection: close\r\n\r\n");
+             out.write(head.toString().getBytes("ISO-8859-1"));
++            // py-proxy-fix11: headers out immediately, body follows
++            // in flushed chunks below instead of one big write.
++            out.flush();
+             if (noBody) {
+                 if (stream != null) {
+                     try { stream.close(); } catch (IOException ignored) {}
+@@ -718,7 +725,18 @@ public class ProxyHttpServer {
+                     }
+                 }
+             } else {
+-                out.write(bytes);
++                // py-proxy-fix11: materialised segment bodies
++                // (1.3-6MB from py sources) go out in 64KB flushed
++                // chunks so the player starts decoding the head of
++                // the segment while the tail is still being written,
++                // instead of one multi-MB write the socket buffers.
++                int off = 0;
++                while (off < bytes.length) {
++                    int n = Math.min(65536, bytes.length - off);
++                    out.write(bytes, off, n);
++                    out.flush();
++                    off += n;
++                }
+             }
+         }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+index 2b31db9..c64311a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+@@ -361,6 +361,103 @@ public class SpiderEpisodePrefetch {
+         }
+     }
+ 
++
++    /**
++     * py-proxy-fix11: warm a playlist + its first segment through
++     * the local proxy (fills proxy single-flight/cache). Best
++     * effort only: any failure is logged and dropped, playback
++     * then fetches normally. Only lengths are logged.
++     */
++    private static void warmPlaylist(String key, String mediaUrl,
++            Map<String, String> headers) {
++        long t0 = System.currentTimeMillis();
++        String playlist = httpGetText(mediaUrl, headers);
++        if (playlist == null) {
++            SpiderLog.log("py-proxy-fix11 warm playlist fail key=" + shortKey(key));
++            return;
++        }
++        String seg = firstSegmentUrl(mediaUrl, playlist);
++        long segBytes = seg == null ? -1 : httpGetDiscard(seg, headers);
++        SpiderLog.log("py-proxy-fix11 warm playlist key=" + shortKey(key)
++                + " listBytes=" + playlist.length()
++                + " segBytes=" + segBytes
++                + " ms=" + (System.currentTimeMillis() - t0));
++    }
++
++    private static String firstSegmentUrl(String base, String playlist) {
++        String[] lines = playlist.split("\\r?\\n");
++        for (int i = 0; i < lines.length; i++) {
++            String line = lines[i].trim();
++            if (line.length() == 0 || line.startsWith("#")) continue;
++            try {
++                return new URL(new URL(base), line).toString();
++            } catch (Throwable e) {
++                return null;
++            }
++        }
++        return null;
++    }
++
++    private static String httpGetText(String url, Map<String, String> headers) {
++        HttpURLConnection conn = null;
++        try {
++            conn = (HttpURLConnection) new URL(url).openConnection();
++            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
++            conn.setReadTimeout(READ_TIMEOUT_MS);
++            applyHeaders(conn, headers);
++            if (conn.getResponseCode() != 200) return null;
++            InputStream in = conn.getInputStream();
++            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
++            byte[] chunk = new byte[8192];
++            int n;
++            while ((n = in.read(chunk)) != -1) {
++                buf.write(chunk, 0, n);
++                if (buf.size() > 1024 * 1024) break;
++            }
++            in.close();
++            return new String(buf.toByteArray(), "UTF-8");
++        } catch (Throwable e) {
++            return null;
++        } finally {
++            if (conn != null) conn.disconnect();
++        }
++    }
++
++    private static long httpGetDiscard(String url, Map<String, String> headers) {
++        HttpURLConnection conn = null;
++        try {
++            conn = (HttpURLConnection) new URL(url).openConnection();
++            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
++            conn.setReadTimeout(READ_TIMEOUT_MS);
++            applyHeaders(conn, headers);
++            if (conn.getResponseCode() != 200) return -1;
++            InputStream in = conn.getInputStream();
++            byte[] chunk = new byte[65536];
++            long total = 0;
++            int n;
++            while ((n = in.read(chunk)) != -1) total += n;
++            in.close();
++            return total;
++        } catch (Throwable e) {
++            return -1;
++        } finally {
++            if (conn != null) conn.disconnect();
++        }
++    }
++
++    private static void applyHeaders(HttpURLConnection conn,
++            Map<String, String> headers) {
++        if (headers == null) return;
++        for (Map.Entry<String, String> e : headers.entrySet()) {
++            if (e.getKey() != null && e.getValue() != null) {
++                try {
++                    conn.setRequestProperty(e.getKey(), e.getValue());
++                } catch (Throwable ignored) {
++                }
++            }
++        }
++    }
++
+     /**
+      * 下某一集的头部：先调 playerContent 拿直链（parse==1 要嗅探的跳过，
+      * m3u8 播放列表跳过），再用 Range 只拉开头 2MB 写进缓存。失败只记
+@@ -379,7 +476,20 @@ public class SpiderEpisodePrefetch {
+             if (info == null || info.url == null || info.url.length() == 0) return;
+             if (info.parse != 0) return;
+             String mediaUrl = info.url;
+-            if (isPlaylistUrl(mediaUrl)) return;
++            if (isPlaylistUrl(mediaUrl)) {
++                // py-proxy-fix11: playlist sources (yangshipin live)
++                // used to skip prefetch entirely, so tapping play
++                // paid playlist (2-7s) + first segment (whole
++                // 1.3-6MB) serially = ~13s to first frame. Warm
++                // both through the local proxy now: the proxy
++                // single-flight/cache then serves the player the
++                // same playlist and first segment instantly, and
++                // if the user taps play mid-warm the player joins
++                // the in-flight call instead of starting a second
++                // upstream signing round.
++                warmPlaylist(key, mediaUrl, info.headers);
++                return;
++            }
+             if (Thread.currentThread().isInterrupted()) return;
+ 
+             conn = (HttpURLConnection) new URL(mediaUrl).openConnection();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 8d12048..ef18fab 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1365,8 +1365,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // 2.5s, resume after rebuffer at 5s, prioritize time over
+         // size so slow segments ride on buffered media instead
+         // of erroring out to the mpv fallback.
++        // py-proxy-fix11: playback start threshold 2.5s -> 0.8s
++        // (first frame first; rebuffer resume stays 5s). The
++        // 20-90s hold is unchanged, so a slow first segment no
++        // longer waits for 2.5s of media before showing video.
+         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+-                .setBufferDurationsMs(20000, 90000, 2500, 5000)
++                .setBufferDurationsMs(20000, 90000, 800, 5000)
+                 .setPrioritizeTimeOverSizeThresholds(true)
+                 .build();
+         exoPlayer = new ExoPlayer.Builder(this)
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index 814380a..829228a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -60,6 +60,12 @@ public class WmPySpider extends Spider {
+     // (vs legitimately returning empty), so searchContent only falls
+     // back to the 2-arg form on a real TypeError, not on empty hits.
+     private volatile boolean lastCallFailed = false;
++    // py-proxy-fix10: cfg the py init() last received, kept so a
++    // 403 from the proxy path can re-init once with the exact
++    // same extend (dynamic py: the script path, cfgLen=42 for
++    // yangshipin.py -- unchanged by host-compat-audit1) and retry.
++    private volatile String lastInitCfg = null;
++    private volatile long lastReinitMs = 0;
+     private Object jsonModule = null; 
+ 
+     private Class<?> pythonClass;
+@@ -125,6 +131,7 @@ public class WmPySpider extends Spider {
+                 SpiderLog.log("host-compat-audit1 py extend inject fail: " + e);
+             }
+             injectProxyCapability();
++            lastInitCfg = cfg;
+             callPythonMethod("init", cfg);
+             SpiderLog.log("host-compat-audit1 py init done site=" + siteKey
+                     + " cfgLen=" + (cfg == null ? -1 : cfg.length())
+@@ -721,6 +728,45 @@ public class WmPySpider extends Spider {
+ 
+     @Override
+     public Object[] proxyLocal(Map<String, String> params) {
++        Object[] result = proxyLocalOnce(params);
++        // py-proxy-fix10: upstream 403 wrapped in the spider's
++        // 503 body (yangshipin "bk playlist HTTP 403") usually
++        // means stale login/token state. Re-init once with the
++        // same extend and retry the playlist; cooldown stops a
++        // 403 loop from re-signing on every segment.
++        if (result != null && result.length > 2
++                && result[0] instanceof Integer
++                && ((Integer) result[0]).intValue() >= 500
++                && result[2] instanceof ByteArrayInputStream
++                && lastInitCfg != null
++                && System.currentTimeMillis() - lastReinitMs > 60000) {
++            try {
++                ByteArrayInputStream in = (ByteArrayInputStream) result[2];
++                byte[] body = new byte[in.available()];
++                int read = in.read(body);
++                String text = read > 0
++                        ? new String(body, 0, read, StandardCharsets.UTF_8)
++                        : "";
++                result[2] = new ByteArrayInputStream(body, 0,
++                        Math.max(read, 0));
++                if (text.contains("403")) {
++                    lastReinitMs = System.currentTimeMillis();
++                    SpiderLog.log("py-proxy-fix10 proxy 403 body, "
++                            + "re-init with same extend and retry site="
++                            + siteKey);
++                    callPythonMethod("init", lastInitCfg);
++                    Object[] retry = proxyLocalOnce(params);
++                    if (retry != null) return retry;
++                }
++            } catch (Throwable e) {
++                SpiderLog.log("py-proxy-fix10 re-init retry fail site="
++                        + siteKey + " cause=" + causeText(e));
++            }
++        }
++        return result;
++    }
++
++    private Object[] proxyLocalOnce(Map<String, String> params) {
+         if (pyModule == null || params == null) return null;
+         try {
+             // TVBox/FongMi contract: params is a dict of strings
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/net.py b/android-studio-project/WebMonkey/src/main/python/base/net.py
+index 235d3c0..a75d960 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/net.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/net.py
+@@ -738,14 +738,30 @@ class LocalAdapter:
+                         base, safe[-80:] + "-" + digest + ".json")
+                     # host-compat-audit1: one-time migration from the
+                     # pre-hash filename so stored logins survive.
+-                    legacy = os.path.join(base, safe + ".json")
+-                    if (self._site_key == "default"
+-                            and not os.path.isfile(self._file)
+-                            and os.path.isfile(legacy)):
+-                        try:
+-                            os.replace(legacy, self._file)
+-                        except Exception:
+-                            pass
++                    # py-proxy-fix10: before host-compat-audit1 every
++                    # py spider's self.local was bound to the shared
++                    # "default" store (siteKey arrived after __init__
++                    # and never rebound), so logins/tokens/device ids
++                    # live in default.json. The audit rebound local
++                    # per site into a new hashed file but only
++                    # migrated default->default-hash, leaving every
++                    # real site with an empty store (yangshipin bk
++                    # playlist HTTP 403). Seed a missing per-site
++                    # file from the legacy candidates (copy, never
++                    # move the shared default store).
++                    if not os.path.isfile(self._file):
++                        candidates = [os.path.join(base, safe + ".json")]
++                        if self._site_key != "default":
++                            candidates.append(
++                                os.path.join(base, "default.json"))
++                        for legacy in candidates:
++                            if os.path.isfile(legacy):
++                                try:
++                                    import shutil
++                                    shutil.copyfile(legacy, self._file)
++                                except Exception:
++                                    pass
++                                break
+                     self._persistent = True
+         except Exception:
+             self._file = None
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/spider.py b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+index e1e6abf..de46fd4 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/spider.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+@@ -128,7 +128,20 @@ class Spider:
+             # self.local was bound to the shared "default" store for
+             # every site. Rebind to this site's own store.
+             try:
+-                object.__setattr__(self, "local", LocalAdapter(value))
++                old_local = getattr(self, "local", None)
++                new_local = LocalAdapter(value)
++                # py-proxy-fix10: carry in-memory state over when
++                # the per-site store starts empty but the shared
++                # default store already holds this spider's data.
++                if (old_local is not None
++                        and not getattr(new_local, "_data", None)
++                        and getattr(old_local, "_data", None)):
++                    new_local._data = dict(old_local._data)
++                    try:
++                        new_local._save()
++                    except Exception:
++                        pass
++                object.__setattr__(self, "local", new_local)
+             except Exception:
+                 pass
+ 

@@ -738,14 +738,30 @@ class LocalAdapter:
                         base, safe[-80:] + "-" + digest + ".json")
                     # host-compat-audit1: one-time migration from the
                     # pre-hash filename so stored logins survive.
-                    legacy = os.path.join(base, safe + ".json")
-                    if (self._site_key == "default"
-                            and not os.path.isfile(self._file)
-                            and os.path.isfile(legacy)):
-                        try:
-                            os.replace(legacy, self._file)
-                        except Exception:
-                            pass
+                    # py-proxy-fix10: before host-compat-audit1 every
+                    # py spider's self.local was bound to the shared
+                    # "default" store (siteKey arrived after __init__
+                    # and never rebound), so logins/tokens/device ids
+                    # live in default.json. The audit rebound local
+                    # per site into a new hashed file but only
+                    # migrated default->default-hash, leaving every
+                    # real site with an empty store (yangshipin bk
+                    # playlist HTTP 403). Seed a missing per-site
+                    # file from the legacy candidates (copy, never
+                    # move the shared default store).
+                    if not os.path.isfile(self._file):
+                        candidates = [os.path.join(base, safe + ".json")]
+                        if self._site_key != "default":
+                            candidates.append(
+                                os.path.join(base, "default.json"))
+                        for legacy in candidates:
+                            if os.path.isfile(legacy):
+                                try:
+                                    import shutil
+                                    shutil.copyfile(legacy, self._file)
+                                except Exception:
+                                    pass
+                                break
                     self._persistent = True
         except Exception:
             self._file = None

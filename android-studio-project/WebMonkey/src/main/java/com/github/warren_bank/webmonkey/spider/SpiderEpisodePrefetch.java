@@ -361,6 +361,103 @@ public class SpiderEpisodePrefetch {
         }
     }
 
+
+    /**
+     * py-proxy-fix11: warm a playlist + its first segment through
+     * the local proxy (fills proxy single-flight/cache). Best
+     * effort only: any failure is logged and dropped, playback
+     * then fetches normally. Only lengths are logged.
+     */
+    private static void warmPlaylist(String key, String mediaUrl,
+            Map<String, String> headers) {
+        long t0 = System.currentTimeMillis();
+        String playlist = httpGetText(mediaUrl, headers);
+        if (playlist == null) {
+            SpiderLog.log("py-proxy-fix11 warm playlist fail key=" + shortKey(key));
+            return;
+        }
+        String seg = firstSegmentUrl(mediaUrl, playlist);
+        long segBytes = seg == null ? -1 : httpGetDiscard(seg, headers);
+        SpiderLog.log("py-proxy-fix11 warm playlist key=" + shortKey(key)
+                + " listBytes=" + playlist.length()
+                + " segBytes=" + segBytes
+                + " ms=" + (System.currentTimeMillis() - t0));
+    }
+
+    private static String firstSegmentUrl(String base, String playlist) {
+        String[] lines = playlist.split("\\r?\\n");
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.length() == 0 || line.startsWith("#")) continue;
+            try {
+                return new URL(new URL(base), line).toString();
+            } catch (Throwable e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String httpGetText(String url, Map<String, String> headers) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            applyHeaders(conn, headers);
+            if (conn.getResponseCode() != 200) return null;
+            InputStream in = conn.getInputStream();
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = in.read(chunk)) != -1) {
+                buf.write(chunk, 0, n);
+                if (buf.size() > 1024 * 1024) break;
+            }
+            in.close();
+            return new String(buf.toByteArray(), "UTF-8");
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static long httpGetDiscard(String url, Map<String, String> headers) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            applyHeaders(conn, headers);
+            if (conn.getResponseCode() != 200) return -1;
+            InputStream in = conn.getInputStream();
+            byte[] chunk = new byte[65536];
+            long total = 0;
+            int n;
+            while ((n = in.read(chunk)) != -1) total += n;
+            in.close();
+            return total;
+        } catch (Throwable e) {
+            return -1;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static void applyHeaders(HttpURLConnection conn,
+            Map<String, String> headers) {
+        if (headers == null) return;
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null) {
+                try {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     /**
      * 下某一集的头部：先调 playerContent 拿直链（parse==1 要嗅探的跳过，
      * m3u8 播放列表跳过），再用 Range 只拉开头 2MB 写进缓存。失败只记
@@ -379,7 +476,20 @@ public class SpiderEpisodePrefetch {
             if (info == null || info.url == null || info.url.length() == 0) return;
             if (info.parse != 0) return;
             String mediaUrl = info.url;
-            if (isPlaylistUrl(mediaUrl)) return;
+            if (isPlaylistUrl(mediaUrl)) {
+                // py-proxy-fix11: playlist sources (yangshipin live)
+                // used to skip prefetch entirely, so tapping play
+                // paid playlist (2-7s) + first segment (whole
+                // 1.3-6MB) serially = ~13s to first frame. Warm
+                // both through the local proxy now: the proxy
+                // single-flight/cache then serves the player the
+                // same playlist and first segment instantly, and
+                // if the user taps play mid-warm the player joins
+                // the in-flight call instead of starting a second
+                // upstream signing round.
+                warmPlaylist(key, mediaUrl, info.headers);
+                return;
+            }
             if (Thread.currentThread().isInterrupted()) return;
 
             conn = (HttpURLConnection) new URL(mediaUrl).openConnection();

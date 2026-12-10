@@ -9,6 +9,9 @@ import com.github.warren_bank.webmonkey.spider.SpiderLog;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -43,6 +46,7 @@ public final class CdrmMseStream {
   private static final class Track {
     byte[] init = null;
     final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<byte[]>();
+    final ArrayDeque<byte[]> recent = new ArrayDeque<byte[]>(); // fix4 replay ring
     long bytes = 0L;
     int chunks = 0;
     int lastSeq = 0;
@@ -74,8 +78,8 @@ public final class CdrmMseStream {
   }
 
   private static void resetTracks() {
-    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; VIDEO.lastSeq = 0; }
-    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; AUDIO.lastSeq = 0; }
+    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.recent.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; VIDEO.lastSeq = 0; }
+    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.recent.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; AUDIO.lastSeq = 0; }
   }
 
   /**
@@ -183,10 +187,18 @@ public final class CdrmMseStream {
       if (seq > 0 && seq <= track.lastSeq && track.chunks > 0) return;
       if (seq > track.lastSeq) track.lastSeq = seq;
       if (isInit) {
+        boolean firstInit = track.init == null;
         track.init = data;
-        track.queue.clear();
-        SpiderLog.log("sniff-cdrm-js init track=" + (audio ? "audio" : "video")
-            + " bytes=" + data.length + " mime=" + mime);
+        SpiderLog.log("sniff-cdrm-js-fix4 init track=" + (audio ? "audio" : "video")
+            + " bytes=" + data.length + " first=" + firstInit);
+        // fix4: page player recreates MSE every ~16s and re-appends
+        // init. Clearing the queue + re-sending init mid-fMP4 broke
+        // mpv (gap + re-init = mosaic). Only the first init enters
+        // the stream; later inits only refresh the replay copy.
+        if (!firstInit) return;
+      } else {
+        track.recent.addLast(data);
+        while (track.recent.size() > 8) track.recent.pollFirst();
       }
       // Cap the backlog: a stalled player must not grow memory.
       while (track.queue.size() > 48) track.queue.poll();
@@ -210,6 +222,8 @@ public final class CdrmMseStream {
       private byte[] current = null;
       private int pos = 0;
       private boolean servedInit = false;
+      private List<byte[]> replay = null;
+      private int replayIdx = 0;
       private boolean closed = false;
       private long deadline = System.currentTimeMillis() + 30000L;
 
@@ -221,15 +235,30 @@ public final class CdrmMseStream {
               if (track.init != null) {
                 current = track.init;
                 pos = 0;
-                // The same init is also head of the queue on first
-                // connect; drop that copy so it is not sent twice.
                 if (track.queue.peek() == track.init) track.queue.poll();
+                // fix4: replay recent media after init on (re)connect
+                // so mpv/audio-add never start at a bare init followed
+                // by far-future tfdt. Queued copies are skipped by
+                // identity below.
+                replay = new ArrayList<byte[]>(track.recent);
+                replayIdx = 0;
+                SpiderLog.log("sniff-cdrm-js-fix4 proxy replay track=" + name
+                    + " chunks=" + replay.size());
                 continue;
               }
             }
           }
+          if (replay != null && replayIdx < replay.size()) {
+            current = replay.get(replayIdx++);
+            pos = 0;
+            continue;
+          }
           try {
             current = track.queue.poll(5L, TimeUnit.SECONDS);
+            // skip queued copies already replayed
+            while (current != null && replay != null && replay.contains(current)) {
+              current = track.queue.poll(5L, TimeUnit.SECONDS);
+            }
           } catch (InterruptedException e) {
             throw new IOException("interrupted");
           }
@@ -237,8 +266,7 @@ public final class CdrmMseStream {
           if (current != null && current.length == 0) return false; // stop()
           if (current == null) {
             if (!active) return false;
-            if (System.currentTimeMillis() > deadline
-                && track.chunks == 0) {
+            if (System.currentTimeMillis() > deadline) { // fix4: page stopped feeding
               SpiderLog.log("sniff-cdrm-js proxy timeout track=" + name);
               return false;
             }

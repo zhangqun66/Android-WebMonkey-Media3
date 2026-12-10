@@ -2631,6 +2631,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 SpiderLog.log("sniff-mpv-soft hwdec=no direct sniffed play");
             }
             mpv.setOptionString("ao", "audiotrack");
+            if (cdrmJs) {
+                // sniff-cdrm-js-fix4: live fMP4 over local proxy; give
+                // mpv a real cache so page append bursts do not starve it.
+                mpv.setOptionString("cache", "yes");
+                mpv.setOptionString("cache-secs", "30");
+                mpv.setOptionString("demuxer-max-bytes", "64MiB");
+                mpv.setOptionString("demuxer-readahead-secs", "20");
+                SpiderLog.log("sniff-cdrm-js-fix4 mpv cache options set");
+            }
             // 第 11 期 fix9：显式保住宽高比——默认本就是 yes，但全屏/小窗被压扁
             // 说明光靠默认不够（surface 被拉满窗口时 VO 可能跟着拉伸）；下面
             // layoutSurfaceToVideoAspect() 会把 surface 本身按视频比例定尺寸，

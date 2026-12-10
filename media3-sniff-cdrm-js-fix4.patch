@@ -1,0 +1,194 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+index f0dee0e..696048a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+@@ -9,6 +9,9 @@ import com.github.warren_bank.webmonkey.spider.SpiderLog;
+ import java.io.IOException;
+ import java.io.InputStream;
+ import java.lang.ref.WeakReference;
++import java.util.ArrayDeque;
++import java.util.ArrayList;
++import java.util.List;
+ import java.util.Locale;
+ import java.util.concurrent.LinkedBlockingQueue;
+ import java.util.concurrent.TimeUnit;
+@@ -43,6 +46,7 @@ public final class CdrmMseStream {
+   private static final class Track {
+     byte[] init = null;
+     final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<byte[]>();
++    final ArrayDeque<byte[]> recent = new ArrayDeque<byte[]>(); // fix4 replay ring
+     long bytes = 0L;
+     int chunks = 0;
+     int lastSeq = 0;
+@@ -74,8 +78,8 @@ public final class CdrmMseStream {
+   }
+ 
+   private static void resetTracks() {
+-    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; VIDEO.lastSeq = 0; }
+-    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; AUDIO.lastSeq = 0; }
++    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.recent.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; VIDEO.lastSeq = 0; }
++    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.recent.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; AUDIO.lastSeq = 0; }
+   }
+ 
+   /**
+@@ -183,10 +187,18 @@ public final class CdrmMseStream {
+       if (seq > 0 && seq <= track.lastSeq && track.chunks > 0) return;
+       if (seq > track.lastSeq) track.lastSeq = seq;
+       if (isInit) {
++        boolean firstInit = track.init == null;
+         track.init = data;
+-        track.queue.clear();
+-        SpiderLog.log("sniff-cdrm-js init track=" + (audio ? "audio" : "video")
+-            + " bytes=" + data.length + " mime=" + mime);
++        SpiderLog.log("sniff-cdrm-js-fix4 init track=" + (audio ? "audio" : "video")
++            + " bytes=" + data.length + " first=" + firstInit);
++        // fix4: page player recreates MSE every ~16s and re-appends
++        // init. Clearing the queue + re-sending init mid-fMP4 broke
++        // mpv (gap + re-init = mosaic). Only the first init enters
++        // the stream; later inits only refresh the replay copy.
++        if (!firstInit) return;
++      } else {
++        track.recent.addLast(data);
++        while (track.recent.size() > 8) track.recent.pollFirst();
+       }
+       // Cap the backlog: a stalled player must not grow memory.
+       while (track.queue.size() > 48) track.queue.poll();
+@@ -210,6 +222,8 @@ public final class CdrmMseStream {
+       private byte[] current = null;
+       private int pos = 0;
+       private boolean servedInit = false;
++      private List<byte[]> replay = null;
++      private int replayIdx = 0;
+       private boolean closed = false;
+       private long deadline = System.currentTimeMillis() + 30000L;
+ 
+@@ -221,15 +235,30 @@ public final class CdrmMseStream {
+               if (track.init != null) {
+                 current = track.init;
+                 pos = 0;
+-                // The same init is also head of the queue on first
+-                // connect; drop that copy so it is not sent twice.
+                 if (track.queue.peek() == track.init) track.queue.poll();
++                // fix4: replay recent media after init on (re)connect
++                // so mpv/audio-add never start at a bare init followed
++                // by far-future tfdt. Queued copies are skipped by
++                // identity below.
++                replay = new ArrayList<byte[]>(track.recent);
++                replayIdx = 0;
++                SpiderLog.log("sniff-cdrm-js-fix4 proxy replay track=" + name
++                    + " chunks=" + replay.size());
+                 continue;
+               }
+             }
+           }
++          if (replay != null && replayIdx < replay.size()) {
++            current = replay.get(replayIdx++);
++            pos = 0;
++            continue;
++          }
+           try {
+             current = track.queue.poll(5L, TimeUnit.SECONDS);
++            // skip queued copies already replayed
++            while (current != null && replay != null && replay.contains(current)) {
++              current = track.queue.poll(5L, TimeUnit.SECONDS);
++            }
+           } catch (InterruptedException e) {
+             throw new IOException("interrupted");
+           }
+@@ -237,8 +266,7 @@ public final class CdrmMseStream {
+           if (current != null && current.length == 0) return false; // stop()
+           if (current == null) {
+             if (!active) return false;
+-            if (System.currentTimeMillis() > deadline
+-                && track.chunks == 0) {
++            if (System.currentTimeMillis() > deadline) { // fix4: page stopped feeding
+               SpiderLog.log("sniff-cdrm-js proxy timeout track=" + name);
+               return false;
+             }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index c7d9f60..ed59efd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -2631,6 +2631,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 SpiderLog.log("sniff-mpv-soft hwdec=no direct sniffed play");
+             }
+             mpv.setOptionString("ao", "audiotrack");
++            if (cdrmJs) {
++                // sniff-cdrm-js-fix4: live fMP4 over local proxy; give
++                // mpv a real cache so page append bursts do not starve it.
++                mpv.setOptionString("cache", "yes");
++                mpv.setOptionString("cache-secs", "30");
++                mpv.setOptionString("demuxer-max-bytes", "64MiB");
++                mpv.setOptionString("demuxer-readahead-secs", "20");
++                SpiderLog.log("sniff-cdrm-js-fix4 mpv cache options set");
++            }
+             // 第 11 期 fix9：显式保住宽高比——默认本就是 yes，但全屏/小窗被压扁
+             // 说明光靠默认不够（surface 被拉满窗口时 VO 可能跟着拉伸）；下面
+             // layoutSurfaceToVideoAspect() 会把 surface 本身按视频比例定尺寸，
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 3357431..68dfb96 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -89,7 +89,7 @@
+           var vs = document.querySelectorAll('video');
+           for (var i = 0; i < vs.length; i++) {
+             var v = vs[i];
+-            out.push('paused=' + v.paused + ' ready=' + v.readyState
++            out.push('paused=' + v.paused + ' ready=' + v.readyState + ' t=' + (v.currentTime||0).toFixed(1) + ' buf=' + (v.buffered&&v.buffered.length?v.buffered.end(v.buffered.length-1).toFixed(1):'-')
+               + ' src=' + String(v.currentSrc || v.src || '').slice(0, 48));
+           }
+         } catch (e) {}
+@@ -123,11 +123,35 @@
+               if (vs[i].paused) { var pr = vs[i].play(); if (pr && pr.catch) pr.catch(function () {}); }
+             }
+           } catch (e) {}
++          // fix4: page is descrambler; keep it feeding while hidden.
++          // Muted+paused or currentTime stuck far behind buffered end
++          // makes hls.js stop appending (web spinning, native starves).
++          if (!cdrm.keepAlive) {
++            cdrm.keepAlive = setInterval(function () {
++              if (!cdrm.on) return;
++              try {
++                var vs2 = document.querySelectorAll('video');
++                for (var k = 0; k < vs2.length; k++) {
++                  var v2 = vs2[k];
++                  v2.muted = true;
++                  if (v2.buffered && v2.buffered.length) {
++                    var end = v2.buffered.end(v2.buffered.length - 1);
++                    if (end - v2.currentTime > 24) v2.currentTime = Math.max(0, end - 6);
++                  }
++                  if (v2.paused) { var p2 = v2.play(); if (p2 && p2.catch) p2.catch(function () {}); }
++                }
++              } catch (e) {}
++              if (now() - cdrm.diagAt > 10000) { cdrm.diagAt = now(); cdrmDiag('keepalive ' + cdrmStatus()); }
++            }, 2000);
++          }
+           var sent = 0;
+           ['video', 'audio'].forEach(function (tr) {
+             var ini = cdrm.init[tr];
+             if (ini) { cdrmSend(ini.mime, ini.seq, ini.data); sent++; }
+-            var rec = cdrm.recent[tr].slice(-2);
++            // fix4: flush ALL recent (was last 2): starting mid-GOP
++            // with missing references is the mosaic. Synchronous
++            // flush cannot interleave with live appends.
++            var rec = cdrm.recent[tr].slice();
+             for (var j = 0; j < rec.length; j++) {
+               cdrmSend(rec[j].mime, rec[j].seq, rec[j].data); sent++;
+             }
+@@ -137,6 +161,7 @@
+         },
+         stop: function () {
+           cdrm.on = false;
++          if (cdrm.keepAlive) { clearInterval(cdrm.keepAlive); cdrm.keepAlive = 0; }
+           cdrmBroadcast('stop');
+           try {
+             var vs = document.querySelectorAll('video');
+@@ -191,7 +216,7 @@
+                   cdrmDiag('init-seen track=' + tr + ' bytes=' + bytes.length + ' mime=' + mime);
+                 } else {
+                   cdrm.recent[tr].push({ mime: mime, seq: seq, data: bytes });
+-                  while (cdrm.recent[tr].length > 4) cdrm.recent[tr].shift();
++                  while (cdrm.recent[tr].length > 8) cdrm.recent[tr].shift(); // fix4: deeper replay
+                 }
+                 if (cdrm.appends <= 3 || now() - cdrm.diagAt > 10000) {
+                   cdrm.diagAt = now();

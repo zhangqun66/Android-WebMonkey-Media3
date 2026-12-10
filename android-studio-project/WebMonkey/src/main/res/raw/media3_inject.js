@@ -89,7 +89,7 @@
           var vs = document.querySelectorAll('video');
           for (var i = 0; i < vs.length; i++) {
             var v = vs[i];
-            out.push('paused=' + v.paused + ' ready=' + v.readyState
+            out.push('paused=' + v.paused + ' ready=' + v.readyState + ' t=' + (v.currentTime||0).toFixed(1) + ' buf=' + (v.buffered&&v.buffered.length?v.buffered.end(v.buffered.length-1).toFixed(1):'-')
               + ' src=' + String(v.currentSrc || v.src || '').slice(0, 48));
           }
         } catch (e) {}
@@ -123,11 +123,35 @@
               if (vs[i].paused) { var pr = vs[i].play(); if (pr && pr.catch) pr.catch(function () {}); }
             }
           } catch (e) {}
+          // fix4: page is descrambler; keep it feeding while hidden.
+          // Muted+paused or currentTime stuck far behind buffered end
+          // makes hls.js stop appending (web spinning, native starves).
+          if (!cdrm.keepAlive) {
+            cdrm.keepAlive = setInterval(function () {
+              if (!cdrm.on) return;
+              try {
+                var vs2 = document.querySelectorAll('video');
+                for (var k = 0; k < vs2.length; k++) {
+                  var v2 = vs2[k];
+                  v2.muted = true;
+                  if (v2.buffered && v2.buffered.length) {
+                    var end = v2.buffered.end(v2.buffered.length - 1);
+                    if (end - v2.currentTime > 24) v2.currentTime = Math.max(0, end - 6);
+                  }
+                  if (v2.paused) { var p2 = v2.play(); if (p2 && p2.catch) p2.catch(function () {}); }
+                }
+              } catch (e) {}
+              if (now() - cdrm.diagAt > 10000) { cdrm.diagAt = now(); cdrmDiag('keepalive ' + cdrmStatus()); }
+            }, 2000);
+          }
           var sent = 0;
           ['video', 'audio'].forEach(function (tr) {
             var ini = cdrm.init[tr];
             if (ini) { cdrmSend(ini.mime, ini.seq, ini.data); sent++; }
-            var rec = cdrm.recent[tr].slice(-2);
+            // fix4: flush ALL recent (was last 2): starting mid-GOP
+            // with missing references is the mosaic. Synchronous
+            // flush cannot interleave with live appends.
+            var rec = cdrm.recent[tr].slice();
             for (var j = 0; j < rec.length; j++) {
               cdrmSend(rec[j].mime, rec[j].seq, rec[j].data); sent++;
             }
@@ -137,6 +161,7 @@
         },
         stop: function () {
           cdrm.on = false;
+          if (cdrm.keepAlive) { clearInterval(cdrm.keepAlive); cdrm.keepAlive = 0; }
           cdrmBroadcast('stop');
           try {
             var vs = document.querySelectorAll('video');
@@ -191,7 +216,7 @@
                   cdrmDiag('init-seen track=' + tr + ' bytes=' + bytes.length + ' mime=' + mime);
                 } else {
                   cdrm.recent[tr].push({ mime: mime, seq: seq, data: bytes });
-                  while (cdrm.recent[tr].length > 4) cdrm.recent[tr].shift();
+                  while (cdrm.recent[tr].length > 8) cdrm.recent[tr].shift(); // fix4: deeper replay
                 }
                 if (cdrm.appends <= 3 || now() - cdrm.diagAt > 10000) {
                   cdrm.diagAt = now();

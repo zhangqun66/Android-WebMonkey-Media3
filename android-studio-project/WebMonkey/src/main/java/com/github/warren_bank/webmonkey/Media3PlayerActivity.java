@@ -274,18 +274,34 @@ public class Media3PlayerActivity extends Activity {
             String line;
             boolean endList = false;
             boolean isManifest = false;
+            boolean streamInf = false;
+            double totalDur = 0;
+            int segments = 0;
             int lines = 0;
             String variant = null;
-            while ((line = br.readLine()) != null && lines++ < 500) {
+            while ((line = br.readLine()) != null && lines++ < 4000) {
               if (line.startsWith("#EXTM3U")) isManifest = true;
-              if (line.startsWith("#EXT-X-ENDLIST")) { endList = true; break; }
-              // master playlist has no ENDLIST even for VOD; the
-              // verdict lives in the first variant media playlist.
+              if (line.startsWith("#EXT-X-ENDLIST")) endList = true;
+              if (line.startsWith("#EXT-X-STREAM-INF")) streamInf = true;
+              // sniff-live-directmpv2: CCTV live windows carry
+              // ENDLIST, so also weigh total duration / segment
+              // count; a short window is live, long VOD is not.
+              if (line.startsWith("#EXTINF:")) {
+                try {
+                  String v = line.substring(8);
+                  int comma = v.indexOf(',');
+                  if (comma >= 0) v = v.substring(0, comma);
+                  totalDur += Double.parseDouble(v.trim());
+                  segments++;
+                } catch (Throwable ignoredDur) {
+                }
+              }
+              // master playlist verdict lives in first variant.
               if (variant == null && line.length() > 0
                   && !line.startsWith("#")) variant = line.trim();
             }
             br.close();
-            if (isManifest && !endList && variant != null
+            if (isManifest && streamInf && variant != null
                 && !variant.contains(".ts")) {
               HttpURLConnection c2 = null;
               try {
@@ -301,10 +317,20 @@ public class Media3PlayerActivity extends Activity {
                       new InputStreamReader(c2.getInputStream(), "UTF-8"));
                   String l2;
                   int n2 = 0;
-                  while ((l2 = b2.readLine()) != null && n2++ < 2000) {
-                    if (l2.startsWith("#EXT-X-ENDLIST")) {
-                      endList = true;
-                      break;
+                  endList = false;
+                  totalDur = 0;
+                  segments = 0;
+                  while ((l2 = b2.readLine()) != null && n2++ < 4000) {
+                    if (l2.startsWith("#EXT-X-ENDLIST")) endList = true;
+                    if (l2.startsWith("#EXTINF:")) {
+                      try {
+                        String v = l2.substring(8);
+                        int comma = v.indexOf(',');
+                        if (comma >= 0) v = v.substring(0, comma);
+                        totalDur += Double.parseDouble(v.trim());
+                        segments++;
+                      } catch (Throwable ignoredDur2) {
+                      }
                     }
                   }
                   b2.close();
@@ -315,7 +341,11 @@ public class Media3PlayerActivity extends Activity {
               }
             }
             probed = isManifest;
-            live = isManifest && !endList;
+            live = isManifest && (!endList || totalDur < 120
+                || (segments > 0 && segments <= 12));
+            SpiderLog.log("sniff-live-directmpv2 probe dur="
+                + (int) totalDur + " segs=" + segments
+                + " endList=" + endList + " live=" + live);
           }
         } catch (Throwable ignored) {
         } finally {

@@ -413,6 +413,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     // 老播放页跳过来时只带这一个已解析地址，直接播，不再解析。
     private String playUrl = "";
+    // sniff-live-mpvfallback: sniffed live handed over after Media3
+    // software+hardware both failed; force mpv, do not bounce back.
+    private boolean forceMpvEngine = false;
     // 本集实际要播的地址（解析后；parse==1 时这里先是解析链接，嗅探出真地址后再换成它）。
     private String currentPlayUrl = "";
     // 本集是否经过嗅探：新候选地址进来时清零，嗅探回调里置 true（查看信息里显示“嗅探/直链”用）。
@@ -528,6 +531,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             String extraRef = safeStr(in.getStringExtra("referer"));
             if (extraUa.length() > 0) playHeaders.put("User-Agent", extraUa);
             if (extraRef.length() > 0) playHeaders.put("Referer", extraRef);
+            // sniff-live-mpvfallback: direct sniffed media also carries
+            // its cookie and the force-mpv marker.
+            String extraCookie = safeStr(in.getStringExtra("cookie"));
+            if (extraCookie.length() > 0) playHeaders.put("Cookie", extraCookie);
+            forceMpvEngine = in.getBooleanExtra("forceMpv", false);
+            if (forceMpvEngine) {
+                SpiderLog.log("sniff-live-mpvfallback force mpv direct play");
+            }
             try {
                 Object o = in.getSerializableExtra("eps");
                 if (o instanceof ArrayList) {
@@ -2114,6 +2125,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     private void switchEngine() {
+        // sniff-live-mpvfallback: manual switch lifts the forced mpv.
+        forceMpvEngine = false;
         boolean toMedia3 = !SpiderPlayerPrefs.isMedia3(this);
         SpiderPlayerPrefs.setEngine(this, toMedia3
                 ? SpiderPlayerPrefs.ENGINE_MEDIA3 : SpiderPlayerPrefs.ENGINE_MPV);
@@ -2480,7 +2493,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             currentLoadUrl = resolveLoadUrl(url);
             setButtonsEnabled(true);
             // 引擎在本页内选：Media3 用 ExoPlayer，mpv 走老路。
-            if (SpiderPlayerPrefs.isMedia3(this)) {
+            // sniff-live-mpvfallback: forced handover stays on mpv.
+            if (!forceMpvEngine && SpiderPlayerPrefs.isMedia3(this)) {
                 playWithExo();
                 return;
             }

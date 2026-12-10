@@ -122,6 +122,12 @@ public class Media3PlayerActivity extends Activity {
   // (mid-GOP start, slow segments) -> retry once preferring software.
   private boolean preferSoftwareDecoder = false;
   private boolean decoderRetried = false;
+  // sniff-live-mpvfallback: three-stage ladder for sniffed live HLS --
+  // software decoder (softfix default) -> hardware decoder -> mpv page.
+  // The soft decoder died with ERROR_CODE_UNSPECIFIED on CCTV live and
+  // the page just sat on the failure status; never stop there again.
+  private boolean hardwareFallback = false;
+  private boolean mpvFallbackDone = false;
   // sniff-live-videofix: audio plays but no picture (hw decoder black
   // screen with no error, or video track never selected). Watch for
   // the first rendered frame; on timeout retry software once.
@@ -149,10 +155,18 @@ public class Media3PlayerActivity extends Activity {
           + " soft=" + preferSoftwareDecoder);
       if (!decoderRetried) {
         decoderRetried = true;
-        preferSoftwareDecoder = true;
+        // sniff-live-mpvfallback: flip to the other decoder once
+        // (HLS starts software, so this is the hardware retry).
+        preferSoftwareDecoder = !preferSoftwareDecoder;
+        hardwareFallback = !preferSoftwareDecoder;
         firstFrameRendered = false;
+        if (isHlsUrl(mediaUrl)) startPositionMs = 0L;
+        SpiderLog.log("sniff-live-mpvfallback no frame, retry soft="
+            + preferSoftwareDecoder);
         releasePlayer();
         initPlayer();
+      } else if (isHlsUrl(mediaUrl)) {
+        switchToMpvFallback("no first frame");
       } else {
         showStatus("有声音没画面：软解也未出画\n点一下重试，按返回键退出");
       }
@@ -312,9 +326,9 @@ public class Media3PlayerActivity extends Activity {
       }
     });
 
-    // 蜘蛛播放页交过来的才显示“用 mpv 播放”：Media3 播不了就切 mpv 再试。
-    // 浏览器视频没有集信息，切不了 mpv，不显示。
-    if (fromSpider) {
+    // “用 mpv 播放”：蜘蛛来的交回集信息重解析；浏览器嗅探来的直接把
+    // 媒体地址 + headers 交给 mpv 页直播（sniff-live-mpvfallback）。
+    {
       btnMpv = new Button(this);
       btnMpv.setText("用 mpv 播放");
       btnMpv.setTextSize(13f);
@@ -768,13 +782,46 @@ public class Media3PlayerActivity extends Activity {
    * 只有从蜘蛛播放页交过来的才有这些信息，浏览器视频不会调到这里。
    */
   private void switchToMpv() {
-    if (!fromSpider) return;
-    SpiderPlayerPrefs.setEngine(this, SpiderPlayerPrefs.ENGINE_MPV);
+    switchToMpvFallback("manual");
+  }
+
+  /**
+   * sniff-live-mpvfallback: last stage of the ladder. Spider pages hand
+   * the episode back for re-resolve; sniffed browser media goes to the
+   * mpv page as a direct playUrl with the sniffed headers (UA/Referer/
+   * Cookie) and forceMpv so it does not bounce back to Media3.
+   */
+  private void switchToMpvFallback(String reason) {
+    if (mpvFallbackDone || isFinishing()) return;
+    mpvFallbackDone = true;
+    SpiderLog.log("sniff-live-mpvfallback switch to mpv reason=" + reason
+        + " fromSpider=" + fromSpider);
     try {
-      Intent in = buildMpvIntent(getSpiderEpIndex(), null, null);
+      Intent in;
+      if (fromSpider) {
+        SpiderPlayerPrefs.setEngine(this, SpiderPlayerPrefs.ENGINE_MPV);
+        in = buildMpvIntent(getSpiderEpIndex(), null, null);
+      } else {
+        in = new Intent(this,
+            com.github.warren_bank.webmonkey.spider.SpiderMpvPlayerActivity.class);
+        in.putExtra("playUrl", mediaUrl);
+        in.putExtra("forceMpv", true);
+        String title = getIntent().getStringExtra(EXTRA_TITLE);
+        if (title != null) in.putExtra(EXTRA_SPIDER_TITLE, title);
+        String ua = getIntent().getStringExtra(EXTRA_USER_AGENT);
+        if (ua != null) in.putExtra("userAgent", ua);
+        String ref = getIntent().getStringExtra(EXTRA_REFERER);
+        if (ref != null) in.putExtra("referer", ref);
+        String cookie = getIntent().getStringExtra(EXTRA_COOKIE);
+        if (cookie != null) in.putExtra("cookie", cookie);
+        String poster = getIntent().getStringExtra(EXTRA_POSTER);
+        if (poster != null) in.putExtra("poster", poster);
+      }
+      Toast.makeText(this, "已切到 mpv 播放", Toast.LENGTH_SHORT).show();
       startActivity(in);
       finish();
     } catch (Throwable e) {
+      mpvFallbackDone = false;
       Log.w(TAG, "switch to mpv failed: " + e.getMessage());
       Toast.makeText(this, "切 mpv 失败", Toast.LENGTH_SHORT).show();
     }
@@ -954,7 +1001,7 @@ public class Media3PlayerActivity extends Activity {
     if (player != null) return;
     // sniff-live-softfix: hw decoder renders first frame but mosaic on
     // this device for sniffed live HLS; default to software for HLS.
-    if (isHlsUrl(mediaUrl) && !preferSoftwareDecoder) {
+    if (isHlsUrl(mediaUrl) && !preferSoftwareDecoder && !hardwareFallback) {
       preferSoftwareDecoder = true;
       SpiderLog.log("sniff-live-softfix hls default software decoder");
     }
@@ -1075,16 +1122,33 @@ public class Media3PlayerActivity extends Activity {
       public void onPlayerError(PlaybackException error) {
         wasPlayingBeforeError = player != null && player.getPlayWhenReady();
         int errCode = error.errorCode;
-        if (!decoderRetried
-            && (errCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+        boolean decoderError =
+            errCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                 || errCode == PlaybackException.ERROR_CODE_DECODING_FAILED
-                || errCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)) {
-          decoderRetried = true;
-          preferSoftwareDecoder = true;
-          SpiderLog.log("sniff-live-greenfix decoder fail, retry software");
-          releasePlayer();
-          initPlayer();
-          return;
+                || errCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED;
+        // sniff-live-mpvfallback: sniffed live HLS climbs the ladder on
+        // ANY error (soft decoder died as ERROR_CODE_UNSPECIFIED):
+        // software -> hardware -> mpv page, never park on the status.
+        if (isHlsUrl(mediaUrl) || decoderError) {
+          if (!decoderRetried) {
+            decoderRetried = true;
+            preferSoftwareDecoder = !preferSoftwareDecoder;
+            hardwareFallback = !preferSoftwareDecoder;
+            firstFrameRendered = false;
+            if (isHlsUrl(mediaUrl)) startPositionMs = 0L;
+            SpiderLog.log("sniff-live-mpvfallback error "
+                + error.getErrorCodeName() + ", retry soft="
+                + preferSoftwareDecoder);
+            releasePlayer();
+            initPlayer();
+            return;
+          }
+          if (isHlsUrl(mediaUrl)) {
+            SpiderLog.log("sniff-live-mpvfallback error "
+                + error.getErrorCodeName() + " after decoder retry");
+            switchToMpvFallback(error.getErrorCodeName());
+            return;
+          }
         }
         Log.w(TAG, "playback error: " + error.getErrorCodeName() + " " + error.getMessage());
         showStatus("播放失败：" + error.getErrorCodeName() + "\n点一下重试，按返回键退出");

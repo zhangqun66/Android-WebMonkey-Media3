@@ -259,15 +259,15 @@ public class Media3PlayerActivity extends Activity {
     // plays natively via the sniffed-HLS direct-mpv path below,
     // and only total probe failure goes back to the web page.
     if (!fromSpider && isCdrmUrl(mediaUrl)) {
-      // sniff-cdrm-js: udrm is scrambled too (verified on device),
-      // so reuse the page itself as the descrambler: the injected
-      // MSE hook forwards descrambled fMP4 through the local proxy
-      // and mpv plays video + audio-add. The cdrm URL itself still
-      // never reaches a native player.
+      // sniff-cdrm-webonly2: MSE-captured chunks are still
+      // scrambled on device (mpv mosaic, web page disturbed), so
+      // native forwarding is stopped. Go straight back to the
+      // web page, the only place this stream plays correctly.
       cdrmWebOnly = true;
-      buildUi();
-      showStatus("央视加密流，正在用网页解扰…");
-      startCdrmJs();
+      SpiderLog.log("sniff-cdrm-webonly2 cdrm hls web only, back to page");
+      Toast.makeText(this, "央视加密流，只能在网页里播放",
+          Toast.LENGTH_LONG).show();
+      finish();
       return;
     }
 

@@ -65,7 +65,10 @@
     function cdrmDiag(msg) {
       try { if (api.mseDiag) api.mseDiag(String(msg).slice(0, 220)); } catch (e) {}
     }
-    if (isCctv) {
+    // sniff-cdrm-webonly2: captured MSE chunks are still scrambled
+    // and the hook disturbed web playback, so do not install it:
+    // no appendBuffer/addSourceBuffer wrapping on cctv/cntv at all.
+    if (false && isCctv) {
       var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] },
                    sb: 0, appends: 0, bytes: 0, diagAt: 0, queue: [], pumping: false };
       function cdrmTrack(mime) {
@@ -347,8 +350,7 @@
         st.last = url;
         st.lastTs = t;
         if (isCdrm(url)) {
-          /* sniff-cdrm-js: 页面是解扰机，不能停，静音继续播 */
-          try { v.muted = true; } catch (e) {}
+          /* sniff-cdrm-webonly2: 回网页播，不静音、不暂停页面 */
         } else {
           try { v.pause(); } catch (e) {}
         }

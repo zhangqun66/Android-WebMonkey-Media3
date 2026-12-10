@@ -1,0 +1,77 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+index 696048a..446cb94 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+@@ -69,6 +69,9 @@ public final class CdrmMseStream {
+ 
+   /** Called on every sniffed-play entry that knows the page WebView. */
+   public static void prepareIfCdrm(WebView webView, String mediaUrl) {
++    // sniff-cdrm-webonly2: forwarding stopped (captured chunks
++    // still scrambled); never flip active / keep the page alive.
++    if (true) return;
+     if (webView != null) pageRef = new WeakReference<WebView>(webView);
+     if (!isCdrmUrl(mediaUrl)) return;
+     resetTracks();
+@@ -87,6 +90,8 @@ public final class CdrmMseStream {
+    * @return false when no page WebView is registered any more.
+    */
+   public static boolean startForwarding() {
++    // sniff-cdrm-webonly2: native forwarding stopped, see above.
++    if (true) return false;
+     WebView page = pageRef == null ? null : pageRef.get();
+     if (page == null) {
+       SpiderLog.log("sniff-cdrm-js start fail no page");
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index e2817bf..6db8cfd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -259,15 +259,15 @@ public class Media3PlayerActivity extends Activity {
+     // plays natively via the sniffed-HLS direct-mpv path below,
+     // and only total probe failure goes back to the web page.
+     if (!fromSpider && isCdrmUrl(mediaUrl)) {
+-      // sniff-cdrm-js: udrm is scrambled too (verified on device),
+-      // so reuse the page itself as the descrambler: the injected
+-      // MSE hook forwards descrambled fMP4 through the local proxy
+-      // and mpv plays video + audio-add. The cdrm URL itself still
+-      // never reaches a native player.
++      // sniff-cdrm-webonly2: MSE-captured chunks are still
++      // scrambled on device (mpv mosaic, web page disturbed), so
++      // native forwarding is stopped. Go straight back to the
++      // web page, the only place this stream plays correctly.
+       cdrmWebOnly = true;
+-      buildUi();
+-      showStatus("央视加密流，正在用网页解扰…");
+-      startCdrmJs();
++      SpiderLog.log("sniff-cdrm-webonly2 cdrm hls web only, back to page");
++      Toast.makeText(this, "央视加密流，只能在网页里播放",
++          Toast.LENGTH_LONG).show();
++      finish();
+       return;
+     }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index b420624..d0c7e6b 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -65,7 +65,10 @@
+     function cdrmDiag(msg) {
+       try { if (api.mseDiag) api.mseDiag(String(msg).slice(0, 220)); } catch (e) {}
+     }
+-    if (isCctv) {
++    // sniff-cdrm-webonly2: captured MSE chunks are still scrambled
++    // and the hook disturbed web playback, so do not install it:
++    // no appendBuffer/addSourceBuffer wrapping on cctv/cntv at all.
++    if (false && isCctv) {
+       var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] },
+                    sb: 0, appends: 0, bytes: 0, diagAt: 0, queue: [], pumping: false };
+       function cdrmTrack(mime) {
+@@ -347,8 +350,7 @@
+         st.last = url;
+         st.lastTs = t;
+         if (isCdrm(url)) {
+-          /* sniff-cdrm-js: 页面是解扰机，不能停，静音继续播 */
+-          try { v.muted = true; } catch (e) {}
++          /* sniff-cdrm-webonly2: 回网页播，不静音、不暂停页面 */
+         } else {
+           try { v.pause(); } catch (e) {}
+         }

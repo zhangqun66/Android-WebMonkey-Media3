@@ -1,0 +1,207 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index 913220d..dcf890c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -47,6 +47,43 @@ public class SiteApi {
+     private final Map<String, String> spiderExts = new HashMap<String, String>();
+     private String lastError = "";
+ 
++    // py-proxy-fix6: process-wide cache for direct py/js file spiders.
++    // The per-instance spiders map above dies with its SiteApi, and
++    // SiteApi is rebuilt on every line apply / cold-start forced
++    // re-apply (SpiderLine.setApi(new SiteApi(...))). The proxy
++    // server meanwhile keeps dispatching through whichever SiteApi
++    // last called SpiderProxyServer.start(). So playerContent could
++    // build slug/seq mapping state on one WmPySpider instance while
++    // proxyLocal segment lookups ran on another fresh instance with
++    // an empty mapping -- yangshipin segments then 503 while the
++    // playlist keeps returning 200. TVBox keeps one spider instance
++    // per site for the whole process; do the same here: direct
++    // py/js spiders live in this static cache keyed by site key
++    // (absolute script path), shared by every SiteApi, and are only
++    // rebuilt when the script file signature or ext changes.
++    private static final Map<String, Spider> directSpiders =
++            new HashMap<String, Spider>();
++    private static final Map<String, String> directSpiderSigs =
++            new HashMap<String, String>();
++
++    private static String directSig(String path, String ext) {
++        long mtime = 0;
++        long len = 0;
++        try {
++            File f = new File(path);
++            mtime = f.lastModified();
++            len = f.length();
++        } catch (Throwable ignored) {
++        }
++        return mtime + "|" + len + "|" + (ext == null ? "" : ext);
++    }
++
++    private static int directInstanceId(Spider spider) {
++        return spider instanceof WmPySpider
++                ? ((WmPySpider) spider).getInstanceId()
++                : System.identityHashCode(spider);
++    }
++
+     public SiteApi(Context context, SpiderConfig config) {
+         this.appContext = context.getApplicationContext();
+         this.config = config;
+@@ -83,6 +120,10 @@ public class SiteApi {
+                     + " rebuild spider");
+             spiders.remove(site.getKey());
+             spiderExts.remove(site.getKey());
++            synchronized (directSpiders) {
++                directSpiders.remove(site.getKey());
++                directSpiderSigs.remove(site.getKey());
++            }
+             spider = null;
+         }
+         if (site.getType() == Site.TYPE_CMS) {
+@@ -156,6 +197,32 @@ public class SiteApi {
+         if (name != null && name.startsWith("/")) {
+             String lower = name.toLowerCase(java.util.Locale.US);
+             if (lower.endsWith(".py") || lower.endsWith(".js")) {
++                // py-proxy-fix6: reuse the process-wide instance so
++                // home/detail/playerContent/proxyLocal all share the
++                // same py object and its in-memory state, whichever
++                // SiteApi instance happens to serve the call.
++                String sig = directSig(name, ext);
++                synchronized (directSpiders) {
++                    Spider cached = directSpiders.get(site.getKey());
++                    if (cached != null && sig.equals(directSpiderSigs.get(site.getKey()))) {
++                        if (cached instanceof WmPySpider) {
++                            ((WmPySpider) cached).setSiteKey(site.getKey());
++                        }
++                        SpiderProxyServer.start(this);
++                        spiders.put(site.getKey(), cached);
++                        SpiderLog.log("py-proxy-fix6 instance reuse id="
++                                + directInstanceId(cached)
++                                + " site=" + site.getKey());
++                        return cached;
++                    }
++                    if (cached != null) {
++                        SpiderLog.log("py-proxy-fix6 instance rebuild id="
++                                + directInstanceId(cached)
++                                + " reason=file-or-ext-changed site=" + site.getKey());
++                        directSpiders.remove(site.getKey());
++                        directSpiderSigs.remove(site.getKey());
++                    }
++                }
+                 Spider direct = lower.endsWith(".py") ? new WmPySpider() : new WmJsSpider();
+                 // py-compat-fix2: dynamic site key is the absolute
+                 // script path; hand it to the py spider before init
+@@ -168,8 +235,14 @@ public class SiteApi {
+                 SpiderProxyServer.start(this);
+                 direct.init(appContext, ext);
+                 spiders.put(site.getKey(), direct);
++                synchronized (directSpiders) {
++                    directSpiders.put(site.getKey(), direct);
++                    directSpiderSigs.put(site.getKey(), sig);
++                }
+                 SpiderLog.log("native py/js direct run: " + site.getKey() + " -> "
+                         + (lower.endsWith(".py") ? "WmPySpider" : "WmJsSpider"));
++                SpiderLog.log("py-proxy-fix6 instance create id="
++                        + directInstanceId(direct) + " site=" + site.getKey());
+                 return direct;
+             }
+         }
+@@ -573,6 +646,13 @@ public class SiteApi {
+                         spiders.remove(siteKey);
+                         spiderExts.remove(siteKey);
+                     }
++                    // py-proxy-fix6: evict the process-wide direct
++                    // instance too, or getSpider would hand the same
++                    // stale spider straight back.
++                    synchronized (directSpiders) {
++                        directSpiders.remove(siteKey);
++                        directSpiderSigs.remove(siteKey);
++                    }
+                     Spider fresh = getSpider(site);
+                     String retryJson = fresh.categoryContent(tid, pg, filter, extend);
+                     SpiderLog.log("jar-category-fix1 retry done site=" + siteKey
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index 9d0c1d5..229290c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -20,6 +20,25 @@ import java.util.Map;
+ 
+ public class WmPySpider extends Spider {
+ 
++    // py-proxy-fix6: stable per-instance id so device logs can prove
++    // home/detail/playerContent/proxyLocal share one py object.
++    private static final java.util.concurrent.atomic.AtomicInteger NEXT_ID =
++            new java.util.concurrent.atomic.AtomicInteger(1);
++    private final int instanceId = NEXT_ID.getAndIncrement();
++
++    // py-proxy-fix6: one lock per spider instance. Playlist and
++    // segment proxyLocal calls arrive in parallel (media3) and
++    // interleave with playerContent on the same py object; stateful
++    // sources keep slug/seq mapping dicts and a requests session in
++    // instance variables, and Chaquopy releases the GIL on network
++    // waits, so unsynchronized calls mutate that state mid-lookup.
++    // Serialize every entry into Python on this instance.
++    private final Object pyLock = new Object();
++
++    public int getInstanceId() {
++        return instanceId;
++    }
++
+     private Object pyModule = null;
+     // py-compat-fix2: dynamic py site key (absolute script path).
+     // SiteApi sets it before init; without it base Spider.siteKey
+@@ -121,7 +140,7 @@ public class WmPySpider extends Spider {
+             "        sys.path.append(path_to_add)\n" + 
+             "    \n" +
+             "    file_path = '" + escapedFilePath + "'\n" +
+-            "    module_name = 'dynamic_spider_mod'\n" + 
++            "    module_name = 'dynamic_spider_mod_" + Integer.toHexString(filePath.hashCode()) + "'\n" +
+             "    \n" +
+             "    spec = importlib.util.spec_from_file_location(module_name, file_path)\n" +
+             "    if spec and spec.loader:\n" +
+@@ -191,6 +210,12 @@ public class WmPySpider extends Spider {
+     }
+ 
+     private String callPythonMethod(String funcName, Object... args) {
++        synchronized (pyLock) {
++            return callPythonMethodLocked(funcName, args);
++        }
++    }
++
++    private String callPythonMethodLocked(String funcName, Object... args) {
+         if (pyModule == null) {
+             SpiderLog.log("py-return-fix1 " + funcName + " pyModule null");
+             return "";
+@@ -431,7 +456,9 @@ public class WmPySpider extends Spider {
+                 if (done) return false;
+                 Object chunk;
+                 try {
+-                    chunk = safeCallAttr(iterator, "__next__");
++                    synchronized (pyLock) {
++                        chunk = safeCallAttr(iterator, "__next__");
++                    }
+                 } catch (Throwable e) {
+                     if (causeText(e).contains("StopIteration")) {
+                         done = true;
+@@ -573,7 +600,8 @@ public class WmPySpider extends Spider {
+             }
+             SpiderLog.log("py-proxy-fix4 proxyLocal ok via=" + via + " code=" + code
+                     + " mime=" + mime + " bytes=" + byteCount
+-                    + " headers=" + headers.size() + " site=" + siteKey);
++                    + " headers=" + headers.size() + " site=" + siteKey
++                    + " py-proxy-fix6 instance id=" + instanceId);
+             return new Object[]{Integer.valueOf(code), mime, bodyStream, headers};
+         } catch (Throwable e) {
+             SpiderLog.log("py-proxy-fix3 " + via + " normalize fail: " + causeText(e));
+@@ -583,6 +611,12 @@ public class WmPySpider extends Spider {
+ 
+     @Override
+     public Object[] proxyLocal(Map<String, String> params) {
++        synchronized (pyLock) {
++            return proxyLocalLocked(params);
++        }
++    }
++
++    private Object[] proxyLocalLocked(Map<String, String> params) {
+         if (pyModule == null || params == null) return null;
+         try {
+             // TVBox/FongMi contract: params is a dict of strings

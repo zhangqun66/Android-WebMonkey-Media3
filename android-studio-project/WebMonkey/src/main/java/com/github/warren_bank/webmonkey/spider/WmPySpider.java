@@ -20,6 +20,25 @@ import java.util.Map;
 
 public class WmPySpider extends Spider {
 
+    // py-proxy-fix6: stable per-instance id so device logs can prove
+    // home/detail/playerContent/proxyLocal share one py object.
+    private static final java.util.concurrent.atomic.AtomicInteger NEXT_ID =
+            new java.util.concurrent.atomic.AtomicInteger(1);
+    private final int instanceId = NEXT_ID.getAndIncrement();
+
+    // py-proxy-fix6: one lock per spider instance. Playlist and
+    // segment proxyLocal calls arrive in parallel (media3) and
+    // interleave with playerContent on the same py object; stateful
+    // sources keep slug/seq mapping dicts and a requests session in
+    // instance variables, and Chaquopy releases the GIL on network
+    // waits, so unsynchronized calls mutate that state mid-lookup.
+    // Serialize every entry into Python on this instance.
+    private final Object pyLock = new Object();
+
+    public int getInstanceId() {
+        return instanceId;
+    }
+
     private Object pyModule = null;
     // py-compat-fix2: dynamic py site key (absolute script path).
     // SiteApi sets it before init; without it base Spider.siteKey
@@ -121,7 +140,7 @@ public class WmPySpider extends Spider {
             "        sys.path.append(path_to_add)\n" + 
             "    \n" +
             "    file_path = '" + escapedFilePath + "'\n" +
-            "    module_name = 'dynamic_spider_mod'\n" + 
+            "    module_name = 'dynamic_spider_mod_" + Integer.toHexString(filePath.hashCode()) + "'\n" +
             "    \n" +
             "    spec = importlib.util.spec_from_file_location(module_name, file_path)\n" +
             "    if spec and spec.loader:\n" +
@@ -191,6 +210,12 @@ public class WmPySpider extends Spider {
     }
 
     private String callPythonMethod(String funcName, Object... args) {
+        synchronized (pyLock) {
+            return callPythonMethodLocked(funcName, args);
+        }
+    }
+
+    private String callPythonMethodLocked(String funcName, Object... args) {
         if (pyModule == null) {
             SpiderLog.log("py-return-fix1 " + funcName + " pyModule null");
             return "";
@@ -431,7 +456,9 @@ public class WmPySpider extends Spider {
                 if (done) return false;
                 Object chunk;
                 try {
-                    chunk = safeCallAttr(iterator, "__next__");
+                    synchronized (pyLock) {
+                        chunk = safeCallAttr(iterator, "__next__");
+                    }
                 } catch (Throwable e) {
                     if (causeText(e).contains("StopIteration")) {
                         done = true;
@@ -573,7 +600,8 @@ public class WmPySpider extends Spider {
             }
             SpiderLog.log("py-proxy-fix4 proxyLocal ok via=" + via + " code=" + code
                     + " mime=" + mime + " bytes=" + byteCount
-                    + " headers=" + headers.size() + " site=" + siteKey);
+                    + " headers=" + headers.size() + " site=" + siteKey
+                    + " py-proxy-fix6 instance id=" + instanceId);
             return new Object[]{Integer.valueOf(code), mime, bodyStream, headers};
         } catch (Throwable e) {
             SpiderLog.log("py-proxy-fix3 " + via + " normalize fail: " + causeText(e));
@@ -583,6 +611,12 @@ public class WmPySpider extends Spider {
 
     @Override
     public Object[] proxyLocal(Map<String, String> params) {
+        synchronized (pyLock) {
+            return proxyLocalLocked(params);
+        }
+    }
+
+    private Object[] proxyLocalLocked(Map<String, String> params) {
         if (pyModule == null || params == null) return null;
         try {
             // TVBox/FongMi contract: params is a dict of strings

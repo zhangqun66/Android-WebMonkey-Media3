@@ -1,0 +1,124 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 911c42e..4da4edf 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -27,6 +27,7 @@ import android.widget.TextView;
+ import android.widget.Toast;
+ 
+ import com.github.warren_bank.webmonkey.spider.SpiderHelper;
++import com.github.warren_bank.webmonkey.spider.SpiderLog;
+ import com.github.warren_bank.webmonkey.spider.SpiderPlayerPrefs;
+ 
+ import androidx.media3.common.AudioAttributes;
+@@ -39,7 +40,11 @@ import androidx.media3.common.VideoSize;
+ import androidx.media3.common.util.UnstableApi;
+ import androidx.media3.datasource.DefaultDataSource;
+ import androidx.media3.datasource.DefaultHttpDataSource;
++import androidx.media3.exoplayer.DefaultLoadControl;
+ import androidx.media3.exoplayer.DefaultRenderersFactory;
++import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
++import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
++import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
+ import androidx.media3.exoplayer.ExoPlayer;
+ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+ import androidx.media3.ui.AspectRatioFrameLayout;
+@@ -108,6 +113,10 @@ public class Media3PlayerActivity extends Activity {
+   private long startPositionMs;
+   private int resizeMode = RESIZE_FIT;
+   private boolean wasPlayingBeforeError;
++  // sniff-live-greenfix: hw decoder green/mosaic on sniffed live HLS
++  // (mid-GOP start, slow segments) -> retry once preferring software.
++  private boolean preferSoftwareDecoder = false;
++  private boolean decoderRetried = false;
+ 
+   // 从蜘蛛播放页交过来时为 true（带了 siteKey + epUrl），右上角出现“用 mpv 播放”。
+   private boolean fromSpider = false;
+@@ -920,7 +929,34 @@ public class Media3PlayerActivity extends Activity {
+     // （OMX.google.h264.decoder），还留在 Media3 里播。
+     DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this);
+     renderersFactory.setEnableDecoderFallback(true);
++    if (preferSoftwareDecoder) {
++      renderersFactory.setMediaCodecSelector(new MediaCodecSelector() {
++        @Override
++        public java.util.List<MediaCodecInfo> getDecoderInfos(String mimeType,
++            boolean requiresSecureDecoder, boolean requiresTunnelingDecoder)
++            throws MediaCodecUtil.DecoderQueryException {
++          java.util.List<MediaCodecInfo> infos = MediaCodecUtil.getDecoderInfos(
++              mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
++          java.util.Collections.sort(infos, new java.util.Comparator<MediaCodecInfo>() {
++            @Override
++            public int compare(MediaCodecInfo a, MediaCodecInfo b) {
++              if (a.hardwareAccelerated == b.hardwareAccelerated) return 0;
++              return a.hardwareAccelerated ? 1 : -1;
++            }
++          });
++          return infos;
++        }
++      });
++    }
++    // sniff-live-greenfix: sniffed live segments can take 15s; default
++    // load control starts on a partial GOP and hw decoder shows green
++    // mosaic. Hold more, start after 3s of media, resume at 6s.
++    DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
++      .setBufferDurationsMs(30000, 90000, 3000, 6000)
++      .setPrioritizeTimeOverSizeThresholds(true)
++      .build();
+     player = new ExoPlayer.Builder(this)
++      .setLoadControl(loadControl)
+       .setRenderersFactory(renderersFactory)
+       .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+       .build();
+@@ -952,6 +988,18 @@ public class Media3PlayerActivity extends Activity {
+       @Override
+       public void onPlayerError(PlaybackException error) {
+         wasPlayingBeforeError = player != null && player.getPlayWhenReady();
++        int errCode = error.errorCode;
++        if (!decoderRetried
++            && (errCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
++                || errCode == PlaybackException.ERROR_CODE_DECODING_FAILED
++                || errCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)) {
++          decoderRetried = true;
++          preferSoftwareDecoder = true;
++          SpiderLog.log("sniff-live-greenfix decoder fail, retry software");
++          releasePlayer();
++          initPlayer();
++          return;
++        }
+         Log.w(TAG, "playback error: " + error.getErrorCodeName() + " " + error.getMessage());
+         showStatus("播放失败：" + error.getErrorCodeName() + "\n点一下重试，按返回键退出");
+       }
+@@ -967,6 +1015,19 @@ public class Media3PlayerActivity extends Activity {
+ 
+   private MediaItem buildMediaItem() {
+     MediaItem.Builder builder = new MediaItem.Builder().setUri(mediaUrl);
++    // sniff-live-greenfix: live HLS start behind the live edge so the
++    // first segments are complete and begin at a keyframe, instead of
++    // joining mid-GOP at the edge (green screen / mosaic).
++    if (isHlsUrl(mediaUrl)) {
++      builder.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
++          .setTargetOffsetMs(15000)
++          .setMinOffsetMs(8000)
++          .setMaxOffsetMs(30000)
++          .setMinPlaybackSpeed(0.95f)
++          .setMaxPlaybackSpeed(1.05f)
++          .build());
++      SpiderLog.log("sniff-live-greenfix live hls targetOffset=15000");
++    }
+ 
+     if (mimeType != null) {
+       try {
+@@ -1008,6 +1069,14 @@ public class Media3PlayerActivity extends Activity {
+     return builder.build();
+   }
+ 
++  private static boolean isHlsUrl(String url) {
++    if (url == null) return false;
++    String lower = url.toLowerCase(Locale.US);
++    int cut = lower.indexOf('?');
++    String path = cut < 0 ? lower : lower.substring(0, cut);
++    return path.endsWith(".m3u8") || path.contains("/m3u8/");
++  }
++
+   private Map<String, String> buildHeaders() {
+     Map<String, String> headers = new HashMap<>();
+ 

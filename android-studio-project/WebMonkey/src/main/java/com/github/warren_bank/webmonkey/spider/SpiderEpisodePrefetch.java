@@ -362,25 +362,41 @@ public class SpiderEpisodePrefetch {
     }
 
 
+    // py-proxy-fix15: one playlist warm per site per 30s. Detail
+    // re-open / line recall re-ran the warm, and each warm is an
+    // upstream signing round on sources like yangshipin (403
+    // risk-control retries, 16-20s cold list). A failed warm is
+    // not retried either: playback fetches on its own rhythm.
+    private static final ConcurrentHashMap<String, Long> warmAt =
+            new ConcurrentHashMap<String, Long>();
+    private static final long WARM_COOLDOWN_MS = 30000;
+
     /**
-     * py-proxy-fix11: warm a playlist + its first segment through
-     * the local proxy (fills proxy single-flight/cache). Best
-     * effort only: any failure is logged and dropped, playback
-     * then fetches normally. Only lengths are logged.
+     * py-proxy-fix11: warm a playlist through the local proxy
+     * (fills proxy single-flight/cache). py-proxy-fix15: playlist
+     * only -- warming the first segment burned an upstream call
+     * for a seq the player usually no longer asks for (log:
+     * warm segBytes done, player segment still callMs=3.5s, no
+     * cache hit). Best effort only: any failure is logged and
+     * dropped, playback then fetches normally. Lengths only.
      */
-    private static void warmPlaylist(String key, String mediaUrl,
+    private static void warmPlaylist(String siteKey, String key, String mediaUrl,
             Map<String, String> headers) {
+        long now = System.currentTimeMillis();
+        Long last = warmAt.put(siteKey == null ? "" : siteKey, Long.valueOf(now));
+        if (last != null && now - last.longValue() < WARM_COOLDOWN_MS) {
+            SpiderLog.log("py-proxy-fix15 warm skipped cooldown key=" + shortKey(key));
+            return;
+        }
         long t0 = System.currentTimeMillis();
         String playlist = httpGetText(mediaUrl, headers);
         if (playlist == null) {
-            SpiderLog.log("py-proxy-fix11 warm playlist fail key=" + shortKey(key));
+            SpiderLog.log("py-proxy-fix15 warm playlist fail key=" + shortKey(key)
+                    + " ms=" + (System.currentTimeMillis() - t0));
             return;
         }
-        String seg = firstSegmentUrl(mediaUrl, playlist);
-        long segBytes = seg == null ? -1 : httpGetDiscard(seg, headers);
-        SpiderLog.log("py-proxy-fix11 warm playlist key=" + shortKey(key)
+        SpiderLog.log("py-proxy-fix15 warm playlist key=" + shortKey(key)
                 + " listBytes=" + playlist.length()
-                + " segBytes=" + segBytes
                 + " ms=" + (System.currentTimeMillis() - t0));
     }
 
@@ -403,7 +419,10 @@ public class SpiderEpisodePrefetch {
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(READ_TIMEOUT_MS);
+            // py-proxy-fix15: warm must not sit 15s+ on a cold
+            // playlist call; the proxy leader keeps running and
+            // fills the cache for the player's own retry.
+            conn.setReadTimeout(9000);
             applyHeaders(conn, headers);
             if (conn.getResponseCode() != 200) return null;
             InputStream in = conn.getInputStream();
@@ -487,7 +506,7 @@ public class SpiderEpisodePrefetch {
                 // if the user taps play mid-warm the player joins
                 // the in-flight call instead of starting a second
                 // upstream signing round.
-                warmPlaylist(key, mediaUrl, info.headers);
+                warmPlaylist(siteKey, key, mediaUrl, info.headers);
                 return;
             }
             if (Thread.currentThread().isInterrupted()) return;

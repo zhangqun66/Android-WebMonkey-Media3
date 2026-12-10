@@ -1,0 +1,277 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+index c64311a..9e009b6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+@@ -362,25 +362,41 @@ public class SpiderEpisodePrefetch {
+     }
+ 
+ 
++    // py-proxy-fix15: one playlist warm per site per 30s. Detail
++    // re-open / line recall re-ran the warm, and each warm is an
++    // upstream signing round on sources like yangshipin (403
++    // risk-control retries, 16-20s cold list). A failed warm is
++    // not retried either: playback fetches on its own rhythm.
++    private static final ConcurrentHashMap<String, Long> warmAt =
++            new ConcurrentHashMap<String, Long>();
++    private static final long WARM_COOLDOWN_MS = 30000;
++
+     /**
+-     * py-proxy-fix11: warm a playlist + its first segment through
+-     * the local proxy (fills proxy single-flight/cache). Best
+-     * effort only: any failure is logged and dropped, playback
+-     * then fetches normally. Only lengths are logged.
++     * py-proxy-fix11: warm a playlist through the local proxy
++     * (fills proxy single-flight/cache). py-proxy-fix15: playlist
++     * only -- warming the first segment burned an upstream call
++     * for a seq the player usually no longer asks for (log:
++     * warm segBytes done, player segment still callMs=3.5s, no
++     * cache hit). Best effort only: any failure is logged and
++     * dropped, playback then fetches normally. Lengths only.
+      */
+-    private static void warmPlaylist(String key, String mediaUrl,
++    private static void warmPlaylist(String siteKey, String key, String mediaUrl,
+             Map<String, String> headers) {
++        long now = System.currentTimeMillis();
++        Long last = warmAt.put(siteKey == null ? "" : siteKey, Long.valueOf(now));
++        if (last != null && now - last.longValue() < WARM_COOLDOWN_MS) {
++            SpiderLog.log("py-proxy-fix15 warm skipped cooldown key=" + shortKey(key));
++            return;
++        }
+         long t0 = System.currentTimeMillis();
+         String playlist = httpGetText(mediaUrl, headers);
+         if (playlist == null) {
+-            SpiderLog.log("py-proxy-fix11 warm playlist fail key=" + shortKey(key));
++            SpiderLog.log("py-proxy-fix15 warm playlist fail key=" + shortKey(key)
++                    + " ms=" + (System.currentTimeMillis() - t0));
+             return;
+         }
+-        String seg = firstSegmentUrl(mediaUrl, playlist);
+-        long segBytes = seg == null ? -1 : httpGetDiscard(seg, headers);
+-        SpiderLog.log("py-proxy-fix11 warm playlist key=" + shortKey(key)
++        SpiderLog.log("py-proxy-fix15 warm playlist key=" + shortKey(key)
+                 + " listBytes=" + playlist.length()
+-                + " segBytes=" + segBytes
+                 + " ms=" + (System.currentTimeMillis() - t0));
+     }
+ 
+@@ -403,7 +419,10 @@ public class SpiderEpisodePrefetch {
+         try {
+             conn = (HttpURLConnection) new URL(url).openConnection();
+             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+-            conn.setReadTimeout(READ_TIMEOUT_MS);
++            // py-proxy-fix15: warm must not sit 15s+ on a cold
++            // playlist call; the proxy leader keeps running and
++            // fills the cache for the player's own retry.
++            conn.setReadTimeout(9000);
+             applyHeaders(conn, headers);
+             if (conn.getResponseCode() != 200) return null;
+             InputStream in = conn.getInputStream();
+@@ -487,7 +506,7 @@ public class SpiderEpisodePrefetch {
+                 // if the user taps play mid-warm the player joins
+                 // the in-flight call instead of starting a second
+                 // upstream signing round.
+-                warmPlaylist(key, mediaUrl, info.headers);
++                warmPlaylist(siteKey, key, mediaUrl, info.headers);
+                 return;
+             }
+             if (Thread.currentThread().isInterrupted()) return;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 93f8253..5ace9c9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -244,7 +244,11 @@ public class SpiderProxyServer {
+         // playlist call may run beside it; serialising the
+         // playlist behind a 13s segment made segments expire.
+         private static final int GATE_LIMIT = 2;
+-        private static final long PLAYLIST_CACHE_MS = 1500;
++        // py-proxy-fix15: 1.5s -> 4s. The detail warm lands the
++        // playlist, the user taps play a beat later and the copy
++        // was already stale, so playback paid a second signing
++        // round. Live segment seqs stay fetchable well past 4s.
++        private static final long PLAYLIST_CACHE_MS = 4000;
+         private static final long SEGMENT_CACHE_MS = 180000;
+         private static final long CACHE_MAX_BYTES = 40L * 1024 * 1024;
+         private static final ConcurrentHashMap<String, Gate> gates =
+@@ -309,8 +313,18 @@ public class SpiderProxyServer {
+             InFlight mine = new InFlight();
+             InFlight existing = inFlight.putIfAbsent(key, mine);
+             if (existing != null) {
++                // py-proxy-fix15: a playlist follower (player
++                // joining the detail warm's cold call) must not
++                // sit the full 16-20s upstream wait -- the player
++                // read timeout fires first and recovery loops.
++                // Wait 8s, then serve the stale playlist if any,
++                // else a fast 503; the leader keeps running and
++                // fills the cache for the player's HLS retry.
++                boolean playlist = isPlaylist(params);
++                boolean finished = false;
+                 try {
+-                    existing.done.await(60, TimeUnit.SECONDS);
++                    finished = existing.done.await(playlist ? 8 : 60,
++                            TimeUnit.SECONDS);
+                 } catch (InterruptedException ignored) {
+                 }
+                 if (existing.shared != null) {
+@@ -318,6 +332,15 @@ public class SpiderProxyServer {
+                             + params.get("type") + " site=" + siteKey);
+                     return copyResult(existing.shared);
+                 }
++                if (playlist && !finished) {
++                    Object[] stale = cacheGet(key, 90000, true);
++                    SpiderLog.log("py-proxy-fix15 playlist follower fast fail stale="
++                            + (stale != null) + " site=" + siteKey);
++                    if (stale != null) return stale;
++                    return new Object[]{Integer.valueOf(503),
++                            "text/plain; charset=utf-8",
++                            "playlist warming".getBytes(StandardCharsets.UTF_8)};
++                }
+                 // Leader produced a stream / failure: fall through
+                 // and make our own call (not registered, one-off).
+                 return callGated(siteKey, spider, params, key, null);
+@@ -349,7 +372,23 @@ public class SpiderProxyServer {
+                 Gate raced = gates.putIfAbsent(siteKey, fresh);
+                 gate = raced != null ? raced : fresh;
+             }
+-            acquire(gate, playlist);
++            if (!acquire(gate, playlist)) {
++                // py-proxy-fix15: playlist queued behind a long
++                // segment call; fail fast (stale if held) instead
++                // of holding the player past its read timeout.
++                Object[] stale = cacheGet(key, 90000, true);
++                SpiderLog.log("py-proxy-fix15 playlist gate fast fail stale="
++                        + (stale != null) + " site=" + siteKey);
++                if (mine != null) {
++                    if (stale != null) mine.shared = copyResult(stale);
++                    inFlight.remove(key, mine);
++                    mine.done.countDown();
++                }
++                if (stale != null) return stale;
++                return new Object[]{Integer.valueOf(503),
++                        "text/plain; charset=utf-8",
++                        "playlist busy".getBytes(StandardCharsets.UTF_8)};
++            }
+             boolean gateHeldByStream = false;
+             try {
+                 Object[] rs = materialize(callWithRetry(siteKey, spider, params),
+@@ -589,7 +628,15 @@ public class SpiderProxyServer {
+                 if ("host".equals(key) || "connection".equals(key)
+                         || "accept-encoding".equals(key)
+                         || "x-wm-probe".equals(key) || "range".equals(key)
+-                        || "user-agent".equals(key) || "referer".equals(key)) continue;
++                        || "user-agent".equals(key) || "referer".equals(key)
++                        // py-proxy-fix15: per-request signing headers
++                        // (yangshipin UID/APPID/APPRANDOMSTR/APPSIGN)
++                        // differ between the detail warm and the
++                        // player, splitting single-flight/cache so
++                        // both paid an upstream signing round.
++                        || "uid".equals(key) || "appid".equals(key)
++                        || "apprandomstr".equals(key)
++                        || "appsign".equals(key)) continue;
+                 sb.append('\n').append(key).append('=').append(params.get(key));
+             }
+             return sb.toString();
+@@ -713,8 +760,12 @@ public class SpiderProxyServer {
+             }
+         }
+ 
+-        private void acquire(Gate gate, boolean playlist) {
+-            long deadline = System.currentTimeMillis() + 45000;
++        /** Returns false only for a playlist that waited past
++         *  its budget (py-proxy-fix15 fast fail); segments keep
++         *  the old proceed-anyway behaviour. */
++        private boolean acquire(Gate gate, boolean playlist) {
++            long deadline = System.currentTimeMillis()
++                    + (playlist ? 8000 : 45000);
+             synchronized (gate) {
+                 if (playlist) gate.playlistWaiting++;
+                 try {
+@@ -722,7 +773,10 @@ public class SpiderProxyServer {
+                             || (!playlist && gate.activeSegments >= 1)
+                             || (!playlist && gate.playlistWaiting > 0)) {
+                         long wait = deadline - System.currentTimeMillis();
+-                        if (wait <= 0) break;
++                        if (wait <= 0) {
++                            if (playlist) return false;
++                            break;
++                        }
+                         try {
+                             gate.wait(Math.min(wait, 500));
+                         } catch (InterruptedException ignored) {
+@@ -733,6 +787,7 @@ public class SpiderProxyServer {
+                 }
+                 gate.active++;
+                 if (!playlist) gate.activeSegments++;
++                return true;
+             }
+         }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+index 89e03fb..1154c71 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+@@ -200,8 +200,20 @@ public class SpiderSources {
+                 String name = fileName.substring(0, fileName.length() - suffix.length());
+                 if (name.length() == 0) name = fileName;
+                 String absPath = f.getAbsolutePath();
+-                // type 3，api 走现有 SiteApi 的 .py/.js 路径路由，ext 留空由 getSpider 填解析后路径。
+-                Site site = new Site(absPath, name, 3, "csp_" + absPath);
++                // py-proxy-fix15: same-name .json beside the script
++                // (yangshipin.json next to yangshipin.py) is the
++                // site ext, exactly like a config site's ext: it
++                // reaches py/js init(cfg) via buildPyExtJson.
++                // Dynamic sites previously always got the script
++                // path as cfg, so sources with JSON opts (wait /
++                // cast_wait / holdback) ran on slow defaults with
++                // no way to tune them. No .json = old behaviour.
++                // Scan-once rule unchanged: a new/edited .json
++                // needs an app restart, same as a new script.
++                String extJson = readSiblingExtJson(dir, name);
++                Site site = extJson == null
++                        ? new Site(absPath, name, 3, "csp_" + absPath)
++                        : new Site(absPath, name, 3, "csp_" + absPath, extJson);
+                 out.add(new Source(type, absPath, name, site, null));
+             }
+         } catch (Throwable e) {
+@@ -212,6 +224,42 @@ public class SpiderSources {
+         return out;
+     }
+ 
++    /**
++     * py-proxy-fix15: read <name>.json beside a dynamic py/js
++     * script as its ext. Only a JSON object/array up to 256KB
++     * counts; anything else (missing, invalid, oversized) returns
++     * null and the site keeps the old no-ext behaviour. Logs name
++     * + length only, never the content (may carry tokens).
++     */
++    private static String readSiblingExtJson(File dir, String name) {
++        try {
++            File f = new File(dir, name + ".json");
++            if (!f.isFile() || f.length() <= 0 || f.length() > 256 * 1024) return null;
++            InputStream is = new FileInputStream(f);
++            ByteArrayOutputStream buf = new ByteArrayOutputStream();
++            byte[] tmp = new byte[4096];
++            int n;
++            while ((n = is.read(tmp)) != -1) buf.write(tmp, 0, n);
++            is.close();
++            String content = new String(buf.toByteArray(), "UTF-8").trim();
++            if (content.startsWith("\uFEFF")) content = content.substring(1).trim();
++            if (content.startsWith("{")) {
++                new JSONObject(content);
++            } else if (content.startsWith("[")) {
++                new JSONArray(content);
++            } else {
++                return null;
++            }
++            SpiderLog.log("py-proxy-fix15 sibling ext json name=" + name
++                    + " len=" + content.length());
++            return content;
++        } catch (Throwable e) {
++            SpiderLog.log("py-proxy-fix15 sibling ext json ignored name=" + name
++                    + " err=" + e.getClass().getSimpleName());
++            return null;
++        }
++    }
++
+     /** 读 cj.json：{"api_site":[{"name","api","detail","bz","paichu"}]}，name/api 为空的跳过。 */
+     private static List<Source> scanCjSources() {
+         List<Source> out = new ArrayList<Source>();

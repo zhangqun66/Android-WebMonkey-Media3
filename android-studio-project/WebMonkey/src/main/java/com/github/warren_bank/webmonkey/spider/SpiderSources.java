@@ -200,8 +200,20 @@ public class SpiderSources {
                 String name = fileName.substring(0, fileName.length() - suffix.length());
                 if (name.length() == 0) name = fileName;
                 String absPath = f.getAbsolutePath();
-                // type 3，api 走现有 SiteApi 的 .py/.js 路径路由，ext 留空由 getSpider 填解析后路径。
-                Site site = new Site(absPath, name, 3, "csp_" + absPath);
+                // py-proxy-fix15: same-name .json beside the script
+                // (yangshipin.json next to yangshipin.py) is the
+                // site ext, exactly like a config site's ext: it
+                // reaches py/js init(cfg) via buildPyExtJson.
+                // Dynamic sites previously always got the script
+                // path as cfg, so sources with JSON opts (wait /
+                // cast_wait / holdback) ran on slow defaults with
+                // no way to tune them. No .json = old behaviour.
+                // Scan-once rule unchanged: a new/edited .json
+                // needs an app restart, same as a new script.
+                String extJson = readSiblingExtJson(dir, name);
+                Site site = extJson == null
+                        ? new Site(absPath, name, 3, "csp_" + absPath)
+                        : new Site(absPath, name, 3, "csp_" + absPath, extJson);
                 out.add(new Source(type, absPath, name, site, null));
             }
         } catch (Throwable e) {
@@ -210,6 +222,42 @@ public class SpiderSources {
             SpiderLog.log("host-compat-audit1 sources scan dir fail dir=" + dirPath + " err=" + e);
         }
         return out;
+    }
+
+    /**
+     * py-proxy-fix15: read <name>.json beside a dynamic py/js
+     * script as its ext. Only a JSON object/array up to 256KB
+     * counts; anything else (missing, invalid, oversized) returns
+     * null and the site keeps the old no-ext behaviour. Logs name
+     * + length only, never the content (may carry tokens).
+     */
+    private static String readSiblingExtJson(File dir, String name) {
+        try {
+            File f = new File(dir, name + ".json");
+            if (!f.isFile() || f.length() <= 0 || f.length() > 256 * 1024) return null;
+            InputStream is = new FileInputStream(f);
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] tmp = new byte[4096];
+            int n;
+            while ((n = is.read(tmp)) != -1) buf.write(tmp, 0, n);
+            is.close();
+            String content = new String(buf.toByteArray(), "UTF-8").trim();
+            if (content.startsWith("\uFEFF")) content = content.substring(1).trim();
+            if (content.startsWith("{")) {
+                new JSONObject(content);
+            } else if (content.startsWith("[")) {
+                new JSONArray(content);
+            } else {
+                return null;
+            }
+            SpiderLog.log("py-proxy-fix15 sibling ext json name=" + name
+                    + " len=" + content.length());
+            return content;
+        } catch (Throwable e) {
+            SpiderLog.log("py-proxy-fix15 sibling ext json ignored name=" + name
+                    + " err=" + e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     /** 读 cj.json：{"api_site":[{"name","api","detail","bz","paichu"}]}，name/api 为空的跳过。 */

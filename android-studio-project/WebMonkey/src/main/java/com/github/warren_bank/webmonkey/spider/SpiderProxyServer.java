@@ -244,7 +244,11 @@ public class SpiderProxyServer {
         // playlist call may run beside it; serialising the
         // playlist behind a 13s segment made segments expire.
         private static final int GATE_LIMIT = 2;
-        private static final long PLAYLIST_CACHE_MS = 1500;
+        // py-proxy-fix15: 1.5s -> 4s. The detail warm lands the
+        // playlist, the user taps play a beat later and the copy
+        // was already stale, so playback paid a second signing
+        // round. Live segment seqs stay fetchable well past 4s.
+        private static final long PLAYLIST_CACHE_MS = 4000;
         private static final long SEGMENT_CACHE_MS = 180000;
         private static final long CACHE_MAX_BYTES = 40L * 1024 * 1024;
         private static final ConcurrentHashMap<String, Gate> gates =
@@ -309,14 +313,33 @@ public class SpiderProxyServer {
             InFlight mine = new InFlight();
             InFlight existing = inFlight.putIfAbsent(key, mine);
             if (existing != null) {
+                // py-proxy-fix15: a playlist follower (player
+                // joining the detail warm's cold call) must not
+                // sit the full 16-20s upstream wait -- the player
+                // read timeout fires first and recovery loops.
+                // Wait 8s, then serve the stale playlist if any,
+                // else a fast 503; the leader keeps running and
+                // fills the cache for the player's HLS retry.
+                boolean playlist = isPlaylist(params);
+                boolean finished = false;
                 try {
-                    existing.done.await(60, TimeUnit.SECONDS);
+                    finished = existing.done.await(playlist ? 8 : 60,
+                            TimeUnit.SECONDS);
                 } catch (InterruptedException ignored) {
                 }
                 if (existing.shared != null) {
                     SpiderLog.log("py-proxy-fix5 singleflight shared type="
                             + params.get("type") + " site=" + siteKey);
                     return copyResult(existing.shared);
+                }
+                if (playlist && !finished) {
+                    Object[] stale = cacheGet(key, 90000, true);
+                    SpiderLog.log("py-proxy-fix15 playlist follower fast fail stale="
+                            + (stale != null) + " site=" + siteKey);
+                    if (stale != null) return stale;
+                    return new Object[]{Integer.valueOf(503),
+                            "text/plain; charset=utf-8",
+                            "playlist warming".getBytes(StandardCharsets.UTF_8)};
                 }
                 // Leader produced a stream / failure: fall through
                 // and make our own call (not registered, one-off).
@@ -349,7 +372,23 @@ public class SpiderProxyServer {
                 Gate raced = gates.putIfAbsent(siteKey, fresh);
                 gate = raced != null ? raced : fresh;
             }
-            acquire(gate, playlist);
+            if (!acquire(gate, playlist)) {
+                // py-proxy-fix15: playlist queued behind a long
+                // segment call; fail fast (stale if held) instead
+                // of holding the player past its read timeout.
+                Object[] stale = cacheGet(key, 90000, true);
+                SpiderLog.log("py-proxy-fix15 playlist gate fast fail stale="
+                        + (stale != null) + " site=" + siteKey);
+                if (mine != null) {
+                    if (stale != null) mine.shared = copyResult(stale);
+                    inFlight.remove(key, mine);
+                    mine.done.countDown();
+                }
+                if (stale != null) return stale;
+                return new Object[]{Integer.valueOf(503),
+                        "text/plain; charset=utf-8",
+                        "playlist busy".getBytes(StandardCharsets.UTF_8)};
+            }
             boolean gateHeldByStream = false;
             try {
                 Object[] rs = materialize(callWithRetry(siteKey, spider, params),
@@ -589,7 +628,15 @@ public class SpiderProxyServer {
                 if ("host".equals(key) || "connection".equals(key)
                         || "accept-encoding".equals(key)
                         || "x-wm-probe".equals(key) || "range".equals(key)
-                        || "user-agent".equals(key) || "referer".equals(key)) continue;
+                        || "user-agent".equals(key) || "referer".equals(key)
+                        // py-proxy-fix15: per-request signing headers
+                        // (yangshipin UID/APPID/APPRANDOMSTR/APPSIGN)
+                        // differ between the detail warm and the
+                        // player, splitting single-flight/cache so
+                        // both paid an upstream signing round.
+                        || "uid".equals(key) || "appid".equals(key)
+                        || "apprandomstr".equals(key)
+                        || "appsign".equals(key)) continue;
                 sb.append('\n').append(key).append('=').append(params.get(key));
             }
             return sb.toString();
@@ -713,8 +760,12 @@ public class SpiderProxyServer {
             }
         }
 
-        private void acquire(Gate gate, boolean playlist) {
-            long deadline = System.currentTimeMillis() + 45000;
+        /** Returns false only for a playlist that waited past
+         *  its budget (py-proxy-fix15 fast fail); segments keep
+         *  the old proceed-anyway behaviour. */
+        private boolean acquire(Gate gate, boolean playlist) {
+            long deadline = System.currentTimeMillis()
+                    + (playlist ? 8000 : 45000);
             synchronized (gate) {
                 if (playlist) gate.playlistWaiting++;
                 try {
@@ -722,7 +773,10 @@ public class SpiderProxyServer {
                             || (!playlist && gate.activeSegments >= 1)
                             || (!playlist && gate.playlistWaiting > 0)) {
                         long wait = deadline - System.currentTimeMillis();
-                        if (wait <= 0) break;
+                        if (wait <= 0) {
+                            if (playlist) return false;
+                            break;
+                        }
                         try {
                             gate.wait(Math.min(wait, 500));
                         } catch (InterruptedException ignored) {
@@ -733,6 +787,7 @@ public class SpiderProxyServer {
                 }
                 gate.active++;
                 if (!playlist) gate.activeSegments++;
+                return true;
             }
         }
 

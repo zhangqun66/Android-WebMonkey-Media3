@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- sniff-live-videofix2: media3 1.5.1 PlayerView has no setSurfaceType();
+     surface_type only via XML. TextureView avoids SurfaceView black/green
+     screen on some devices for sniffed live HLS while audio plays. -->
+<androidx.media3.ui.PlayerView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:surface_type="texture_view" />

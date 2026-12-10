@@ -1,0 +1,50 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 6950b8c..036538e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -17,6 +17,7 @@ import android.util.Log;
+ import android.util.Rational;
+ import android.view.GestureDetector;
+ import android.view.Gravity;
++import android.view.LayoutInflater;
+ import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+@@ -268,7 +269,10 @@ public class Media3PlayerActivity extends Activity {
+       ViewGroup.LayoutParams.MATCH_PARENT, defaultWindowHeight()));
+     root.addView(videoContainer);
+ 
+-    playerView = new PlayerView(this);
++    // sniff-live-videofix2: inflate so app:surface_type="texture_view"
++    // applies (media3 1.5.1 has no PlayerView.setSurfaceType()).
++    playerView = (PlayerView) LayoutInflater.from(this)
++      .inflate(R.layout.view_media3_player, videoContainer, false);
+     playerView.setLayoutParams(new FrameLayout.LayoutParams(
+       ViewGroup.LayoutParams.MATCH_PARENT,
+       ViewGroup.LayoutParams.MATCH_PARENT
+@@ -276,9 +280,6 @@ public class Media3PlayerActivity extends Activity {
+     playerView.setUseController(true);
+     playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+     playerView.setKeepContentOnPlayerReset(true);
+-    // sniff-live-videofix: SurfaceView goes black on some devices for
+-    // sniffed live HLS while audio plays; TextureView renders reliably.
+-    playerView.setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW);
+     playerView.setResizeMode(resizeMode);
+     playerView.setFocusable(true);
+     // 控制条右下角的全屏按钮：点一下智能全屏（按视频横竖屏 + 铺满），
+diff --git a/android-studio-project/WebMonkey/src/main/res/layout/view_media3_player.xml b/android-studio-project/WebMonkey/src/main/res/layout/view_media3_player.xml
+new file mode 100644
+index 0000000..23dd5fa
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/res/layout/view_media3_player.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- sniff-live-videofix2: media3 1.5.1 PlayerView has no setSurfaceType();
++     surface_type only via XML. TextureView avoids SurfaceView black/green
++     screen on some devices for sniffed live HLS while audio plays. -->
++<androidx.media3.ui.PlayerView
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    app:surface_type="texture_view" />

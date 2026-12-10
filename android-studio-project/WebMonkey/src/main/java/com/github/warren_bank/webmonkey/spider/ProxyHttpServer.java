@@ -230,7 +230,7 @@ public class ProxyHttpServer {
                     if (length > 0 && length <= 1024 * 1024) {
                         byte[] body = readFully(in, length);
                         if (body != null) {
-                            params.putAll(parseQuery(new String(body, "ISO-8859-1")));
+                            params.putAll(parseForm(new String(body, "ISO-8859-1")));
                         }
                     }
                 }
@@ -388,8 +388,24 @@ public class ProxyHttpServer {
         }
     }
 
-    /** query 字符串解析（application/x-www-form-urlencoded 规则：+ 为空格）。 */
+    /**
+     * query 字符串解析。py-proxy-fix5: TVBox 的 NanoHTTPD 对 query 只做
+     * percent 解码（decodePercent），'+' 保持原样；只有 POST 表单体才按
+     * form 规则把 '+' 解成空格。我们之前对 query 用 URLDecoder，参数值
+     * 里未编码的 '+'（base64 的 src/token 常见）会被改成空格，上游签名
+     * 校验失败回 503——播一会儿才撞上含 '+' 的分片地址，与央视频日志
+     * 吻合。query 改 percent-only，POST 表单走 parseForm 保持原规则。
+     */
     public static Map<String, String> parseQuery(String query) {
+        return parsePairs(query, false);
+    }
+
+    /** POST 表单体解析（application/x-www-form-urlencoded：+ 为空格）。 */
+    public static Map<String, String> parseForm(String body) {
+        return parsePairs(body, true);
+    }
+
+    private static Map<String, String> parsePairs(String query, boolean plusAsSpace) {
         Map<String, String> params = new LinkedHashMap<String, String>();
         if (query == null || query.length() == 0) return params;
         String[] pairs = query.split("&");
@@ -405,14 +421,52 @@ public class ProxyHttpServer {
             } else {
                 key = pair;
             }
-            try {
-                key = URLDecoder.decode(key, "UTF-8");
-                value = URLDecoder.decode(value, "UTF-8");
-            } catch (Exception ignored) {
+            if (plusAsSpace) {
+                try {
+                    key = URLDecoder.decode(key, "UTF-8");
+                    value = URLDecoder.decode(value, "UTF-8");
+                } catch (Exception ignored) {
+                }
+            } else {
+                key = decodePercent(key);
+                value = decodePercent(value);
             }
             params.put(key, value);
         }
         return params;
+    }
+
+    /** percent 解码（%XX 按 UTF-8 字节还原，'+' 不动，非法 % 原样保留）。 */
+    private static String decodePercent(String text) {
+        if (text == null || text.indexOf('%') < 0) return text;
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '%' && i + 2 < text.length()) {
+                int hi = Character.digit(text.charAt(i + 1), 16);
+                int lo = Character.digit(text.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    bytes.write((hi << 4) + lo);
+                    i += 2;
+                    continue;
+                }
+            }
+            if (c < 128) {
+                bytes.write(c);
+            } else {
+                try {
+                    byte[] encoded = String.valueOf(c).getBytes("UTF-8");
+                    bytes.write(encoded, 0, encoded.length);
+                } catch (Exception ignored) {
+                    bytes.write('?');
+                }
+            }
+        }
+        try {
+            return new String(bytes.toByteArray(), "UTF-8");
+        } catch (Exception ignored) {
+            return text;
+        }
     }
 
     private static String getHeaderIgnoreCase(Map<String, String> headers, String name) {

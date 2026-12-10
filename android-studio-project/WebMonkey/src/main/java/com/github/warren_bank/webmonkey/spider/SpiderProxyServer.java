@@ -8,7 +8,16 @@ import com.github.catvod.crawler.Spider;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -189,28 +198,277 @@ public class SpiderProxyServer {
             }
             Spider spider = api.getSpider(site);
             if (spider == null) throw new IllegalStateException("proxy spider is null: " + siteKey);
+            logParamsShape(siteKey, params);
+            return callProxyLocal(siteKey, spider, params);
+        }
+
+
+        // ---- py-proxy-fix5: concurrency gate + single-flight +
+        // short cache + backoff retry for py/js proxyLocal.
+        //
+        // Device evidence (yangshipin CCTV9, 2026-12-10 18:50):
+        // playlist proxyLocal takes ~3s per call (source signs /
+        // auths upstream every time), media3 fetches playlist and
+        // segments in parallel, and the same segment is requested
+        // more than once (identical byte counts repeat). ~20s in,
+        // segment calls start returning the source's own 503 and
+        // keep failing on immediate retry, yet the same segment
+        // succeeds seconds later -- upstream rate limiting /
+        // single-use token burn from duplicate concurrent calls.
+        // TVBox survives because its player+loader path issues
+        // fewer duplicate calls. Host-side mitigation:
+        // - per-site gate: at most 2 concurrent proxyLocal calls,
+        //   playlist (type=m3u8) jumps ahead of waiting segments
+        //   so the live playlist never goes stale behind segments;
+        // - single-flight: identical in-flight requests share one
+        //   spider call instead of hammering upstream twice;
+        // - short cache: 200 byte[]/String bodies cached (playlist
+        //   1.5s to absorb probe+player duplicate burst, segments
+        //   180s so a re-requested segment never re-hits upstream);
+        // - 503/502 backoff retry 0.4/1/2s (fix4 retried once).
+        // Stream bodies (generators) are never cached or shared.
+        private static final int GATE_LIMIT = 2;
+        private static final long PLAYLIST_CACHE_MS = 1500;
+        private static final long SEGMENT_CACHE_MS = 180000;
+        private static final long CACHE_MAX_BYTES = 40L * 1024 * 1024;
+        private static final ConcurrentHashMap<String, Gate> gates =
+                new ConcurrentHashMap<String, Gate>();
+        private static final ConcurrentHashMap<String, InFlight> inFlight =
+                new ConcurrentHashMap<String, InFlight>();
+        private static final Map<String, Cached> cache =
+                new LinkedHashMap<String, Cached>(16, 0.75f, true);
+        private static long cacheBytes = 0;
+        private static final Set<String> loggedShapes =
+                Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+
+        private static class Gate {
+            int active = 0;
+            int playlistWaiting = 0;
+        }
+
+        private static class InFlight {
+            final CountDownLatch done = new CountDownLatch(1);
+            volatile Object[] shared = null;
+        }
+
+        private static class Cached {
+            Object[] result;
+            long expiresAt;
+            long bytes;
+        }
+
+        /** Log params key names + value lengths once per shape. No values. */
+        private void logParamsShape(String siteKey, Map<String, String> params) {
+            List<String> keys = new ArrayList<String>(params.keySet());
+            Collections.sort(keys);
+            String shape = siteKey + "|" + params.get("type") + "|" + keys;
+            if (!loggedShapes.add(shape)) return;
+            StringBuilder lens = new StringBuilder();
+            for (String key : keys) {
+                String value = params.get(key);
+                if (value != null && value.length() > 24) {
+                    if (lens.length() > 0) lens.append(',');
+                    lens.append(key).append('=').append(value.length());
+                }
+            }
+            SpiderLog.log("py-proxy-fix5 params keys=" + keys + " longLens=" + lens
+                    + " site=" + siteKey);
+        }
+
+        private Object[] callProxyLocal(String siteKey, Spider spider,
+                                        Map<String, String> params) throws Exception {
+            String key = requestKey(siteKey, params);
+            Object[] hit = cacheGet(key);
+            if (hit != null) {
+                SpiderLog.log("py-proxy-fix5 cache hit type=" + params.get("type")
+                        + " site=" + siteKey);
+                return hit;
+            }
+            InFlight mine = new InFlight();
+            InFlight existing = inFlight.putIfAbsent(key, mine);
+            if (existing != null) {
+                try {
+                    existing.done.await(60, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                if (existing.shared != null) {
+                    SpiderLog.log("py-proxy-fix5 singleflight shared type="
+                            + params.get("type") + " site=" + siteKey);
+                    return copyResult(existing.shared);
+                }
+                // Leader produced a stream / failure: fall through
+                // and make our own call (not registered, one-off).
+                return callGated(siteKey, spider, params, key, null);
+            }
+            try {
+                return callGated(siteKey, spider, params, key, mine);
+            } finally {
+                inFlight.remove(key, mine);
+                mine.done.countDown();
+            }
+        }
+
+        private Object[] callGated(String siteKey, Spider spider,
+                                   Map<String, String> params, String key,
+                                   InFlight mine) throws Exception {
+            boolean playlist = isPlaylist(params);
+            Gate gate = gates.get(siteKey);
+            if (gate == null) {
+                Gate fresh = new Gate();
+                Gate raced = gates.putIfAbsent(siteKey, fresh);
+                gate = raced != null ? raced : fresh;
+            }
+            acquire(gate, playlist);
+            try {
+                Object[] rs = callWithRetry(siteKey, spider, params);
+                if (rs == null) {
+                    throw new IllegalStateException("proxyLocal returned null, site="
+                            + siteKey + " do=" + params.get("do"));
+                }
+                if (isShareable(rs)) {
+                    cachePut(key, rs, playlist);
+                    if (mine != null) mine.shared = copyResult(rs);
+                }
+                return rs;
+            } finally {
+                release(gate);
+            }
+        }
+
+        private Object[] callWithRetry(String siteKey, Spider spider,
+                                       Map<String, String> params) throws Exception {
+            long[] backoff = new long[]{400, 1000, 2000};
             Object[] rs = spider.proxyLocal(params);
-            // py-proxy-fix4: live segment proxies (yangshipin)
-            // intermittently return their own 503 for one segment;
-            // TVBox player retries the segment, media3 treats 503
-            // as fatal and falls back. Retry the spider call once
-            // here so a transient upstream 503 does not kill live
-            // playback. Body stream of the failed attempt is unread.
-            if (rs != null && rs.length > 0 && rs[0] instanceof Number
-                    && ((Number) rs[0]).intValue() == 503) {
-                SpiderLog.log("py-proxy-fix4 proxy 503 retry type=" + params.get("type")
+            for (int i = 0; i < backoff.length && isRetryable(rs); i++) {
+                SpiderLog.log("py-proxy-fix5 proxy " + statusOf(rs) + " retry "
+                        + (i + 1) + "/" + backoff.length + " type=" + params.get("type")
                         + " site=" + siteKey);
                 try {
-                    Thread.sleep(400);
+                    Thread.sleep(backoff[i]);
                 } catch (InterruptedException ignored) {
                 }
                 Object[] retry = spider.proxyLocal(params);
                 if (retry != null) rs = retry;
             }
-            if (rs == null) {
-                throw new IllegalStateException("proxyLocal returned null, site=" + siteKey + " do=" + params.get("do"));
-            }
             return rs;
+        }
+
+        private boolean isRetryable(Object[] rs) {
+            int status = statusOf(rs);
+            return status == 503 || status == 502;
+        }
+
+        private int statusOf(Object[] rs) {
+            if (rs != null && rs.length > 0 && rs[0] instanceof Number) {
+                return ((Number) rs[0]).intValue();
+            }
+            return -1;
+        }
+
+        private boolean isPlaylist(Map<String, String> params) {
+            String type = params.get("type");
+            return "m3u8".equals(type) || "hls".equals(type);
+        }
+
+        private boolean isShareable(Object[] rs) {
+            if (statusOf(rs) != 200 || rs.length < 3) return false;
+            Object body = rs[2];
+            if (body instanceof byte[]) return ((byte[]) body).length <= 8 * 1024 * 1024;
+            if (body instanceof String) return ((String) body).length() <= 1024 * 1024;
+            return false;
+        }
+
+        private long bodyBytes(Object[] rs) {
+            Object body = rs.length > 2 ? rs[2] : null;
+            if (body instanceof byte[]) return ((byte[]) body).length;
+            if (body instanceof String) return ((String) body).length() * 2L;
+            return 0;
+        }
+
+        private Object[] copyResult(Object[] rs) {
+            Object[] copy = new Object[rs.length];
+            System.arraycopy(rs, 0, copy, 0, rs.length);
+            if (rs.length > 3 && rs[3] instanceof Map) {
+                copy[3] = new LinkedHashMap<String, String>((Map<String, String>) rs[3]);
+            }
+            return copy;
+        }
+
+        private String requestKey(String siteKey, Map<String, String> params) {
+            List<String> keys = new ArrayList<String>(params.keySet());
+            Collections.sort(keys);
+            StringBuilder sb = new StringBuilder(siteKey);
+            for (String key : keys) {
+                // Volatile per-connection headers must not split
+                // otherwise identical requests.
+                if ("host".equals(key) || "connection".equals(key)
+                        || "accept-encoding".equals(key)) continue;
+                sb.append('\n').append(key).append('=').append(params.get(key));
+            }
+            return sb.toString();
+        }
+
+        private Object[] cacheGet(String key) {
+            synchronized (cache) {
+                Cached cached = cache.get(key);
+                if (cached == null) return null;
+                if (System.currentTimeMillis() > cached.expiresAt) {
+                    cache.remove(key);
+                    cacheBytes -= cached.bytes;
+                    return null;
+                }
+                return copyResult(cached.result);
+            }
+        }
+
+        private void cachePut(String key, Object[] rs, boolean playlist) {
+            long bytes = bodyBytes(rs);
+            synchronized (cache) {
+                Cached old = cache.remove(key);
+                if (old != null) cacheBytes -= old.bytes;
+                Cached cached = new Cached();
+                cached.result = copyResult(rs);
+                cached.bytes = bytes;
+                cached.expiresAt = System.currentTimeMillis()
+                        + (playlist ? PLAYLIST_CACHE_MS : SEGMENT_CACHE_MS);
+                cache.put(key, cached);
+                cacheBytes += bytes;
+                Iterator<Map.Entry<String, Cached>> it = cache.entrySet().iterator();
+                while ((cacheBytes > CACHE_MAX_BYTES || cache.size() > 12) && it.hasNext()) {
+                    Map.Entry<String, Cached> eldest = it.next();
+                    if (eldest.getKey().equals(key)) break;
+                    cacheBytes -= eldest.getValue().bytes;
+                    it.remove();
+                }
+            }
+        }
+
+        private void acquire(Gate gate, boolean playlist) {
+            long deadline = System.currentTimeMillis() + 45000;
+            synchronized (gate) {
+                if (playlist) gate.playlistWaiting++;
+                try {
+                    while (gate.active >= GATE_LIMIT
+                            || (!playlist && gate.playlistWaiting > 0)) {
+                        long wait = deadline - System.currentTimeMillis();
+                        if (wait <= 0) break;
+                        try {
+                            gate.wait(Math.min(wait, 500));
+                        } catch (InterruptedException ignored) {
+                        }
+                    }
+                } finally {
+                    if (playlist) gate.playlistWaiting--;
+                }
+                gate.active++;
+            }
+        }
+
+        private void release(Gate gate) {
+            synchronized (gate) {
+                if (gate.active > 0) gate.active--;
+                gate.notifyAll();
+            }
         }
 
         private boolean endsWithSp(String value, String sp) {

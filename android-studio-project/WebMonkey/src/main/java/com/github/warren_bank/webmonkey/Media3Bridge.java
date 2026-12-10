@@ -88,6 +88,10 @@ public final class Media3Bridge {
       return "bad-payload";
     }
 
+    // sniff-cdrm-js: register the page (and keep it alive) before
+    // the player opens; CDRM descramble happens in this page.
+    CdrmMseStream.prepareIfCdrm(webView, url);
+
     activity.runOnUiThread(new Runnable() {
       @Override
       public void run() {
@@ -99,6 +103,12 @@ public final class Media3Bridge {
     });
 
     return "ok";
+  }
+
+  /** sniff-cdrm-js: descrambled fMP4 chunk from the page MSE hook. */
+  @JavascriptInterface
+  public void mseChunk(String mime, int seq, String base64) {
+    CdrmMseStream.onChunk(mime, seq, base64);
   }
 
   private String mergeCookie(String url, String jsCookie) {

@@ -261,6 +261,7 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
       cookie = CookieManager.getInstance().getCookie(mediaUrl);
     } catch (Exception ignored) {}
 
+    CdrmMseStream.prepareIfCdrm(webView, mediaUrl);
     boolean started = Media3Launcher.launch(activity, mediaUrl, pageUrl, ua, cookie);
     if (started) {
       try {

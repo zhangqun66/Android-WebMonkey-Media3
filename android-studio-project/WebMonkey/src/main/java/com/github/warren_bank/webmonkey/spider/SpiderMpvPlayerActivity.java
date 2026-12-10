@@ -416,6 +416,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // sniff-live-mpvfallback: sniffed live handed over after Media3
     // software+hardware both failed; force mpv, do not bounce back.
     private boolean forceMpvEngine = false;
+    // sniff-cdrm-js: external descrambled audio fMP4 (proxy) + marker.
+    private String cdrmAudioUrl = "";
+    private boolean cdrmJs = false;
+    private boolean cdrmAudioAdded = false;
     // 本集实际要播的地址（解析后；parse==1 时这里先是解析链接，嗅探出真地址后再换成它）。
     private String currentPlayUrl = "";
     // 本集是否经过嗅探：新候选地址进来时清零，嗅探回调里置 true（查看信息里显示“嗅探/直链”用）。
@@ -536,6 +540,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             String extraCookie = safeStr(in.getStringExtra("cookie"));
             if (extraCookie.length() > 0) playHeaders.put("Cookie", extraCookie);
             forceMpvEngine = in.getBooleanExtra("forceMpv", false);
+            cdrmAudioUrl = safeStr(in.getStringExtra("audioUrl"));
+            cdrmJs = in.getBooleanExtra("cdrmJs", false);
             if (forceMpvEngine) {
                 SpiderLog.log("sniff-live-mpvfallback force mpv direct play");
             }
@@ -3003,6 +3009,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             String loadUrl = currentLoadUrl == null || currentLoadUrl.length() == 0
                     ? currentPlayUrl : currentLoadUrl;
             mpv.command(new String[]{"loadfile", loadUrl});
+            // sniff-cdrm-js: attach the descrambled audio track.
+            if (cdrmJs && cdrmAudioUrl.length() > 0 && !cdrmAudioAdded) {
+                cdrmAudioAdded = true;
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            if (mpv != null) {
+                                mpv.command(new String[]{"audio-add", cdrmAudioUrl, "select"});
+                                SpiderLog.log("sniff-cdrm-js audio-add sent");
+                            }
+                        } catch (Throwable e) {
+                            SpiderLog.log("sniff-cdrm-js audio-add fail " + e);
+                        }
+                    }
+                }, 1500L);
+            }
         } catch (Throwable e) {
             SpiderLog.log("native mpvplayer fail loadfile " + e);
             dumpMpvLog();
@@ -8140,6 +8162,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
         // fix16（B）：记一次销毁时的 finishing，下轮日志定回调顺序。
         SpiderLog.log("native mpvplayer onDestroy finishing=" + isFinishing());
+        // sniff-cdrm-js: stop page forwarding + unmute the page.
+        if (cdrmJs) {
+            try { com.github.warren_bank.webmonkey.CdrmMseStream.stop(); }
+            catch (Throwable ignored) {}
+        }
         // fix58：退出播放，停掉无用的预取线程，清掉本集的中继登记。
         try {
             SpiderEpisodePrefetch.cancelAll();

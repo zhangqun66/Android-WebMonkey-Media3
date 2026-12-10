@@ -51,6 +51,95 @@
       };
     } catch (e) {}
 
+
+    /* sniff-cdrm-js: 央视 CDRM 解扰在页面 JS/WASM 里，解扰后经
+       hls.js transmux 成 fMP4 喂 MSE。拦截 appendBuffer 拿到解扰后
+       的 init+媒体块，转发给原生播放器（本地代理 -> mpv）。
+       只在 cctv/cntv 域名装 hook，其他站零开销。 */
+    var isCctv = /(^|\.)(cctv|cntv)\.cn$/i.test(location.hostname || '');
+    function isCdrm(u) {
+      if (!isHttp(u)) return false;
+      var path = u.split('?')[0].toLowerCase();
+      return path.indexOf('cdrmld') >= 0 || path.indexOf('/cdrm') >= 0;
+    }
+    if (isCctv && window.MediaSource && window.SourceBuffer && api.mseChunk) {
+      var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] } };
+      function cdrmTrack(mime) {
+        return /audio/i.test(mime || '') ? 'audio' : 'video';
+      }
+      function cdrmB64(bytes) {
+        var out = '';
+        for (var i = 0; i < bytes.length; i += 32768) {
+          out += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+        }
+        return btoa(out);
+      }
+      function cdrmSend(mime, seq, bytes) {
+        try { api.mseChunk(mime || '', seq, cdrmB64(bytes)); } catch (e) {}
+      }
+      window.__wmCdrm = {
+        start: function () {
+          cdrm.on = true;
+          try {
+            var vs = document.querySelectorAll('video');
+            for (var i = 0; i < vs.length; i++) { vs[i].muted = true; }
+          } catch (e) {}
+          var sent = 0;
+          ['video', 'audio'].forEach(function (tr) {
+            var ini = cdrm.init[tr];
+            if (ini) { cdrmSend(ini.mime, ini.seq, ini.data); sent++; }
+            var rec = cdrm.recent[tr].slice(-2);
+            for (var j = 0; j < rec.length; j++) {
+              cdrmSend(rec[j].mime, rec[j].seq, rec[j].data); sent++;
+            }
+          });
+          return 'ok sent=' + sent;
+        },
+        stop: function () {
+          cdrm.on = false;
+          try {
+            var vs = document.querySelectorAll('video');
+            for (var i = 0; i < vs.length; i++) { vs[i].muted = false; }
+          } catch (e) {}
+          return 'ok';
+        }
+      };
+      try {
+        var _addSB = MediaSource.prototype.addSourceBuffer;
+        MediaSource.prototype.addSourceBuffer = function (mime) {
+          var sb = _addSB.apply(this, arguments);
+          try { sb.__wmMime = mime || ''; } catch (e) {}
+          return sb;
+        };
+        var _append = SourceBuffer.prototype.appendBuffer;
+        SourceBuffer.prototype.appendBuffer = function (data) {
+          try {
+            var bytes;
+            if (data instanceof ArrayBuffer) bytes = new Uint8Array(data.slice(0));
+            else if (ArrayBuffer.isView(data)) {
+              bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+            }
+            if (bytes && bytes.length) {
+              var mime = this.__wmMime || '';
+              var tr = cdrmTrack(mime);
+              var seq = ++cdrm.seq;
+              var isInit = bytes.length > 8 && bytes[4] === 0x66 && bytes[5] === 0x74
+                && bytes[6] === 0x79 && bytes[7] === 0x70;
+              if (isInit) {
+                cdrm.init[tr] = { mime: mime, seq: seq, data: bytes };
+                cdrm.recent[tr] = [];
+              } else {
+                cdrm.recent[tr].push({ mime: mime, seq: seq, data: bytes });
+                while (cdrm.recent[tr].length > 4) cdrm.recent[tr].shift();
+              }
+              if (cdrm.on) cdrmSend(mime, seq, bytes);
+            }
+          } catch (e) {}
+          return _append.apply(this, arguments);
+        };
+      } catch (e) {}
+    }
+
     function netBest() {
       var t = now(), file = '', man = '';
       for (var i = st.net.length - 1; i >= 0; i--) {
@@ -113,7 +202,12 @@
       if (r === 'ok') {
         st.last = url;
         st.lastTs = t;
-        try { v.pause(); } catch (e) {}
+        if (isCdrm(url)) {
+          /* sniff-cdrm-js: 页面是解扰机，不能停，静音继续播 */
+          try { v.muted = true; } catch (e) {}
+        } else {
+          try { v.pause(); } catch (e) {}
+        }
         return true;
       }
       return false;
@@ -125,7 +219,11 @@
       HTMLMediaElement.prototype.play = function () {
         try {
           if (this.tagName === 'VIDEO' && handoff(this)) {
-            return Promise.resolve();
+            if (isCdrm(pick(this))) {
+              /* sniff-cdrm-js: 放行页面播放，MSE 才有解扰数据 */
+            } else {
+              return Promise.resolve();
+            }
           }
         } catch (e) {}
         return _play.apply(this, arguments);

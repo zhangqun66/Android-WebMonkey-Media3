@@ -1,0 +1,596 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java b/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
+index 191ea51..c53203e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
++++ b/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
+@@ -136,7 +136,11 @@ public class WebViewGmImpl extends ScriptManagerActivity {
+   protected void onPause() {
+     if (scriptBrowser != null) {
+       SettingsUtils.setLastUrl(this, scriptBrowser.getCurrentUrl());
+-      scriptBrowser.pause();
++      // sniff-cdrm-js: keep page JS timers running while the
++      // native player consumes the page's descrambled MSE output.
++      if (!com.github.warren_bank.webmonkey.CdrmMseStream.isActive()) {
++        scriptBrowser.pause();
++      }
+     }
+     if (scriptStore != null) {
+       scriptStore.close();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 18f0098..9a89c9a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1182,8 +1182,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     // 去影视/阅读或退后台：先停掉所有标签的加载，再走父类
+     //（父类存 lastUrl、停当前标签、关脚本库）。不停后台标签的话，
+     // 它加载完查脚本会撞已关闭的脚本库。
+-    for (BrowserTab tab : tabs) {
+-      try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
++    // sniff-cdrm-js: the CCTV page is the descrambler; while mpv
++    // plays its MSE output the page must keep loading/playing.
++    if (!CdrmMseStream.isActive()) {
++      for (BrowserTab tab : tabs) {
++        try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
++      }
+     }
+     super.onPause();
+     if (savedLastUrl != null) {
+@@ -2340,6 +2344,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       cookie = android.webkit.CookieManager.getInstance().getCookie(mediaUrl);
+     } catch (Exception ignored) {}
+ 
++    CdrmMseStream.prepareIfCdrm(webViewGm, mediaUrl);
+     boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie);
+     if (!started) {
+       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+new file mode 100644
+index 0000000..4c26d69
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+@@ -0,0 +1,229 @@
++package com.github.warren_bank.webmonkey;
++
++import android.util.Base64;
++import android.webkit.WebView;
++
++import com.github.warren_bank.webmonkey.spider.SpiderLog;
++
++import java.io.IOException;
++import java.io.InputStream;
++import java.lang.ref.WeakReference;
++import java.util.Locale;
++import java.util.concurrent.LinkedBlockingQueue;
++import java.util.concurrent.TimeUnit;
++
++/**
++ * sniff-cdrm-js: CCTV CDRM descramble reuse.
++ *
++ * The official web player descrambles the scrambled TS in page
++ * JS/WASM and transmuxes it to fMP4 for MSE. The injected script
++ * (media3_inject.js, cctv/cntv hosts only) hooks
++ * SourceBuffer.appendBuffer, keeps the init segment plus the last
++ * few media chunks per track, and on start() forwards init +
++ * recent + every new chunk here through Media3Bridge.mseChunk
++ * (base64). This class queues the descrambled fMP4 per track and
++ * serves it as a blocking InputStream through the local proxy
++ * (/proxy?do=cdrm&track=video|audio, chunked), so mpv plays the
++ * video track and audio-adds the audio track.
++ *
++ * The page must stay alive and playing (muted) while mpv plays:
++ * prepareIfCdrm() flips active before the player activity opens,
++ * and BrowserActivity_Base / WebViewGmImpl skip stopLoading +
++ * pauseTimers while active. stop() runs when the mpv page is
++ * destroyed and unmutes the page.
++ */
++public final class CdrmMseStream {
++
++  private CdrmMseStream() {}
++
++  private static volatile boolean active = false;
++  private static WeakReference<WebView> pageRef = null;
++
++  private static final class Track {
++    byte[] init = null;
++    final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<byte[]>();
++    long bytes = 0L;
++    int chunks = 0;
++  }
++
++  private static final Track VIDEO = new Track();
++  private static final Track AUDIO = new Track();
++
++  public static boolean isCdrmUrl(String url) {
++    if (url == null) return false;
++    String lower = url.toLowerCase(Locale.US);
++    int cut = lower.indexOf('?');
++    String path = cut < 0 ? lower : lower.substring(0, cut);
++    return path.contains("cdrmld") || path.contains("/cdrm");
++  }
++
++  public static boolean isActive() {
++    return active;
++  }
++
++  /** Called on every sniffed-play entry that knows the page WebView. */
++  public static void prepareIfCdrm(WebView webView, String mediaUrl) {
++    if (webView != null) pageRef = new WeakReference<WebView>(webView);
++    if (!isCdrmUrl(mediaUrl)) return;
++    resetTracks();
++    active = true;
++    SpiderLog.log("sniff-cdrm-js prepare page kept alive");
++  }
++
++  private static void resetTracks() {
++    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; }
++    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; }
++  }
++
++  /**
++   * Ask the page to flush init + recent chunks and forward live.
++   * @return false when no page WebView is registered any more.
++   */
++  public static boolean startForwarding() {
++    WebView page = pageRef == null ? null : pageRef.get();
++    if (page == null) {
++      SpiderLog.log("sniff-cdrm-js start fail no page");
++      return false;
++    }
++    active = true;
++    page.post(new Runnable() {
++      @Override public void run() {
++        try {
++          WebView p = pageRef == null ? null : pageRef.get();
++          if (p != null) {
++            p.evaluateJavascript(
++                "window.__wmCdrm?window.__wmCdrm.start():'no-hook'", null);
++          }
++        } catch (Throwable ignored) {}
++      }
++    });
++    SpiderLog.log("sniff-cdrm-js start forwarding");
++    return true;
++  }
++
++  public static void stop() {
++    if (!active) return;
++    active = false;
++    WebView page = pageRef == null ? null : pageRef.get();
++    if (page != null) {
++      page.post(new Runnable() {
++        @Override public void run() {
++          try {
++            WebView p = pageRef == null ? null : pageRef.get();
++            if (p != null) {
++              p.evaluateJavascript(
++                  "window.__wmCdrm?window.__wmCdrm.stop():'no-hook'", null);
++            }
++          } catch (Throwable ignored) {}
++        }
++      });
++    }
++    // Wake any proxy readers so their connections close.
++    VIDEO.queue.offer(new byte[0]);
++    AUDIO.queue.offer(new byte[0]);
++    SpiderLog.log("sniff-cdrm-js stop");
++  }
++
++  /** Bridge entry: one descrambled fMP4 chunk from the page. */
++  public static void onChunk(String mime, int seq, String base64) {
++    if (!active || base64 == null || base64.length() == 0) return;
++    final byte[] data;
++    try {
++      data = Base64.decode(base64, Base64.DEFAULT);
++    } catch (Throwable e) {
++      SpiderLog.log("sniff-cdrm-js chunk decode fail " + e);
++      return;
++    }
++    if (data.length == 0) return;
++    boolean audio = mime != null && mime.toLowerCase(Locale.US).contains("audio");
++    Track track = audio ? AUDIO : VIDEO;
++    boolean isInit = data.length > 8
++        && data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p';
++    synchronized (track) {
++      if (isInit) {
++        track.init = data;
++        track.queue.clear();
++        SpiderLog.log("sniff-cdrm-js init track=" + (audio ? "audio" : "video")
++            + " bytes=" + data.length + " mime=" + mime);
++      }
++      // Cap the backlog: a stalled player must not grow memory.
++      while (track.queue.size() > 48) track.queue.poll();
++      track.queue.offer(data);
++      track.bytes += data.length;
++      track.chunks++;
++      if (track.chunks <= 5 || track.chunks % 10 == 0) {
++        SpiderLog.log("sniff-cdrm-js chunk track=" + (audio ? "audio" : "video")
++            + " seq=" + seq + " bytes=" + data.length
++            + " total=" + track.bytes + " queued=" + track.queue.size());
++      }
++    }
++  }
++
++  /** Blocking fMP4 stream for the local proxy (chunked by caller). */
++  public static InputStream openStream(String trackName) {
++    final Track track = "audio".equals(trackName) ? AUDIO : VIDEO;
++    final String name = track == AUDIO ? "audio" : "video";
++    SpiderLog.log("sniff-cdrm-js proxy open track=" + name);
++    return new InputStream() {
++      private byte[] current = null;
++      private int pos = 0;
++      private boolean servedInit = false;
++      private boolean closed = false;
++      private long deadline = System.currentTimeMillis() + 30000L;
++
++      private boolean fill() throws IOException {
++        while (!closed && (current == null || pos >= current.length)) {
++          if (!servedInit) {
++            servedInit = true;
++            synchronized (track) {
++              if (track.init != null) {
++                current = track.init;
++                pos = 0;
++                // The same init is also head of the queue on first
++                // connect; drop that copy so it is not sent twice.
++                if (track.queue.peek() == track.init) track.queue.poll();
++                continue;
++              }
++            }
++          }
++          try {
++            current = track.queue.poll(5L, TimeUnit.SECONDS);
++          } catch (InterruptedException e) {
++            throw new IOException("interrupted");
++          }
++          pos = 0;
++          if (current != null && current.length == 0) return false; // stop()
++          if (current == null) {
++            if (!active) return false;
++            if (System.currentTimeMillis() > deadline
++                && track.chunks == 0) {
++              SpiderLog.log("sniff-cdrm-js proxy timeout track=" + name);
++              return false;
++            }
++          } else {
++            deadline = System.currentTimeMillis() + 30000L;
++          }
++        }
++        return !closed && current != null && pos < current.length;
++      }
++
++      @Override public int read() throws IOException {
++        if (!fill()) return -1;
++        return current[pos++] & 0xff;
++      }
++
++      @Override public int read(byte[] b, int off, int len) throws IOException {
++        if (len == 0) return 0;
++        if (!fill()) return -1;
++        int n = Math.min(len, current.length - pos);
++        System.arraycopy(current, pos, b, off, n);
++        pos += n;
++        return n;
++      }
++
++      @Override public void close() {
++        closed = true;
++      }
++    };
++  }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index ccf9a01..166da70 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -88,6 +88,10 @@ public final class Media3Bridge {
+       return "bad-payload";
+     }
+ 
++    // sniff-cdrm-js: register the page (and keep it alive) before
++    // the player opens; CDRM descramble happens in this page.
++    CdrmMseStream.prepareIfCdrm(webView, url);
++
+     activity.runOnUiThread(new Runnable() {
+       @Override
+       public void run() {
+@@ -101,6 +105,12 @@ public final class Media3Bridge {
+     return "ok";
+   }
+ 
++  /** sniff-cdrm-js: descrambled fMP4 chunk from the page MSE hook. */
++  @JavascriptInterface
++  public void mseChunk(String mime, int seq, String base64) {
++    CdrmMseStream.onChunk(mime, seq, base64);
++  }
++
+   private String mergeCookie(String url, String jsCookie) {
+     String cookie = jsCookie == null ? "" : jsCookie;
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 9b06096..e2817bf 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -186,6 +186,8 @@ public class Media3PlayerActivity extends Activity {
+   // after mediaUrl is swapped to a verified udrm playlist.
+   private boolean cdrmWebOnly = false;
+   private volatile boolean cdrmUdrmCancelled = false;
++  // sniff-cdrm-js: descrambled audio fMP4 proxy URL for mpv audio-add.
++  private String cdrmAudioUrl = null;
+   private Button btnMpv;
+   private Button btnQuality;
+ 
+@@ -257,10 +259,15 @@ public class Media3PlayerActivity extends Activity {
+     // plays natively via the sniffed-HLS direct-mpv path below,
+     // and only total probe failure goes back to the web page.
+     if (!fromSpider && isCdrmUrl(mediaUrl)) {
++      // sniff-cdrm-js: udrm is scrambled too (verified on device),
++      // so reuse the page itself as the descrambler: the injected
++      // MSE hook forwards descrambled fMP4 through the local proxy
++      // and mpv plays video + audio-add. The cdrm URL itself still
++      // never reaches a native player.
+       cdrmWebOnly = true;
+       buildUi();
+-      showStatus("央视加密流，正在找未加密线路…");
+-      probeCdrmUdrm();
++      showStatus("央视加密流，正在用网页解扰…");
++      startCdrmJs();
+       return;
+     }
+ 
+@@ -847,6 +854,10 @@ public class Media3PlayerActivity extends Activity {
+             com.github.warren_bank.webmonkey.spider.SpiderMpvPlayerActivity.class);
+         in.putExtra("playUrl", mediaUrl);
+         in.putExtra("forceMpv", true);
++        if (cdrmAudioUrl != null) {
++          in.putExtra("audioUrl", cdrmAudioUrl);
++          in.putExtra("cdrmJs", true);
++        }
+         String title = getIntent().getStringExtra(EXTRA_TITLE);
+         if (title != null) in.putExtra(EXTRA_SPIDER_TITLE, title);
+         String ua = getIntent().getStringExtra(EXTRA_USER_AGENT);
+@@ -1271,6 +1282,30 @@ public class Media3PlayerActivity extends Activity {
+   // cdrmld<channel>_1_<quality> (official API also lists the
+   // udrmld unscrambled variant under a different CDN). Match the
+   // path only, so a query string cannot trigger this.
++  // sniff-cdrm-js: start page forwarding + local proxy, then hand
++  // mpv the descrambled fMP4 proxy streams. Any failure goes back
++  // to the web page, which always plays.
++  private void startCdrmJs() {
++    try {
++      com.github.warren_bank.webmonkey.spider.SpiderProxyServer.start(null);
++      int port = com.github.warren_bank.webmonkey.spider.SpiderProxyServer.getPort();
++      if (port <= 0 || !CdrmMseStream.startForwarding()) {
++        throw new IllegalStateException("proxy port=" + port);
++      }
++      String base = "http://127.0.0.1:" + port + "/proxy?do=cdrm&track=";
++      cdrmAudioUrl = base + "audio";
++      mediaUrl = base + "video";
++      cdrmWebOnly = false;
++      SpiderLog.log("sniff-cdrm-js native play via proxy port=" + port);
++      switchToMpvFallback("cdrm js descramble");
++    } catch (Throwable e) {
++      SpiderLog.log("sniff-cdrm-js start fail " + e);
++      CdrmMseStream.stop();
++      Toast.makeText(this, "央视加密流，只能在网页里播放", Toast.LENGTH_LONG).show();
++      finish();
++    }
++  }
++
+   private static boolean isCdrmUrl(String url) {
+     if (url == null) return false;
+     String lower = url.toLowerCase(Locale.US);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+index cedaaf9..d558ab8 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+@@ -261,6 +261,7 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
+       cookie = CookieManager.getInstance().getCookie(mediaUrl);
+     } catch (Exception ignored) {}
+ 
++    CdrmMseStream.prepareIfCdrm(webView, mediaUrl);
+     boolean started = Media3Launcher.launch(activity, mediaUrl, pageUrl, ua, cookie);
+     if (started) {
+       try {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 4d36a3a..92564cf 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -416,6 +416,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     // sniff-live-mpvfallback: sniffed live handed over after Media3
+     // software+hardware both failed; force mpv, do not bounce back.
+     private boolean forceMpvEngine = false;
++    // sniff-cdrm-js: external descrambled audio fMP4 (proxy) + marker.
++    private String cdrmAudioUrl = "";
++    private boolean cdrmJs = false;
++    private boolean cdrmAudioAdded = false;
+     // 本集实际要播的地址（解析后；parse==1 时这里先是解析链接，嗅探出真地址后再换成它）。
+     private String currentPlayUrl = "";
+     // 本集是否经过嗅探：新候选地址进来时清零，嗅探回调里置 true（查看信息里显示“嗅探/直链”用）。
+@@ -536,6 +540,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             String extraCookie = safeStr(in.getStringExtra("cookie"));
+             if (extraCookie.length() > 0) playHeaders.put("Cookie", extraCookie);
+             forceMpvEngine = in.getBooleanExtra("forceMpv", false);
++            cdrmAudioUrl = safeStr(in.getStringExtra("audioUrl"));
++            cdrmJs = in.getBooleanExtra("cdrmJs", false);
+             if (forceMpvEngine) {
+                 SpiderLog.log("sniff-live-mpvfallback force mpv direct play");
+             }
+@@ -3003,6 +3009,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             String loadUrl = currentLoadUrl == null || currentLoadUrl.length() == 0
+                     ? currentPlayUrl : currentLoadUrl;
+             mpv.command(new String[]{"loadfile", loadUrl});
++            // sniff-cdrm-js: attach the descrambled audio track.
++            if (cdrmJs && cdrmAudioUrl.length() > 0 && !cdrmAudioAdded) {
++                cdrmAudioAdded = true;
++                handler.postDelayed(new Runnable() {
++                    @Override public void run() {
++                        try {
++                            if (mpv != null) {
++                                mpv.command(new String[]{"audio-add", cdrmAudioUrl, "select"});
++                                SpiderLog.log("sniff-cdrm-js audio-add sent");
++                            }
++                        } catch (Throwable e) {
++                            SpiderLog.log("sniff-cdrm-js audio-add fail " + e);
++                        }
++                    }
++                }, 1500L);
++            }
+         } catch (Throwable e) {
+             SpiderLog.log("native mpvplayer fail loadfile " + e);
+             dumpMpvLog();
+@@ -8140,6 +8162,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+         // fix16（B）：记一次销毁时的 finishing，下轮日志定回调顺序。
+         SpiderLog.log("native mpvplayer onDestroy finishing=" + isFinishing());
++        // sniff-cdrm-js: stop page forwarding + unmute the page.
++        if (cdrmJs) {
++            try { com.github.warren_bank.webmonkey.CdrmMseStream.stop(); }
++            catch (Throwable ignored) {}
++        }
+         // fix58：退出播放，停掉无用的预取线程，清掉本集的中继登记。
+         try {
+             SpiderEpisodePrefetch.cancelAll();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 6282bde..b0aa5e9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -122,6 +122,13 @@ public class SpiderProxyServer {
+         public Object[] dispatch(Map<String, String> params) throws Exception {
+             String action = params.get("do");
+             // 健康检查：jar 的 Proxy.proxy("ck") 也是回 "ok"，这里不用等 jar。
++            // sniff-cdrm-js: descrambled fMP4 from the CCTV page MSE
++            // hook, served chunked (blocking stream) to mpv.
++            if ("cdrm".equals(action)) {
++                String track = params.get("track");
++                return new Object[]{Integer.valueOf(200), "video/mp4",
++                        com.github.warren_bank.webmonkey.CdrmMseStream.openStream(track)};
++            }
+             if ("ck".equals(action)) {
+                 return new Object[]{Integer.valueOf(200), "text/plain; charset=utf-8",
+                         new ByteArrayInputStream("ok".getBytes(StandardCharsets.UTF_8))};
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index fbf0082..a5d6c5f 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -51,6 +51,95 @@
+       };
+     } catch (e) {}
+ 
++
++    /* sniff-cdrm-js: 央视 CDRM 解扰在页面 JS/WASM 里，解扰后经
++       hls.js transmux 成 fMP4 喂 MSE。拦截 appendBuffer 拿到解扰后
++       的 init+媒体块，转发给原生播放器（本地代理 -> mpv）。
++       只在 cctv/cntv 域名装 hook，其他站零开销。 */
++    var isCctv = /(^|\.)(cctv|cntv)\.cn$/i.test(location.hostname || '');
++    function isCdrm(u) {
++      if (!isHttp(u)) return false;
++      var path = u.split('?')[0].toLowerCase();
++      return path.indexOf('cdrmld') >= 0 || path.indexOf('/cdrm') >= 0;
++    }
++    if (isCctv && window.MediaSource && window.SourceBuffer && api.mseChunk) {
++      var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] } };
++      function cdrmTrack(mime) {
++        return /audio/i.test(mime || '') ? 'audio' : 'video';
++      }
++      function cdrmB64(bytes) {
++        var out = '';
++        for (var i = 0; i < bytes.length; i += 32768) {
++          out += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
++        }
++        return btoa(out);
++      }
++      function cdrmSend(mime, seq, bytes) {
++        try { api.mseChunk(mime || '', seq, cdrmB64(bytes)); } catch (e) {}
++      }
++      window.__wmCdrm = {
++        start: function () {
++          cdrm.on = true;
++          try {
++            var vs = document.querySelectorAll('video');
++            for (var i = 0; i < vs.length; i++) { vs[i].muted = true; }
++          } catch (e) {}
++          var sent = 0;
++          ['video', 'audio'].forEach(function (tr) {
++            var ini = cdrm.init[tr];
++            if (ini) { cdrmSend(ini.mime, ini.seq, ini.data); sent++; }
++            var rec = cdrm.recent[tr].slice(-2);
++            for (var j = 0; j < rec.length; j++) {
++              cdrmSend(rec[j].mime, rec[j].seq, rec[j].data); sent++;
++            }
++          });
++          return 'ok sent=' + sent;
++        },
++        stop: function () {
++          cdrm.on = false;
++          try {
++            var vs = document.querySelectorAll('video');
++            for (var i = 0; i < vs.length; i++) { vs[i].muted = false; }
++          } catch (e) {}
++          return 'ok';
++        }
++      };
++      try {
++        var _addSB = MediaSource.prototype.addSourceBuffer;
++        MediaSource.prototype.addSourceBuffer = function (mime) {
++          var sb = _addSB.apply(this, arguments);
++          try { sb.__wmMime = mime || ''; } catch (e) {}
++          return sb;
++        };
++        var _append = SourceBuffer.prototype.appendBuffer;
++        SourceBuffer.prototype.appendBuffer = function (data) {
++          try {
++            var bytes;
++            if (data instanceof ArrayBuffer) bytes = new Uint8Array(data.slice(0));
++            else if (ArrayBuffer.isView(data)) {
++              bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
++            }
++            if (bytes && bytes.length) {
++              var mime = this.__wmMime || '';
++              var tr = cdrmTrack(mime);
++              var seq = ++cdrm.seq;
++              var isInit = bytes.length > 8 && bytes[4] === 0x66 && bytes[5] === 0x74
++                && bytes[6] === 0x79 && bytes[7] === 0x70;
++              if (isInit) {
++                cdrm.init[tr] = { mime: mime, seq: seq, data: bytes };
++                cdrm.recent[tr] = [];
++              } else {
++                cdrm.recent[tr].push({ mime: mime, seq: seq, data: bytes });
++                while (cdrm.recent[tr].length > 4) cdrm.recent[tr].shift();
++              }
++              if (cdrm.on) cdrmSend(mime, seq, bytes);
++            }
++          } catch (e) {}
++          return _append.apply(this, arguments);
++        };
++      } catch (e) {}
++    }
++
+     function netBest() {
+       var t = now(), file = '', man = '';
+       for (var i = st.net.length - 1; i >= 0; i--) {
+@@ -113,7 +202,12 @@
+       if (r === 'ok') {
+         st.last = url;
+         st.lastTs = t;
+-        try { v.pause(); } catch (e) {}
++        if (isCdrm(url)) {
++          /* sniff-cdrm-js: 页面是解扰机，不能停，静音继续播 */
++          try { v.muted = true; } catch (e) {}
++        } else {
++          try { v.pause(); } catch (e) {}
++        }
+         return true;
+       }
+       return false;
+@@ -125,7 +219,11 @@
+       HTMLMediaElement.prototype.play = function () {
+         try {
+           if (this.tagName === 'VIDEO' && handoff(this)) {
+-            return Promise.resolve();
++            if (isCdrm(pick(this))) {
++              /* sniff-cdrm-js: 放行页面播放，MSE 才有解扰数据 */
++            } else {
++              return Promise.resolve();
++            }
+           }
+         } catch (e) {}
+         return _play.apply(this, arguments);

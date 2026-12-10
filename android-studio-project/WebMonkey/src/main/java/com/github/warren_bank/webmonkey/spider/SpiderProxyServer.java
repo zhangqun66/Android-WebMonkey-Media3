@@ -122,6 +122,13 @@ public class SpiderProxyServer {
         public Object[] dispatch(Map<String, String> params) throws Exception {
             String action = params.get("do");
             // 健康检查：jar 的 Proxy.proxy("ck") 也是回 "ok"，这里不用等 jar。
+            // sniff-cdrm-js: descrambled fMP4 from the CCTV page MSE
+            // hook, served chunked (blocking stream) to mpv.
+            if ("cdrm".equals(action)) {
+                String track = params.get("track");
+                return new Object[]{Integer.valueOf(200), "video/mp4",
+                        com.github.warren_bank.webmonkey.CdrmMseStream.openStream(track)};
+            }
             if ("ck".equals(action)) {
                 return new Object[]{Integer.valueOf(200), "text/plain; charset=utf-8",
                         new ByteArrayInputStream("ok".getBytes(StandardCharsets.UTF_8))};

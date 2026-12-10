@@ -186,6 +186,8 @@ public class Media3PlayerActivity extends Activity {
   // after mediaUrl is swapped to a verified udrm playlist.
   private boolean cdrmWebOnly = false;
   private volatile boolean cdrmUdrmCancelled = false;
+  // sniff-cdrm-js: descrambled audio fMP4 proxy URL for mpv audio-add.
+  private String cdrmAudioUrl = null;
   private Button btnMpv;
   private Button btnQuality;
 
@@ -257,10 +259,15 @@ public class Media3PlayerActivity extends Activity {
     // plays natively via the sniffed-HLS direct-mpv path below,
     // and only total probe failure goes back to the web page.
     if (!fromSpider && isCdrmUrl(mediaUrl)) {
+      // sniff-cdrm-js: udrm is scrambled too (verified on device),
+      // so reuse the page itself as the descrambler: the injected
+      // MSE hook forwards descrambled fMP4 through the local proxy
+      // and mpv plays video + audio-add. The cdrm URL itself still
+      // never reaches a native player.
       cdrmWebOnly = true;
       buildUi();
-      showStatus("央视加密流，正在找未加密线路…");
-      probeCdrmUdrm();
+      showStatus("央视加密流，正在用网页解扰…");
+      startCdrmJs();
       return;
     }
 
@@ -847,6 +854,10 @@ public class Media3PlayerActivity extends Activity {
             com.github.warren_bank.webmonkey.spider.SpiderMpvPlayerActivity.class);
         in.putExtra("playUrl", mediaUrl);
         in.putExtra("forceMpv", true);
+        if (cdrmAudioUrl != null) {
+          in.putExtra("audioUrl", cdrmAudioUrl);
+          in.putExtra("cdrmJs", true);
+        }
         String title = getIntent().getStringExtra(EXTRA_TITLE);
         if (title != null) in.putExtra(EXTRA_SPIDER_TITLE, title);
         String ua = getIntent().getStringExtra(EXTRA_USER_AGENT);
@@ -1271,6 +1282,30 @@ public class Media3PlayerActivity extends Activity {
   // cdrmld<channel>_1_<quality> (official API also lists the
   // udrmld unscrambled variant under a different CDN). Match the
   // path only, so a query string cannot trigger this.
+  // sniff-cdrm-js: start page forwarding + local proxy, then hand
+  // mpv the descrambled fMP4 proxy streams. Any failure goes back
+  // to the web page, which always plays.
+  private void startCdrmJs() {
+    try {
+      com.github.warren_bank.webmonkey.spider.SpiderProxyServer.start(null);
+      int port = com.github.warren_bank.webmonkey.spider.SpiderProxyServer.getPort();
+      if (port <= 0 || !CdrmMseStream.startForwarding()) {
+        throw new IllegalStateException("proxy port=" + port);
+      }
+      String base = "http://127.0.0.1:" + port + "/proxy?do=cdrm&track=";
+      cdrmAudioUrl = base + "audio";
+      mediaUrl = base + "video";
+      cdrmWebOnly = false;
+      SpiderLog.log("sniff-cdrm-js native play via proxy port=" + port);
+      switchToMpvFallback("cdrm js descramble");
+    } catch (Throwable e) {
+      SpiderLog.log("sniff-cdrm-js start fail " + e);
+      CdrmMseStream.stop();
+      Toast.makeText(this, "央视加密流，只能在网页里播放", Toast.LENGTH_LONG).show();
+      finish();
+    }
+  }
+
   private static boolean isCdrmUrl(String url) {
     if (url == null) return false;
     String lower = url.toLowerCase(Locale.US);

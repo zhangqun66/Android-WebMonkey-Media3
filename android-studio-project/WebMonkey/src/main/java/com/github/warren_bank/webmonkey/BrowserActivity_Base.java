@@ -1182,8 +1182,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 去影视/阅读或退后台：先停掉所有标签的加载，再走父类
     //（父类存 lastUrl、停当前标签、关脚本库）。不停后台标签的话，
     // 它加载完查脚本会撞已关闭的脚本库。
-    for (BrowserTab tab : tabs) {
-      try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
+    // sniff-cdrm-js: the CCTV page is the descrambler; while mpv
+    // plays its MSE output the page must keep loading/playing.
+    if (!CdrmMseStream.isActive()) {
+      for (BrowserTab tab : tabs) {
+        try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
+      }
     }
     super.onPause();
     if (savedLastUrl != null) {
@@ -2340,6 +2344,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       cookie = android.webkit.CookieManager.getInstance().getCookie(mediaUrl);
     } catch (Exception ignored) {}
 
+    CdrmMseStream.prepareIfCdrm(webViewGm, mediaUrl);
     boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie);
     if (!started) {
       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();

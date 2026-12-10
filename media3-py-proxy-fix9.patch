@@ -1,0 +1,179 @@
+diff -ruN base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java work/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java	2026-12-10 08:31:25.236204756 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java	2026-12-10 08:31:45.303204526 +0000
+@@ -111,6 +111,7 @@
+ import androidx.media3.common.util.UnstableApi;
+ import androidx.media3.datasource.DefaultDataSource;
+ import androidx.media3.datasource.DefaultHttpDataSource;
++import androidx.media3.exoplayer.DefaultLoadControl;
+ import androidx.media3.exoplayer.DefaultRenderersFactory;
+ import androidx.media3.exoplayer.ExoPlayer;
+ import androidx.media3.exoplayer.analytics.AnalyticsListener;
+@@ -176,6 +177,9 @@
+     private ExoPlayer exoPlayer;
+     private PlayerView exoPlayerView;
+     private boolean exoErrorHandled = false;
++    // py-proxy-fix9: consecutive media3 network-error recoveries
++    // on local-proxy live streams; reset on STATE_READY.
++    private int exoLiveRetryCount = 0;
+     // playinfo-fix1：Media3 实际解码器名（AnalyticsListener 回调记下，
+     // 视频信息框判硬解/软解用；重建播放器时清掉）。
+     private String exoVideoDecoder = "";
+@@ -1354,7 +1358,19 @@
+             }
+         };
+         renderersFactory.setEnableDecoderFallback(true);
++        // py-proxy-fix9: bigger live buffer. Default LoadControl
++        // (min 50s/max 50s by size thresholds) stalls hard when a
++        // py-proxy segment takes 8-16s upstream (yangshipin 599
++        // log 2026-12-10 19:30). Hold 20-90s of media, start at
++        // 2.5s, resume after rebuffer at 5s, prioritize time over
++        // size so slow segments ride on buffered media instead
++        // of erroring out to the mpv fallback.
++        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
++                .setBufferDurationsMs(20000, 90000, 2500, 5000)
++                .setPrioritizeTimeOverSizeThresholds(true)
++                .build();
+         exoPlayer = new ExoPlayer.Builder(this)
++                .setLoadControl(loadControl)
+                 .setRenderersFactory(renderersFactory)
+                 .setMediaSourceFactory(
+                         new DefaultMediaSourceFactory(buildExoDataSourceFactory()))
+@@ -1379,6 +1395,7 @@
+             @Override
+             public void onPlaybackStateChanged(int state) {
+                 if (state == Player.STATE_READY) {
++                    exoLiveRetryCount = 0;
+                     // 第一次就绪 = 开始播了（seek 后的 READY 不重复走，
+                     // fileLoaded 已经 true）。和 mpv 的 FILE_LOADED 同款：
+                     // 记尺寸、藏转圈、同步按钮、按比例改窗口、纯音频显示封面。
+@@ -1551,6 +1568,41 @@
+                     });
+                     return;
+                 }
++                // py-proxy-fix9: local-proxy live stream network
++                // error (segment 503/599 upstream, playlist
++                // timeout) is transient -- recover in place at
++                // the live edge with backoff instead of tearing
++                // down to mpv and re-signing everything. Up to 6
++                // recoveries; STATE_READY resets the counter.
++                if ((errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
++                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
++                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
++                        || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
++                        && currentPlayUrl != null
++                        && (currentPlayUrl.contains("127.0.0.1")
++                                || currentPlayUrl.contains("localhost"))
++                        && exoLiveRetryCount < 6) {
++                    exoLiveRetryCount++;
++                    final long delayMs = Math.min(2000L * exoLiveRetryCount, 10000L);
++                    SpiderLog.log("py-proxy-fix9 live network error recover "
++                            + exoLiveRetryCount + "/6 delayMs=" + delayMs
++                            + " code=" + error.getErrorCodeName());
++                    new android.os.Handler(android.os.Looper.getMainLooper())
++                            .postDelayed(new Runnable() {
++                                @Override
++                                public void run() {
++                                    if (destroyed || isFinishing() || exoPlayer == null) return;
++                                    exoErrorHandled = false;
++                                    try {
++                                        exoPlayer.seekToDefaultPosition();
++                                        exoPlayer.prepare();
++                                        exoPlayer.play();
++                                    } catch (Throwable ignored) {
++                                    }
++                                }
++                            }, delayMs);
++                    return;
++                }
+                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）
+                 // 先自动兜底 mpv 试一次，还不行才弹选择框，不让用户选。
+                 if (currentPlayUrl != null && currentPlayUrl.length() > 0
+diff -ruN base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java work/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java	2026-12-10 08:31:22.861204783 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java	2026-12-10 08:31:45.283283611 +0000
+@@ -230,7 +230,16 @@
+         //   180s so a re-requested segment never re-hits upstream);
+         // - 503/502 backoff retry 0.4/1/2s (fix4 retried once).
+         // Stream bodies (generators) are never cached or shared.
+-        private static final int GATE_LIMIT = 2;
++        // py-proxy-fix9: gate 2 -> 1. Device log 2026-12-10
++        // 19:30: parallel segment calls made upstream return
++        // HTTP 599 (segment temporarily unavailable) and the
++        // playlist call timed out behind them; playback stalled
++        // after start. Serialize per site; playlist requests
++        // still jump ahead of waiting segments in acquire(), so
++        // the live playlist refresh is never queued behind a
++        // segment, and upstream sees one call at a time like
++        // TVBox's loader rhythm.
++        private static final int GATE_LIMIT = 1;
+         private static final long PLAYLIST_CACHE_MS = 1500;
+         private static final long SEGMENT_CACHE_MS = 180000;
+         private static final long CACHE_MAX_BYTES = 40L * 1024 * 1024;
+@@ -331,6 +340,22 @@
+                 Object[] rs = materialize(callWithRetry(siteKey, spider, params),
+                         playlist);
+                 logErrorBody(siteKey, params, rs);
++                // py-proxy-fix9: playlist fetch failed upstream
++                // (503/599/timeout body) but we still hold a recent
++                // playlist for this slug: serve the stale copy
++                // instead of killing playback. Segments named in
++                // it are mostly still fetchable, and the player
++                // keeps refreshing on its HLS rhythm until a fresh
++                // playlist lands. Stale window 90s.
++                if (playlist && statusOf(rs) >= 500) {
++                    Object[] stale = cacheGet(key, 90000, true);
++                    if (stale != null) {
++                        SpiderLog.log("py-proxy-fix9 stale playlist served status="
++                                + statusOf(rs) + " site=" + siteKey);
++                        if (mine != null) mine.shared = copyResult(stale);
++                        return stale;
++                    }
++                }
+                 if (rs == null) {
+                     throw new IllegalStateException("proxyLocal returned null, site="
+                             + siteKey + " do=" + params.get("do"));
+@@ -347,7 +372,15 @@
+ 
+         private Object[] callWithRetry(String siteKey, Spider spider,
+                                        Map<String, String> params) throws Exception {
+-            long[] backoff = new long[]{400, 1000, 2000};
++            // py-proxy-fix9: segment 599/503 needs a longer
++            // breather than playlist signing hiccups, but the
++            // serial gate means a long segment retry also blocks
++            // the playlist refresh behind it -- cap segment
++            // budget at 9s (was 15s, log showed 16.5s spent) and
++            // let the player-side recovery handle the rest.
++            long[] backoff = isPlaylist(params)
++                    ? new long[]{400, 1000, 2000}
++                    : new long[]{1000, 3000};
+             // py-proxy-fix8: cap the total retry budget on the
+             // player request path. Each proxyLocal call can take
+             // >8s upstream (signing + its own waits); stacking 3
+@@ -365,7 +398,7 @@
+             // under the same budget instead of failing the player
+             // on the first hiccup. Deterministic misses still end
+             // at the budget, never loop.
+-            long budgetMs = isPlaylist(params) ? 6000 : 15000;
++            long budgetMs = isPlaylist(params) ? 6000 : 9000;
+             long startMs = System.currentTimeMillis();
+             Object[] rs = null;
+             Exception failure = null;
+@@ -556,11 +589,13 @@
+                 cached.result = copyResult(rs);
+                 cached.bytes = bytes;
+                 cached.storedAt = System.currentTimeMillis();
+-                // Playlist entries live 15s in the map so probes can
+-                // reuse them; player freshness is enforced by age
+-                // in cacheGet, not by expiry.
++                // Playlist entries live 90s in the map: probes
++                // reuse up to 15s, player freshness is enforced
++                // by age in cacheGet (1.5s), and py-proxy-fix9
++                // serves the stale copy up to 90s when a fresh
++                // playlist fetch fails upstream.
+                 cached.expiresAt = cached.storedAt
+-                        + (playlist ? 15000 : SEGMENT_CACHE_MS);
++                        + (playlist ? 90000 : SEGMENT_CACHE_MS);
+                 cache.put(key, cached);
+                 cacheBytes += bytes;
+                 Iterator<Map.Entry<String, Cached>> it = cache.entrySet().iterator();

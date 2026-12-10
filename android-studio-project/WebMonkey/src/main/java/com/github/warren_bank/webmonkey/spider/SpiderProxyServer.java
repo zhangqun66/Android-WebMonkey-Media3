@@ -230,7 +230,16 @@ public class SpiderProxyServer {
         //   180s so a re-requested segment never re-hits upstream);
         // - 503/502 backoff retry 0.4/1/2s (fix4 retried once).
         // Stream bodies (generators) are never cached or shared.
-        private static final int GATE_LIMIT = 2;
+        // py-proxy-fix9: gate 2 -> 1. Device log 2026-12-10
+        // 19:30: parallel segment calls made upstream return
+        // HTTP 599 (segment temporarily unavailable) and the
+        // playlist call timed out behind them; playback stalled
+        // after start. Serialize per site; playlist requests
+        // still jump ahead of waiting segments in acquire(), so
+        // the live playlist refresh is never queued behind a
+        // segment, and upstream sees one call at a time like
+        // TVBox's loader rhythm.
+        private static final int GATE_LIMIT = 1;
         private static final long PLAYLIST_CACHE_MS = 1500;
         private static final long SEGMENT_CACHE_MS = 180000;
         private static final long CACHE_MAX_BYTES = 40L * 1024 * 1024;
@@ -331,6 +340,22 @@ public class SpiderProxyServer {
                 Object[] rs = materialize(callWithRetry(siteKey, spider, params),
                         playlist);
                 logErrorBody(siteKey, params, rs);
+                // py-proxy-fix9: playlist fetch failed upstream
+                // (503/599/timeout body) but we still hold a recent
+                // playlist for this slug: serve the stale copy
+                // instead of killing playback. Segments named in
+                // it are mostly still fetchable, and the player
+                // keeps refreshing on its HLS rhythm until a fresh
+                // playlist lands. Stale window 90s.
+                if (playlist && statusOf(rs) >= 500) {
+                    Object[] stale = cacheGet(key, 90000, true);
+                    if (stale != null) {
+                        SpiderLog.log("py-proxy-fix9 stale playlist served status="
+                                + statusOf(rs) + " site=" + siteKey);
+                        if (mine != null) mine.shared = copyResult(stale);
+                        return stale;
+                    }
+                }
                 if (rs == null) {
                     throw new IllegalStateException("proxyLocal returned null, site="
                             + siteKey + " do=" + params.get("do"));
@@ -347,7 +372,15 @@ public class SpiderProxyServer {
 
         private Object[] callWithRetry(String siteKey, Spider spider,
                                        Map<String, String> params) throws Exception {
-            long[] backoff = new long[]{400, 1000, 2000};
+            // py-proxy-fix9: segment 599/503 needs a longer
+            // breather than playlist signing hiccups, but the
+            // serial gate means a long segment retry also blocks
+            // the playlist refresh behind it -- cap segment
+            // budget at 9s (was 15s, log showed 16.5s spent) and
+            // let the player-side recovery handle the rest.
+            long[] backoff = isPlaylist(params)
+                    ? new long[]{400, 1000, 2000}
+                    : new long[]{1000, 3000};
             // py-proxy-fix8: cap the total retry budget on the
             // player request path. Each proxyLocal call can take
             // >8s upstream (signing + its own waits); stacking 3
@@ -365,7 +398,7 @@ public class SpiderProxyServer {
             // under the same budget instead of failing the player
             // on the first hiccup. Deterministic misses still end
             // at the budget, never loop.
-            long budgetMs = isPlaylist(params) ? 6000 : 15000;
+            long budgetMs = isPlaylist(params) ? 6000 : 9000;
             long startMs = System.currentTimeMillis();
             Object[] rs = null;
             Exception failure = null;
@@ -556,11 +589,13 @@ public class SpiderProxyServer {
                 cached.result = copyResult(rs);
                 cached.bytes = bytes;
                 cached.storedAt = System.currentTimeMillis();
-                // Playlist entries live 15s in the map so probes can
-                // reuse them; player freshness is enforced by age
-                // in cacheGet, not by expiry.
+                // Playlist entries live 90s in the map: probes
+                // reuse up to 15s, player freshness is enforced
+                // by age in cacheGet (1.5s), and py-proxy-fix9
+                // serves the stale copy up to 90s when a fresh
+                // playlist fetch fails upstream.
                 cached.expiresAt = cached.storedAt
-                        + (playlist ? 15000 : SEGMENT_CACHE_MS);
+                        + (playlist ? 90000 : SEGMENT_CACHE_MS);
                 cache.put(key, cached);
                 cacheBytes += bytes;
                 Iterator<Map.Entry<String, Cached>> it = cache.entrySet().iterator();

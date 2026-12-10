@@ -111,6 +111,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
@@ -176,6 +177,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private ExoPlayer exoPlayer;
     private PlayerView exoPlayerView;
     private boolean exoErrorHandled = false;
+    // py-proxy-fix9: consecutive media3 network-error recoveries
+    // on local-proxy live streams; reset on STATE_READY.
+    private int exoLiveRetryCount = 0;
     // playinfo-fix1：Media3 实际解码器名（AnalyticsListener 回调记下，
     // 视频信息框判硬解/软解用；重建播放器时清掉）。
     private String exoVideoDecoder = "";
@@ -1354,7 +1358,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
         };
         renderersFactory.setEnableDecoderFallback(true);
+        // py-proxy-fix9: bigger live buffer. Default LoadControl
+        // (min 50s/max 50s by size thresholds) stalls hard when a
+        // py-proxy segment takes 8-16s upstream (yangshipin 599
+        // log 2026-12-10 19:30). Hold 20-90s of media, start at
+        // 2.5s, resume after rebuffer at 5s, prioritize time over
+        // size so slow segments ride on buffered media instead
+        // of erroring out to the mpv fallback.
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(20000, 90000, 2500, 5000)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
         exoPlayer = new ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
                 .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(
                         new DefaultMediaSourceFactory(buildExoDataSourceFactory()))
@@ -1379,6 +1395,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
+                    exoLiveRetryCount = 0;
                     // 第一次就绪 = 开始播了（seek 后的 READY 不重复走，
                     // fileLoaded 已经 true）。和 mpv 的 FILE_LOADED 同款：
                     // 记尺寸、藏转圈、同步按钮、按比例改窗口、纯音频显示封面。
@@ -1549,6 +1566,41 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             playCandidateUrl(srcUrl, 0);
                         }
                     });
+                    return;
+                }
+                // py-proxy-fix9: local-proxy live stream network
+                // error (segment 503/599 upstream, playlist
+                // timeout) is transient -- recover in place at
+                // the live edge with backoff instead of tearing
+                // down to mpv and re-signing everything. Up to 6
+                // recoveries; STATE_READY resets the counter.
+                if ((errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                        || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+                        && currentPlayUrl != null
+                        && (currentPlayUrl.contains("127.0.0.1")
+                                || currentPlayUrl.contains("localhost"))
+                        && exoLiveRetryCount < 6) {
+                    exoLiveRetryCount++;
+                    final long delayMs = Math.min(2000L * exoLiveRetryCount, 10000L);
+                    SpiderLog.log("py-proxy-fix9 live network error recover "
+                            + exoLiveRetryCount + "/6 delayMs=" + delayMs
+                            + " code=" + error.getErrorCodeName());
+                    new android.os.Handler(android.os.Looper.getMainLooper())
+                            .postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (destroyed || isFinishing() || exoPlayer == null) return;
+                                    exoErrorHandled = false;
+                                    try {
+                                        exoPlayer.seekToDefaultPosition();
+                                        exoPlayer.prepare();
+                                        exoPlayer.play();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }, delayMs);
                     return;
                 }
                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）

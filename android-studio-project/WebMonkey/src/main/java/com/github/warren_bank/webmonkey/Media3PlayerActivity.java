@@ -56,6 +56,11 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.TrackSelectionDialogBuilder;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
@@ -176,7 +181,11 @@ public class Media3PlayerActivity extends Activity {
   // 从蜘蛛播放页交过来时为 true（带了 siteKey + epUrl），右上角出现“用 mpv 播放”。
   private boolean fromSpider = false;
   // sniff-cdrm-webonly: CCTV CDRM scrambled HLS, web player only.
+  // sniff-cdrm-udrm: stays true while probing / on probe failure so
+  // the scrambled URL never reaches a native player; cleared only
+  // after mediaUrl is swapped to a verified udrm playlist.
   private boolean cdrmWebOnly = false;
+  private volatile boolean cdrmUdrmCancelled = false;
   private Button btnMpv;
   private Button btnQuality;
 
@@ -237,16 +246,21 @@ public class Media3PlayerActivity extends Activity {
 
     // sniff-cdrm-webonly: CCTV cdrm HLS segments are scrambled by
     // CCTV's own CDRM (no EXT-X-KEY in the playlist; the web player
-    // descrambles in page JS). Native media3/mpv, hard or soft
-    // decode, only render green mosaic with concealing errors, so
-    // do not hand it to a native player at all: go back to the web
-    // page, which is the only place it plays correctly.
+    // descrambles in page JS/WASM). Native media3/mpv only render
+    // green mosaic on it, so the cdrm URL itself must never reach
+    // a native player.
+    // sniff-cdrm-udrm: the same official liveHtml5 response also
+    // lists an unscrambled udrm variant (hls1/hls4 udrmld<channel>
+    // vs hls2 cdrmld<channel>), just on a different CDN host/path
+    // (cpud/ldncctvcpud vs wbcd/ldncctvwbcd). Probe constructed
+    // udrm candidates in the background first; a verified playlist
+    // plays natively via the sniffed-HLS direct-mpv path below,
+    // and only total probe failure goes back to the web page.
     if (!fromSpider && isCdrmUrl(mediaUrl)) {
       cdrmWebOnly = true;
-      SpiderLog.log("sniff-cdrm-webonly cdrm hls web only, back to page");
-      Toast.makeText(this, "央视加密流，只能在网页里播放",
-          Toast.LENGTH_LONG).show();
-      finish();
+      buildUi();
+      showStatus("央视加密流，正在找未加密线路…");
+      probeCdrmUdrm();
       return;
     }
 
@@ -1265,6 +1279,151 @@ public class Media3PlayerActivity extends Activity {
     return path.contains("cdrmld") || path.contains("/cdrm");
   }
 
+  // sniff-cdrm-udrm: build udrm candidates from a cdrm URL. Only
+  // the pre-query part (scheme/host/path) is rewritten; the signed
+  // query is kept verbatim. Ordered most-likely first: full CDN
+  // swap (wbcd to cpud, ldncctvwbcd to ldncctvcpud, cdrmld to
+  // udrmld), then same-host, then partial swaps, then a generic
+  // cdrm to udrm for the "/cdrm" shape. Deduped, original excluded,
+  // anything still naming cdrmld excluded.
+  private static ArrayList<String> buildCdrmUdrmCandidates(String url) {
+    ArrayList<String> out = new ArrayList<>();
+    if (url == null) return out;
+    int cut = url.indexOf('?');
+    String head = cut < 0 ? url : url.substring(0, cut);
+    String query = cut < 0 ? "" : url.substring(cut);
+    String full = head.replace("ldncctvwbcd", "ldncctvcpud")
+        .replace("wbcd", "cpud").replace("cdrmld", "udrmld");
+    addCdrmCandidate(out, full + query, url);
+    addCdrmCandidate(out, head.replace("cdrmld", "udrmld") + query, url);
+    addCdrmCandidate(out, head.replace("wbcd", "cpud")
+        .replace("cdrmld", "udrmld") + query, url);
+    addCdrmCandidate(out, head.replace("ldncctvwbcd", "ldncctvcpud")
+        .replace("cdrmld", "udrmld") + query, url);
+    addCdrmCandidate(out, full.replace("cdrm", "udrm") + query, url);
+    addCdrmCandidate(out, head.replace("cdrm", "udrm") + query, url);
+    return out;
+  }
+
+  private static void addCdrmCandidate(ArrayList<String> out,
+      String candidate, String original) {
+    if (candidate == null || candidate.equals(original)) return;
+    String lower = candidate.toLowerCase(Locale.US);
+    int cut = lower.indexOf('?');
+    String path = cut < 0 ? lower : lower.substring(0, cut);
+    if (path.contains("cdrmld")) return;
+    if (!out.contains(candidate)) out.add(candidate);
+  }
+
+  // sniff-cdrm-udrm: probe candidates off the UI thread with the
+  // sniffed UA/Referer/Cookie. Logs carry candidate index and
+  // status only, never the signed URL.
+  private void probeCdrmUdrm() {
+    final ArrayList<String> candidates = buildCdrmUdrmCandidates(mediaUrl);
+    final Map<String, String> headers = buildHeaders();
+    SpiderLog.log("sniff-cdrm-udrm probe start candidates="
+        + candidates.size());
+    Thread t = new Thread(new Runnable() {
+      @Override
+      public void run() {
+        String hit = null;
+        int hitIndex = -1;
+        for (int i = 0; i < candidates.size(); i++) {
+          if (cdrmUdrmCancelled) return;
+          if (probeCdrmCandidate(candidates.get(i), headers, i)) {
+            hit = candidates.get(i);
+            hitIndex = i;
+            break;
+          }
+        }
+        final String found = hit;
+        final int foundIndex = hitIndex;
+        runOnUiThread(new Runnable() {
+          @Override
+          public void run() {
+            if (cdrmUdrmCancelled || isFinishing()) return;
+            if (found != null) {
+              SpiderLog.log("sniff-cdrm-udrm hit candidate=" + foundIndex
+                  + " native play");
+              mediaUrl = found;
+              cdrmWebOnly = false;
+              hideStatus();
+              // Existing sniffed-HLS path: straight to mpv with the
+              // sniffed headers (sniff-hls-directmpv).
+              switchToMpvFallback("sniffed hls direct");
+            } else {
+              SpiderLog.log("sniff-cdrm-udrm all candidates failed,"
+                  + " back to page");
+              Toast.makeText(Media3PlayerActivity.this,
+                  "央视加密流，只能在网页里播放",
+                  Toast.LENGTH_LONG).show();
+              finish();
+            }
+          }
+        });
+      }
+    });
+    t.setDaemon(true);
+    t.start();
+  }
+
+  // sniff-cdrm-udrm: one candidate counts only on HTTP 200 with a
+  // real playlist body carrying segments (or a variant list) and
+  // no cdrmld segment names left in it.
+  private boolean probeCdrmCandidate(String candidate,
+      Map<String, String> headers, int index) {
+    HttpURLConnection conn = null;
+    try {
+      conn = (HttpURLConnection) new URL(candidate).openConnection();
+      conn.setConnectTimeout(4000);
+      conn.setReadTimeout(4000);
+      conn.setInstanceFollowRedirects(true);
+      for (Map.Entry<String, String> e : headers.entrySet()) {
+        conn.setRequestProperty(e.getKey(), e.getValue());
+      }
+      conn.setRequestProperty("Accept", "*/*");
+      int code = conn.getResponseCode();
+      boolean ok = false;
+      if (code == 200) {
+        String body = readCdrmPlaylist(conn.getInputStream());
+        String lower = body.toLowerCase(Locale.US);
+        boolean hasSegments = lower.contains("#extinf")
+            || lower.contains("#ext-x-stream-inf")
+            || lower.contains(".ts") || lower.contains(".m4s");
+        ok = lower.contains("#extm3u") && hasSegments
+            && !lower.contains("cdrmld");
+        SpiderLog.log("sniff-cdrm-udrm candidate=" + index + " code="
+            + code + " playlist=" + ok + " bytes=" + body.length());
+      } else {
+        SpiderLog.log("sniff-cdrm-udrm candidate=" + index + " code="
+            + code);
+      }
+      return ok;
+    } catch (Throwable e) {
+      SpiderLog.log("sniff-cdrm-udrm candidate=" + index + " error="
+          + e.getClass().getSimpleName());
+      return false;
+    } finally {
+      if (conn != null) conn.disconnect();
+    }
+  }
+
+  private static String readCdrmPlaylist(InputStream in) throws Exception {
+    StringBuilder sb = new StringBuilder();
+    BufferedReader reader = new BufferedReader(
+        new InputStreamReader(in, "UTF-8"));
+    try {
+      char[] buf = new char[4096];
+      int n;
+      while ((n = reader.read(buf)) > 0 && sb.length() < 65536) {
+        sb.append(buf, 0, n);
+      }
+    } finally {
+      try { reader.close(); } catch (Throwable ignored) {}
+    }
+    return sb.toString();
+  }
+
   private static boolean isHlsUrl(String url) {
     if (url == null) return false;
     String lower = url.toLowerCase(Locale.US);
@@ -1420,6 +1579,7 @@ public class Media3PlayerActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    cdrmUdrmCancelled = true;
     releasePlayer();
     super.onDestroy();
   }

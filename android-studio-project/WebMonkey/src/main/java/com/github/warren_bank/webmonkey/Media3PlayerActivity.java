@@ -56,6 +56,10 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.TrackSelectionDialogBuilder;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
@@ -128,6 +132,11 @@ public class Media3PlayerActivity extends Activity {
   // the page just sat on the failure status; never stop there again.
   private boolean hardwareFallback = false;
   private boolean mpvFallbackDone = false;
+  // sniff-live-directmpv: sniffed live HLS goes straight to mpv.
+  // Media3 hardware renders mosaic (no error) and software dies on
+  // CCTV live, so neither ladder stage can be trusted for live.
+  // While the manifest probe runs, initPlayer is held back.
+  private boolean liveProbePending = false;
   // sniff-live-videofix: audio plays but no picture (hw decoder black
   // screen with no error, or video track never selected). Watch for
   // the first rendered frame; on timeout retry software once.
@@ -234,6 +243,101 @@ public class Media3PlayerActivity extends Activity {
     }
 
     buildUi();
+    // sniff-live-directmpv: browser-sniffed HLS -- probe the
+    // manifest first; live (no EXT-X-ENDLIST) goes straight to mpv,
+    // VOD keeps Media3. Spider handovers keep their own engine.
+    if (!fromSpider && isHlsUrl(mediaUrl)) {
+      liveProbePending = true;
+      probeSniffedLive();
+    }
+  }
+
+  private void probeSniffedLive() {
+    final String url = mediaUrl;
+    final Map<String, String> headers = buildHeaders();
+    new Thread(new Runnable() {
+      @Override public void run() {
+        boolean live = false;
+        boolean probed = false;
+        HttpURLConnection conn = null;
+        try {
+          conn = (HttpURLConnection) new URL(url).openConnection();
+          conn.setConnectTimeout(4000);
+          conn.setReadTimeout(4000);
+          conn.setInstanceFollowRedirects(true);
+          for (Map.Entry<String, String> e : headers.entrySet()) {
+            conn.setRequestProperty(e.getKey(), e.getValue());
+          }
+          if (conn.getResponseCode() == 200) {
+            BufferedReader br = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), "UTF-8"));
+            String line;
+            boolean endList = false;
+            boolean isManifest = false;
+            int lines = 0;
+            String variant = null;
+            while ((line = br.readLine()) != null && lines++ < 500) {
+              if (line.startsWith("#EXTM3U")) isManifest = true;
+              if (line.startsWith("#EXT-X-ENDLIST")) { endList = true; break; }
+              // master playlist has no ENDLIST even for VOD; the
+              // verdict lives in the first variant media playlist.
+              if (variant == null && line.length() > 0
+                  && !line.startsWith("#")) variant = line.trim();
+            }
+            br.close();
+            if (isManifest && !endList && variant != null
+                && !variant.contains(".ts")) {
+              HttpURLConnection c2 = null;
+              try {
+                c2 = (HttpURLConnection) new URL(new URL(url), variant)
+                    .openConnection();
+                c2.setConnectTimeout(4000);
+                c2.setReadTimeout(4000);
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                  c2.setRequestProperty(e.getKey(), e.getValue());
+                }
+                if (c2.getResponseCode() == 200) {
+                  BufferedReader b2 = new BufferedReader(
+                      new InputStreamReader(c2.getInputStream(), "UTF-8"));
+                  String l2;
+                  int n2 = 0;
+                  while ((l2 = b2.readLine()) != null && n2++ < 2000) {
+                    if (l2.startsWith("#EXT-X-ENDLIST")) {
+                      endList = true;
+                      break;
+                    }
+                  }
+                  b2.close();
+                }
+              } catch (Throwable ignored2) {
+              } finally {
+                if (c2 != null) c2.disconnect();
+              }
+            }
+            probed = isManifest;
+            live = isManifest && !endList;
+          }
+        } catch (Throwable ignored) {
+        } finally {
+          if (conn != null) conn.disconnect();
+        }
+        final boolean isLive = live;
+        final boolean ok = probed;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+          @Override public void run() {
+            liveProbePending = false;
+            if (isFinishing()) return;
+            SpiderLog.log("sniff-live-directmpv probe ok=" + ok
+                + " live=" + isLive);
+            if (isLive) {
+              switchToMpvFallback("sniffed live direct");
+            } else if (player == null) {
+              initPlayer();
+            }
+          }
+        });
+      }
+    }).start();
   }
 
   private void applyImmersiveMode() {
@@ -999,6 +1103,8 @@ public class Media3PlayerActivity extends Activity {
 
   private void initPlayer() {
     if (player != null) return;
+    // sniff-live-directmpv: wait for the live probe verdict.
+    if (liveProbePending) return;
     // sniff-live-softfix: hw decoder renders first frame but mosaic on
     // this device for sniffed live HLS; default to software for HLS.
     if (isHlsUrl(mediaUrl) && !preferSoftwareDecoder && !hardwareFallback) {

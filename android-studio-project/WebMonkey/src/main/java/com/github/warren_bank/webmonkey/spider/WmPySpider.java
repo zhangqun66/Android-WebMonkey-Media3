@@ -581,7 +581,7 @@ public class WmPySpider extends Spider {
                 } catch (Throwable e) {
                     if (causeText(e).contains("StopIteration")) {
                         done = true;
-                        SpiderLog.log("py-proxy-fix13 stream done bytes=" + total
+                        SpiderLog.log("py-proxy-fix14 stream done bytes=" + total
                                     + " firstByteMs=" + firstByteMs
                                     + " totalMs=" + (System.currentTimeMillis() - startMs)
                                     + " site=" + siteKey);
@@ -602,7 +602,7 @@ public class WmPySpider extends Spider {
                 total += current.length;
                 if (firstByteMs < 0 && current.length > 0) {
                     firstByteMs = System.currentTimeMillis() - startMs;
-                    SpiderLog.log("py-proxy-fix13 stream firstByteMs="
+                    SpiderLog.log("py-proxy-fix14 stream firstByteMs="
                             + firstByteMs + " site=" + siteKey);
                 }
             }
@@ -725,11 +725,12 @@ public class WmPySpider extends Spider {
             // back as the body streams via iter_content instead
             // of convertProxyBody buffering it whole.
             Object iterContent = null;
-            // py-proxy-fix13: _WmLazyBytes (rsp.content of a large
-            // streamed body) is a bytes subclass exposing
-            // iter_content; plain bytes/str have no iter_content,
-            // so probe every non-iterator body.
+            // py-proxy-fix14: lazy-bytes reverted (source
+            // bytes(content) copied the empty shell). Stream
+            // only a live Response/generator/dict-stream body;
+            // plain bytes/str are already-materialised bodies.
             if (!isPyIterator(bodyObj) && bodyObj != null
+                    && !("bytes".equals(typeOfBody(bodyObj)))
                     && !("str".equals(typeOfBody(bodyObj)))) {
                 try {
                     Object has = safeCallAttr(
@@ -829,7 +830,7 @@ public class WmPySpider extends Spider {
                 }
                 Object[] normalized = normalizeProxyResult(resultObj, name);
                 if (normalized != null) {
-                    SpiderLog.log("py-proxy-fix13 proxyLocal callMs="
+                    SpiderLog.log("py-proxy-fix14 proxyLocal callMs="
                             + (System.currentTimeMillis() - callStart)
                             + " type=" + params.get("type")
                             + " site=" + siteKey);

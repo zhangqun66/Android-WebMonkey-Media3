@@ -2,6 +2,7 @@ import json
 import re
 import sys
 import threading
+import time
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -108,6 +109,38 @@ def _wm_install_requests_pool():
 
 _wm_install_requests_pool()
 
+# py-proxy-fix14: fetch diagnostics. yangshipin _via_fetch
+# swallows every fetch exception and falls back to urllib
+# (20s Connection refused in log), so host must log why fetch
+# failed. Host only, never full URL/query/headers. OK lines
+# throttled per host; failures and empty/error bodies always.
+_wm_fetch_log_at = {}
+_wm_fetch_log_lock = threading.Lock()
+
+
+def _wm_fetch_host(url):
+    try:
+        from urllib.parse import urlsplit as _split
+        return _split(str(url)).hostname or "?"
+    except Exception:
+        return "?"
+
+
+def _wm_fetch_log(kind, url, started, detail):
+    host = _wm_fetch_host(url)
+    if kind == "ok":
+        now = time.time()
+        with _wm_fetch_log_lock:
+            if now - _wm_fetch_log_at.get(host, 0) < 30:
+                return
+            _wm_fetch_log_at[host] = now
+    try:
+        print("py-proxy-fix14 fetch %s host=%s ms=%d %s" % (
+            kind, host, int((time.time() - started) * 1000), detail))
+    except Exception:
+        pass
+
+
 
 class Spider:
     # host-compat-audit1: no singleton. The old __new__ returned one
@@ -211,7 +244,7 @@ class Spider:
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA
         kwargs.setdefault("timeout", 10)
-        kwargs.setdefault("stream", True)  # py-proxy-fix13
+        kwargs.setdefault("stream", False)  # py-proxy-fix14 real bytes
         rsp = _wm_pooled_session().get(url, headers=headers, **kwargs)
         rsp.encoding = "utf-8"
         return rsp
@@ -221,7 +254,7 @@ class Spider:
     # encoding，个别中文页会乱码。json=None 只遮住本方法内的
     # json 模块名，方法体没用到 json 模块，没影响。
     def post(self, url, params=None, data=None, json=None, cookies=None, headers=None,
-             timeout=5, verify=True, stream=True, allow_redirects=True):
+             timeout=5, verify=True, stream=False, allow_redirects=True):
         headers = dict(headers or {})
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA
@@ -230,13 +263,30 @@ class Spider:
         rsp.encoding = 'utf-8'
         return rsp
 
-    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=True, allow_redirects=True):  # py-proxy-fix13 stream default
+    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=False, allow_redirects=True):  # py-proxy-fix14 real bytes
         headers = dict(headers or {})
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA
-        rsp = _wm_pooled_session().get(url, params=params, cookies=cookies, headers=headers,
-                           timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+        started = time.time()
+        try:
+            rsp = _wm_pooled_session().get(url, params=params, cookies=cookies, headers=headers,
+                               timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+        except Exception as error:
+            _wm_fetch_log("fail", url, started, "%s: %s" % (
+                type(error).__name__, str(error)[:160]))
+            raise
         rsp.encoding = 'utf-8'
+        if stream:
+            _wm_fetch_log("ok", url, started,
+                          "status=%s stream=1" % rsp.status_code)
+        else:
+            body = rsp.content
+            detail = "status=%s bytes=%d enc=%s ctype=%s" % (
+                rsp.status_code, len(body or b""),
+                rsp.headers.get("Content-Encoding") or "-",
+                (rsp.headers.get("Content-Type") or "-")[:40])
+            _wm_fetch_log("ok" if body and rsp.status_code < 400
+                          else "empty", url, started, detail)
         return rsp
 
     def homeContent(self, filter):

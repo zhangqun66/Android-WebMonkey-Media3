@@ -1,0 +1,318 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 4a2906b..93f8253 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -327,7 +327,7 @@ public class SpiderProxyServer {
+                 result = callGated(siteKey, spider, params, key, mine);
+                 return result;
+             } finally {
+-                // py-proxy-fix13: a recording stream finishes the
++                // py-proxy-fix14: a recording stream finishes the
+                 // single-flight (shared copy + latch) at EOF, so a
+                 // duplicate warm/player request waits for the same
+                 // segment instead of re-hitting upstream.
+@@ -381,7 +381,7 @@ public class SpiderProxyServer {
+                 } else if (!playlist && statusOf(rs) == 200
+                         && rs.length > 2 && rs[2] instanceof InputStream
+                         && !(rs[2] instanceof ByteArrayInputStream)) {
+-                    // py-proxy-fix13: streamed segment. Record while
++                    // py-proxy-fix14: streamed segment. Record while
+                     // the player reads (cache + single-flight copy
+                     // at EOF) and keep the segment gate held until
+                     // EOF/close: the call itself now returns in
+@@ -638,7 +638,7 @@ public class SpiderProxyServer {
+             }
+         }
+ 
+-        // py-proxy-fix13: tee a streamed segment into memory
++        // py-proxy-fix14: tee a streamed segment into memory
+         // (cap 8MB) while serving it; at EOF publish cache +
+         // single-flight shared copy, release the segment gate
+         // and complete the in-flight latch. Close before EOF
+@@ -702,7 +702,7 @@ public class SpiderProxyServer {
+                     copy[2] = buf.toByteArray();
+                     cachePut(key, copy, false);
+                     if (mine != null) mine.shared = copyResult(copy);
+-                    SpiderLog.log("py-proxy-fix13 segment recorded bytes="
++                    SpiderLog.log("py-proxy-fix14 segment recorded bytes="
+                             + buf.size());
+                 }
+                 if (mine != null) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index 1a86980..e0185bc 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -581,7 +581,7 @@ public class WmPySpider extends Spider {
+                 } catch (Throwable e) {
+                     if (causeText(e).contains("StopIteration")) {
+                         done = true;
+-                        SpiderLog.log("py-proxy-fix13 stream done bytes=" + total
++                        SpiderLog.log("py-proxy-fix14 stream done bytes=" + total
+                                     + " firstByteMs=" + firstByteMs
+                                     + " totalMs=" + (System.currentTimeMillis() - startMs)
+                                     + " site=" + siteKey);
+@@ -602,7 +602,7 @@ public class WmPySpider extends Spider {
+                 total += current.length;
+                 if (firstByteMs < 0 && current.length > 0) {
+                     firstByteMs = System.currentTimeMillis() - startMs;
+-                    SpiderLog.log("py-proxy-fix13 stream firstByteMs="
++                    SpiderLog.log("py-proxy-fix14 stream firstByteMs="
+                             + firstByteMs + " site=" + siteKey);
+                 }
+             }
+@@ -725,11 +725,12 @@ public class WmPySpider extends Spider {
+             // back as the body streams via iter_content instead
+             // of convertProxyBody buffering it whole.
+             Object iterContent = null;
+-            // py-proxy-fix13: _WmLazyBytes (rsp.content of a large
+-            // streamed body) is a bytes subclass exposing
+-            // iter_content; plain bytes/str have no iter_content,
+-            // so probe every non-iterator body.
++            // py-proxy-fix14: lazy-bytes reverted (source
++            // bytes(content) copied the empty shell). Stream
++            // only a live Response/generator/dict-stream body;
++            // plain bytes/str are already-materialised bodies.
+             if (!isPyIterator(bodyObj) && bodyObj != null
++                    && !("bytes".equals(typeOfBody(bodyObj)))
+                     && !("str".equals(typeOfBody(bodyObj)))) {
+                 try {
+                     Object has = safeCallAttr(
+@@ -829,7 +830,7 @@ public class WmPySpider extends Spider {
+                 }
+                 Object[] normalized = normalizeProxyResult(resultObj, name);
+                 if (normalized != null) {
+-                    SpiderLog.log("py-proxy-fix13 proxyLocal callMs="
++                    SpiderLog.log("py-proxy-fix14 proxyLocal callMs="
+                             + (System.currentTimeMillis() - callStart)
+                             + " type=" + params.get("type")
+                             + " site=" + siteKey);
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/net.py b/android-studio-project/WebMonkey/src/main/python/base/net.py
+index 02051c2..7d2f2f8 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/net.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/net.py
+@@ -46,98 +46,16 @@ import requests
+ from requests.adapters import HTTPAdapter
+ 
+ 
+-# py-proxy-fix13: classic base fetch/post/get default stream=False
+-# (same signature as TVBox catvod base), and sources write
+-# rsp = self.fetch(url); return [200, mime, rsp.content]. With
+-# stream=False requests downloads the WHOLE segment inside
+-# fetch()/.content before localProxy returns, so the player
+-# waits 12-18s for first byte (yangshipin log 2026-12-10 20:34,
+-# callMs=12736/18276) even though playlist calls are 71-135ms.
+-# Fix at the requests layer: every Session.request runs with
+-# stream=True and the response class is swapped so .content on
+-# a large/binary body returns a lazy bytes subclass carrying
+-# iter_content; the host proxy recognises iter_content and
+-# streams chunk by chunk to the player. Small/text bodies are
+-# materialised eagerly so .text/.json()/len() behave exactly
+-# as before and connections return to the pool promptly.
+-class _WmLazyBytes(bytes):
+-    """Empty bytes shell standing in for a not-yet-downloaded
+-    body. Only the host proxy should consume it (via
+-    iter_content); len() reports Content-Length when known."""
+-    def __new__(cls, response, length):
+-        obj = bytes.__new__(cls, b"")
+-        obj._wm_response = response
+-        obj._wm_length = length
+-        return obj
+-
+-    def __len__(self):
+-        return self._wm_length if self._wm_length > 0 else 1
+-
+-    def __bool__(self):
+-        return True
+-
+-    def iter_content(self, chunk_size=65536):
+-        try:
+-            for chunk in self._wm_response.iter_content(chunk_size=chunk_size):
+-                if chunk:
+-                    yield chunk
+-        finally:
+-            try:
+-                self._wm_response.close()
+-            except Exception:
+-                pass
+-
+-
+-def _wm_is_stream_body(response):
+-    try:
+-        length = int(response.headers.get("Content-Length") or 0)
+-    except Exception:
+-        length = 0
+-    ctype = (response.headers.get("Content-Type") or "").lower()
+-    if length > 512 * 1024:
+-        return True, length
+-    if any(t in ctype for t in ("video/", "audio/", "octet-stream",
+-                                "mp2t", "x-mpegurl", "dash+xml")):
+-        return length > 256 * 1024 or length == 0, length
+-    return False, length
+-
+-
+-class _WmStreamResponse(requests.Response):
+-    @property
+-    def content(self):
+-        if self._content is not None:
+-            return self._content
+-        stream, length = _wm_is_stream_body(self)
+-        if stream:
+-            return _WmLazyBytes(self, length)
+-        return requests.Response.content.fget(self)
+-
+-
+-def _wm_install_stream_patch():
+-    if getattr(requests.Session.request, "_wm_stream", False):
+-        return
+-    original = requests.Session.request
+-
+-    def _request(self, method, url, **kwargs):
+-        kwargs.setdefault("stream", True)
+-        rsp = original(self, method, url, **kwargs)
+-        try:
+-            if kwargs.get("stream") and rsp._content is None:
+-                rsp.__class__ = _WmStreamResponse
+-                stream, _length = _wm_is_stream_body(rsp)
+-                if not stream:
+-                    # Small/text: download now, release connection,
+-                    # .content/.text/.json() identical to before.
+-                    _ = rsp.content
+-        except Exception:
+-            pass
+-        return rsp
+-
+-    _request._wm_stream = True
+-    requests.Session.request = _request
+-
+-
+-_wm_install_stream_patch()
++# py-proxy-fix14: fix13 lazy-bytes REVERTED. yangshipin source
++# (uploaded 2026-12-10, _Net._via_fetch) does
++# bytes(response.content) then _gunzip(); bytes() on the empty
++# _WmLazyBytes shell copies b"" (len() lied, storage was empty),
++# so every video/mp2t segment arrived as an empty body, the
++# source retried/fell back to cast/urllib (Connection refused,
++# 16-20s playlist calls) and playback regressed. .content must
++# always be real bytes. Streaming stays only where the source
++# itself hands the host a live Response / generator / dict
++# stream body (fix12 paths), never via a fake bytes subclass.
+ 
+ 
+ def _wm_session():
+@@ -392,9 +310,10 @@ class NetAdapter:
+         """发一次请求。默认走本 session（自动带 Cookie、自动存 Set-Cookie）；
+         options cookie: False 时走一次性的 requests.request（不带也不存
+         Cookie，隔离请求）。"""
+-        # py-proxy-fix13: always stream at requests layer; small
+-        # bodies materialise on .text/.content access below.
+-        kwargs["stream"] = True
++        # py-proxy-fix14: stream only when caller asked; default
++        # .content is real downloaded bytes (see top of file).
++        if options.get("stream"):
++            kwargs["stream"] = True
+         if options.get("cookie") is False:
+             return requests.request(**kwargs)
+         return self._session.request(**kwargs)
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/spider.py b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+index e08128c..839b583 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/spider.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+@@ -2,6 +2,7 @@ import json
+ import re
+ import sys
+ import threading
++import time
+ 
+ import requests
+ from requests.adapters import HTTPAdapter
+@@ -108,6 +109,38 @@ def _wm_install_requests_pool():
+ 
+ _wm_install_requests_pool()
+ 
++# py-proxy-fix14: fetch diagnostics. yangshipin _via_fetch
++# swallows every fetch exception and falls back to urllib
++# (20s Connection refused in log), so host must log why fetch
++# failed. Host only, never full URL/query/headers. OK lines
++# throttled per host; failures and empty/error bodies always.
++_wm_fetch_log_at = {}
++_wm_fetch_log_lock = threading.Lock()
++
++
++def _wm_fetch_host(url):
++    try:
++        from urllib.parse import urlsplit as _split
++        return _split(str(url)).hostname or "?"
++    except Exception:
++        return "?"
++
++
++def _wm_fetch_log(kind, url, started, detail):
++    host = _wm_fetch_host(url)
++    if kind == "ok":
++        now = time.time()
++        with _wm_fetch_log_lock:
++            if now - _wm_fetch_log_at.get(host, 0) < 30:
++                return
++            _wm_fetch_log_at[host] = now
++    try:
++        print("py-proxy-fix14 fetch %s host=%s ms=%d %s" % (
++            kind, host, int((time.time() - started) * 1000), detail))
++    except Exception:
++        pass
++
++
+ 
+ class Spider:
+     # host-compat-audit1: no singleton. The old __new__ returned one
+@@ -211,7 +244,7 @@ class Spider:
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+         kwargs.setdefault("timeout", 10)
+-        kwargs.setdefault("stream", True)  # py-proxy-fix13
++        kwargs.setdefault("stream", False)  # py-proxy-fix14 real bytes
+         rsp = _wm_pooled_session().get(url, headers=headers, **kwargs)
+         rsp.encoding = "utf-8"
+         return rsp
+@@ -221,7 +254,7 @@ class Spider:
+     # encoding，个别中文页会乱码。json=None 只遮住本方法内的
+     # json 模块名，方法体没用到 json 模块，没影响。
+     def post(self, url, params=None, data=None, json=None, cookies=None, headers=None,
+-             timeout=5, verify=True, stream=True, allow_redirects=True):
++             timeout=5, verify=True, stream=False, allow_redirects=True):
+         headers = dict(headers or {})
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+@@ -230,13 +263,30 @@ class Spider:
+         rsp.encoding = 'utf-8'
+         return rsp
+ 
+-    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=True, allow_redirects=True):  # py-proxy-fix13 stream default
++    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=False, allow_redirects=True):  # py-proxy-fix14 real bytes
+         headers = dict(headers or {})
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+-        rsp = _wm_pooled_session().get(url, params=params, cookies=cookies, headers=headers,
+-                           timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
++        started = time.time()
++        try:
++            rsp = _wm_pooled_session().get(url, params=params, cookies=cookies, headers=headers,
++                               timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
++        except Exception as error:
++            _wm_fetch_log("fail", url, started, "%s: %s" % (
++                type(error).__name__, str(error)[:160]))
++            raise
+         rsp.encoding = 'utf-8'
++        if stream:
++            _wm_fetch_log("ok", url, started,
++                          "status=%s stream=1" % rsp.status_code)
++        else:
++            body = rsp.content
++            detail = "status=%s bytes=%d enc=%s ctype=%s" % (
++                rsp.status_code, len(body or b""),
++                rsp.headers.get("Content-Encoding") or "-",
++                (rsp.headers.get("Content-Type") or "-")[:40])
++            _wm_fetch_log("ok" if body and rsp.status_code < 400
++                          else "empty", url, started, detail)
+         return rsp
+ 
+     def homeContent(self, filter):

@@ -327,7 +327,7 @@ public class SpiderProxyServer {
                 result = callGated(siteKey, spider, params, key, mine);
                 return result;
             } finally {
-                // py-proxy-fix13: a recording stream finishes the
+                // py-proxy-fix14: a recording stream finishes the
                 // single-flight (shared copy + latch) at EOF, so a
                 // duplicate warm/player request waits for the same
                 // segment instead of re-hitting upstream.
@@ -381,7 +381,7 @@ public class SpiderProxyServer {
                 } else if (!playlist && statusOf(rs) == 200
                         && rs.length > 2 && rs[2] instanceof InputStream
                         && !(rs[2] instanceof ByteArrayInputStream)) {
-                    // py-proxy-fix13: streamed segment. Record while
+                    // py-proxy-fix14: streamed segment. Record while
                     // the player reads (cache + single-flight copy
                     // at EOF) and keep the segment gate held until
                     // EOF/close: the call itself now returns in
@@ -638,7 +638,7 @@ public class SpiderProxyServer {
             }
         }
 
-        // py-proxy-fix13: tee a streamed segment into memory
+        // py-proxy-fix14: tee a streamed segment into memory
         // (cap 8MB) while serving it; at EOF publish cache +
         // single-flight shared copy, release the segment gate
         // and complete the in-flight latch. Close before EOF
@@ -702,7 +702,7 @@ public class SpiderProxyServer {
                     copy[2] = buf.toByteArray();
                     cachePut(key, copy, false);
                     if (mine != null) mine.shared = copyResult(copy);
-                    SpiderLog.log("py-proxy-fix13 segment recorded bytes="
+                    SpiderLog.log("py-proxy-fix14 segment recorded bytes="
                             + buf.size());
                 }
                 if (mine != null) {

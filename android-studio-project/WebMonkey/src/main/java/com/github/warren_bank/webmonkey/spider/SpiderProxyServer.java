@@ -253,6 +253,14 @@ public class SpiderProxyServer {
         private static final long CACHE_MAX_BYTES = 40L * 1024 * 1024;
         private static final ConcurrentHashMap<String, Gate> gates =
                 new ConcurrentHashMap<String, Gate>();
+        // py-proxy-fix17: playlist failure cooldown per
+        // site+slug. After a >=500 playlist, upstream is not
+        // touched again for 30s: stale copy if held, else fast
+        // 503. Player HLS retries during cooldown cost no
+        // signing quota; after it, exactly one new attempt.
+        private static final ConcurrentHashMap<String, Long> playlistFailUntil =
+                new ConcurrentHashMap<String, Long>();
+        private static final long PLAYLIST_FAIL_COOLDOWN_MS = 30000;
         private static final ConcurrentHashMap<String, InFlight> inFlight =
                 new ConcurrentHashMap<String, InFlight>();
         private static final Map<String, Cached> cache =
@@ -309,6 +317,19 @@ public class SpiderProxyServer {
                 SpiderLog.log("py-proxy-fix5 cache hit type=" + params.get("type")
                         + " site=" + siteKey);
                 return hit;
+            }
+            if (isPlaylist(params)) {
+                Long until = playlistFailUntil.get(failKey(siteKey, params));
+                if (until != null
+                        && System.currentTimeMillis() < until.longValue()) {
+                    Object[] stale = cacheGet(key, 90000, true);
+                    SpiderLog.log("py-proxy-fix17 playlist cooldown stale="
+                            + (stale != null) + " site=" + siteKey);
+                    if (stale != null) return stale;
+                    return new Object[]{Integer.valueOf(503),
+                            "text/plain; charset=utf-8",
+                            "playlist cooldown".getBytes(StandardCharsets.UTF_8)};
+                }
             }
             InFlight mine = new InFlight();
             InFlight existing = inFlight.putIfAbsent(key, mine);
@@ -402,6 +423,11 @@ public class SpiderProxyServer {
                 // keeps refreshing on its HLS rhythm until a fresh
                 // playlist lands. Stale window 90s.
                 if (playlist && statusOf(rs) >= 500) {
+                    playlistFailUntil.put(failKey(siteKey, params),
+                            Long.valueOf(System.currentTimeMillis()
+                                    + PLAYLIST_FAIL_COOLDOWN_MS));
+                    SpiderLog.log("py-proxy-fix17 playlist fail cooldown 30s site="
+                            + siteKey);
                     Object[] stale = cacheGet(key, 90000, true);
                     if (stale != null) {
                         SpiderLog.log("py-proxy-fix9 stale playlist served status="
@@ -413,6 +439,9 @@ public class SpiderProxyServer {
                 if (rs == null) {
                     throw new IllegalStateException("proxyLocal returned null, site="
                             + siteKey + " do=" + params.get("do"));
+                }
+                if (playlist && statusOf(rs) == 200) {
+                    playlistFailUntil.remove(failKey(siteKey, params));
                 }
                 if (isShareable(rs)) {
                     cachePut(key, rs, playlist);
@@ -447,9 +476,14 @@ public class SpiderProxyServer {
             // the playlist refresh behind it -- cap segment
             // budget at 9s (was 15s, log showed 16.5s spent) and
             // let the player-side recovery handle the rest.
+            // py-proxy-fix17: playlist = single attempt, no
+            // retry rounds burning signing quota (21:23 log:
+            // five 8s rounds, no start). Segments keep one
+            // retry after a longer 3s breather (503 self-heal
+            // proven on device).
             long[] backoff = isPlaylist(params)
-                    ? new long[]{400, 1000, 2000}
-                    : new long[]{1000, 3000};
+                    ? new long[0]
+                    : new long[]{3000};
             // py-proxy-fix8: cap the total retry budget on the
             // player request path. Each proxyLocal call can take
             // >8s upstream (signing + its own waits); stacking 3
@@ -580,6 +614,12 @@ public class SpiderProxyServer {
             } catch (NumberFormatException ignored) {
                 return -1;
             }
+        }
+
+        private String failKey(String siteKey, Map<String, String> params) {
+            String slug = params.get("slug");
+            if (slug == null) slug = params.get("id");
+            return siteKey + "|" + (slug == null ? "" : slug);
         }
 
         private boolean isPlaylist(Map<String, String> params) {

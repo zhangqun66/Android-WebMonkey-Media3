@@ -382,6 +382,13 @@ public class SpiderEpisodePrefetch {
      */
     private static void warmPlaylist(String siteKey, String key, String mediaUrl,
             Map<String, String> headers) {
+        // py-proxy-fix17: detail warm disabled. On quota-sensitive
+        // live sources (yangshipin bk 403) the warm burned a
+        // signing round before playback, then player + retries
+        // burned more and nothing started. Playback now makes
+        // the single first attempt itself, like TVBox.
+        SpiderLog.log("py-proxy-fix17 warm disabled key=" + shortKey(key));
+        if (true) return;
         long now = System.currentTimeMillis();
         Long last = warmAt.put(siteKey == null ? "" : siteKey, Long.valueOf(now));
         if (last != null && now - last.longValue() < WARM_COOLDOWN_MS) {

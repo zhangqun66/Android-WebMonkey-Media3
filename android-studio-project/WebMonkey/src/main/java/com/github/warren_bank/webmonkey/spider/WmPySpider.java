@@ -767,42 +767,12 @@ public class WmPySpider extends Spider {
 
     @Override
     public Object[] proxyLocal(Map<String, String> params) {
-        Object[] result = proxyLocalOnce(params);
-        // py-proxy-fix10: upstream 403 wrapped in the spider's
-        // 503 body (yangshipin "bk playlist HTTP 403") usually
-        // means stale login/token state. Re-init once with the
-        // same extend and retry the playlist; cooldown stops a
-        // 403 loop from re-signing on every segment.
-        if (result != null && result.length > 2
-                && result[0] instanceof Integer
-                && ((Integer) result[0]).intValue() >= 500
-                && result[2] instanceof ByteArrayInputStream
-                && lastInitCfg != null
-                && System.currentTimeMillis() - lastReinitMs > 60000) {
-            try {
-                ByteArrayInputStream in = (ByteArrayInputStream) result[2];
-                byte[] body = new byte[in.available()];
-                int read = in.read(body);
-                String text = read > 0
-                        ? new String(body, 0, read, StandardCharsets.UTF_8)
-                        : "";
-                result[2] = new ByteArrayInputStream(body, 0,
-                        Math.max(read, 0));
-                if (text.contains("403")) {
-                    lastReinitMs = System.currentTimeMillis();
-                    SpiderLog.log("py-proxy-fix10 proxy 403 body, "
-                            + "re-init with same extend and retry site="
-                            + siteKey);
-                    callPythonMethod("init", lastInitCfg);
-                    Object[] retry = proxyLocalOnce(params);
-                    if (retry != null) return retry;
-                }
-            } catch (Throwable e) {
-                SpiderLog.log("py-proxy-fix10 re-init retry fail site="
-                        + siteKey + " cause=" + causeText(e));
-            }
-        }
-        return result;
+        // py-proxy-fix17: no 403 re-init retry. Device log
+        // 2026-12-10 21:23: headers faithful, bk still 403 --
+        // signing/IP quota, not stale state. Re-init + retry
+        // only burned another quota round per failure. Single
+        // attempt; proxy layer cools down before the next try.
+        return proxyLocalOnce(params);
     }
 
     private Object[] proxyLocalOnce(Map<String, String> params) {

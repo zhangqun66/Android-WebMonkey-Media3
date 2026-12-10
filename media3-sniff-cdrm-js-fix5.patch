@@ -1,0 +1,187 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 68dfb96..b420624 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -67,7 +67,7 @@
+     }
+     if (isCctv) {
+       var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] },
+-                   sb: 0, appends: 0, bytes: 0, diagAt: 0 };
++                   sb: 0, appends: 0, bytes: 0, diagAt: 0, queue: [], pumping: false };
+       function cdrmTrack(mime) {
+         return /audio/i.test(mime || '') ? 'audio' : 'video';
+       }
+@@ -78,10 +78,73 @@
+         }
+         return btoa(out);
+       }
++      // All sends go through one async queue, one chunk per tick,
++      // so base64+bridge never stall the page and order is kept.
+       function cdrmSend(mime, seq, bytes) {
+-        try { api.mseChunk(mime || '', seq, cdrmB64(bytes)); } catch (e) {
+-          cdrmDiag('send fail ' + e);
+-        }
++        try {
++          cdrm.sendQ = cdrm.sendQ || [];
++          cdrm.sendQ.push({ mime: mime, seq: seq, data: bytes });
++          if (cdrm.sending) return;
++          cdrm.sending = true;
++          (function next() {
++            try {
++              var c = cdrm.sendQ.shift();
++              if (!c) { cdrm.sending = false; return; }
++              try { api.mseChunk(c.mime || '', c.seq, cdrmB64(c.data)); } catch (e) {}
++              setTimeout(next, 0);
++            } catch (e) { cdrm.sending = false; }
++          })();
++        } catch (e) {}
++      }
++      // fix5: never touch the page's buffer and never block its
++      // appendBuffer. Original append runs first, untouched; copy,
++      // base64, bridge and diag all happen later off the hot path.
++      // Any hook failure is swallowed: web playback must not notice.
++      function cdrmDiagAsync(msg) {
++        try { setTimeout(function () { cdrmDiag(msg); }, 0); } catch (e) {}
++      }
++      function cdrmCapture(item) {
++        try {
++          var data = item.data, bytes;
++          if (data instanceof ArrayBuffer) bytes = new Uint8Array(data.slice(0));
++          else if (ArrayBuffer.isView(data)) {
++            bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
++          }
++          if (!bytes || !bytes.length) return;
++          var tr = cdrmTrack(item.mime);
++          cdrm.appends++;
++          cdrm.bytes += bytes.length;
++          var isInit = bytes.length > 8 && bytes[4] === 0x66 && bytes[5] === 0x74
++            && bytes[6] === 0x79 && bytes[7] === 0x70;
++          if (isInit) {
++            cdrm.init[tr] = { mime: item.mime, seq: item.seq, data: bytes };
++            cdrm.recent[tr] = [];
++            cdrmDiagAsync('init-seen track=' + tr + ' bytes=' + bytes.length + ' mime=' + item.mime);
++          } else {
++            cdrm.recent[tr].push({ mime: item.mime, seq: item.seq, data: bytes });
++            while (cdrm.recent[tr].length > 8) cdrm.recent[tr].shift();
++          }
++          if (cdrm.appends <= 3 || now() - cdrm.diagAt > 10000) {
++            cdrm.diagAt = now();
++            cdrmDiagAsync('append n=' + cdrm.appends + ' track=' + tr
++              + ' bytes=' + bytes.length + ' init=' + isInit + ' on=' + cdrm.on);
++          }
++          if (item.wasOn && cdrm.on) cdrmSend(item.mime, item.seq, bytes);
++        } catch (e) {}
++      }
++      function cdrmPump() {
++        if (cdrm.pumping) return;
++        cdrm.pumping = true;
++        try {
++          setTimeout(function () {
++            cdrm.pumping = false;
++            try {
++              var n = 0;
++              while (cdrm.queue.length && n < 2) { cdrmCapture(cdrm.queue.shift()); n++; }
++            } catch (e) {}
++            if (cdrm.queue.length) cdrmPump();
++          }, 0);
++        } catch (e) { cdrm.pumping = false; }
+       }
+       function cdrmVideos() {
+         var out = [];
+@@ -144,18 +207,19 @@
+               if (now() - cdrm.diagAt > 10000) { cdrm.diagAt = now(); cdrmDiag('keepalive ' + cdrmStatus()); }
+             }, 2000);
+           }
+-          var sent = 0;
++          // fix5: drain pending copies first (copy only, no base64)
++          // so recent is complete, then flush async one chunk per
++          // tick: synchronous multi-MB base64 froze the page player.
++          try { while (cdrm.queue.length) cdrmCapture(cdrm.queue.shift()); } catch (e) {}
++          var flush = [];
+           ['video', 'audio'].forEach(function (tr) {
+             var ini = cdrm.init[tr];
+-            if (ini) { cdrmSend(ini.mime, ini.seq, ini.data); sent++; }
+-            // fix4: flush ALL recent (was last 2): starting mid-GOP
+-            // with missing references is the mosaic. Synchronous
+-            // flush cannot interleave with live appends.
++            if (ini) flush.push(ini);
+             var rec = cdrm.recent[tr].slice();
+-            for (var j = 0; j < rec.length; j++) {
+-              cdrmSend(rec[j].mime, rec[j].seq, rec[j].data); sent++;
+-            }
++            for (var j = 0; j < rec.length; j++) flush.push(rec[j]);
+           });
++          var sent = flush.length;
++          for (var f = 0; f < flush.length; f++) cdrmSend(flush[f].mime, flush[f].seq, flush[f].data);
+           cdrmDiag('start sent=' + sent + ' ' + cdrmStatus());
+           return 'ok sent=' + sent + ' ' + cdrmStatus();
+         },
+@@ -180,7 +244,7 @@
+           } catch (e) {}
+         }, false);
+       } catch (e) {}
+-      cdrmDiag('hook installed ' + cdrmStatus()
++      cdrmDiag('sniff-cdrm-js-fix5 hook installed ' + cdrmStatus()
+         + ' mseChunk=' + !!api.mseChunk + ' enabled=' + st.enabled);
+       try {
+         var MS = window.MediaSource || window.ManagedMediaSource;
+@@ -189,44 +253,26 @@
+           var _addSB = MS.prototype.addSourceBuffer;
+           MS.prototype.addSourceBuffer = function (mime) {
+             var sb = _addSB.apply(this, arguments);
+-            try { sb.__wmMime = mime || ''; } catch (e) {}
+-            cdrm.sb++;
+-            cdrmDiag('addSourceBuffer mime=' + mime + ' ' + cdrmStatus());
++            try {
++              sb.__wmMime = mime || '';
++              cdrm.sb++;
++              cdrmDiagAsync('addSourceBuffer mime=' + mime + ' ' + cdrmStatus());
++            } catch (e) {}
+             return sb;
+           };
+           var _append = SourceBuffer.prototype.appendBuffer;
+           SourceBuffer.prototype.appendBuffer = function (data) {
++            // fix5: page first, exactly as if no hook existed.
++            // Original buffer is never read, copied or mutated
++            // before this returns; capture is queued afterwards
++            // and fully try/caught so it can never throw or delay.
++            var result = _append.apply(this, arguments);
+             try {
+-              var bytes;
+-              if (data instanceof ArrayBuffer) bytes = new Uint8Array(data.slice(0));
+-              else if (ArrayBuffer.isView(data)) {
+-                bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+-              }
+-              if (bytes && bytes.length) {
+-                var mime = this.__wmMime || '';
+-                var tr = cdrmTrack(mime);
+-                var seq = ++cdrm.seq;
+-                cdrm.appends++;
+-                cdrm.bytes += bytes.length;
+-                var isInit = bytes.length > 8 && bytes[4] === 0x66 && bytes[5] === 0x74
+-                  && bytes[6] === 0x79 && bytes[7] === 0x70;
+-                if (isInit) {
+-                  cdrm.init[tr] = { mime: mime, seq: seq, data: bytes };
+-                  cdrm.recent[tr] = [];
+-                  cdrmDiag('init-seen track=' + tr + ' bytes=' + bytes.length + ' mime=' + mime);
+-                } else {
+-                  cdrm.recent[tr].push({ mime: mime, seq: seq, data: bytes });
+-                  while (cdrm.recent[tr].length > 8) cdrm.recent[tr].shift(); // fix4: deeper replay
+-                }
+-                if (cdrm.appends <= 3 || now() - cdrm.diagAt > 10000) {
+-                  cdrm.diagAt = now();
+-                  cdrmDiag('append n=' + cdrm.appends + ' track=' + tr
+-                    + ' bytes=' + bytes.length + ' init=' + isInit + ' on=' + cdrm.on);
+-                }
+-                if (cdrm.on) cdrmSend(mime, seq, bytes);
+-              }
+-            } catch (e) { cdrmDiag('append hook fail ' + e); }
+-            return _append.apply(this, arguments);
++              cdrm.queue.push({ mime: this.__wmMime || '', seq: ++cdrm.seq,
++                                data: data, wasOn: cdrm.on });
++              cdrmPump();
++            } catch (e) {}
++            return result;
+           };
+         } else {
+           cdrmDiag('no MSE in this frame ' + cdrmStatus());

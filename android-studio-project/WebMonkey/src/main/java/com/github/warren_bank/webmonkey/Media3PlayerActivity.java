@@ -952,6 +952,12 @@ public class Media3PlayerActivity extends Activity {
 
   private void initPlayer() {
     if (player != null) return;
+    // sniff-live-softfix: hw decoder renders first frame but mosaic on
+    // this device for sniffed live HLS; default to software for HLS.
+    if (isHlsUrl(mediaUrl) && !preferSoftwareDecoder) {
+      preferSoftwareDecoder = true;
+      SpiderLog.log("sniff-live-softfix hls default software decoder");
+    }
 
     Map<String, String> headers = buildHeaders();
 
@@ -996,7 +1002,7 @@ public class Media3PlayerActivity extends Activity {
     // load control starts on a partial GOP and hw decoder shows green
     // mosaic. Hold more, start after 3s of media, resume at 6s.
     DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-      .setBufferDurationsMs(30000, 90000, 3000, 6000)
+      .setBufferDurationsMs(45000, 120000, 5000, 10000)
       .setPrioritizeTimeOverSizeThresholds(true)
       .build();
     // sniff-live-videofix: never let adaptive selection settle on an
@@ -1107,13 +1113,13 @@ public class Media3PlayerActivity extends Activity {
     // joining mid-GOP at the edge (green screen / mosaic).
     if (isHlsUrl(mediaUrl)) {
       builder.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
-          .setTargetOffsetMs(15000)
-          .setMinOffsetMs(8000)
-          .setMaxOffsetMs(30000)
+          .setTargetOffsetMs(30000)
+          .setMinOffsetMs(20000)
+          .setMaxOffsetMs(60000)
           .setMinPlaybackSpeed(0.95f)
           .setMaxPlaybackSpeed(1.05f)
           .build());
-      SpiderLog.log("sniff-live-greenfix live hls targetOffset=15000");
+      SpiderLog.log("sniff-live-softfix live hls targetOffset=30000");
     }
 
     if (mimeType != null) {

@@ -177,6 +177,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private ExoPlayer exoPlayer;
     private PlayerView exoPlayerView;
     private boolean exoErrorHandled = false;
+    // guazi-fix1: one forced fresh re-resolve after HTTP 403.
+    private boolean freshRetryDone = false;
+    private boolean forceFreshNextResolve = false;
     // py-proxy-fix9: consecutive media3 network-error recoveries
     // on local-proxy live streams; reset on STATE_READY.
     private int exoLiveRetryCount = 0;
@@ -1089,6 +1092,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 档位把该档排到首位再解析（蜘蛛只回首档清单）；没偏好/档不在
         // 列表里就原样。日志打档数与当前档，不打 cookie。
         final String targetEpUrl = applyRememberedQn(targetEpUrlIn);
+        final boolean forceFreshResolve = forceFreshNextResolve;
+        forceFreshNextResolve = false;
+        if (!forceFreshResolve) freshRetryDone = false;
         resolving = true;
         showSpinner();
         setButtonsEnabled(false);
@@ -1125,7 +1131,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         // detail-prefetch result (30s cache); only a
                         // dead probe forces a fresh signature.
                         String json = api.playerContent(siteKey, flag, targetEpUrl, "[]",
-                                attempt > 0);
+                                attempt > 0 || forceFreshResolve);
                         err = api.getLastError();
                         info = parsePlayCompat(json);
                         SpiderLog.log("native mpvplayer playerContent done hasUrl="
@@ -1632,6 +1638,32 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                                     }
                                 }
                             }, delayMs);
+                    return;
+                }
+                // guazi-fix1: HTTP 403 on a direct (non-local-proxy)
+                // url usually means the detail-prefetch cached address
+                // expired / is one-time. Same url+headers in mpv will
+                // 403 again (-13). Force one fresh playerContent
+                // (bypass 30s cache) and replay; only then fall back.
+                if (errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                        && !freshRetryDone && siteKey.length() > 0
+                        && epUrl != null && epUrl.length() > 0
+                        && currentPlayUrl != null
+                        && !currentPlayUrl.contains("127.0.0.1")
+                        && !currentPlayUrl.contains("localhost")) {
+                    freshRetryDone = true;
+                    forceFreshNextResolve = true;
+                    SpiderLog.log("guazi-fix1 media3 http error, fresh re-resolve once");
+                    final String retryEp = epUrl;
+                    final int retryIdx = epIndex;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!destroyed && !isFinishing()) {
+                                resolveEpisode(retryEp, retryIdx);
+                            }
+                        }
+                    });
                     return;
                 }
                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）
@@ -2905,14 +2937,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void applyPlayHeaders() {
         if (mpv == null) return;
         try {
+            // guazi-fix1: always set (empty clears previous episode
+            // headers; stale Cookie/Referer to a new CDN causes 403).
             String ua = findHeader("User-Agent");
+            mpv.setOptionString("user-agent", ua == null ? "" : ua);
             if (ua != null && ua.length() > 0) {
-                mpv.setOptionString("user-agent", ua);
                 SpiderLog.log("native mpvplayer user-agent set");
             }
             String ref = findHeader("Referer");
+            mpv.setOptionString("referrer", ref == null ? "" : ref);
             if (ref != null && ref.length() > 0) {
-                mpv.setOptionString("referrer", ref);
                 SpiderLog.log("native mpvplayer referrer set");
             }
             // bili-dash-fix2：其余头（Cookie/Origin 等）走 http-header-fields
@@ -2934,8 +2968,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     if (keys.length() > 0) keys.append(",");
                     keys.append(k);
                 }
+                mpv.setOptionString("http-header-fields", fields.toString());
                 if (fields.length() > 0) {
-                    mpv.setOptionString("http-header-fields", fields.toString());
                     SpiderLog.log("bili-dash-fix2 mpv http-header-fields keys=["
                             + keys.toString() + "]");
                 }

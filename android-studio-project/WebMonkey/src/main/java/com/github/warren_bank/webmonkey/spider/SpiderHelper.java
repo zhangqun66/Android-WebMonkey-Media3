@@ -422,7 +422,25 @@ public class SpiderHelper {
             Iterator<String> keys = obj.keys();
             while (keys.hasNext()) {
                 String k = keys.next();
-                out.put(k, obj.optString(k, ""));
+                if (k == null) continue;
+                String key = k.trim();
+                // guazi-fix1: spelling variants sources actually emit.
+                if (key.equalsIgnoreCase("referrer")) key = "Referer";
+                else if (key.equalsIgnoreCase("useragent")) key = "User-Agent";
+                else if (key.equalsIgnoreCase("user-agent")) key = "User-Agent";
+                else if (key.equalsIgnoreCase("referer")) key = "Referer";
+                else if (key.equalsIgnoreCase("cookie")) key = "Cookie";
+                if (key.length() == 0 || key.indexOf(':') >= 0
+                        || key.indexOf(',') >= 0) continue;
+                String v = obj.optString(k, "");
+                if (v == null) continue;
+                v = v.replace("\r", "").replace("\n", "").trim();
+                if (v.length() == 0) continue;
+                boolean dup = false;
+                for (String existing : out.keySet()) {
+                    if (existing.equalsIgnoreCase(key)) { dup = true; break; }
+                }
+                if (!dup) out.put(key, v);
             }
         } catch (Throwable ignored) {
         }
@@ -442,6 +460,9 @@ public class SpiderHelper {
         // application/dash+xml，之前根本不读，只能靠猜。
         public String format = "";
         public Map<String, String> headers = new HashMap<String, String>();
+        // guazi-fix1: TVBox Result.danmaku (string url or [{name,url}]).
+        // Parsed and kept; no renderer yet, must not block playback.
+        public String danmaku = "";
         // fix51：py 音乐源（落雪音乐）的 playerContent 还会带歌词字段：
         // subs 是外挂字幕数组 [{"name":"歌词","url":"http://127.0.0.1:端口/s/xxx.srt","lang":"zh"}]，
         // 指向 py 自己起的本地小服务；lrc 是内联标准滚动歌词文本。
@@ -546,9 +567,15 @@ public class SpiderHelper {
             // 字符串放进结果）。字符串时先当 JSON 解析，解析失败就忽略，
             // 不崩。之前 optJSONObject 直接返回 null，UA/Referer 被
             // 悄悄丢掉，CDN 会 403。
+            // guazi-fix1: FongMi field is "header"; many py sources
+            // emit "headers" (or capitalised). Accept all, object or
+            // JSON string, merge plural over singular.
             JSONObject headerObj = obj.optJSONObject("header");
+            if (headerObj == null) headerObj = obj.optJSONObject("headers");
+            if (headerObj == null) headerObj = obj.optJSONObject("Header");
             if (headerObj == null) {
                 String headerStr = obj.optString("header", "");
+                if (headerStr.length() == 0) headerStr = obj.optString("headers", "");
                 if (headerStr != null && headerStr.length() > 0) {
                     try {
                         headerObj = new JSONObject(headerStr);
@@ -557,6 +584,13 @@ public class SpiderHelper {
                 }
             }
             info.headers = headersToMap(headerObj);
+            Object dm = obj.opt("danmaku");
+            if (dm instanceof JSONArray && ((JSONArray) dm).length() > 0) {
+                JSONObject d0 = ((JSONArray) dm).optJSONObject(0);
+                if (d0 != null) info.danmaku = d0.optString("url", "");
+            } else if (dm instanceof String) {
+                info.danmaku = (String) dm;
+            }
             // fix51：py 音乐源歌词字段。subs 是数组，取第一个元素的 url；
             // lrc 是内联歌词文本。只读不渲染，播放器那边再决定怎么用。
             info.lrc = obj.optString("lrc", "");

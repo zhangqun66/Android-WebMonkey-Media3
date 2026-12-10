@@ -1,0 +1,166 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+index 3512c9c..00e3833 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+@@ -422,7 +422,25 @@ public class SpiderHelper {
+             Iterator<String> keys = obj.keys();
+             while (keys.hasNext()) {
+                 String k = keys.next();
+-                out.put(k, obj.optString(k, ""));
++                if (k == null) continue;
++                String key = k.trim();
++                // guazi-fix1: spelling variants sources actually emit.
++                if (key.equalsIgnoreCase("referrer")) key = "Referer";
++                else if (key.equalsIgnoreCase("useragent")) key = "User-Agent";
++                else if (key.equalsIgnoreCase("user-agent")) key = "User-Agent";
++                else if (key.equalsIgnoreCase("referer")) key = "Referer";
++                else if (key.equalsIgnoreCase("cookie")) key = "Cookie";
++                if (key.length() == 0 || key.indexOf(':') >= 0
++                        || key.indexOf(',') >= 0) continue;
++                String v = obj.optString(k, "");
++                if (v == null) continue;
++                v = v.replace("\r", "").replace("\n", "").trim();
++                if (v.length() == 0) continue;
++                boolean dup = false;
++                for (String existing : out.keySet()) {
++                    if (existing.equalsIgnoreCase(key)) { dup = true; break; }
++                }
++                if (!dup) out.put(key, v);
+             }
+         } catch (Throwable ignored) {
+         }
+@@ -442,6 +460,9 @@ public class SpiderHelper {
+         // application/dash+xml，之前根本不读，只能靠猜。
+         public String format = "";
+         public Map<String, String> headers = new HashMap<String, String>();
++        // guazi-fix1: TVBox Result.danmaku (string url or [{name,url}]).
++        // Parsed and kept; no renderer yet, must not block playback.
++        public String danmaku = "";
+         // fix51：py 音乐源（落雪音乐）的 playerContent 还会带歌词字段：
+         // subs 是外挂字幕数组 [{"name":"歌词","url":"http://127.0.0.1:端口/s/xxx.srt","lang":"zh"}]，
+         // 指向 py 自己起的本地小服务；lrc 是内联标准滚动歌词文本。
+@@ -546,9 +567,15 @@ public class SpiderHelper {
+             // 字符串放进结果）。字符串时先当 JSON 解析，解析失败就忽略，
+             // 不崩。之前 optJSONObject 直接返回 null，UA/Referer 被
+             // 悄悄丢掉，CDN 会 403。
++            // guazi-fix1: FongMi field is "header"; many py sources
++            // emit "headers" (or capitalised). Accept all, object or
++            // JSON string, merge plural over singular.
+             JSONObject headerObj = obj.optJSONObject("header");
++            if (headerObj == null) headerObj = obj.optJSONObject("headers");
++            if (headerObj == null) headerObj = obj.optJSONObject("Header");
+             if (headerObj == null) {
+                 String headerStr = obj.optString("header", "");
++                if (headerStr.length() == 0) headerStr = obj.optString("headers", "");
+                 if (headerStr != null && headerStr.length() > 0) {
+                     try {
+                         headerObj = new JSONObject(headerStr);
+@@ -557,6 +584,13 @@ public class SpiderHelper {
+                 }
+             }
+             info.headers = headersToMap(headerObj);
++            Object dm = obj.opt("danmaku");
++            if (dm instanceof JSONArray && ((JSONArray) dm).length() > 0) {
++                JSONObject d0 = ((JSONArray) dm).optJSONObject(0);
++                if (d0 != null) info.danmaku = d0.optString("url", "");
++            } else if (dm instanceof String) {
++                info.danmaku = (String) dm;
++            }
+             // fix51：py 音乐源歌词字段。subs 是数组，取第一个元素的 url；
+             // lrc 是内联歌词文本。只读不渲染，播放器那边再决定怎么用。
+             info.lrc = obj.optString("lrc", "");
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index ed59efd..ff91bcc 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -177,6 +177,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private ExoPlayer exoPlayer;
+     private PlayerView exoPlayerView;
+     private boolean exoErrorHandled = false;
++    // guazi-fix1: one forced fresh re-resolve after HTTP 403.
++    private boolean freshRetryDone = false;
++    private boolean forceFreshNextResolve = false;
+     // py-proxy-fix9: consecutive media3 network-error recoveries
+     // on local-proxy live streams; reset on STATE_READY.
+     private int exoLiveRetryCount = 0;
+@@ -1089,6 +1092,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // 档位把该档排到首位再解析（蜘蛛只回首档清单）；没偏好/档不在
+         // 列表里就原样。日志打档数与当前档，不打 cookie。
+         final String targetEpUrl = applyRememberedQn(targetEpUrlIn);
++        final boolean forceFreshResolve = forceFreshNextResolve;
++        forceFreshNextResolve = false;
++        if (!forceFreshResolve) freshRetryDone = false;
+         resolving = true;
+         showSpinner();
+         setButtonsEnabled(false);
+@@ -1125,7 +1131,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         // detail-prefetch result (30s cache); only a
+                         // dead probe forces a fresh signature.
+                         String json = api.playerContent(siteKey, flag, targetEpUrl, "[]",
+-                                attempt > 0);
++                                attempt > 0 || forceFreshResolve);
+                         err = api.getLastError();
+                         info = parsePlayCompat(json);
+                         SpiderLog.log("native mpvplayer playerContent done hasUrl="
+@@ -1634,6 +1640,32 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                             }, delayMs);
+                     return;
+                 }
++                // guazi-fix1: HTTP 403 on a direct (non-local-proxy)
++                // url usually means the detail-prefetch cached address
++                // expired / is one-time. Same url+headers in mpv will
++                // 403 again (-13). Force one fresh playerContent
++                // (bypass 30s cache) and replay; only then fall back.
++                if (errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
++                        && !freshRetryDone && siteKey.length() > 0
++                        && epUrl != null && epUrl.length() > 0
++                        && currentPlayUrl != null
++                        && !currentPlayUrl.contains("127.0.0.1")
++                        && !currentPlayUrl.contains("localhost")) {
++                    freshRetryDone = true;
++                    forceFreshNextResolve = true;
++                    SpiderLog.log("guazi-fix1 media3 http error, fresh re-resolve once");
++                    final String retryEp = epUrl;
++                    final int retryIdx = epIndex;
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            if (!destroyed && !isFinishing()) {
++                                resolveEpisode(retryEp, retryIdx);
++                            }
++                        }
++                    });
++                    return;
++                }
+                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）
+                 // 先自动兜底 mpv 试一次，还不行才弹选择框，不让用户选。
+                 if (currentPlayUrl != null && currentPlayUrl.length() > 0
+@@ -2905,14 +2937,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private void applyPlayHeaders() {
+         if (mpv == null) return;
+         try {
++            // guazi-fix1: always set (empty clears previous episode
++            // headers; stale Cookie/Referer to a new CDN causes 403).
+             String ua = findHeader("User-Agent");
++            mpv.setOptionString("user-agent", ua == null ? "" : ua);
+             if (ua != null && ua.length() > 0) {
+-                mpv.setOptionString("user-agent", ua);
+                 SpiderLog.log("native mpvplayer user-agent set");
+             }
+             String ref = findHeader("Referer");
++            mpv.setOptionString("referrer", ref == null ? "" : ref);
+             if (ref != null && ref.length() > 0) {
+-                mpv.setOptionString("referrer", ref);
+                 SpiderLog.log("native mpvplayer referrer set");
+             }
+             // bili-dash-fix2：其余头（Cookie/Origin 等）走 http-header-fields
+@@ -2934,8 +2968,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     if (keys.length() > 0) keys.append(",");
+                     keys.append(k);
+                 }
++                mpv.setOptionString("http-header-fields", fields.toString());
+                 if (fields.length() > 0) {
+-                    mpv.setOptionString("http-header-fields", fields.toString());
+                     SpiderLog.log("bili-dash-fix2 mpv http-header-fields keys=["
+                             + keys.toString() + "]");
+                 }

@@ -2608,7 +2608,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
             mpv.setOptionString("vo", "gpu");
             mpv.setOptionString("gpu-context", "android");
-            mpv.setOptionString("hwdec", "mediacodec");
+            // sniff-mpv-soft: sniffed direct play (forceMpv + playUrl,
+            // no site) green-screens with mediacodec hwdec on this
+            // device; force software decoding for that path only.
+            boolean sniffDirectSoft = forceMpvEngine
+                    && playUrl.length() > 0 && siteKey.length() == 0;
+            mpv.setOptionString("hwdec", sniffDirectSoft ? "no" : "mediacodec");
+            if (sniffDirectSoft) {
+                SpiderLog.log("sniff-mpv-soft hwdec=no direct sniffed play");
+            }
             mpv.setOptionString("ao", "audiotrack");
             // 第 11 期 fix9：显式保住宽高比——默认本就是 yes，但全屏/小窗被压扁
             // 说明光靠默认不够（surface 被拉满窗口时 VO 可能跟着拉伸）；下面

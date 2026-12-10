@@ -348,8 +348,28 @@ public class SpiderProxyServer {
         private Object[] callWithRetry(String siteKey, Spider spider,
                                        Map<String, String> params) throws Exception {
             long[] backoff = new long[]{400, 1000, 2000};
+            // py-proxy-fix8: cap the total retry budget on the
+            // player request path. Each proxyLocal call can take
+            // >8s upstream (signing + its own waits); stacking 3
+            // retries held the playlist response past the player
+            // timeout and fed the probe/re-resolve loop. Playlist
+            // retries must finish within 6s total, segments
+            // within 15s; past that return the 503 as-is and let
+            // the player retry on its own HLS rhythm. A single
+            // in-flight call cannot be interrupted, so the cap
+            // gates starting another retry.
+            long budgetMs = isPlaylist(params) ? 6000 : 15000;
+            long startMs = System.currentTimeMillis();
             Object[] rs = spider.proxyLocal(params);
             for (int i = 0; i < backoff.length && isRetryable(rs); i++) {
+                long elapsed = System.currentTimeMillis() - startMs;
+                if (elapsed + backoff[i] > budgetMs) {
+                    SpiderLog.log("py-proxy-fix8 proxy retry budget spent elapsed="
+                            + elapsed + "ms budget=" + budgetMs + "ms type="
+                            + params.get("type") + " site=" + siteKey
+                            + ", return " + statusOf(rs) + " to player");
+                    break;
+                }
                 SpiderLog.log("py-proxy-fix5 proxy " + statusOf(rs) + " retry "
                         + (i + 1) + "/" + backoff.length + " type=" + params.get("type")
                         + " site=" + siteKey);

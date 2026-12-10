@@ -972,7 +972,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 活的回 200/206，死的回 404。带上解析时拿到的 header（比如 User-Agent），
     // 不带可能误判。3 秒超时，探不通按死的算（重解析拿新 token）。
     // 只在后台线程调，不卡界面；失败只记日志不抛异常。
-    private static boolean isLocalProxyUrlAlive(String url, Map<String, String> headers) {
+    // py-proxy-fix8: return the HTTP code (-1 on timeout/error)
+    // instead of a boolean. A slow upstream signing call makes
+    // the probe time out while the token is perfectly alive
+    // (yangshipin 2026-12-10 19:11: probe 8s timeout, judged
+    // token dead, re-resolved, probed again, looped 3 times
+    // before finally playing). Timeout/5xx must never trigger
+    // a re-resolve; only an explicit 4xx says the token died.
+    private static int probeLocalProxyCode(String url, Map<String, String> headers) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
@@ -995,11 +1002,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 }
             }
             int code = conn.getResponseCode();
-            SpiderLog.log("native mpvplayer probe local proxy code=" + code);
-            return code == 200 || code == 206;
+            SpiderLog.log("py-proxy-fix8 probe local proxy code=" + code);
+            return code;
         } catch (Throwable e) {
-            SpiderLog.log("native mpvplayer probe local proxy fail: " + e);
-            return false;
+            SpiderLog.log("py-proxy-fix8 probe local proxy fail: " + e);
+            return -1;
         } finally {
             if (conn != null) {
                 try { conn.disconnect(); } catch (Throwable ignored) {}
@@ -1033,7 +1040,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     // 用户也看不到弹错，只是起播慢一拍。
                     SpiderHelper.PlayInfo info = null;
                     String err = "";
-                    for (int attempt = 0; attempt < 3; attempt++) {
+                    // py-proxy-fix8: parse=0 local-proxy urls go
+                    // straight to the player like TVBox (no probe
+                    // at all). The probe itself burned an upstream
+                    // signing call and, when that call ran over
+                    // the 8s read timeout, was misjudged as a dead
+                    // token, forcing a re-resolve loop (3 probes,
+                    // ~24s) before playback even started. For
+                    // other local-proxy urls keep one probe, but
+                    // only an explicit 4xx (not 503/timeout/5xx)
+                    // re-resolves, and only once.
+                    for (int attempt = 0; attempt < 2; attempt++) {
                         // py-proxy-fix7: first attempt reuses the
                         // detail-prefetch result (30s cache); only a
                         // dead probe forces a fresh signature.
@@ -1045,12 +1062,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                                 + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err + " attempt=" + (attempt + 1));
                         if (info.url.length() == 0) break;
                         if (!isLocalProxyUrl(info.url)) break;
-                        if (isLocalProxyUrlAlive(info.url, info.headers)) break;
-                        SpiderLog.log("native mpvplayer local proxy token dead, re-resolve");
+                        if (info.parse == 0) {
+                            SpiderLog.log("py-proxy-fix8 parse=0 local proxy, skip probe, play direct");
+                            break;
+                        }
+                        int probeCode = probeLocalProxyCode(info.url, info.headers);
+                        if (probeCode < 400 || probeCode >= 500) break;
+                        SpiderLog.log("py-proxy-fix8 probe 4xx code=" + probeCode
+                                + ", token dead, re-resolve once");
                         info = null;
                     }
                     if (info == null) {
-                        // 3 次都死了，兜底再解析一次（不管死活都交给播放器，别卡死）。
+                        // 探活 4xx 两次，兜底再解析一次（不管死活都交给播放器，别卡死）。
                         String json = api.playerContent(siteKey, flag, targetEpUrl, "[]", true);
                         err = api.getLastError();
                         info = SpiderHelper.parsePlay(json);

@@ -984,6 +984,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             conn.setConnectTimeout(3000);
             conn.setReadTimeout(8000);
             conn.setRequestMethod("GET");
+            // py-proxy-fix7: mark probe so the proxy can answer
+            // from its playlist cache instead of burning another
+            // upstream signing call for a liveness check.
+            conn.setRequestProperty("X-Wm-Probe", "1");
             if (headers != null) {
                 for (Map.Entry<String, String> e : headers.entrySet()) {
                     if (e.getKey() == null || e.getValue() == null) continue;
@@ -1030,7 +1034,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     SpiderHelper.PlayInfo info = null;
                     String err = "";
                     for (int attempt = 0; attempt < 3; attempt++) {
-                        String json = api.playerContent(siteKey, flag, targetEpUrl, "[]");
+                        // py-proxy-fix7: first attempt reuses the
+                        // detail-prefetch result (30s cache); only a
+                        // dead probe forces a fresh signature.
+                        String json = api.playerContent(siteKey, flag, targetEpUrl, "[]",
+                                attempt > 0);
                         err = api.getLastError();
                         info = SpiderHelper.parsePlay(json);
                         SpiderLog.log("native mpvplayer playerContent done hasUrl="
@@ -1043,7 +1051,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     }
                     if (info == null) {
                         // 3 次都死了，兜底再解析一次（不管死活都交给播放器，别卡死）。
-                        String json = api.playerContent(siteKey, flag, targetEpUrl, "[]");
+                        String json = api.playerContent(siteKey, flag, targetEpUrl, "[]", true);
                         err = api.getLastError();
                         info = SpiderHelper.parsePlay(json);
                         SpiderLog.log("native mpvplayer playerContent fallback hasUrl="

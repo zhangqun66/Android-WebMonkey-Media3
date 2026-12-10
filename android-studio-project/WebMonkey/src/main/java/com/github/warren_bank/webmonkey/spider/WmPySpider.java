@@ -26,14 +26,16 @@ public class WmPySpider extends Spider {
             new java.util.concurrent.atomic.AtomicInteger(1);
     private final int instanceId = NEXT_ID.getAndIncrement();
 
-    // py-proxy-fix6: one lock per spider instance. Playlist and
-    // segment proxyLocal calls arrive in parallel (media3) and
-    // interleave with playerContent on the same py object; stateful
-    // sources keep slug/seq mapping dicts and a requests session in
-    // instance variables, and Chaquopy releases the GIL on network
-    // waits, so unsynchronized calls mutate that state mid-lookup.
-    // Serialize every entry into Python on this instance.
-    private final Object pyLock = new Object();
+    // py-proxy-fix7: fix6 serialized every Python entry on one
+    // instance lock; device log 2026-12-10 19:05 shows a 14s
+    // playerContent network call holding it while playlist
+    // proxyLocal queued behind and probe timed out. TVBox's py
+    // loader takes no such lock: Chaquopy's GIL already makes
+    // dict/session state ops atomic, and network waits release
+    // the GIL so playlist/segment calls proceed in parallel
+    // (proxy concurrency is capped host-side in
+    // SpiderProxyServer). Long network calls must not hold a
+    // host lock; duplicate signing is deduped in SiteApi instead.
 
     public int getInstanceId() {
         return instanceId;
@@ -210,12 +212,6 @@ public class WmPySpider extends Spider {
     }
 
     private String callPythonMethod(String funcName, Object... args) {
-        synchronized (pyLock) {
-            return callPythonMethodLocked(funcName, args);
-        }
-    }
-
-    private String callPythonMethodLocked(String funcName, Object... args) {
         if (pyModule == null) {
             SpiderLog.log("py-return-fix1 " + funcName + " pyModule null");
             return "";
@@ -456,9 +452,7 @@ public class WmPySpider extends Spider {
                 if (done) return false;
                 Object chunk;
                 try {
-                    synchronized (pyLock) {
-                        chunk = safeCallAttr(iterator, "__next__");
-                    }
+                    chunk = safeCallAttr(iterator, "__next__");
                 } catch (Throwable e) {
                     if (causeText(e).contains("StopIteration")) {
                         done = true;
@@ -611,12 +605,6 @@ public class WmPySpider extends Spider {
 
     @Override
     public Object[] proxyLocal(Map<String, String> params) {
-        synchronized (pyLock) {
-            return proxyLocalLocked(params);
-        }
-    }
-
-    private Object[] proxyLocalLocked(Map<String, String> params) {
         if (pyModule == null || params == null) return null;
         try {
             // TVBox/FongMi contract: params is a dict of strings

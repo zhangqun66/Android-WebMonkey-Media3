@@ -308,6 +308,16 @@ public class SpiderEpisodePrefetch {
         // 不做头部预取/中继——对 data: 开 HttpURLConnection 必然 fail，
         // 清单本身也不是媒体字节，预取了没用还刷 fail 日志。
         if (lower.startsWith("data:")) return true;
+        // py-proxy-fix7: local-proxy playlist URLs carry the type in
+        // the query (127.0.0.1/proxy?do=py&type=m3u8&slug=...), so
+        // the suffix check below missed them and detail prefetch
+        // downloaded the playlist as a media "head" -- burning an
+        // upstream signing call and rotating the slug token before
+        // the player even opened (yangshipin playlist 503).
+        if (lower.contains("type=m3u8") || lower.contains("type=mpd")
+                || lower.contains("type=hls") || lower.contains("type=dash")) return true;
+        if ((lower.contains("127.0.0.1") || lower.contains("localhost"))
+                && lower.contains("/proxy")) return true;
         int q = lower.indexOf('?');
         if (q >= 0) lower = lower.substring(0, q);
         int h = lower.indexOf('#');

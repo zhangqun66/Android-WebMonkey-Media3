@@ -22,6 +22,9 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * SiteApi：spider 唯一入口（最小版门面）。
@@ -83,6 +86,22 @@ public class SiteApi {
                 ? ((WmPySpider) spider).getInstanceId()
                 : System.identityHashCode(spider);
     }
+
+    // py-proxy-fix7: playerContent short cache + single-flight.
+    // Device log 2026-12-10 19:05 (yangshipin): detail prefetch,
+    // player resolve and probe re-resolve each ran playerContent
+    // for the same episode; every run re-signs upstream (~14s
+    // queued) and rotates the slug token, so the playlist built
+    // from the earlier slug starts returning the source's 503.
+    // TVBox calls playerContent once per episode. Cache a
+    // successful result 30s process-wide (prefetch populates,
+    // player reuses) and merge concurrent identical calls into
+    // one spider call. Probe-dead re-resolve passes forceFresh.
+    private static final long PLAYER_CACHE_MS = 30000;
+    private static final ConcurrentHashMap<String, Object[]> playerCache =
+            new ConcurrentHashMap<String, Object[]>();
+    private static final ConcurrentHashMap<String, CountDownLatch> playerInFlight =
+            new ConcurrentHashMap<String, CountDownLatch>();
 
     public SiteApi(Context context, SpiderConfig config) {
         this.appContext = context.getApplicationContext();
@@ -716,6 +735,55 @@ public class SiteApi {
 
     /** 播放：flag 是 vod_play_from（播放源），id 是 vod_play_url 里 $ 后面的那段，vipFlagsJson 是 JSON 数组字符串（可为空）。 */
     public String playerContent(String siteKey, String flag, String id, String vipFlagsJson) {
+        return playerContent(siteKey, flag, id, vipFlagsJson, false);
+    }
+
+    /** py-proxy-fix7: forceFresh=true skips the 30s cache (probe
+     *  found the cached proxy token dead, need a new signature). */
+    public String playerContent(String siteKey, String flag, String id,
+            String vipFlagsJson, boolean forceFresh) {
+        String cacheKey = siteKey + "\n" + flag + "\n" + id + "\n" + vipFlagsJson;
+        if (forceFresh) {
+            playerCache.remove(cacheKey);
+        } else {
+            Object[] hit = playerCache.get(cacheKey);
+            if (hit != null && System.currentTimeMillis()
+                    - ((Long) hit[1]).longValue() < PLAYER_CACHE_MS) {
+                SpiderLog.log("py-proxy-fix7 playerContent cache hit site="
+                        + siteKey + " flag=" + flag);
+                lastError = "";
+                SpiderProxyServer.notePlayerSite(config.getSite(siteKey));
+                return (String) hit[0];
+            }
+            CountDownLatch mine = new CountDownLatch(1);
+            CountDownLatch existing = playerInFlight.putIfAbsent(cacheKey, mine);
+            if (existing != null) {
+                try {
+                    existing.await(60, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                Object[] shared = playerCache.get(cacheKey);
+                if (shared != null) {
+                    SpiderLog.log("py-proxy-fix7 playerContent singleflight shared site="
+                            + siteKey + " flag=" + flag);
+                    lastError = "";
+                    return (String) shared[0];
+                }
+                // Leader failed: fall through and make our own call.
+                return playerContentLocked(siteKey, flag, id, vipFlagsJson, cacheKey);
+            }
+            try {
+                return playerContentLocked(siteKey, flag, id, vipFlagsJson, cacheKey);
+            } finally {
+                playerInFlight.remove(cacheKey, mine);
+                mine.countDown();
+            }
+        }
+        return playerContentLocked(siteKey, flag, id, vipFlagsJson, cacheKey);
+    }
+
+    private String playerContentLocked(String siteKey, String flag, String id,
+            String vipFlagsJson, String cacheKey) {
         lastError = "";
         SpiderLog.log("SiteApi playerContent " + siteKey + " flag=" + flag + " start");
         try {
@@ -737,6 +805,10 @@ public class SiteApi {
             }
             String json = spider.playerContent(flag, id, vipFlags);
             SpiderLog.log("SiteApi playerContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
+            if (json != null && json.length() > 20 && json.contains("\"url\"")) {
+                playerCache.put(cacheKey, new Object[]{json,
+                        Long.valueOf(System.currentTimeMillis())});
+            }
             return json == null ? "{}" : json;
         } catch (Throwable e) {
             lastError = String.valueOf(e);

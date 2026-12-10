@@ -1,0 +1,379 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index dcf890c..7e1a579 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -22,6 +22,9 @@ import java.util.HashMap;
+ import java.util.Iterator;
+ import java.util.List;
+ import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
+ 
+ /**
+  * SiteApi：spider 唯一入口（最小版门面）。
+@@ -84,6 +87,22 @@ public class SiteApi {
+                 : System.identityHashCode(spider);
+     }
+ 
++    // py-proxy-fix7: playerContent short cache + single-flight.
++    // Device log 2026-12-10 19:05 (yangshipin): detail prefetch,
++    // player resolve and probe re-resolve each ran playerContent
++    // for the same episode; every run re-signs upstream (~14s
++    // queued) and rotates the slug token, so the playlist built
++    // from the earlier slug starts returning the source's 503.
++    // TVBox calls playerContent once per episode. Cache a
++    // successful result 30s process-wide (prefetch populates,
++    // player reuses) and merge concurrent identical calls into
++    // one spider call. Probe-dead re-resolve passes forceFresh.
++    private static final long PLAYER_CACHE_MS = 30000;
++    private static final ConcurrentHashMap<String, Object[]> playerCache =
++            new ConcurrentHashMap<String, Object[]>();
++    private static final ConcurrentHashMap<String, CountDownLatch> playerInFlight =
++            new ConcurrentHashMap<String, CountDownLatch>();
++
+     public SiteApi(Context context, SpiderConfig config) {
+         this.appContext = context.getApplicationContext();
+         this.config = config;
+@@ -716,6 +735,55 @@ public class SiteApi {
+ 
+     /** 播放：flag 是 vod_play_from（播放源），id 是 vod_play_url 里 $ 后面的那段，vipFlagsJson 是 JSON 数组字符串（可为空）。 */
+     public String playerContent(String siteKey, String flag, String id, String vipFlagsJson) {
++        return playerContent(siteKey, flag, id, vipFlagsJson, false);
++    }
++
++    /** py-proxy-fix7: forceFresh=true skips the 30s cache (probe
++     *  found the cached proxy token dead, need a new signature). */
++    public String playerContent(String siteKey, String flag, String id,
++            String vipFlagsJson, boolean forceFresh) {
++        String cacheKey = siteKey + "\n" + flag + "\n" + id + "\n" + vipFlagsJson;
++        if (forceFresh) {
++            playerCache.remove(cacheKey);
++        } else {
++            Object[] hit = playerCache.get(cacheKey);
++            if (hit != null && System.currentTimeMillis()
++                    - ((Long) hit[1]).longValue() < PLAYER_CACHE_MS) {
++                SpiderLog.log("py-proxy-fix7 playerContent cache hit site="
++                        + siteKey + " flag=" + flag);
++                lastError = "";
++                SpiderProxyServer.notePlayerSite(config.getSite(siteKey));
++                return (String) hit[0];
++            }
++            CountDownLatch mine = new CountDownLatch(1);
++            CountDownLatch existing = playerInFlight.putIfAbsent(cacheKey, mine);
++            if (existing != null) {
++                try {
++                    existing.await(60, TimeUnit.SECONDS);
++                } catch (InterruptedException ignored) {
++                }
++                Object[] shared = playerCache.get(cacheKey);
++                if (shared != null) {
++                    SpiderLog.log("py-proxy-fix7 playerContent singleflight shared site="
++                            + siteKey + " flag=" + flag);
++                    lastError = "";
++                    return (String) shared[0];
++                }
++                // Leader failed: fall through and make our own call.
++                return playerContentLocked(siteKey, flag, id, vipFlagsJson, cacheKey);
++            }
++            try {
++                return playerContentLocked(siteKey, flag, id, vipFlagsJson, cacheKey);
++            } finally {
++                playerInFlight.remove(cacheKey, mine);
++                mine.countDown();
++            }
++        }
++        return playerContentLocked(siteKey, flag, id, vipFlagsJson, cacheKey);
++    }
++
++    private String playerContentLocked(String siteKey, String flag, String id,
++            String vipFlagsJson, String cacheKey) {
+         lastError = "";
+         SpiderLog.log("SiteApi playerContent " + siteKey + " flag=" + flag + " start");
+         try {
+@@ -737,6 +805,10 @@ public class SiteApi {
+             }
+             String json = spider.playerContent(flag, id, vipFlags);
+             SpiderLog.log("SiteApi playerContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
++            if (json != null && json.length() > 20 && json.contains("\"url\"")) {
++                playerCache.put(cacheKey, new Object[]{json,
++                        Long.valueOf(System.currentTimeMillis())});
++            }
+             return json == null ? "{}" : json;
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+index 3beee0a..2b31db9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+@@ -308,6 +308,16 @@ public class SpiderEpisodePrefetch {
+         // 不做头部预取/中继——对 data: 开 HttpURLConnection 必然 fail，
+         // 清单本身也不是媒体字节，预取了没用还刷 fail 日志。
+         if (lower.startsWith("data:")) return true;
++        // py-proxy-fix7: local-proxy playlist URLs carry the type in
++        // the query (127.0.0.1/proxy?do=py&type=m3u8&slug=...), so
++        // the suffix check below missed them and detail prefetch
++        // downloaded the playlist as a media "head" -- burning an
++        // upstream signing call and rotating the slug token before
++        // the player even opened (yangshipin playlist 503).
++        if (lower.contains("type=m3u8") || lower.contains("type=mpd")
++                || lower.contains("type=hls") || lower.contains("type=dash")) return true;
++        if ((lower.contains("127.0.0.1") || lower.contains("localhost"))
++                && lower.contains("/proxy")) return true;
+         int q = lower.indexOf('?');
+         if (q >= 0) lower = lower.substring(0, q);
+         int h = lower.indexOf('#');
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 17731ac..a2a4130 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -984,6 +984,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             conn.setConnectTimeout(3000);
+             conn.setReadTimeout(8000);
+             conn.setRequestMethod("GET");
++            // py-proxy-fix7: mark probe so the proxy can answer
++            // from its playlist cache instead of burning another
++            // upstream signing call for a liveness check.
++            conn.setRequestProperty("X-Wm-Probe", "1");
+             if (headers != null) {
+                 for (Map.Entry<String, String> e : headers.entrySet()) {
+                     if (e.getKey() == null || e.getValue() == null) continue;
+@@ -1030,7 +1034,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     SpiderHelper.PlayInfo info = null;
+                     String err = "";
+                     for (int attempt = 0; attempt < 3; attempt++) {
+-                        String json = api.playerContent(siteKey, flag, targetEpUrl, "[]");
++                        // py-proxy-fix7: first attempt reuses the
++                        // detail-prefetch result (30s cache); only a
++                        // dead probe forces a fresh signature.
++                        String json = api.playerContent(siteKey, flag, targetEpUrl, "[]",
++                                attempt > 0);
+                         err = api.getLastError();
+                         info = SpiderHelper.parsePlay(json);
+                         SpiderLog.log("native mpvplayer playerContent done hasUrl="
+@@ -1043,7 +1051,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     }
+                     if (info == null) {
+                         // 3 次都死了，兜底再解析一次（不管死活都交给播放器，别卡死）。
+-                        String json = api.playerContent(siteKey, flag, targetEpUrl, "[]");
++                        String json = api.playerContent(siteKey, flag, targetEpUrl, "[]", true);
+                         err = api.getLastError();
+                         info = SpiderHelper.parsePlay(json);
+                         SpiderLog.log("native mpvplayer playerContent fallback hasUrl="
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 5b466f4..8391271 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -7,6 +7,9 @@ import com.github.catvod.crawler.JarLoader;
+ import com.github.catvod.crawler.Spider;
+ 
+ import java.io.ByteArrayInputStream;
++import java.io.ByteArrayOutputStream;
++import java.io.InputStream;
++import java.io.SequenceInputStream;
+ import java.nio.charset.StandardCharsets;
+ import java.util.ArrayList;
+ import java.util.Collections;
+@@ -253,6 +256,7 @@ public class SpiderProxyServer {
+ 
+         private static class Cached {
+             Object[] result;
++            long storedAt;
+             long expiresAt;
+             long bytes;
+         }
+@@ -278,7 +282,11 @@ public class SpiderProxyServer {
+         private Object[] callProxyLocal(String siteKey, Spider spider,
+                                         Map<String, String> params) throws Exception {
+             String key = requestKey(siteKey, params);
+-            Object[] hit = cacheGet(key);
++            // py-proxy-fix7: probe may reuse a playlist up to 15s
++            // old (liveness only); the player still gets <=1.5s.
++            boolean probe = "1".equals(params.get("x-wm-probe"));
++            Object[] hit = cacheGet(key, probe ? 15000 : PLAYLIST_CACHE_MS,
++                    isPlaylist(params));
+             if (hit != null) {
+                 SpiderLog.log("py-proxy-fix5 cache hit type=" + params.get("type")
+                         + " site=" + siteKey);
+@@ -320,7 +328,9 @@ public class SpiderProxyServer {
+             }
+             acquire(gate, playlist);
+             try {
+-                Object[] rs = callWithRetry(siteKey, spider, params);
++                Object[] rs = materialize(callWithRetry(siteKey, spider, params),
++                        playlist);
++                logErrorBody(siteKey, params, rs);
+                 if (rs == null) {
+                     throw new IllegalStateException("proxyLocal returned null, site="
+                             + siteKey + " do=" + params.get("do"));
+@@ -353,6 +363,60 @@ public class SpiderProxyServer {
+             return rs;
+         }
+ 
++        // py-proxy-fix7: WmPySpider always returns the body as an
++        // InputStream, so fix5's byte[]/String cache and
++        // single-flight never actually shared anything -- every
++        // duplicate playlist/segment request hit upstream again.
++        // Materialize bodies up to 8MB into byte[] so cache,
++        // single-flight and the 503 body log work; larger streams
++        // pass through with their already-read prefix re-attached.
++        private Object[] materialize(Object[] rs, boolean playlist) throws Exception {
++            if (rs == null || rs.length < 3 || !(rs[2] instanceof InputStream)) return rs;
++            // Generator streams (live FLV) must not be buffered:
++            // only materialize already-in-memory bodies, playlists
++            // and error bodies (all small).
++            if (!(rs[2] instanceof ByteArrayInputStream)
++                    && !playlist && statusOf(rs) < 400) return rs;
++            InputStream in = (InputStream) rs[2];
++            ByteArrayOutputStream buf = new ByteArrayOutputStream();
++            byte[] chunk = new byte[32 * 1024];
++            int n;
++            while ((n = in.read(chunk)) != -1) {
++                buf.write(chunk, 0, n);
++                if (buf.size() > 8 * 1024 * 1024) {
++                    Object[] copy = copyResult(rs);
++                    copy[2] = new SequenceInputStream(
++                            new ByteArrayInputStream(buf.toByteArray()), in);
++                    return copy;
++                }
++            }
++            Object[] copy = copyResult(rs);
++            copy[2] = buf.toByteArray();
++            return copy;
++        }
++
++        /** py-proxy-fix7: log the source's own error body (first
++         *  100 chars, long token-like runs masked) so an upstream
++         *  503 says why instead of just its byte count. */
++        private void logErrorBody(String siteKey, Map<String, String> params,
++                Object[] rs) {
++            int status = statusOf(rs);
++            if (status < 500 || rs.length < 3) return;
++            String text = null;
++            if (rs[2] instanceof byte[]) {
++                text = new String((byte[]) rs[2], StandardCharsets.UTF_8);
++            } else if (rs[2] instanceof String) {
++                text = (String) rs[2];
++            }
++            if (text == null) return;
++            text = text.replaceAll("[A-Za-z0-9_\\-]{32,}", "***")
++                    .replaceAll("[\\r\\n\\t]+", " ").trim();
++            if (text.length() > 100) text = text.substring(0, 100);
++            SpiderLog.log("py-proxy-fix7 proxy error status=" + status
++                    + " type=" + params.get("type") + " site=" + siteKey
++                    + " body=" + text);
++        }
++
+         private boolean isRetryable(Object[] rs) {
+             int status = statusOf(rs);
+             return status == 503 || status == 502;
+@@ -401,18 +465,25 @@ public class SpiderProxyServer {
+             for (String key : keys) {
+                 // Volatile per-connection headers must not split
+                 // otherwise identical requests.
++                // py-proxy-fix7: probe/player/media3 send different
++                // UA/Referer/Range for the same slug/seq; those must
++                // not split cache/single-flight identity.
+                 if ("host".equals(key) || "connection".equals(key)
+-                        || "accept-encoding".equals(key)) continue;
++                        || "accept-encoding".equals(key)
++                        || "x-wm-probe".equals(key) || "range".equals(key)
++                        || "user-agent".equals(key) || "referer".equals(key)) continue;
+                 sb.append('\n').append(key).append('=').append(params.get(key));
+             }
+             return sb.toString();
+         }
+ 
+-        private Object[] cacheGet(String key) {
++        private Object[] cacheGet(String key, long playlistMaxAgeMs, boolean playlist) {
+             synchronized (cache) {
+                 Cached cached = cache.get(key);
+                 if (cached == null) return null;
+-                if (System.currentTimeMillis() > cached.expiresAt) {
++                long now = System.currentTimeMillis();
++                if (playlist && now - cached.storedAt > playlistMaxAgeMs) return null;
++                if (now > cached.expiresAt) {
+                     cache.remove(key);
+                     cacheBytes -= cached.bytes;
+                     return null;
+@@ -429,8 +500,12 @@ public class SpiderProxyServer {
+                 Cached cached = new Cached();
+                 cached.result = copyResult(rs);
+                 cached.bytes = bytes;
+-                cached.expiresAt = System.currentTimeMillis()
+-                        + (playlist ? PLAYLIST_CACHE_MS : SEGMENT_CACHE_MS);
++                cached.storedAt = System.currentTimeMillis();
++                // Playlist entries live 15s in the map so probes can
++                // reuse them; player freshness is enforced by age
++                // in cacheGet, not by expiry.
++                cached.expiresAt = cached.storedAt
++                        + (playlist ? 15000 : SEGMENT_CACHE_MS);
+                 cache.put(key, cached);
+                 cacheBytes += bytes;
+                 Iterator<Map.Entry<String, Cached>> it = cache.entrySet().iterator();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index 229290c..95e2c70 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -26,14 +26,16 @@ public class WmPySpider extends Spider {
+             new java.util.concurrent.atomic.AtomicInteger(1);
+     private final int instanceId = NEXT_ID.getAndIncrement();
+ 
+-    // py-proxy-fix6: one lock per spider instance. Playlist and
+-    // segment proxyLocal calls arrive in parallel (media3) and
+-    // interleave with playerContent on the same py object; stateful
+-    // sources keep slug/seq mapping dicts and a requests session in
+-    // instance variables, and Chaquopy releases the GIL on network
+-    // waits, so unsynchronized calls mutate that state mid-lookup.
+-    // Serialize every entry into Python on this instance.
+-    private final Object pyLock = new Object();
++    // py-proxy-fix7: fix6 serialized every Python entry on one
++    // instance lock; device log 2026-12-10 19:05 shows a 14s
++    // playerContent network call holding it while playlist
++    // proxyLocal queued behind and probe timed out. TVBox's py
++    // loader takes no such lock: Chaquopy's GIL already makes
++    // dict/session state ops atomic, and network waits release
++    // the GIL so playlist/segment calls proceed in parallel
++    // (proxy concurrency is capped host-side in
++    // SpiderProxyServer). Long network calls must not hold a
++    // host lock; duplicate signing is deduped in SiteApi instead.
+ 
+     public int getInstanceId() {
+         return instanceId;
+@@ -210,12 +212,6 @@ public class WmPySpider extends Spider {
+     }
+ 
+     private String callPythonMethod(String funcName, Object... args) {
+-        synchronized (pyLock) {
+-            return callPythonMethodLocked(funcName, args);
+-        }
+-    }
+-
+-    private String callPythonMethodLocked(String funcName, Object... args) {
+         if (pyModule == null) {
+             SpiderLog.log("py-return-fix1 " + funcName + " pyModule null");
+             return "";
+@@ -456,9 +452,7 @@ public class WmPySpider extends Spider {
+                 if (done) return false;
+                 Object chunk;
+                 try {
+-                    synchronized (pyLock) {
+-                        chunk = safeCallAttr(iterator, "__next__");
+-                    }
++                    chunk = safeCallAttr(iterator, "__next__");
+                 } catch (Throwable e) {
+                     if (causeText(e).contains("StopIteration")) {
+                         done = true;
+@@ -611,12 +605,6 @@ public class WmPySpider extends Spider {
+ 
+     @Override
+     public Object[] proxyLocal(Map<String, String> params) {
+-        synchronized (pyLock) {
+-            return proxyLocalLocked(params);
+-        }
+-    }
+-
+-    private Object[] proxyLocalLocked(Map<String, String> params) {
+         if (pyModule == null || params == null) return null;
+         try {
+             // TVBox/FongMi contract: params is a dict of strings

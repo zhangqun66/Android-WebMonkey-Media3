@@ -7,6 +7,9 @@ import com.github.catvod.crawler.JarLoader;
 import com.github.catvod.crawler.Spider;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -253,6 +256,7 @@ public class SpiderProxyServer {
 
         private static class Cached {
             Object[] result;
+            long storedAt;
             long expiresAt;
             long bytes;
         }
@@ -278,7 +282,11 @@ public class SpiderProxyServer {
         private Object[] callProxyLocal(String siteKey, Spider spider,
                                         Map<String, String> params) throws Exception {
             String key = requestKey(siteKey, params);
-            Object[] hit = cacheGet(key);
+            // py-proxy-fix7: probe may reuse a playlist up to 15s
+            // old (liveness only); the player still gets <=1.5s.
+            boolean probe = "1".equals(params.get("x-wm-probe"));
+            Object[] hit = cacheGet(key, probe ? 15000 : PLAYLIST_CACHE_MS,
+                    isPlaylist(params));
             if (hit != null) {
                 SpiderLog.log("py-proxy-fix5 cache hit type=" + params.get("type")
                         + " site=" + siteKey);
@@ -320,7 +328,9 @@ public class SpiderProxyServer {
             }
             acquire(gate, playlist);
             try {
-                Object[] rs = callWithRetry(siteKey, spider, params);
+                Object[] rs = materialize(callWithRetry(siteKey, spider, params),
+                        playlist);
+                logErrorBody(siteKey, params, rs);
                 if (rs == null) {
                     throw new IllegalStateException("proxyLocal returned null, site="
                             + siteKey + " do=" + params.get("do"));
@@ -351,6 +361,60 @@ public class SpiderProxyServer {
                 if (retry != null) rs = retry;
             }
             return rs;
+        }
+
+        // py-proxy-fix7: WmPySpider always returns the body as an
+        // InputStream, so fix5's byte[]/String cache and
+        // single-flight never actually shared anything -- every
+        // duplicate playlist/segment request hit upstream again.
+        // Materialize bodies up to 8MB into byte[] so cache,
+        // single-flight and the 503 body log work; larger streams
+        // pass through with their already-read prefix re-attached.
+        private Object[] materialize(Object[] rs, boolean playlist) throws Exception {
+            if (rs == null || rs.length < 3 || !(rs[2] instanceof InputStream)) return rs;
+            // Generator streams (live FLV) must not be buffered:
+            // only materialize already-in-memory bodies, playlists
+            // and error bodies (all small).
+            if (!(rs[2] instanceof ByteArrayInputStream)
+                    && !playlist && statusOf(rs) < 400) return rs;
+            InputStream in = (InputStream) rs[2];
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[32 * 1024];
+            int n;
+            while ((n = in.read(chunk)) != -1) {
+                buf.write(chunk, 0, n);
+                if (buf.size() > 8 * 1024 * 1024) {
+                    Object[] copy = copyResult(rs);
+                    copy[2] = new SequenceInputStream(
+                            new ByteArrayInputStream(buf.toByteArray()), in);
+                    return copy;
+                }
+            }
+            Object[] copy = copyResult(rs);
+            copy[2] = buf.toByteArray();
+            return copy;
+        }
+
+        /** py-proxy-fix7: log the source's own error body (first
+         *  100 chars, long token-like runs masked) so an upstream
+         *  503 says why instead of just its byte count. */
+        private void logErrorBody(String siteKey, Map<String, String> params,
+                Object[] rs) {
+            int status = statusOf(rs);
+            if (status < 500 || rs.length < 3) return;
+            String text = null;
+            if (rs[2] instanceof byte[]) {
+                text = new String((byte[]) rs[2], StandardCharsets.UTF_8);
+            } else if (rs[2] instanceof String) {
+                text = (String) rs[2];
+            }
+            if (text == null) return;
+            text = text.replaceAll("[A-Za-z0-9_\\-]{32,}", "***")
+                    .replaceAll("[\\r\\n\\t]+", " ").trim();
+            if (text.length() > 100) text = text.substring(0, 100);
+            SpiderLog.log("py-proxy-fix7 proxy error status=" + status
+                    + " type=" + params.get("type") + " site=" + siteKey
+                    + " body=" + text);
         }
 
         private boolean isRetryable(Object[] rs) {
@@ -401,18 +465,25 @@ public class SpiderProxyServer {
             for (String key : keys) {
                 // Volatile per-connection headers must not split
                 // otherwise identical requests.
+                // py-proxy-fix7: probe/player/media3 send different
+                // UA/Referer/Range for the same slug/seq; those must
+                // not split cache/single-flight identity.
                 if ("host".equals(key) || "connection".equals(key)
-                        || "accept-encoding".equals(key)) continue;
+                        || "accept-encoding".equals(key)
+                        || "x-wm-probe".equals(key) || "range".equals(key)
+                        || "user-agent".equals(key) || "referer".equals(key)) continue;
                 sb.append('\n').append(key).append('=').append(params.get(key));
             }
             return sb.toString();
         }
 
-        private Object[] cacheGet(String key) {
+        private Object[] cacheGet(String key, long playlistMaxAgeMs, boolean playlist) {
             synchronized (cache) {
                 Cached cached = cache.get(key);
                 if (cached == null) return null;
-                if (System.currentTimeMillis() > cached.expiresAt) {
+                long now = System.currentTimeMillis();
+                if (playlist && now - cached.storedAt > playlistMaxAgeMs) return null;
+                if (now > cached.expiresAt) {
                     cache.remove(key);
                     cacheBytes -= cached.bytes;
                     return null;
@@ -429,8 +500,12 @@ public class SpiderProxyServer {
                 Cached cached = new Cached();
                 cached.result = copyResult(rs);
                 cached.bytes = bytes;
-                cached.expiresAt = System.currentTimeMillis()
-                        + (playlist ? PLAYLIST_CACHE_MS : SEGMENT_CACHE_MS);
+                cached.storedAt = System.currentTimeMillis();
+                // Playlist entries live 15s in the map so probes can
+                // reuse them; player freshness is enforced by age
+                // in cacheGet, not by expiry.
+                cached.expiresAt = cached.storedAt
+                        + (playlist ? 15000 : SEGMENT_CACHE_MS);
                 cache.put(key, cached);
                 cacheBytes += bytes;
                 Iterator<Map.Entry<String, Cached>> it = cache.entrySet().iterator();

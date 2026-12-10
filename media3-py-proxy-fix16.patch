@@ -1,0 +1,146 @@
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/spider.py b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+index 839b583..f63a367 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/spider.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+@@ -92,6 +92,61 @@ def _wm_pooled_session():
+     return session
+ 
+ 
++# py-proxy-fix16: header fidelity. TVBox classic fetch is a bare
++# requests call: no cookie jar, no session default headers.
++# Our pooled session (fix12) merged Session defaults
++# (Accept/Accept-Encoding/Connection) and replayed cookies set
++# by earlier hosts on later requests; signed CDNs (yangshipin
++# bk playlist hosts) answer that with 403 while the same source
++# in TVBox gets 200. Send exactly the headers the spider gave
++# (plus caller-added UA), drop session defaults the spider did
++# not set, and never carry cookies across requests unless the
++# spider passed cookies/Cookie itself. Connection pooling and
++# keep-alive at the socket level stay.
++_WM_SESSION_DEFAULT_HEADERS = ("accept", "accept-encoding", "connection")
++
++
++def _wm_fidelity_send(method, url, headers=None, cookies=None, params=None,
++                      data=None, json_body=None, timeout=None, verify=True,
++                      stream=False, allow_redirects=True):
++    session = _wm_pooled_session()
++    given = {}
++    for key, value in (headers or {}).items():
++        given[str(key).lower()] = value
++    try:
++        session.cookies.clear()
++    except Exception:
++        pass
++    request = requests.Request(method, url, headers=headers, cookies=cookies,
++                               params=params, data=data, json=json_body)
++    prepared = session.prepare_request(request)
++    for name in list(prepared.headers.keys()):
++        low = name.lower()
++        if low in _WM_SESSION_DEFAULT_HEADERS and low not in given:
++            del prepared.headers[name]
++        elif low == "cookie" and not cookies and "cookie" not in given:
++            del prepared.headers[name]
++        elif low in ("host", "content-length"):
++            pass  # computed by requests/urllib3, always correct
++    settings = session.merge_environment_settings(
++        prepared.url, {}, stream, verify, None)
++    try:
++        return session.send(prepared, timeout=timeout,
++                            allow_redirects=allow_redirects, **settings)
++    finally:
++        try:
++            session.cookies.clear()
++        except Exception:
++            pass
++
++
++def _wm_header_keys(headers):
++    parts = []
++    for key, value in (headers or {}).items():
++        parts.append("%s:%d" % (key, len(str(value))))
++    return "[" + ",".join(parts) + "]"
++
++
+ def _wm_install_requests_pool():
+     try:
+         import requests.api as _api
+@@ -99,7 +154,15 @@ def _wm_install_requests_pool():
+             return
+ 
+         def _request(method, url, **kwargs):
+-            return _wm_pooled_session().request(method, url, **kwargs)
++            return _wm_fidelity_send(method, url, headers=kwargs.pop("headers", None),
++                                     cookies=kwargs.pop("cookies", None),
++                                     params=kwargs.pop("params", None),
++                                     data=kwargs.pop("data", None),
++                                     json_body=kwargs.pop("json", None),
++                                     timeout=kwargs.pop("timeout", None),
++                                     verify=kwargs.pop("verify", True),
++                                     stream=kwargs.pop("stream", False),
++                                     allow_redirects=kwargs.pop("allow_redirects", True))
+ 
+         _request._wm_pooled = True
+         _api.request = _request
+@@ -135,7 +198,7 @@ def _wm_fetch_log(kind, url, started, detail):
+                 return
+             _wm_fetch_log_at[host] = now
+     try:
+-        print("py-proxy-fix14 fetch %s host=%s ms=%d %s" % (
++        print("py-proxy-fix16 fetch %s host=%s ms=%d %s" % (
+             kind, host, int((time.time() - started) * 1000), detail))
+     except Exception:
+         pass
+@@ -245,7 +308,13 @@ class Spider:
+             headers["User-Agent"] = _WM_UA
+         kwargs.setdefault("timeout", 10)
+         kwargs.setdefault("stream", False)  # py-proxy-fix14 real bytes
+-        rsp = _wm_pooled_session().get(url, headers=headers, **kwargs)
++        rsp = _wm_fidelity_send("GET", url, headers=headers,
++                                cookies=kwargs.pop("cookies", None),
++                                params=kwargs.pop("params", None),
++                                timeout=kwargs.pop("timeout", 10),
++                                verify=kwargs.pop("verify", True),
++                                stream=kwargs.pop("stream", False),
++                                allow_redirects=kwargs.pop("allow_redirects", True))
+         rsp.encoding = "utf-8"
+         return rsp
+ 
+@@ -258,8 +327,10 @@ class Spider:
+         headers = dict(headers or {})
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+-        rsp = _wm_pooled_session().post(url, params=params, data=data, json=json, cookies=cookies, headers=headers,
+-                            timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
++        rsp = _wm_fidelity_send("POST", url, headers=headers, cookies=cookies,
++                                params=params, data=data, json_body=json,
++                                timeout=timeout, verify=verify, stream=stream,
++                                allow_redirects=allow_redirects)
+         rsp.encoding = 'utf-8'
+         return rsp
+ 
+@@ -269,8 +340,9 @@ class Spider:
+             headers["User-Agent"] = _WM_UA
+         started = time.time()
+         try:
+-            rsp = _wm_pooled_session().get(url, params=params, cookies=cookies, headers=headers,
+-                               timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
++            rsp = _wm_fidelity_send("GET", url, headers=headers, cookies=cookies,
++                                    params=params, timeout=timeout, verify=verify,
++                                    stream=stream, allow_redirects=allow_redirects)
+         except Exception as error:
+             _wm_fetch_log("fail", url, started, "%s: %s" % (
+                 type(error).__name__, str(error)[:160]))
+@@ -281,10 +353,11 @@ class Spider:
+                           "status=%s stream=1" % rsp.status_code)
+         else:
+             body = rsp.content
+-            detail = "status=%s bytes=%d enc=%s ctype=%s" % (
++            detail = "status=%s bytes=%d enc=%s ctype=%s reqKeys=%s" % (
+                 rsp.status_code, len(body or b""),
+                 rsp.headers.get("Content-Encoding") or "-",
+-                (rsp.headers.get("Content-Type") or "-")[:40])
++                (rsp.headers.get("Content-Type") or "-")[:40],
++                _wm_header_keys(headers))
+             _wm_fetch_log("ok" if body and rsp.status_code < 400
+                           else "empty", url, started, detail)
+         return rsp

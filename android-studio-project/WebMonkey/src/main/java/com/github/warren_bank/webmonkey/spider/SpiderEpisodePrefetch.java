@@ -82,6 +82,26 @@ public class SpiderEpisodePrefetch {
     private SpiderEpisodePrefetch() {
     }
 
+    /**
+     * prefetch-quota-guard：要配额的源（直播签名/IP 配额，如央视频）不能预取——
+     * 预取下一集/头部会连发 playerContent 烧签名配额，当前台反而 403。
+     * TVBox 合同 vod_tag 只有 folder，无配额标记字段，故按 vod_tag/线路名/
+     * 片名/源名里的直播关键词判定；普通影视不命中，预取照常。
+     */
+    public static boolean isQuotaSensitive(String flag, String title,
+            String siteKey, String vodTag) {
+        String hay = ((flag == null ? "" : flag) + " "
+                + (title == null ? "" : title) + " "
+                + (siteKey == null ? "" : siteKey) + " "
+                + (vodTag == null ? "" : vodTag)).toLowerCase();
+        String[] keys = {"直播", "live", "央视频", "频道", "卫视", "央视",
+                "电台", "广播", "cgtn", "高码", "投屏", "quota", "no_prefetch"};
+        for (String k : keys) {
+            if (hay.contains(k)) return true;
+        }
+        return false;
+    }
+
     // ---------------------------------------------------------------------------------------------
     // 键与缓存文件
     // ---------------------------------------------------------------------------------------------

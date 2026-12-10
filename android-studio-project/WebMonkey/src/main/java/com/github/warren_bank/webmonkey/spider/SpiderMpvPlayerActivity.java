@@ -454,6 +454,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // 切集时照常走 playCandidateUrl，直链直接播、parse==1 该嗅探还嗅探。
     private int prefetchedEpIndex = -1;
     private SpiderHelper.PlayInfo prefetchedPlayInfo = null;
+    private String vodTag = "";
+    private boolean quotaGuardLogged = false;
     // fix58：分集头部中继。currentLoadUrl = 实际交给 loadfile 的地址（中继地址或源地址）；
     // currentPlayUrl 还是源地址（重试嗅探、歌词文件名都用它，别动）。
     // relayActive = 正在播本地中继地址；relayBypass = 这集中继已失败过一次，
@@ -539,6 +541,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             vodActor = safeStr(in.getStringExtra("vodActor"));
             vodYear = safeStr(in.getStringExtra("vodYear"));
             vodDirector = safeStr(in.getStringExtra("vodDirector"));
+            vodTag = safeStr(in.getStringExtra("vodTag"));
             srcIdx = in.getIntExtra("srcIdx", 0);
             vodId = safeStr(in.getStringExtra("vodId"));
             // 详情页传来的海报主色（没有就是 0，后面按海报自己算）。
@@ -2298,6 +2301,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      *  缓存 PlayInfo（url/parse/headers），切集时照常走 playCandidateUrl，
      *  直链直接播、parse==1 该嗅探还嗅探。取失败了也不影响，下次正常取。 */
     private void prefetchNextEpisode() {
+        if (SpiderEpisodePrefetch.isQuotaSensitive(flag, title, siteKey, vodTag)) {
+            if (!quotaGuardLogged) {
+                quotaGuardLogged = true;
+                SpiderLog.log("prefetch-quota-guard mpvplayer prefetch off flag=" + flag);
+            }
+            return;
+        }
         if (eps == null || eps.isEmpty() || epIndex < 0 || epIndex + 1 >= eps.size()) return;
         final int nextIndex = epIndex + 1;
         if (prefetchedEpIndex == nextIndex && prefetchedPlayInfo != null) return;
@@ -2376,6 +2386,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** fix58：把头部预取窗口滑到当前集（下一集、下下集、再往后一集）。 */
     private void updateHeadWindow() {
+        if (SpiderEpisodePrefetch.isQuotaSensitive(flag, title, siteKey, vodTag)) return;
         try {
             SpiderEpisodePrefetch.updateWindow(this, siteKey, flag, eps, epIndex);
         } catch (Throwable ignored) {

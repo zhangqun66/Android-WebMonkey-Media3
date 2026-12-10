@@ -87,6 +87,8 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
     // 的（parse==1）不缓存，走正常取地址流程。
     private int prefetchedEpIndex = -1;
     private SpiderHelper.PlayInfo prefetchedPlayInfo = null;
+    private String vodTag = "";
+    private boolean quotaGuardLogged = false;
     // fix58：分集头部中继。relayActive = 正在播本地中继地址（不是源地址）；
     // relayBypass = 这集中继已失败过一次，别再绕回中继（防循环）；换集时清零。
     private boolean relayActive = false;
@@ -327,6 +329,7 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
         flag = in.getStringExtra("flag");
         epUrl = in.getStringExtra("epUrl");
         title = in.getStringExtra("title");
+        vodTag = in.getStringExtra("vodTag");
         epName = in.getStringExtra("epName");
         if (siteKey == null) siteKey = "";
         if (flag == null) flag = "";
@@ -694,6 +697,13 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
      *  只缓存直链（parse==0）；需要解析的（parse==1）不缓存，
      *  切集时走正常流程。取失败了也不影响，就是下次正常取。 */
     private void prefetchNextEpisode() {
+        if (SpiderEpisodePrefetch.isQuotaSensitive(flag, title, siteKey, vodTag)) {
+            if (!quotaGuardLogged) {
+                quotaGuardLogged = true;
+                SpiderLog.log("prefetch-quota-guard player prefetch off flag=" + flag);
+            }
+            return;
+        }
         if (eps == null || eps.isEmpty() || epIndex < 0 || epIndex + 1 >= eps.size()) return;
         final int nextIndex = epIndex + 1;
         if (prefetchedEpIndex == nextIndex && prefetchedPlayInfo != null) return;
@@ -723,6 +733,7 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
 
     /** fix58：把头部预取窗口滑到当前集（下一集、下下集、再往后一集）。 */
     private void updateHeadWindow() {
+        if (SpiderEpisodePrefetch.isQuotaSensitive(flag, title, siteKey, vodTag)) return;
         try {
             SpiderEpisodePrefetch.updateWindow(this, siteKey, flag, eps, epIndex);
         } catch (Throwable ignored) {

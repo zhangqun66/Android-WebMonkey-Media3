@@ -567,7 +567,9 @@ public class SpiderDetailActivity extends Activity {
         // 点播放进播放页立刻起播；再往后的集等进了播放页再说。
         if (!sources.isEmpty() && srcIdx < sources.size()
                 && sources.get(srcIdx).eps != null
-                && !sources.get(srcIdx).eps.isEmpty()) {
+                && !sources.get(srcIdx).eps.isEmpty()
+                && !SpiderEpisodePrefetch.isQuotaSensitive(
+                        sources.get(srcIdx).from, v.vod_name, siteKey, v.vod_tag)) {
             try {
                 SpiderEpisodePrefetch.prefetchDetailHeads(this, siteKey,
                         sources.get(srcIdx).from, sources.get(srcIdx).eps);
@@ -1107,6 +1109,7 @@ public class SpiderDetailActivity extends Activity {
         in.putExtra("vodYear", vod == null || vod.vod_year == null ? "" : vod.vod_year);
         in.putExtra("vodDirector", vod == null || vod.vod_director == null ? "" : vod.vod_director);
         in.putExtra("vodPlayFrom", vod == null || vod.vod_play_from == null ? "" : vod.vod_play_from);
+        in.putExtra("vodTag", vod == null || vod.vod_tag == null ? "" : vod.vod_tag);
         // 第 11 期 fix9：纯音频播放时播放页显示封面（vod_pic；没有就传空，播放页保持黑屏）。
         in.putExtra("poster", vod == null || vod.vod_pic == null ? "" : vod.vod_pic);
         if (ambientColors != null) {

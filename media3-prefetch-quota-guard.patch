@@ -1,0 +1,140 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index 5958315..e94bbc7 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -567,7 +567,9 @@ public class SpiderDetailActivity extends Activity {
+         // 点播放进播放页立刻起播；再往后的集等进了播放页再说。
+         if (!sources.isEmpty() && srcIdx < sources.size()
+                 && sources.get(srcIdx).eps != null
+-                && !sources.get(srcIdx).eps.isEmpty()) {
++                && !sources.get(srcIdx).eps.isEmpty()
++                && !SpiderEpisodePrefetch.isQuotaSensitive(
++                        sources.get(srcIdx).from, v.vod_name, siteKey, v.vod_tag)) {
+             try {
+                 SpiderEpisodePrefetch.prefetchDetailHeads(this, siteKey,
+                         sources.get(srcIdx).from, sources.get(srcIdx).eps);
+@@ -1107,6 +1109,7 @@ public class SpiderDetailActivity extends Activity {
+         in.putExtra("vodYear", vod == null || vod.vod_year == null ? "" : vod.vod_year);
+         in.putExtra("vodDirector", vod == null || vod.vod_director == null ? "" : vod.vod_director);
+         in.putExtra("vodPlayFrom", vod == null || vod.vod_play_from == null ? "" : vod.vod_play_from);
++        in.putExtra("vodTag", vod == null || vod.vod_tag == null ? "" : vod.vod_tag);
+         // 第 11 期 fix9：纯音频播放时播放页显示封面（vod_pic；没有就传空，播放页保持黑屏）。
+         in.putExtra("poster", vod == null || vod.vod_pic == null ? "" : vod.vod_pic);
+         if (ambientColors != null) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+index d799bba..e8f9fd0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+@@ -82,6 +82,26 @@ public class SpiderEpisodePrefetch {
+     private SpiderEpisodePrefetch() {
+     }
+ 
++    /**
++     * prefetch-quota-guard：要配额的源（直播签名/IP 配额，如央视频）不能预取——
++     * 预取下一集/头部会连发 playerContent 烧签名配额，当前台反而 403。
++     * TVBox 合同 vod_tag 只有 folder，无配额标记字段，故按 vod_tag/线路名/
++     * 片名/源名里的直播关键词判定；普通影视不命中，预取照常。
++     */
++    public static boolean isQuotaSensitive(String flag, String title,
++            String siteKey, String vodTag) {
++        String hay = ((flag == null ? "" : flag) + " "
++                + (title == null ? "" : title) + " "
++                + (siteKey == null ? "" : siteKey) + " "
++                + (vodTag == null ? "" : vodTag)).toLowerCase();
++        String[] keys = {"直播", "live", "央视频", "频道", "卫视", "央视",
++                "电台", "广播", "cgtn", "高码", "投屏", "quota", "no_prefetch"};
++        for (String k : keys) {
++            if (hay.contains(k)) return true;
++        }
++        return false;
++    }
++
+     // ---------------------------------------------------------------------------------------------
+     // 键与缓存文件
+     // ---------------------------------------------------------------------------------------------
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index ef18fab..b611e0c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -454,6 +454,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     // 切集时照常走 playCandidateUrl，直链直接播、parse==1 该嗅探还嗅探。
+     private int prefetchedEpIndex = -1;
+     private SpiderHelper.PlayInfo prefetchedPlayInfo = null;
++    private String vodTag = "";
++    private boolean quotaGuardLogged = false;
+     // fix58：分集头部中继。currentLoadUrl = 实际交给 loadfile 的地址（中继地址或源地址）；
+     // currentPlayUrl 还是源地址（重试嗅探、歌词文件名都用它，别动）。
+     // relayActive = 正在播本地中继地址；relayBypass = 这集中继已失败过一次，
+@@ -539,6 +541,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             vodActor = safeStr(in.getStringExtra("vodActor"));
+             vodYear = safeStr(in.getStringExtra("vodYear"));
+             vodDirector = safeStr(in.getStringExtra("vodDirector"));
++            vodTag = safeStr(in.getStringExtra("vodTag"));
+             srcIdx = in.getIntExtra("srcIdx", 0);
+             vodId = safeStr(in.getStringExtra("vodId"));
+             // 详情页传来的海报主色（没有就是 0，后面按海报自己算）。
+@@ -2298,6 +2301,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+      *  缓存 PlayInfo（url/parse/headers），切集时照常走 playCandidateUrl，
+      *  直链直接播、parse==1 该嗅探还嗅探。取失败了也不影响，下次正常取。 */
+     private void prefetchNextEpisode() {
++        if (SpiderEpisodePrefetch.isQuotaSensitive(flag, title, siteKey, vodTag)) {
++            if (!quotaGuardLogged) {
++                quotaGuardLogged = true;
++                SpiderLog.log("prefetch-quota-guard mpvplayer prefetch off flag=" + flag);
++            }
++            return;
++        }
+         if (eps == null || eps.isEmpty() || epIndex < 0 || epIndex + 1 >= eps.size()) return;
+         final int nextIndex = epIndex + 1;
+         if (prefetchedEpIndex == nextIndex && prefetchedPlayInfo != null) return;
+@@ -2376,6 +2386,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** fix58：把头部预取窗口滑到当前集（下一集、下下集、再往后一集）。 */
+     private void updateHeadWindow() {
++        if (SpiderEpisodePrefetch.isQuotaSensitive(flag, title, siteKey, vodTag)) return;
+         try {
+             SpiderEpisodePrefetch.updateWindow(this, siteKey, flag, eps, epIndex);
+         } catch (Throwable ignored) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
+index b4ffe45..8dbf97d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
+@@ -87,6 +87,8 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
+     // 的（parse==1）不缓存，走正常取地址流程。
+     private int prefetchedEpIndex = -1;
+     private SpiderHelper.PlayInfo prefetchedPlayInfo = null;
++    private String vodTag = "";
++    private boolean quotaGuardLogged = false;
+     // fix58：分集头部中继。relayActive = 正在播本地中继地址（不是源地址）；
+     // relayBypass = 这集中继已失败过一次，别再绕回中继（防循环）；换集时清零。
+     private boolean relayActive = false;
+@@ -327,6 +329,7 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
+         flag = in.getStringExtra("flag");
+         epUrl = in.getStringExtra("epUrl");
+         title = in.getStringExtra("title");
++        vodTag = in.getStringExtra("vodTag");
+         epName = in.getStringExtra("epName");
+         if (siteKey == null) siteKey = "";
+         if (flag == null) flag = "";
+@@ -694,6 +697,13 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
+      *  只缓存直链（parse==0）；需要解析的（parse==1）不缓存，
+      *  切集时走正常流程。取失败了也不影响，就是下次正常取。 */
+     private void prefetchNextEpisode() {
++        if (SpiderEpisodePrefetch.isQuotaSensitive(flag, title, siteKey, vodTag)) {
++            if (!quotaGuardLogged) {
++                quotaGuardLogged = true;
++                SpiderLog.log("prefetch-quota-guard player prefetch off flag=" + flag);
++            }
++            return;
++        }
+         if (eps == null || eps.isEmpty() || epIndex < 0 || epIndex + 1 >= eps.size()) return;
+         final int nextIndex = epIndex + 1;
+         if (prefetchedEpIndex == nextIndex && prefetchedPlayInfo != null) return;
+@@ -723,6 +733,7 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
+ 
+     /** fix58：把头部预取窗口滑到当前集（下一集、下下集、再往后一集）。 */
+     private void updateHeadWindow() {
++        if (SpiderEpisodePrefetch.isQuotaSensitive(flag, title, siteKey, vodTag)) return;
+         try {
+             SpiderEpisodePrefetch.updateWindow(this, siteKey, flag, eps, epIndex);
+         } catch (Throwable ignored) {

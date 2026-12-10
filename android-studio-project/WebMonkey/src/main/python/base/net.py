@@ -73,6 +73,9 @@ def _timeout_seconds(options, default_ms=10000):
         value = options.get(key)
         if value is not None:
             values.append(_milliseconds(value, key))
+    # host-compat-audit1: 0 ms made requests raise immediately;
+    # treat it as unset (default) instead of a hard failure.
+    values = [v for v in values if v > 0]
     if not values:
         return default_ms / 1000.0
     return min(values) / 1000.0
@@ -113,10 +116,22 @@ def _request_kwargs(url, options):
     cookie = options.get("cookie")
     if cookie is not None and not isinstance(cookie, bool):
         raise TypeError("Request cookie requires a boolean")
+    # host-compat-audit1: default UA (bare python-requests UA is
+    # blocked by many sources; FongMi's Java net always sends an
+    # app UA) and coerce header values to str.
+    merged_headers = {}
+    if headers:
+        for hk, hv in headers.items():
+            if hv is not None:
+                merged_headers[str(hk)] = str(hv)
+    if not any(k.lower() == "user-agent" for k in merged_headers):
+        merged_headers["User-Agent"] = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
     kwargs = {
         "method": method,
         "url": url,
-        "headers": dict(headers) if headers else None,
+        "headers": merged_headers,
         "params": params,
         "timeout": _timeout_seconds(options),
     }
@@ -713,7 +728,24 @@ class LocalAdapter:
                     base = os.path.join(str(files_dir.getAbsolutePath()), "spider-local")
                     os.makedirs(base, exist_ok=True)
                     safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in self._site_key) or "default"
-                    self._file = os.path.join(base, safe + ".json")
+                    # host-compat-audit1: sanitized paths collide
+                    # (/lz/py/a_b.py vs /lz/py/a/b.py); suffix a hash
+                    # of the raw site key so stores stay per-site.
+                    # Note: existing default.json data is not migrated.
+                    digest = hashlib.md5(
+                        self._site_key.encode("utf-8")).hexdigest()[:12]
+                    self._file = os.path.join(
+                        base, safe[-80:] + "-" + digest + ".json")
+                    # host-compat-audit1: one-time migration from the
+                    # pre-hash filename so stored logins survive.
+                    legacy = os.path.join(base, safe + ".json")
+                    if (self._site_key == "default"
+                            and not os.path.isfile(self._file)
+                            and os.path.isfile(legacy)):
+                        try:
+                            os.replace(legacy, self._file)
+                        except Exception:
+                            pass
                     self._persistent = True
         except Exception:
             self._file = None
@@ -743,7 +775,13 @@ class LocalAdapter:
         if not isinstance(key, str):
             raise TypeError("Local key requires a string")
         with self._lock:
-            return self._data.get(key, default)
+            value = self._data.get(key, default)
+            # host-compat-audit1: hand out a copy; spiders mutating
+            # the returned dict/list used to corrupt the store.
+            try:
+                return json.loads(json.dumps(value, ensure_ascii=False))
+            except Exception:
+                return value
 
     def set(self, key, value):
         if not isinstance(key, str):
@@ -751,7 +789,8 @@ class LocalAdapter:
         # 先确认值能 JSON 序列化（和 FongMi 一样，allow_nan=False）。
         json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         with self._lock:
-            self._data[key] = value
+            self._data[key] = json.loads(
+                json.dumps(value, ensure_ascii=False))
             self._save()
         return None
 

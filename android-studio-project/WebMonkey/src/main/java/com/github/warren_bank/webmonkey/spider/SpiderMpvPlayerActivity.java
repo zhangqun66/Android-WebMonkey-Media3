@@ -1014,6 +1014,45 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
     }
 
+    /**
+     * host-compat-audit1: playerContent fields SpiderHelper
+     * drops. FongMi Result carries "sub" (list of
+     * {url,name,lang,format}) for external subtitles and
+     * "danmaku" (danmu xml url). We have no danmaku renderer:
+     * log it as unsupported instead of silently discarding, so
+     * a source that plays with danmu in TVBox is diagnosable.
+     * A "sub" first entry fills subsUrl when the music-style
+     * "subs" field gave nothing. Values are never logged.
+     */
+    private static SpiderHelper.PlayInfo parsePlayCompat(String json) {
+        SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
+        try {
+            JSONObject obj = new JSONObject(json == null ? "{}" : json);
+            String danmaku = obj.optString("danmaku", "");
+            if (danmaku != null && danmaku.length() > 0) {
+                SpiderLog.log("host-compat-audit1 danmaku unsupported len="
+                        + danmaku.length());
+            }
+            if (info.subsUrl == null || info.subsUrl.length() == 0) {
+                Object sub = obj.opt("sub");
+                String subUrl = "";
+                if (sub instanceof JSONArray && ((JSONArray) sub).length() > 0) {
+                    JSONObject first = ((JSONArray) sub).optJSONObject(0);
+                    if (first != null) subUrl = first.optString("url", "");
+                } else if (sub instanceof String) {
+                    subUrl = (String) sub;
+                }
+                if (subUrl != null && subUrl.length() > 0) {
+                    info.subsUrl = subUrl;
+                    SpiderLog.log("host-compat-audit1 sub field used len="
+                            + subUrl.length());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return info;
+    }
+
     private void resolveEpisode(String targetEpUrlIn, final int targetIndex) {
         // bili-quality-fix2：ep id 带多档 acceptQuality 时，按记住的偏好
         // 档位把该档排到首位再解析（蜘蛛只回首档清单）；没偏好/档不在
@@ -1057,7 +1096,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         String json = api.playerContent(siteKey, flag, targetEpUrl, "[]",
                                 attempt > 0);
                         err = api.getLastError();
-                        info = SpiderHelper.parsePlay(json);
+                        info = parsePlayCompat(json);
                         SpiderLog.log("native mpvplayer playerContent done hasUrl="
                                 + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err + " attempt=" + (attempt + 1));
                         if (info.url.length() == 0) break;
@@ -1076,7 +1115,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         // 探活 4xx 两次，兜底再解析一次（不管死活都交给播放器，别卡死）。
                         String json = api.playerContent(siteKey, flag, targetEpUrl, "[]", true);
                         err = api.getLastError();
-                        info = SpiderHelper.parsePlay(json);
+                        info = parsePlayCompat(json);
                         SpiderLog.log("native mpvplayer playerContent fallback hasUrl="
                                 + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err);
                     }
@@ -1093,7 +1132,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         if (api2 != null) {
                             String json = api2.playerContent(siteKey, flag, targetEpUrl, "[]");
                             err = api2.getLastError();
-                            info = SpiderHelper.parsePlay(json);
+                            info = parsePlayCompat(json);
                             SpiderLog.log("native mpvplayer playerContent retry hasUrl="
                                     + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err);
                         }
@@ -1584,6 +1623,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     || lower.contains("%23extm3u")) {
                 return MimeTypes.APPLICATION_M3U8;
             }
+            // host-compat-audit1: data:;base64,<manifest> with no
+            // mime in the meta (some spiders emit exactly that)
+            // used to fall through as progressive and fail both
+            // engines. Decode just the head and sniff the body.
+            String head = dataManifestHead(url);
+            if (head != null) {
+                String h = head.toLowerCase(Locale.US);
+                if (h.contains("<mpd")) return MimeTypes.APPLICATION_MPD;
+                if (h.contains("#extm3u")) return MimeTypes.APPLICATION_M3U8;
+            }
             return null;
         }
         String path = lower;
@@ -1592,6 +1641,28 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (path.endsWith(".mpd")) return MimeTypes.APPLICATION_MPD;
         if (path.endsWith(".m3u8")) return MimeTypes.APPLICATION_M3U8;
         return null;
+    }
+
+    /** host-compat-audit1: first bytes of a data: body, or null. */
+    private static String dataManifestHead(String url) {
+        try {
+            int comma = url.indexOf(',');
+            if (comma < 0) return null;
+            String meta = url.substring(0, comma).toLowerCase(Locale.US);
+            String body = url.substring(comma + 1);
+            if (body.length() > 8192) body = body.substring(0, 8192);
+            if (meta.contains(";base64")) {
+                // Trim to a whole base64 quantum before decoding.
+                int usable = body.length() - (body.length() % 4);
+                if (usable <= 0) return null;
+                byte[] bytes = android.util.Base64.decode(
+                        body.substring(0, usable), android.util.Base64.DEFAULT);
+                return new String(bytes, "UTF-8");
+            }
+            return java.net.URLDecoder.decode(body, "UTF-8");
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static boolean isDataManifest(String url) {
@@ -1680,6 +1751,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     private boolean isManifestUrl(String url) {
         return url != null && effectiveManifestMime(url) != null;
+    }
+
+    /** host-compat-audit1: media extensions isMediaUrl misses. */
+    private static boolean isDirectMediaExtension(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase(Locale.US);
+        int q = lower.indexOf('?');
+        if (q >= 0) lower = lower.substring(0, q);
+        int h = lower.indexOf('#');
+        if (h >= 0) lower = lower.substring(0, h);
+        return lower.endsWith(".mpd") || lower.endsWith(".ts")
+                || lower.endsWith(".webm") || lower.endsWith(".avi")
+                || lower.endsWith(".mp3") || lower.endsWith(".m4a")
+                || lower.endsWith(".aac") || lower.endsWith(".ogg")
+                || lower.endsWith(".opus") || lower.endsWith(".flac")
+                || lower.endsWith(".wav");
     }
 
     private boolean isSniffableUrl(String url) {
@@ -1894,7 +1981,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (subtitle != null && (subtitle.startsWith("http") || subtitle.startsWith("file://"))) {
             MediaItem.SubtitleConfiguration sub =
                     new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle))
-                            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                            .setMimeType(subtitleMimeType(subtitle))
                             .setLanguage(Locale.getDefault().getLanguage())
                             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                             .build();
@@ -1902,6 +1989,26 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     java.util.Collections.singletonList(sub));
         }
         return builder.build();
+    }
+
+    /**
+     * host-compat-audit1: subtitle mime by extension instead of
+     * always SubRip; a .vtt/.ass external sub fed to media3 as
+     * APPLICATION_SUBRIP silently never renders. Local lrc SRT
+     * files still land on SubRip via their .srt name.
+     */
+    private static String subtitleMimeType(String subtitle) {
+        String lower = subtitle.toLowerCase(Locale.US);
+        int q = lower.indexOf('?');
+        if (q >= 0) lower = lower.substring(0, q);
+        if (lower.endsWith(".vtt")) return MimeTypes.TEXT_VTT;
+        if (lower.endsWith(".ass") || lower.endsWith(".ssa")) {
+            return MimeTypes.TEXT_SSA;
+        }
+        if (lower.endsWith(".ttml") || lower.endsWith(".dfxp")) {
+            return MimeTypes.APPLICATION_TTML;
+        }
+        return MimeTypes.APPLICATION_SUBRIP;
     }
 
     /** Media3 接管时停掉 mpv（如果它在播），避免双声。stop 不会触发自动下一集。 */
@@ -2150,7 +2257,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     SiteApi api = SpiderHelper.getApi(SpiderMpvPlayerActivity.this);
                     if (api == null) return;
                     String json = api.playerContent(nextSiteKey, nextFlag, nextEpUrl, "[]");
-                    SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
+                    SpiderHelper.PlayInfo info = parsePlayCompat(json);
                     // 期间用户要是切到别的集了，这份缓存就作废。
                     if (info != null && info.url != null && info.url.length() > 0
                             && nextIndex == epIndex + 1) {
@@ -2250,13 +2357,24 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 自家代理 http 地址再播（do=bili 由 jar proxy 生成 MPD 清单）。
         if (url.startsWith("proxy://")) {
             int port = SpiderProxyServer.getPort();
-            if (port > 0) {
-                String expanded = "http://127.0.0.1:" + port + "/proxy?"
-                        + url.substring("proxy://".length());
-                SpiderLog.log("bili-quality-fix2 expand proxy url port=" + port);
-                url = expanded;
-                parse = 0;
+            if (port <= 0) {
+                // host-compat-audit1: proxy server not up (cold
+                // start straight into the player). Feeding the raw
+                // proxy:// url to an engine or the sniffer only
+                // burns the failure path; say so plainly.
+                SpiderLog.log("host-compat-audit1 proxy url but proxy server down");
+                showFailDialog("本地代理未启动，无法播放代理地址");
+                return;
             }
+            String rest = url.substring("proxy://".length());
+            // host-compat-audit1: also accept the long form
+            // proxy://127.0.0.1:9978/proxy?do=.. some spiders emit.
+            int proxyPath = rest.indexOf("/proxy?");
+            if (proxyPath >= 0) rest = rest.substring(proxyPath + "/proxy?".length());
+            String expanded = "http://127.0.0.1:" + port + "/proxy?" + rest;
+            SpiderLog.log("bili-quality-fix2 expand proxy url port=" + port);
+            url = expanded;
+            parse = 0;
         }
         sniffed = false;
         currentPlayParse = parse;
@@ -2280,7 +2398,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 第 7 期 fix8：parse==0 是 spider 已经解析出的直链（比如油管3601 的
         // googlevideo videoplayback 直链，没有 .mp4/.m3u8 后缀也一样），永远
         // 直接播、不嗅探；只有 parse==1 且地址本身不是媒体地址时才启动嗅探。
-        if (parse == 0 || SpiderSniffer.isMediaUrl(url)) {
+        // host-compat-audit1: parse=1 with a declared format /
+        // manifest / local-proxy / direct-media-extension url is
+        // already a stream, not a web page; sniffing it (the old
+        // isMediaUrl misses .mpd/.ts/.webm/audio) wasted the
+        // sniff timeout. Only true web pages go to the sniffer.
+        if (parse == 0 || SpiderSniffer.isMediaUrl(url)
+                || isManifestUrl(url) || isLocalProxyUrl(url)
+                || isDirectMediaExtension(url)) {
             currentPlayUrl = url;
             // fix58：这集头部已缓存好就播本地中继地址（先吃本地头部立刻起播，
             // 剩下的字节中继从源地址边下边吐）；没缓存好就直接走源地址。
@@ -6414,7 +6539,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         return new String[]{"", ""};
                     }
                     String json = api.playerContent(resolveSiteKey, resolveFlag, epUrl, "[]");
-                    SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
+                    SpiderHelper.PlayInfo info = parsePlayCompat(json);
                     if (info == null || info.url == null || info.url.length() == 0) {
                         SpiderLog.log("native music fetchMedia empty ep=" + epUrl);
                         return new String[]{"", ""};

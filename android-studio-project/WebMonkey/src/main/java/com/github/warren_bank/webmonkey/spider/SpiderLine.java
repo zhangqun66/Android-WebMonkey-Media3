@@ -176,6 +176,10 @@ public class SpiderLine {
      * 就能看到新线路。只清列表缓存，不动 applyLine 的线路缓存。 */
     public static synchronized void refreshLocalLines() {
         cachedLocalLines = null;
+        // host-compat-audit1: the xl group in SpiderSources is built from
+        // this list and cached process-wide; without invalidating it a
+        // lines.json edit refreshed the picker but not the xl group.
+        SpiderSources.invalidateXlCache();
     }
 
     /** 解析 lines.json，返回有效线路（builtin/file/url 三种）。 */
@@ -319,14 +323,19 @@ public class SpiderLine {
      * "site not found"，这时调它重建一次再重试就能好。只清缓存键再调
      * applyLine，读配置、补 jar、setApi 的逻辑全复用，不另写一份。
      */
-    public static boolean applyLineForced(Context ctx) {
+    // host-compat-audit1: applyLine/applyLineForced are called from the
+    // home, detail, player and browser threads; unsynchronised they
+    // could interleave (double config download, an older setApi landing
+    // after a newer one, cache keys describing a different SiteApi than
+    // the shared one). Serialise on the class monitor; forced re-enters.
+    public static synchronized boolean applyLineForced(Context ctx) {
         cachedLinePref = null;
         cachedFileSig = null;
         cachedUrlAppliedAt = 0;
         return applyLine(ctx);
     }
 
-    public static boolean applyLine(Context ctx) {
+    public static synchronized boolean applyLine(Context ctx) {
         Line line = getSavedLine(ctx);
         String pref = line.toPref();
         String sig = lineFileSig(line);

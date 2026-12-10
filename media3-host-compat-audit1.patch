@@ -1,0 +1,2846 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index 7e1a579..48a9193 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -48,7 +48,9 @@ public class SiteApi {
+     // bili-ext-fix2：每个缓存蜘蛛实例 init 时实际用的 ext。ext 变了
+     // （配置改了、cookie 合并结果变了）旧实例是旧登录状态，不能复用。
+     private final Map<String, String> spiderExts = new HashMap<String, String>();
+-    private String lastError = "";
++    // host-compat-audit1: written from spider worker threads, read
++    // from UI/bridge threads; volatile so a stale error is not shown.
++    private volatile String lastError = "";
+ 
+     // py-proxy-fix6: process-wide cache for direct py/js file spiders.
+     // The per-instance spiders map above dies with its SiteApi, and
+@@ -185,8 +187,12 @@ public class SiteApi {
+                     // 是原始 ext 原样（对象/数组直接嵌，普通字符串当字符串）。
+                     // JsExternalSpider 的 normalizePath 不解析 JSON、只把 ext 当纯
+                     // 路径（读 jar 源码核对过），所以 .js 保持纯路径不动。
+-                    String rawExtForLog = ext.length() > 200 ? ext.substring(0, 200) : ext;
+-                    SpiderLog.log("native line: py ext kept site=" + site.getKey() + " ext=" + rawExtForLog);
++                    // host-compat-audit1: never log ext text (may carry
++                    // cookie/token); length + shape only.
++                    SpiderLog.log("host-compat-audit1 py ext kept site=" + site.getKey()
++                            + " extLen=" + ext.length()
++                            + " extForm=" + (ext.trim().startsWith("{") ? "object"
++                                    : ext.trim().startsWith("[") ? "array" : "plain"));
+                     ext = buildPyExtJson(resolved, ext);
+                 } else if (lower.endsWith(".js")) {
+                     // 第 11 期 fix23-js：新版 JS（FongMi 新运行时：ES import +
+@@ -197,6 +203,15 @@ public class SiteApi {
+                     // 展开后的路径交给 jar；classic JS 或预处理失败时
+                     // preprocess 返回原路径，不比原来更差。
+                     ext = SpiderJsPreprocess.preprocess(appContext, resolved);
++                    // host-compat-audit1: direct local .js runs in
++                    // WmJsSpider, which understands the JSON ext form;
++                    // keep the site config instead of dropping it the
++                    // way the jar JsExternalSpider path must.
++                    if (name.startsWith("/") && ext != null
++                            && site.getExt() != null && site.getExt().length() > 0
++                            && !site.getExt().equals(name)) {
++                        ext = buildPyExtJson(ext, site.getExt());
++                    }
+                 } else {
+                     ext = resolved;
+                 }
+@@ -227,6 +242,9 @@ public class SiteApi {
+                         if (cached instanceof WmPySpider) {
+                             ((WmPySpider) cached).setSiteKey(site.getKey());
+                         }
++                        if (cached instanceof WmJsSpider) {
++                            ((WmJsSpider) cached).setSiteKey(site.getKey());
++                        }
+                         SpiderProxyServer.start(this);
+                         spiders.put(site.getKey(), cached);
+                         SpiderLog.log("py-proxy-fix6 instance reuse id="
+@@ -251,6 +269,9 @@ public class SiteApi {
+                 if (direct instanceof WmPySpider) {
+                     ((WmPySpider) direct).setSiteKey(site.getKey());
+                 }
++                if (direct instanceof WmJsSpider) {
++                    ((WmJsSpider) direct).setSiteKey(site.getKey());
++                }
+                 SpiderProxyServer.start(this);
+                 direct.init(appContext, ext);
+                 spiders.put(site.getKey(), direct);
+@@ -519,6 +540,14 @@ public class SiteApi {
+ 
+     /** 调指定站点的 homeContent，返回 JSON 字符串；失败时返回 "{}"，原因记在 lastError 里，不抛异常。 */
+     public String homeContent(String siteKey) {
++        return homeContent(siteKey, true);
++    }
++
++    // host-compat-audit1: FongMi passes the filter flag through
++    // homeContent(filter); keep the old entry defaulting to true
++    // (configs that omit filterable must not lose filters) and let
++    // callers that know the site setting pass it explicitly.
++    public String homeContent(String siteKey, boolean filter) {
+         lastError = "";
+         SpiderLog.log("SiteApi homeContent " + siteKey + " start");
+         try {
+@@ -529,7 +558,7 @@ public class SiteApi {
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
+-            String json = spider.homeContent(true);
++            String json = spider.homeContent(filter);
+             json = mapKindsToClasses(siteKey, json);
+             SpiderLog.log("SiteApi homeContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
+             logErrorPayloadIfAny(siteKey, json);
+@@ -543,6 +572,32 @@ public class SiteApi {
+         }
+     }
+ 
++    // host-compat-audit1: FongMi calls homeVideoContent() separately
++    // for the home recommendation list; SiteApi had no entry at all,
++    // so spiders that only fill list there showed an empty home.
++    public String homeVideoContent(String siteKey) {
++        lastError = "";
++        try {
++            Site site = config.getSite(siteKey);
++            if (site == null) {
++                lastError = "site not found: " + siteKey;
++                SpiderLog.log("host-compat-audit1 homeVideoContent fail: " + lastError);
++                return "{}";
++            }
++            String json = getSpider(site).homeVideoContent();
++            SpiderLog.log("host-compat-audit1 homeVideoContent " + siteKey
++                    + " ok len=" + (json == null ? -1 : json.length()));
++            return json == null ? "{}" : json;
++        } catch (Throwable e) {
++            lastError = String.valueOf(e);
++            if (e.getCause() != null) lastError += " caused by " + e.getCause();
++            SpiderLog.log("host-compat-audit1 homeVideoContent " + siteKey
++                    + " fail: " + lastError);
++            Log.e(TAG, "homeVideoContent failed: " + siteKey, e);
++            return "{}";
++        }
++    }
++
+     /**
+      * 第 6 期 fix5：有些站点的 homeContent 不返回标准的 {"class":[...]}，
+      * 而是 {"code":200,"data":{"kinds":[{"count":7,"kind":"novel","label":"小说"},
+@@ -627,13 +682,30 @@ public class SiteApi {
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
++            // host-compat-audit1: FongMi always hands spiders a
++            // non-null tid, a page string starting at "1" and a
++            // HashMap<String,String> extend. Normalize nulls here
++            // instead of letting each spider trip over them, and a
++            // malformed extendJson degrades to no filters (logged)
++            // rather than failing the whole category.
++            if (tid == null) tid = "";
++            if (pg == null || pg.length() == 0) pg = "1";
+             HashMap<String, String> extend = new HashMap<String, String>();
+-            if (extendJson != null && extendJson.length() > 0) {
+-                JSONObject obj = new JSONObject(extendJson);
+-                java.util.Iterator<String> keys = obj.keys();
+-                while (keys.hasNext()) {
+-                    String k = keys.next();
+-                    extend.put(k, obj.optString(k, ""));
++            if (extendJson != null && extendJson.trim().length() > 0) {
++                try {
++                    JSONObject obj = new JSONObject(extendJson);
++                    java.util.Iterator<String> keys = obj.keys();
++                    while (keys.hasNext()) {
++                        String k = keys.next();
++                        Object v = obj.opt(k);
++                        if (v == null || v == JSONObject.NULL) continue;
++                        extend.put(k, String.valueOf(v));
++                    }
++                } catch (Throwable extendError) {
++                    SpiderLog.log("host-compat-audit1 categoryContent extendJson"
++                            + " unparsable site=" + siteKey
++                            + " len=" + extendJson.length()
++                            + " err=" + extendError + " using empty extend");
+                 }
+             }
+             String json = spider.categoryContent(tid, pg, filter, extend);
+@@ -720,7 +792,7 @@ public class SiteApi {
+             }
+             Spider spider = getSpider(site);
+             List<String> ids = new ArrayList<String>();
+-            ids.add(id);
++            ids.add(id == null ? "" : id);
+             String json = spider.detailContent(ids);
+             SpiderLog.log("SiteApi detailContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
+             return json == null ? "{}" : json;
+@@ -798,10 +870,29 @@ public class SiteApi {
+             // when a spider hand-writes a proxy URL with no
+             // siteKey and no sp (TVBox routes by last spider).
+             SpiderProxyServer.notePlayerSite(site);
++            if (flag == null) flag = "";
++            if (id == null) id = "";
+             List<String> vipFlags = new ArrayList<String>();
+-            if (vipFlagsJson != null && vipFlagsJson.length() > 0) {
+-                JSONArray arr = new JSONArray(vipFlagsJson);
+-                for (int i = 0; i < arr.length(); i++) vipFlags.add(arr.optString(i, ""));
++            if (vipFlagsJson != null && vipFlagsJson.trim().length() > 0) {
++                // host-compat-audit1: vipFlags is a List<String> in
++                // the FongMi contract; a malformed or non-array
++                // payload must not fail playback resolution.
++                try {
++                    JSONArray arr = new JSONArray(vipFlagsJson);
++                    for (int i = 0; i < arr.length(); i++) {
++                        String v = arr.optString(i, "");
++                        if (v.length() > 0) vipFlags.add(v);
++                    }
++                } catch (Throwable vipError) {
++                    String single = vipFlagsJson.trim();
++                    if (!single.startsWith("[") && !single.startsWith("{")) {
++                        vipFlags.add(single);
++                    }
++                    SpiderLog.log("host-compat-audit1 playerContent vipFlags"
++                            + " unparsable site=" + siteKey
++                            + " len=" + vipFlagsJson.length()
++                            + " kept=" + vipFlags.size() + " err=" + vipError);
++                }
+             }
+             String json = spider.playerContent(flag, id, vipFlags);
+             SpiderLog.log("SiteApi playerContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
+@@ -831,6 +922,7 @@ public class SiteApi {
+                 return "{}";
+             }
+             Spider spider = getSpider(site);
++            if (key == null) key = "";
+             String json = spider.searchContent(key, quick, (pg == null || pg.length() == 0) ? "1" : pg);
+             // fix80h：兜底——jar 里的老蜘蛛（PyExternalSpider/JsExternalSpider）
+             // 可能还没补 3 参数版，3 参数版掉回基类会返回空；这时改调 2 参数版
+@@ -839,7 +931,12 @@ public class SiteApi {
+                 SpiderLog.log("SiteApi searchContent " + siteKey + " 3-arg empty, fallback to 2-arg");
+                 try {
+                     json = spider.searchContent(key, quick);
+-                } catch (Throwable ignored) {
++                } catch (Throwable fallbackError) {
++                    // host-compat-audit1: do not swallow; the 2-arg
++                    // fallback failing is the real search error.
++                    SpiderLog.log("host-compat-audit1 searchContent 2-arg"
++                            + " fallback fail site=" + siteKey
++                            + " err=" + fallbackError);
+                 }
+             }
+             SpiderLog.log("SiteApi searchContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmJsSpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmJsSpider.java
+index fc24067..531df4d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmJsSpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmJsSpider.java
+@@ -60,6 +60,9 @@ import javax.crypto.Cipher;
+ import javax.crypto.spec.IvParameterSpec;
+ import javax.crypto.spec.SecretKeySpec;
+ 
++import okhttp3.Cookie;
++import okhttp3.CookieJar;
++import okhttp3.HttpUrl;
+ import okhttp3.MediaType;
+ import okhttp3.OkHttpClient;
+ import okhttp3.Request;
+@@ -75,11 +78,75 @@ public class WmJsSpider extends Spider {
+     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+     private final List<JSCallFunction> retainList = new ArrayList<>();
+ 
+-    private static final OkHttpClient httpClient = new OkHttpClient.Builder()
++    // host-compat-audit1: per-instance client with its own cookie
++    // jar. The old static client had no CookieJar at all, so JS
++    // req/http logins never persisted cookies between calls; a
++    // shared jar would leak cookies across sites.
++    private final Map<String, List<Cookie>> cookieStore =
++            new HashMap<String, List<Cookie>>();
++    private final OkHttpClient httpClient = new OkHttpClient.Builder()
+             .connectTimeout(8, TimeUnit.SECONDS)
+-            .readTimeout(8, TimeUnit.SECONDS)
++            .readTimeout(15, TimeUnit.SECONDS)
++            .cookieJar(new CookieJar() {
++                @Override
++                public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
++                    synchronized (cookieStore) {
++                        List<Cookie> kept = new ArrayList<Cookie>();
++                        List<Cookie> old = cookieStore.get(url.host());
++                        if (old != null) {
++                            for (Cookie c : old) {
++                                boolean replaced = false;
++                                for (Cookie n : cookies) {
++                                    if (c.name().equals(n.name())
++                                            && c.path().equals(n.path())) {
++                                        replaced = true;
++                                        break;
++                                    }
++                                }
++                                if (!replaced
++                                        && c.expiresAt() > System.currentTimeMillis()) {
++                                    kept.add(c);
++                                }
++                            }
++                        }
++                        for (Cookie n : cookies) {
++                            if (n.expiresAt() > System.currentTimeMillis()) {
++                                kept.add(n);
++                            }
++                        }
++                        cookieStore.put(url.host(), kept);
++                    }
++                }
++
++                @Override
++                public List<Cookie> loadForRequest(HttpUrl url) {
++                    synchronized (cookieStore) {
++                        List<Cookie> out = new ArrayList<Cookie>();
++                        List<Cookie> stored = cookieStore.get(url.host());
++                        if (stored != null) {
++                            for (Cookie c : stored) {
++                                if (c.matches(url)
++                                        && c.expiresAt() > System.currentTimeMillis()) {
++                                    out.add(c);
++                                }
++                            }
++                        }
++                        return out;
++                    }
++                }
++            })
+             .build();
+ 
++    // host-compat-audit1: site identity for local storage and
++    // proxy routing; SiteApi sets it before init (py already had it,
++    // js never did, so this.siteKey/local were unusable per site).
++    private String siteKey = "";
++    private Context appContext;
++
++    public void setSiteKey(String key) {
++        siteKey = key == null ? "" : key;
++    }
++
+     private static final String DEFAULT_JS_PATH = "/storage/emulated/0/lz/js/独播库.js";
+ 
+     private boolean isInitSuccess = true;
+@@ -141,7 +208,12 @@ public class WmJsSpider extends Spider {
+ 
+     @Override
+     public void init(Context context, String extend) {
+-        runSafe(() -> {
++        appContext = context == null ? null : context.getApplicationContext();
++        try { super.init(context, extend); } catch (Throwable e) {
++            SpiderLog.log("host-compat-audit1 js super.init fail: " + e);
++        }
++        runSafe(new Callable<Object>() {
++            @Override public Object call() {
+             try {
+                 retainList.clear();
+                 initErrorMessage = "";
+@@ -154,7 +226,9 @@ public class WmJsSpider extends Spider {
+ 
+                 // 2. 注入全局沙盒环境
+                 qjs.evaluate("const globalThis = this; const window = this; const self = this;", "polyfill.js");
+-                qjs.evaluate("globalThis.local = { _data: {}, get: function(r, k) { return this._data[r+'_'+k] || ''; }, set: function(r, k, v) { this._data[r+'_'+k] = v; } };", "local.js");
++                // host-compat-audit1: local is bound after native
++                // methods below (persistent, per site); the old
++                // in-memory object lost logins on every restart.
+ 
+                 // 3. 注入 ES6 关键类
+                 String urlPolyfill =
+@@ -196,6 +270,29 @@ public class WmJsSpider extends Spider {
+                     "globalThis.md5X = function(s) { return globalThis.md5(s); };\n" +
+                     "globalThis.sha1X = function(s) { return globalThis.sha1(s); };\n";
+                 qjs.evaluate(advancedPolyfills, "http_wrap.js");
++                // host-compat-audit1: local.get/set/delete in both
++                // shapes: FongMi (key, default) and classic drpy
++                // (rule, key[, value]).
++                qjs.evaluate(
++                    "globalThis.local = {"
++                    + " get: function(a, b) {"
++                    + "   if (b !== undefined && typeof b === 'string') {"
++                    + "     var v = _wmLocalGet(a + '_' + b);"
++                    + "     if (v !== null && v !== undefined) return v;"
++                    + "   }"
++                    + "   var v2 = _wmLocalGet(String(a));"
++                    + "   return (v2 === null || v2 === undefined)"
++                    + "     ? (b === undefined ? null : b) : v2;"
++                    + " },"
++                    + " set: function(a, b, c) {"
++                    + "   if (c !== undefined) _wmLocalSet(a + '_' + b, String(c));"
++                    + "   else _wmLocalSet(String(a), String(b));"
++                    + " },"
++                    + " delete: function(a, b) {"
++                    + "   if (b !== undefined) _wmLocalDelete(a + '_' + b);"
++                    + "   _wmLocalDelete(String(a));"
++                    + " }"
++                    + "};", "local.js");
+ 
+                 // 6. 载入附加库
+                 String httpJs = readAssetOrLocal(context, "js/lib/http.js",
+@@ -213,7 +310,26 @@ public class WmJsSpider extends Spider {
+ 
+                 qjs.evaluate("var module = { exports: {} }; var exports = module.exports;", "mod.js");
+ 
++                // host-compat-audit1: JSON ext {"path":..., "extend":cfg}
++                // (SiteApi now preserves site config for direct js);
++                // cfg is what spider init(cfg) receives, plain path
++                // form keeps the old init(path) behaviour.
+                 String targetJsPath = (extend == null || extend.isEmpty()) ? DEFAULT_JS_PATH : extend;
++                String initCfg = null;
++                if (targetJsPath.trim().startsWith("{")) {
++                    try {
++                        JSONObject extObj = new JSONObject(targetJsPath);
++                        String path = extObj.optString("path", "");
++                        if (path.length() > 0) {
++                            targetJsPath = path;
++                            Object rawCfg = extObj.opt("extend");
++                            initCfg = rawCfg == null || rawCfg == JSONObject.NULL
++                                    ? "" : String.valueOf(rawCfg);
++                        }
++                    } catch (Throwable e) {
++                        SpiderLog.log("host-compat-audit1 js ext json parse fail: " + e);
++                    }
++                }
+                 if (targetJsPath.startsWith("file://")) targetJsPath = targetJsPath.replace("file://", "");
+ 
+                 String script = readLocalFile(targetJsPath);
+@@ -240,8 +356,20 @@ public class WmJsSpider extends Spider {
+                     "}\n";
+                 qjs.evaluate(initSpiderJs, "spider_init.js");
+ 
+-                callJSInternal("init", targetJsPath);
++                // host-compat-audit1: expose siteKey before init.
++                try {
++                    globalObj.setProperty("siteKey", siteKey);
++                    JSObject spiderObj = (JSObject) globalObj.getProperty("__JS_SPIDER__");
++                    if (spiderObj != null && siteKey.length() > 0) {
++                        spiderObj.setProperty("siteKey", siteKey);
++                    }
++                } catch (Throwable e) {
++                    SpiderLog.log("host-compat-audit1 js siteKey inject fail: " + e);
++                }
++                callJSInternal("init", initCfg != null ? initCfg : targetJsPath);
+                 isInitSuccess = true;
++                SpiderLog.log("host-compat-audit1 js init done site=" + siteKey
++                        + " cfgLen=" + (initCfg == null ? -1 : initCfg.length()));
+                 Log.d(TAG, "✅ JS 爬虫成功初始化: " + targetJsPath);
+             } catch (Throwable e) {
+                 isInitSuccess = false;
+@@ -249,9 +377,21 @@ public class WmJsSpider extends Spider {
+                 Log.e(TAG, "JS 初始化崩溃: " + initErrorMessage, e);
+             }
+             return null;
++            }
+         });
+     }
+ 
++    private android.content.SharedPreferences localPrefs() {
++        if (appContext == null) return null;
++        return appContext.getSharedPreferences(
++                "spider-js-local", Context.MODE_PRIVATE);
++    }
++
++    private String localStoreKey(String key) {
++        String scope = siteKey.length() > 0 ? siteKey : "default";
++        return computeMd5(scope) + ":" + key;
++    }
++
+     private void executePendingJobs() {
+         if (qjs == null) return;
+         try {
+@@ -346,7 +486,9 @@ public class WmJsSpider extends Spider {
+                     ((JSFunction) globalObj.getProperty("_unwrap")).call(jsObj);
+ 
+                     long start = System.currentTimeMillis();
+-                    while (System.currentTimeMillis() - start < 10000) {
++                    // host-compat-audit1: 10s was too short for
++                    // player signing chains; 30s + explicit timeout log.
++                    while (System.currentTimeMillis() - start < 30000) {
+                         executePendingJobs();
+                         Object done = globalObj.getProperty("__DONE");
+                         if (done instanceof Boolean && (Boolean) done) {
+@@ -357,6 +499,12 @@ public class WmJsSpider extends Spider {
+                         } catch (InterruptedException ignored) {}
+                     }
+ 
++                    Object doneAfter = globalObj.getProperty("__DONE");
++                    if (!(doneAfter instanceof Boolean)
++                            || !((Boolean) doneAfter).booleanValue()) {
++                        SpiderLog.log("host-compat-audit1 js " + func
++                                + " promise timeout 30s site=" + siteKey);
++                    }
+                     executePendingJobs();
+                     Object tmp = globalObj.getProperty("__TMP");
+                     String out = tmp != null ? tmp.toString() : "";
+@@ -376,13 +524,25 @@ public class WmJsSpider extends Spider {
+         }
+     }
+ 
+-    private String callJS(String func, Object... args) {
++    private String callJS(final String func, final Object... args) {
+         if (!isInitSuccess && func.equals("home")) return createErrorJson(initErrorMessage);
+-        return runSafe(() -> {
+-            String res = callJSInternal(func, args);
+-            executePendingJobs();
+-            return res;
++        String res = runSafe(new Callable<String>() {
++            @Override public String call() {
++                String out = callJSInternal(func, args);
++                executePendingJobs();
++                return out;
++            }
+         });
++        // host-compat-audit1: internal error markers used to be
++        // returned to the UI as if they were spider payloads.
++        if (res != null && (res.startsWith("__JAVAERR__:")
++                || res.startsWith("__ERR__:")
++                || res.startsWith("__SYNCERR__:"))) {
++            SpiderLog.log("host-compat-audit1 js " + func + " fail site="
++                    + siteKey + " err=" + res);
++            return "";
++        }
++        return res == null ? "" : res;
+     }
+ 
+     private void bindFunction(String name, JSCallFunction func) {
+@@ -412,6 +572,7 @@ public class WmJsSpider extends Spider {
+ 
+             Request.Builder builder = new Request.Builder().url(url);
+             String contentType = "application/x-www-form-urlencoded";
++            boolean hasUa = false;
+ 
+             JSONObject headers = options.optJSONObject("headers");
+             if (headers != null) {
+@@ -423,34 +584,67 @@ public class WmJsSpider extends Spider {
+                     if (key.equalsIgnoreCase("content-type")) {
+                         contentType = val;
+                     }
++                    if (key.equalsIgnoreCase("user-agent")) hasUa = true;
+                 }
+             }
+ 
++            if (!hasUa) {
++                builder.addHeader("User-Agent",
++                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
++                        + "AppleWebKit/537.36 (KHTML, like Gecko) "
++                        + "Chrome/120.0.0.0 Safari/537.36");
++            }
+             String method = options.optString("method", "GET").toUpperCase();
+-            if ("POST".equals(method)) {
+-                builder.post(RequestBody.create(MediaType.parse(contentType), options.optString("body", "")));
++            // host-compat-audit1: body and data are both used by JS
++            // spiders; methods beyond GET/POST were silently GET.
++            String bodyText = options.has("body")
++                    ? options.optString("body", "")
++                    : options.optString("data", "");
++            if ("GET".equals(method) || "HEAD".equals(method)) {
++                builder.method(method, null);
+             } else {
+-                builder.get();
++                builder.method(method, RequestBody.create(
++                        MediaType.parse(contentType), bodyText));
+             }
+-
+-            Response response = httpClient.newCall(builder.build()).execute();
+-            JSObject jsRes = qjs.createNewJSObject();
+-            jsRes.setProperty("code", response.code());
+-            jsRes.setProperty("content", response.body() != null ? response.body().string() : "");
+-
+-            JSObject jsHeaders = qjs.createNewJSObject();
+-            okhttp3.Headers respHeaders = response.headers();
+-            for (String headerName : respHeaders.names()) {
+-                jsHeaders.setProperty(headerName.toLowerCase(), respHeaders.get(headerName));
++            OkHttpClient client = httpClient;
++            if (options.optInt("redirect", 1) == 0) {
++                client = httpClient.newBuilder()
++                        .followRedirects(false)
++                        .followSslRedirects(false).build();
++            }
++            long timeoutMs = options.optLong("timeout", 0);
++            if (timeoutMs > 0) {
++                client = client.newBuilder()
++                        .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
++                        .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
++                        .build();
++            }
++            Response response = client.newCall(builder.build()).execute();
++            try {
++                JSObject jsRes = qjs.createNewJSObject();
++                jsRes.setProperty("code", response.code());
++                jsRes.setProperty("content", response.body() != null ? response.body().string() : "");
++                JSObject jsHeaders = qjs.createNewJSObject();
++                okhttp3.Headers respHeaders = response.headers();
++                for (String headerName : respHeaders.names()) {
++                    // host-compat-audit1: keep original case too;
++                    // JS header access is case-sensitive.
++                    jsHeaders.setProperty(headerName, respHeaders.get(headerName));
++                    jsHeaders.setProperty(headerName.toLowerCase(), respHeaders.get(headerName));
++                }
++                jsRes.setProperty("headers", jsHeaders);
++                return jsRes;
++            } finally {
++                response.close();
+             }
+-            jsRes.setProperty("headers", jsHeaders);
+-
+-            return jsRes;
+         } catch (Throwable e) {
++            SpiderLog.log("host-compat-audit1 js req fail site=" + siteKey
++                    + " err=" + e);
+             try {
+                 JSObject jsRes = qjs.createNewJSObject();
+-                jsRes.setProperty("code", 500);
++                jsRes.setProperty("code", 0);
+                 jsRes.setProperty("content", "");
++                jsRes.setProperty("error", String.valueOf(e));
+                 jsRes.setProperty("headers", qjs.createNewJSObject());
+                 return jsRes;
+             } catch (Throwable ex) { return null; }
+@@ -458,11 +652,48 @@ public class WmJsSpider extends Spider {
+     }
+ 
+     private void injectNativeMethods() {
+-        bindFunction("log", new JSCallFunction() {
+-            @Override public Object call(Object... args) { return null; }
++        // host-compat-audit1: print/log/console were no-ops; route
++        // them into spider-debug like py print.
++        JSCallFunction printFunc = new JSCallFunction() {
++            @Override public Object call(Object... args) {
++                StringBuilder sb = new StringBuilder("js print:");
++                for (Object a : args) sb.append(' ').append(String.valueOf(a));
++                String line = sb.toString();
++                SpiderLog.log(line.length() > 1000
++                        ? line.substring(0, 1000) : line);
++                return null;
++            }
++        };
++        bindFunction("log", printFunc);
++        bindFunction("print", printFunc);
++        bindFunction("_wmLocalGet", new JSCallFunction() {
++            @Override public Object call(Object... args) {
++                android.content.SharedPreferences prefs = localPrefs();
++                if (prefs == null || args.length == 0) return null;
++                return prefs.getString(
++                        localStoreKey(String.valueOf(args[0])), null);
++            }
+         });
+-        bindFunction("print", new JSCallFunction() {
+-            @Override public Object call(Object... args) { return null; }
++        bindFunction("_wmLocalSet", new JSCallFunction() {
++            @Override public Object call(Object... args) {
++                android.content.SharedPreferences prefs = localPrefs();
++                if (prefs != null && args.length > 1) {
++                    prefs.edit().putString(
++                            localStoreKey(String.valueOf(args[0])),
++                            String.valueOf(args[1])).apply();
++                }
++                return null;
++            }
++        });
++        bindFunction("_wmLocalDelete", new JSCallFunction() {
++            @Override public Object call(Object... args) {
++                android.content.SharedPreferences prefs = localPrefs();
++                if (prefs != null && args.length > 0) {
++                    prefs.edit().remove(
++                            localStoreKey(String.valueOf(args[0]))).apply();
++                }
++                return null;
++            }
+         });
+ 
+         // ★ 兼容多种 JS 脚本的原生 http 方法命名
+@@ -555,17 +786,10 @@ public class WmJsSpider extends Spider {
+         });
+ 
+         JSObject consoleObj = qjs.createNewJSObject();
+-        JSCallFunction logFunc = new JSCallFunction() {
+-            @Override public Object call(Object... args) { return null; }
+-        };
+-        consoleObj.setProperty("log", logFunc);
+-        retainList.add(logFunc);
+-
+-        JSCallFunction errorFunc = new JSCallFunction() {
+-            @Override public Object call(Object... args) { return null; }
+-        };
+-        consoleObj.setProperty("error", errorFunc);
+-        retainList.add(errorFunc);
++        consoleObj.setProperty("log", printFunc);
++        consoleObj.setProperty("error", printFunc);
++        consoleObj.setProperty("warn", printFunc);
++        consoleObj.setProperty("info", printFunc);
+ 
+         globalObj.setProperty("console", consoleObj);
+ 
+@@ -643,68 +867,179 @@ public class WmJsSpider extends Spider {
+ 
+     @Override public String homeContent(boolean filter) { return callJS("home", filter); }
+     @Override public String homeVideoContent() { return callJS("homeVod"); }
+-    @Override public String categoryContent(String tid, String pg, boolean f, HashMap<String, String> ext) { return callJS("category", tid, pg, f, ext); }
+-    @Override public String detailContent(List<String> ids) { return callJS("detail", ids.get(0)); }
+-    @Override public String searchContent(String key, boolean quick) { return callJS("search", key, quick); }
++    @Override public String categoryContent(String tid, String pg, boolean f, HashMap<String, String> ext) {
++        return callJS("category", tid == null ? "" : tid,
++                pg == null || pg.length() == 0 ? "1" : pg, f,
++                ext == null ? new HashMap<String, String>() : ext);
++    }
++    @Override public String detailContent(List<String> ids) {
++        return callJS("detail",
++                ids == null || ids.isEmpty() || ids.get(0) == null
++                        ? "" : ids.get(0));
++    }
++    @Override public String searchContent(String key, boolean quick) { return callJS("search", key == null ? "" : key, quick); }
+ 
+     // fix80h：同 WmPySpider——SiteApi 调 3 参数版，之前只覆写了 2 参数版，
+     // 3 参数版掉回基类直接 return ""，所有 js 源搜索也是空。补上。
+-    @Override public String searchContent(String key, boolean quick, String pg) { return callJS("search", key, quick, (pg == null || pg.length() == 0) ? "1" : pg); }
++    @Override public String searchContent(String key, boolean quick, String pg) { return callJS("search", key == null ? "" : key, quick, (pg == null || pg.length() == 0) ? "1" : pg); }
+ 
+     @Override
+     public String playerContent(String flag, String id, List<String> vip) {
+-        String res = callJS("play", flag, id, vip);
++        String res = callJS("play", flag == null ? "" : flag,
++                id == null ? "" : id,
++                vip == null ? new ArrayList<String>() : vip);
+         if (res == null || res.trim().isEmpty()) return "";
+         String trimmed = res.trim();
+-        if (!trimmed.startsWith("{")) {
++        // host-compat-audit1: a JSON array result was wrapped as a
++        // playable URL string; only bare URLs get wrapped.
++        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+             return Result.get().url(trimmed).string();
+         }
+         return trimmed;
+     }
+ 
++    private boolean jsHasFunction(final String name) {
++        Boolean has = runSafe(new Callable<Boolean>() {
++            @Override public Boolean call() {
++                if (globalObj == null) return Boolean.FALSE;
++                JSObject spiderObj = (JSObject) globalObj.getProperty("__JS_SPIDER__");
++                return Boolean.valueOf(spiderObj != null
++                        && spiderObj.getProperty(name) instanceof JSFunction);
++            }
++        });
++        return has != null && has.booleanValue();
++    }
++
++    // host-compat-audit1: contract hooks JS spiders may define.
++    public boolean isVideoFormat(String url) {
++        if (!jsHasFunction("isVideoFormat")) return false;
++        String out = callJS("isVideoFormat", url == null ? "" : url);
++        return "true".equalsIgnoreCase(out == null ? "" : out.trim());
++    }
++
++    public boolean manualVideoCheck() {
++        if (!jsHasFunction("manualVideoCheck")) return false;
++        String out = callJS("manualVideoCheck");
++        return "true".equalsIgnoreCase(out == null ? "" : out.trim());
++    }
++
++    public String liveContent(String url) {
++        if (!jsHasFunction("live")) return "";
++        return callJS("live", url == null ? "" : url);
++    }
++
++    public String action(String action) {
++        if (!jsHasFunction("action")) return "";
++        return callJS("action", action == null ? "" : action);
++    }
++
+     @Override
+-    public Object[] proxyLocal(Map<String, String> params) {
++    public Object[] proxyLocal(final Map<String, String> params) {
+         if (params == null || params.isEmpty()) return null;
+-        return runSafe(() -> {
++        return runSafe(new Callable<Object[]>() {
++            @Override public Object[] call() {
+             try {
+                 JSObject spiderObj = (JSObject) globalObj.getProperty("__JS_SPIDER__");
+-                if (spiderObj != null) {
+-                    Object f = spiderObj.getProperty("proxy");
+-                    if (f instanceof JSFunction) {
+-                        JSObject jsParams = qjs.createNewJSObject();
+-                        for (Map.Entry<String, String> entry : params.entrySet()) {
+-                            jsParams.setProperty(entry.getKey(), entry.getValue());
+-                        }
+-                        Object res = ((JSFunction) f).call(jsParams);
+-
+-                        if (res instanceof JSArray) {
+-                            JSArray arr = (JSArray) res;
+-                            int code = 200;
+-                            try {
+-                                code = (int) Double.parseDouble(String.valueOf(arr.get(0)));
+-                            } catch (Throwable ignored) {}
+-
+-                            String mime = String.valueOf(arr.get(1));
+-                            Object content = arr.get(2);
+-                            byte[] bytes = new byte[0];
+-
+-                            if (content instanceof byte[]) {
+-                                bytes = (byte[]) content;
+-                            } else if (content != null) {
+-                                bytes = content.toString().getBytes(StandardCharsets.UTF_8);
+-                            }
+-
+-                            return new Object[]{code, mime, new ByteArrayInputStream(bytes)};
+-                        }
++                if (spiderObj == null) return null;
++                // host-compat-audit1: spiders override proxy (new)
++                // or localProxy (classic); array results may carry
++                // a 4th headers element and dict results
++                // {code,type,content,headers} are also legal.
++                String[] candidates = new String[]{"proxy", "localProxy"};
++                for (String name : candidates) {
++                    Object f = spiderObj.getProperty(name);
++                    if (!(f instanceof JSFunction)) continue;
++                    JSObject jsParams = qjs.createNewJSObject();
++                    for (Map.Entry<String, String> entry : params.entrySet()) {
++                        jsParams.setProperty(entry.getKey(),
++                                entry.getValue() == null ? "" : entry.getValue());
+                     }
++                    Object res = ((JSFunction) f).call(jsParams);
++                    Object[] normalized = normalizeJsProxyResult(res, name);
++                    if (normalized != null) return normalized;
+                 }
++                SpiderLog.log("host-compat-audit1 js proxyLocal no usable"
++                        + " result site=" + siteKey
++                        + " type=" + params.get("type"));
+             } catch (Throwable t) {
++                SpiderLog.log("host-compat-audit1 js proxyLocal fail site="
++                        + siteKey + " err=" + t);
+                 Log.e(TAG, "JS proxyLocal 执行异常: ", t);
+             }
+             return null;
++            }
+         });
+     }
+ 
++    private Object[] normalizeJsProxyResult(Object res, String via) {
++        try {
++            int code = 200;
++            String mime = "application/octet-stream";
++            Object content = null;
++            Map<String, String> headers = new HashMap<String, String>();
++            if (res instanceof JSArray) {
++                JSArray arr = (JSArray) res;
++                try {
++                    code = (int) Double.parseDouble(String.valueOf(arr.get(0)));
++                } catch (Throwable ignored) {}
++                Object mimeObj = arr.get(1);
++                if (mimeObj != null && !"null".equals(String.valueOf(mimeObj))) {
++                    mime = String.valueOf(mimeObj);
++                }
++                content = arr.get(2);
++                Object headersObj = null;
++                try { headersObj = arr.get(3); } catch (Throwable ignored) {}
++                if (headersObj instanceof JSObject) {
++                    JSONObject h = new JSONObject(qjs.stringify((JSObject) headersObj));
++                    Iterator<String> keys = h.keys();
++                    while (keys.hasNext()) {
++                        String k = keys.next();
++                        headers.put(k, h.optString(k, ""));
++                    }
++                }
++            } else if (res instanceof JSObject) {
++                JSONObject obj = new JSONObject(qjs.stringify((JSObject) res));
++                if (!obj.has("content") && !obj.has("body")
++                        && !obj.has("code") && !obj.has("status")) {
++                    return null;
++                }
++                code = obj.optInt("code", obj.optInt("status", 200));
++                mime = obj.optString("type",
++                        obj.optString("contentType", mime));
++                content = obj.has("content") ? obj.optString("content", "")
++                        : obj.optString("body", "");
++                JSONObject h = obj.optJSONObject("headers");
++                if (h != null) {
++                    Iterator<String> keys = h.keys();
++                    while (keys.hasNext()) {
++                        String k = keys.next();
++                        headers.put(k, h.optString(k, ""));
++                    }
++                }
++            } else if (res instanceof String) {
++                content = res;
++            } else {
++                return null;
++            }
++            byte[] bytes = new byte[0];
++            if (content instanceof byte[]) {
++                bytes = (byte[]) content;
++            } else if (content != null) {
++                bytes = content.toString().getBytes(StandardCharsets.UTF_8);
++            }
++            SpiderLog.log("host-compat-audit1 js proxyLocal ok via=" + via
++                    + " code=" + code + " mime=" + mime
++                    + " bytes=" + bytes.length
++                    + " headers=" + headers.size() + " site=" + siteKey);
++            return new Object[]{Integer.valueOf(code), mime,
++                    new ByteArrayInputStream(bytes), headers};
++        } catch (Throwable t) {
++            SpiderLog.log("host-compat-audit1 js proxyLocal normalize"
++                    + " fail via=" + via + " err=" + t);
++            return null;
++        }
++    }
++
+     private String readAssetOrLocal(Context context, String assetPath, String... localPaths) {
+         String content = "";
+         if (context != null) {
+@@ -745,19 +1080,27 @@ public class WmJsSpider extends Spider {
+     private <T> T runSafe(Callable<T> task) {
+         try {
+             Future<T> future = executor.submit(task);
+-            return future.get();
+-        } catch (Exception e) { return null; }
++            // host-compat-audit1: unbounded get() hung the caller
++            // forever on a stuck script and swallowed every error.
++            return future.get(120, TimeUnit.SECONDS);
++        } catch (Throwable e) {
++            SpiderLog.log("host-compat-audit1 js runSafe fail site="
++                    + siteKey + " err=" + e);
++            return null;
++        }
+     }
+ 
+     @Override
+     public void destroy() {
+-        runSafe(() -> {
+-            retainList.clear();
+-            if (qjs != null) {
+-                try { qjs.destroy(); } catch (Throwable ignored){}
+-                qjs = null;
++        runSafe(new Callable<Object>() {
++            @Override public Object call() {
++                retainList.clear();
++                if (qjs != null) {
++                    try { qjs.destroy(); } catch (Throwable ignored){}
++                    qjs = null;
++                }
++                return null;
+             }
+-            return null;
+         });
+         executor.shutdown();
+         super.destroy();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index 95e2c70..814380a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -50,7 +50,16 @@ public class WmPySpider extends Spider {
+ 
+     public void setSiteKey(String key) {
+         siteKey = key == null ? "" : key;
++        // host-compat-audit1: instance reuse may set the key after
++        // init; push it into the live py object too (rebinds
++        // self.local to this site in base Spider.__setattr__).
++        if (pyModule != null && siteKey.length() > 0) injectSiteKey();
+     }
++
++    // host-compat-audit1: true when the last callPythonMethod raised
++    // (vs legitimately returning empty), so searchContent only falls
++    // back to the 2-arg form on a real TypeError, not on empty hits.
++    private volatile boolean lastCallFailed = false;
+     private Object jsonModule = null; 
+ 
+     private Class<?> pythonClass;
+@@ -64,25 +73,65 @@ public class WmPySpider extends Spider {
+ 
+     @Override
+     public void init(Context context, String extend) {
+-        try { super.init(context, extend); } catch (Throwable ignored) {}
+-
+-        if (extend == null || extend.isEmpty()) {
+-            extend = "/storage/emulated/0/lz/py/sy/apple.py";
++        try { super.init(context, extend); } catch (Throwable e) {
++            SpiderLog.log("host-compat-audit1 py super.init fail: " + e);
++        }
++        // host-compat-audit1: accept the jar PyExternalSpider ext
++        // forms: plain script path, or JSON {"path":..., "extend":cfg}
++        // where cfg (string/object/array) is what py init(cfg) gets.
++        // Before this, a JSON ext was treated as a file path, the
++        // file "did not exist" and every call silently returned "".
++        String scriptPath = extend;
++        String cfg = extend;
++        if (extend != null && extend.trim().startsWith("{")) {
++            try {
++                JSONObject obj = new JSONObject(extend);
++                String path = obj.optString("path", "");
++                if (path.length() > 0) {
++                    scriptPath = path;
++                    Object rawCfg = obj.opt("extend");
++                    cfg = rawCfg == null || rawCfg == JSONObject.NULL ? ""
++                            : String.valueOf(rawCfg);
++                }
++            } catch (Throwable e) {
++                SpiderLog.log("host-compat-audit1 py ext json parse fail: " + e);
++            }
+         }
+-
+-        File scriptFile = new File(extend);
+-
++        if (scriptPath == null || scriptPath.isEmpty()) {
++            scriptPath = "/storage/emulated/0/lz/py/sy/apple.py";
++            cfg = scriptPath;
++        }
++        File scriptFile = new File(scriptPath);
+         try {
+             initPythonEnv(context);
+-            
+-            if (scriptFile.exists()) {
+-                loadExternalScript(extend);
+-                injectSiteKey();
+-                // 注入 TVBox 壳的代理能力给 Python
+-                injectProxyCapability();
+-                callPythonMethod("init", extend);
++            if (!scriptFile.isFile()) {
++                SpiderLog.log("host-compat-audit1 py script missing: "
++                        + scriptPath + " site=" + siteKey);
++                return;
+             }
+-        } catch (Throwable ignored) {
++            loadExternalScript(scriptPath);
++            if (pyModule == null) {
++                SpiderLog.log("host-compat-audit1 py module load failed: "
++                        + scriptPath + " site=" + siteKey);
++                return;
++            }
++            injectSiteKey();
++            // host-compat-audit1: base _wm_site_key() falls back to
++            // self.extend ending in .py; set it before init so a
++            // spider that does not call super().init() still has it.
++            try {
++                safeCallAttr(pyModule, "__setattr__", "extend", cfg);
++            } catch (Throwable e) {
++                SpiderLog.log("host-compat-audit1 py extend inject fail: " + e);
++            }
++            injectProxyCapability();
++            callPythonMethod("init", cfg);
++            SpiderLog.log("host-compat-audit1 py init done site=" + siteKey
++                    + " cfgLen=" + (cfg == null ? -1 : cfg.length())
++                    + " failed=" + lastCallFailed);
++        } catch (Throwable e) {
++            SpiderLog.log("host-compat-audit1 py init fail site=" + siteKey
++                    + " cause=" + causeText(e));
+         }
+     }
+ 
+@@ -142,7 +191,11 @@ public class WmPySpider extends Spider {
+             "        sys.path.append(path_to_add)\n" + 
+             "    \n" +
+             "    file_path = '" + escapedFilePath + "'\n" +
+-            "    module_name = 'dynamic_spider_mod_" + Integer.toHexString(filePath.hashCode()) + "'\n" +
++            // host-compat-audit1: unique module name per instance so
++            // two sites running the same file (or a hash collision)
++            // do not share module-level state through sys.modules.
++            "    module_name = 'dynamic_spider_mod_" + Integer.toHexString(filePath.hashCode())
++                    + "_" + instanceId + "'\n" +
+             "    \n" +
+             "    spec = importlib.util.spec_from_file_location(module_name, file_path)\n" +
+             "    if spec and spec.loader:\n" +
+@@ -152,9 +205,21 @@ public class WmPySpider extends Spider {
+             "    else:\n" +
+             "        loaded_module = None\n" +
+             "except Exception as e:\n" +
+-            "    pass";
++            // host-compat-audit1: import errors were swallowed by
++            // "except: pass"; surface the traceback and stash it
++            // for the Java log line.
++            "    import traceback\n" +
++            "    traceback.print_exc()\n" +
++            "    load_error = traceback.format_exc()\n";
+ 
+         safeCallAttr(builtins, "exec", loaderScript, globalsDict);
++        Object loadError = safeCallAttr(globalsDict, "get", "load_error");
++        if (loadError != null) {
++            String text = String.valueOf(loadError).replace('\n', ' ');
++            if (text.length() > 800) text = text.substring(0, 800);
++            SpiderLog.log("host-compat-audit1 py load error " + filePath
++                    + " : " + text);
++        }
+         Object loadedModule = safeCallAttr(globalsDict, "get", "loaded_module");
+ 
+         if (loadedModule == null) return;
+@@ -195,24 +260,44 @@ public class WmPySpider extends Spider {
+                 Method getProxyMethod = getClass().getMethod("getProxyUrl");
+                 proxyUrl = (String) getProxyMethod.invoke(this);
+             } catch (Throwable t) {
+-                // 如果父类没有实现，兜底为默认格式
+-                proxyUrl = "http://127.0.0.1:9978/proxy?do=py";
++                proxyUrl = "";
+             }
+-
+-            if (proxyUrl != null && !proxyUrl.isEmpty()) {
++            // host-compat-audit1: fallback must use the port actually
++            // bound (9978 may be held by TVBox, we may be on 9979)
++            // and carry a routable siteKey; the old hardcoded
++            // 9978/no-siteKey URL could never be routed back here.
++            proxyUrl = rewriteProxyPort(proxyUrl);
++            if (proxyUrl == null || proxyUrl.isEmpty()
++                    || proxyUrl.indexOf("siteKey=") < 0) {
++                int port = SpiderProxyServer.getPort();
++                if (port <= 0) port = 9978;
++                String key = siteKey;
++                try {
++                    key = java.net.URLEncoder.encode(siteKey, "UTF-8");
++                } catch (Throwable ignored) {
++                }
++                proxyUrl = "http://127.0.0.1:" + port
++                        + "/proxy?do=py&siteKey=" + key;
++            }
++            if (!proxyUrl.isEmpty()) {
+                 Object builtins = getModuleMethod.invoke(pythonInstance, "builtins");
+-                String injectCode = "def _get_proxy(): return '" + proxyUrl + "'\n" +
++                String escaped = proxyUrl.replace("\\", "\\\\")
++                        .replace("'", "\\'");
++                String injectCode = "def _get_proxy(): return '" + escaped + "'\n" +
+                                     "setattr(target, 'getProxyUrl', _get_proxy)";
+                 Object localDict = safeCallAttr(builtins, "dict");
+                 safeCallAttr(localDict, "__setitem__", "target", pyModule);
+                 safeCallAttr(builtins, "exec", injectCode, localDict);
+             }
+-        } catch (Throwable ignored) {
++        } catch (Throwable e) {
++            SpiderLog.log("host-compat-audit1 py proxy inject fail: " + e);
+         }
+     }
+ 
+     private String callPythonMethod(String funcName, Object... args) {
++        lastCallFailed = false;
+         if (pyModule == null) {
++            lastCallFailed = true;
+             SpiderLog.log("py-return-fix1 " + funcName + " pyModule null");
+             return "";
+         }
+@@ -231,12 +316,42 @@ public class WmPySpider extends Spider {
+                 if ("str".equals(typeName)) {
+                     return rewriteProxyPort((String) toStringMethod.invoke(resultObj));
+                 }
++                // host-compat-audit1: py returning None used to
++                // json.dumps into the literal string "null", which
++                // then reached the UI as a payload.
++                if ("NoneType".equals(typeName)) {
++                    SpiderLog.log("host-compat-audit1 py " + funcName
++                            + " returned None");
++                    return "";
++                }
+                 SpiderLog.log("py-return-fix1 " + funcName + " type=" + typeName);
+             } catch (Throwable ignored) {
+             }
+             if (jsonModule != null) {
+-                Object jsonStrObj = callAttrMethod.invoke(jsonModule, "dumps", new Object[]{resultObj});
+-                return rewriteProxyPort((String) toStringMethod.invoke(jsonStrObj));
++                try {
++                    Object jsonStrObj = callAttrMethod.invoke(jsonModule, "dumps", new Object[]{resultObj});
++                    return rewriteProxyPort((String) toStringMethod.invoke(jsonStrObj));
++                } catch (Throwable dumpsError) {
++                    // host-compat-audit1: dict/list holding bytes or
++                    // other non-JSON values (common in playerContent
++                    // headers) made the whole call return "". Retry
++                    // with default=str like tolerant hosts do.
++                    SpiderLog.log("host-compat-audit1 py " + funcName
++                            + " dumps fail, retry default=str: "
++                            + causeText(dumpsError));
++                    Object builtins = getModuleMethod.invoke(pythonInstance, "builtins");
++                    Object localDict = safeCallAttr(builtins, "dict");
++                    safeCallAttr(localDict, "__setitem__", "obj", resultObj);
++                    safeCallAttr(builtins, "exec",
++                            "import json\n"
++                            + "out = json.dumps(obj, ensure_ascii=False, default=str)",
++                            localDict);
++                    Object out = safeCallAttr(localDict, "get", "out");
++                    if (out != null) {
++                        return rewriteProxyPort(String.valueOf(out));
++                    }
++                    throw dumpsError;
++                }
+             }
+             return rewriteProxyPort((String) toStringMethod.invoke(resultObj));
+         } catch (Throwable e) {
+@@ -245,6 +360,7 @@ public class WmPySpider extends Spider {
+             Throwable cause = (e instanceof java.lang.reflect.InvocationTargetException
+                     && ((java.lang.reflect.InvocationTargetException) e).getTargetException() != null)
+                     ? ((java.lang.reflect.InvocationTargetException) e).getTargetException() : e;
++            lastCallFailed = true;
+             String msg = String.valueOf(cause);
+             if (msg.length() > 500) msg = msg.substring(0, 500);
+             SpiderLog.log("py-return-fix1 " + funcName + " fail: " + msg);
+@@ -641,11 +757,42 @@ public class WmPySpider extends Spider {
+ 
+     @Override
+     public void destroy() {
+-        // 销毁时通知 Python 清理本地缓存和内存
+-        callPythonMethod("destroy");
++        if (pyModule != null) callPythonMethod("destroy");
+         super.destroy();
+     }
+ 
++    // host-compat-audit1: FongMi Spider contract methods the py
++    // spider may override but the host never forwarded, so sniffing
++    // and live/danmaku/action hooks silently used base defaults.
++    // No @Override: harmless if a jar base class lacks one of them.
++    public boolean isVideoFormat(String url) {
++        if (pyModule == null) return false;
++        String out = callPythonMethod("isVideoFormat", url == null ? "" : url);
++        return "true".equalsIgnoreCase(out == null ? "" : out.trim());
++    }
++
++    public boolean manualVideoCheck() {
++        if (pyModule == null) return false;
++        String out = callPythonMethod("manualVideoCheck");
++        return "true".equalsIgnoreCase(out == null ? "" : out.trim());
++    }
++
++    public String liveContent(String url) {
++        if (pyModule == null) return "";
++        return callPythonMethod("liveContent", url == null ? "" : url);
++    }
++
++    public String action(String action) {
++        if (pyModule == null) return "";
++        return callPythonMethod("action", action == null ? "" : action);
++    }
++
++    public String getName() {
++        if (pyModule == null) return "Spider";
++        String out = callPythonMethod("getName");
++        return out == null || out.length() == 0 ? "Spider" : out;
++    }
++
+     // ========== 基础接口透传 ==========
+ 
+     @Override
+@@ -673,7 +820,8 @@ public class WmPySpider extends Spider {
+         } catch (Exception e) {
+             pyExtend = extend;
+         }
+-        return callPythonMethod("categoryContent", tid, pg, filter, pyExtend);
++        return callPythonMethod("categoryContent", tid == null ? "" : tid,
++                pg == null || pg.length() == 0 ? "1" : pg, filter, pyExtend);
+     }
+ 
+ @Override
+@@ -691,6 +839,8 @@ public class WmPySpider extends Spider {
+ 
+             return callPythonMethod("detailContent", pyIds);
+         } catch (Exception e) {
++            SpiderLog.log("host-compat-audit1 py detailContent convert fail: "
++                    + causeText(e));
+             return "";
+         }
+     }
+@@ -709,7 +859,10 @@ public class WmPySpider extends Spider {
+     public String searchContent(String key, boolean quick, String pg) {
+         String result = callPythonMethod("searchContent", key, quick,
+                 (pg == null || pg.length() == 0) ? "1" : pg);
+-        if (result == null || result.length() == 0) {
++        // host-compat-audit1: only a raised call (classic 2-arg
++        // spider TypeError) falls back; a legit empty result must
++        // not run the search a second time against the source.
++        if (lastCallFailed) {
+             // py-compat-fix1: classic spiders define searchContent(key,
+             // quick) only (TVBox calls the 2-arg form); the 3-arg call
+             // raises TypeError and used to surface as empty search.
+@@ -735,6 +888,7 @@ public class WmPySpider extends Spider {
+         } catch (Throwable e) {
+             pyVipFlags = new Object[0];
+         }
+-        return callPythonMethod("playerContent", flag, id, pyVipFlags);
++        return callPythonMethod("playerContent", flag == null ? "" : flag,
++                id == null ? "" : id, pyVipFlags);
+     }
+ }
+\ No newline at end of file
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/net.py b/android-studio-project/WebMonkey/src/main/python/base/net.py
+index 6e711da..235d3c0 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/net.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/net.py
+@@ -73,6 +73,9 @@ def _timeout_seconds(options, default_ms=10000):
+         value = options.get(key)
+         if value is not None:
+             values.append(_milliseconds(value, key))
++    # host-compat-audit1: 0 ms made requests raise immediately;
++    # treat it as unset (default) instead of a hard failure.
++    values = [v for v in values if v > 0]
+     if not values:
+         return default_ms / 1000.0
+     return min(values) / 1000.0
+@@ -113,10 +116,22 @@ def _request_kwargs(url, options):
+     cookie = options.get("cookie")
+     if cookie is not None and not isinstance(cookie, bool):
+         raise TypeError("Request cookie requires a boolean")
++    # host-compat-audit1: default UA (bare python-requests UA is
++    # blocked by many sources; FongMi's Java net always sends an
++    # app UA) and coerce header values to str.
++    merged_headers = {}
++    if headers:
++        for hk, hv in headers.items():
++            if hv is not None:
++                merged_headers[str(hk)] = str(hv)
++    if not any(k.lower() == "user-agent" for k in merged_headers):
++        merged_headers["User-Agent"] = (
++            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
++            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+     kwargs = {
+         "method": method,
+         "url": url,
+-        "headers": dict(headers) if headers else None,
++        "headers": merged_headers,
+         "params": params,
+         "timeout": _timeout_seconds(options),
+     }
+@@ -713,7 +728,24 @@ class LocalAdapter:
+                     base = os.path.join(str(files_dir.getAbsolutePath()), "spider-local")
+                     os.makedirs(base, exist_ok=True)
+                     safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in self._site_key) or "default"
+-                    self._file = os.path.join(base, safe + ".json")
++                    # host-compat-audit1: sanitized paths collide
++                    # (/lz/py/a_b.py vs /lz/py/a/b.py); suffix a hash
++                    # of the raw site key so stores stay per-site.
++                    # Note: existing default.json data is not migrated.
++                    digest = hashlib.md5(
++                        self._site_key.encode("utf-8")).hexdigest()[:12]
++                    self._file = os.path.join(
++                        base, safe[-80:] + "-" + digest + ".json")
++                    # host-compat-audit1: one-time migration from the
++                    # pre-hash filename so stored logins survive.
++                    legacy = os.path.join(base, safe + ".json")
++                    if (self._site_key == "default"
++                            and not os.path.isfile(self._file)
++                            and os.path.isfile(legacy)):
++                        try:
++                            os.replace(legacy, self._file)
++                        except Exception:
++                            pass
+                     self._persistent = True
+         except Exception:
+             self._file = None
+@@ -743,7 +775,13 @@ class LocalAdapter:
+         if not isinstance(key, str):
+             raise TypeError("Local key requires a string")
+         with self._lock:
+-            return self._data.get(key, default)
++            value = self._data.get(key, default)
++            # host-compat-audit1: hand out a copy; spiders mutating
++            # the returned dict/list used to corrupt the store.
++            try:
++                return json.loads(json.dumps(value, ensure_ascii=False))
++            except Exception:
++                return value
+ 
+     def set(self, key, value):
+         if not isinstance(key, str):
+@@ -751,7 +789,8 @@ class LocalAdapter:
+         # 先确认值能 JSON 序列化（和 FongMi 一样，allow_nan=False）。
+         json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+         with self._lock:
+-            self._data[key] = value
++            self._data[key] = json.loads(
++                json.dumps(value, ensure_ascii=False))
+             self._save()
+         return None
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/spider.py b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+index e213505..e1e6abf 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/spider.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+@@ -1,5 +1,6 @@
+ import json
+ import re
++import sys
+ import requests
+ from lxml import etree
+ from urllib.parse import urlencode
+@@ -9,9 +10,66 @@ from com.github.catvod.crawler import Spider as JavaSpider
+ 
+ from .net import DialogAdapter, JsAdapter, LocalAdapter, NetAdapter
+ 
++# host-compat-audit1: py print() only reached logcat through
++# Chaquopy, never the spider-debug log the user actually reads.
++# Bridge stdout/stderr lines into SpiderLog once, keeping the
++# original streams as fallback if the Java side is unavailable.
++_WM_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
++          "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
++
++
++def _wm_install_print_bridge():
++    if getattr(sys.stdout, "_wm_spider_log", False):
++        return
++    try:
++        from com.github.warren_bank.webmonkey.spider import SpiderLog
++    except Exception:
++        return
++
++    class _Writer:
++        _wm_spider_log = True
++
++        def __init__(self, tag):
++            self._tag = tag
++            self._buf = ""
++
++        def write(self, text):
++            if not isinstance(text, str):
++                text = str(text)
++            self._buf += text
++            while "\n" in self._buf:
++                line, self._buf = self._buf.split("\n", 1)
++                if line.strip():
++                    try:
++                        SpiderLog.log(self._tag + line[:1000])
++                    except Exception:
++                        pass
++            return len(text)
++
++        def flush(self):
++            if self._buf.strip():
++                try:
++                    SpiderLog.log(self._tag + self._buf[:1000])
++                except Exception:
++                    pass
++            self._buf = ""
++
++        def isatty(self):
++            return False
++
++    sys.stdout = _Writer("py print: ")
++    sys.stderr = _Writer("py stderr: ")
++
++
++_wm_install_print_bridge()
++
+ 
+ class Spider:
+-    _instance = None
++    # host-compat-audit1: no singleton. The old __new__ returned one
++    # shared instance per class, so two sites on the same spider
++    # class (and loadSpider children of the same class) shared
++    # net/local/siteKey state and reset each other in __init__.
++    # The host already caches one instance per site.
+ 
+     def __init__(self):
+         self.extend = ""
+@@ -65,14 +123,20 @@ class Spider:
+                 object.__setattr__(self, "_wm_proxy_url", value)
+             return
+         object.__setattr__(self, name, value)
+-
+-    def __new__(cls, *args, **kwargs):
+-        if cls.__dict__.get("_instance") is None:
+-            cls._instance = super().__new__(cls)
+-        return cls._instance
++        if name == "siteKey" and isinstance(value, str) and value:
++            # host-compat-audit1: siteKey arrives after __init__, so
++            # self.local was bound to the shared "default" store for
++            # every site. Rebind to this site's own store.
++            try:
++                object.__setattr__(self, "local", LocalAdapter(value))
++            except Exception:
++                pass
+ 
+     def init(self, extend=""):
+-        pass
++        # host-compat-audit1: remember extend; _wm_site_key() and
++        # loadModule() sibling lookup rely on it, and subclasses
++        # that call super().init() expect it stored.
++        self.extend = extend
+ 
+     # 第 11 期 fix21：经典 base 本来就该有的 HTTP 助手。UVod 这类 py
+     # 蜘蛛全部走 self.post(url, data=..., headers=..., timeout=...) 取数，
+@@ -82,7 +146,16 @@ class Spider:
+     # 直接返回 requests 的 Response（有 .status_code/.text/.content/
+     # .json()/.headers），和蜘蛛期望的接口一致。
+     def get(self, url, **kwargs):
+-        return requests.get(url, **kwargs)
++        # host-compat-audit1: default UA + timeout; bare
++        # python-requests UA is blocked by many sources and a
++        # missing timeout can hang a spider call forever.
++        headers = dict(kwargs.pop("headers", None) or {})
++        if not any(k.lower() == "user-agent" for k in headers):
++            headers["User-Agent"] = _WM_UA
++        kwargs.setdefault("timeout", 10)
++        rsp = requests.get(url, headers=headers, **kwargs)
++        rsp.encoding = "utf-8"
++        return rsp
+ 
+     # 第 11 期 fix22：改成经典 base 的显式签名（用户贴的经典 base
+     # 原样），并显式设 utf-8 编码。fix21 的 **kwargs 透传版没设
+@@ -90,12 +163,18 @@ class Spider:
+     # json 模块名，方法体没用到 json 模块，没影响。
+     def post(self, url, params=None, data=None, json=None, cookies=None, headers=None,
+              timeout=5, verify=True, stream=False, allow_redirects=True):
++        headers = dict(headers or {})
++        if not any(k.lower() == "user-agent" for k in headers):
++            headers["User-Agent"] = _WM_UA
+         rsp = requests.post(url, params=params, data=data, json=json, cookies=cookies, headers=headers,
+                             timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+         rsp.encoding = 'utf-8'
+         return rsp
+ 
+     def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=False, allow_redirects=True):
++        headers = dict(headers or {})
++        if not any(k.lower() == "user-agent" for k in headers):
++            headers["User-Agent"] = _WM_UA
+         rsp = requests.get(url, params=params, cookies=cookies, headers=headers,
+                            timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+         rsp.encoding = 'utf-8'
+@@ -178,10 +257,29 @@ class Spider:
+         # Chaquopy 下 cwd 不是蜘蛛目录）。名字冲突的坑：两个蜘蛛各带一个
+         # 同名兄弟模块时会共用 sys.modules 里的第一个，样例的名字够独特，
+         # 暂不处理，见 APPLY。
++        import hashlib
+         import importlib.util
+         import os
+         import sys
+ 
++        # host-compat-audit1: prefer the sibling file next to this
++        # spider and load it under a site-unique module name, so two
++        # spiders shipping a same-named helper do not share the
++        # first one's module (and its state) via sys.modules.
++        ext = getattr(self, "extend", "") or ""
++        if isinstance(ext, str) and ext.endswith(".py"):
++            sibling = os.path.join(os.path.dirname(ext), name + ".py")
++            if os.path.isfile(sibling):
++                unique = "wm_%s_%s" % (
++                    hashlib.md5(sibling.encode("utf-8")).hexdigest()[:12], name)
++                if unique in sys.modules:
++                    return sys.modules[unique]
++                spec = importlib.util.spec_from_file_location(unique, sibling)
++                if spec is not None and spec.loader is not None:
++                    module = importlib.util.module_from_spec(spec)
++                    sys.modules[unique] = module
++                    spec.loader.exec_module(module)
++                    return module
+         if name in sys.modules:
+             return sys.modules[name]
+         spec = importlib.util.find_spec(name)
+@@ -217,8 +315,12 @@ class Spider:
+ 
+     def proxyUrl(self, params=None, local=True):
+         params = {} if params is None else params
+-        if not isinstance(params, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in params.items()):
+-            raise TypeError("Proxy parameters require a dict with string keys and values")
++        if not isinstance(params, dict):
++            raise TypeError("Proxy parameters require a dict")
++        # host-compat-audit1: spiders commonly pass int/bool values;
++        # coerce instead of raising (FongMi stringifies query values).
++        params = {str(k): ("true" if v is True else "false" if v is False else str(v))
++                  for k, v in params.items() if v is not None}
+         if not isinstance(local, bool):
+             raise TypeError("Proxy local flag requires a boolean")
+         if "do" in params or "siteKey" in params:
+@@ -274,8 +376,9 @@ class Spider:
+             params = None
+         if params is not None and not isinstance(params, dict):
+             raise TypeError("getProxyUrl requires a dict of string params or a boolean")
+-        if params is not None and any(not isinstance(key, str) or not isinstance(value, str) for key, value in params.items()):
+-            raise TypeError("getProxyUrl requires a dict with string keys and values")
++        if params is not None:
++            params = {str(k): ("true" if v is True else "false" if v is False else str(v))
++                      for k, v in params.items() if v is not None}
+         base = getattr(self, "_wm_proxy_url", None) or str(Proxy.getUrl(local))
+         base = base.split("?", 1)[0]
+         if params:
+@@ -295,12 +398,26 @@ class Spider:
+         return {}
+ 
+     def getCache(self, key):
+-        return None
++        # host-compat-audit1: was a stub returning None, so classic
++        # spiders re-fetched/re-logged-in on every call. Back it by
++        # the per-site local store.
++        try:
++            return self.local.get("cache:" + str(key))
++        except Exception:
++            return None
+ 
+     def setCache(self, key, value):
++        try:
++            self.local.set("cache:" + str(key), value)
++        except Exception:
++            pass
+         return 'succeed'
+ 
+     def delCache(self, key):
++        try:
++            self.local.delete("cache:" + str(key))
++        except Exception:
++            pass
+         return 'succeed'
+ 
+     def getName(self):
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/ProxyHttpServer.java
+@@ -10,7 +10,9 @@
+ import java.net.Socket;
+ import java.net.URLDecoder;
+ import java.util.LinkedHashMap;
++import java.util.List;
+ import java.util.Map;
++import java.util.concurrent.atomic.AtomicInteger;
+ 
+ /**
+  * ProxyHttpServer：第 11 期 fix25-9978，纯 JDK 的最小 HTTP 服务器
+@@ -45,6 +47,12 @@
+ 
+     private static final int MAX_HEAD_BYTES = 64 * 1024;
+     private static final int COPY_BUFFER = 8192;
++    // host-compat-audit1: cap concurrent connections and bound the
++    // request-head read, so half-open player sockets cannot pile up
++    // unbounded daemon threads (NanoHTTPD has a session pool too).
++    private static final int MAX_CONNECTIONS = 64;
++    private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
++    private final AtomicInteger activeConnections = new AtomicInteger(0);
+ 
+     private final Dispatcher dispatcher;
+     private volatile ServerSocket serverSocket;
+@@ -107,6 +115,12 @@
+             while (running) {
+                 try {
+                     Socket socket = serverSocket.accept();
++                    if (activeConnections.incrementAndGet() > MAX_CONNECTIONS) {
++                        activeConnections.decrementAndGet();
++                        SpiderLog.log("host-compat-audit1 proxy connection cap reached, reject");
++                        try { socket.close(); } catch (IOException ignored) {}
++                        continue;
++                    }
+                     Thread t = new Thread(new Connection(socket), "proxy-http-conn");
+                     t.setDaemon(true);
+                     t.start();
+@@ -138,6 +152,7 @@
+                 handle(in, out);
+             } catch (Throwable ignored) {
+             } finally {
++                activeConnections.decrementAndGet();
+                 try {
+                     if (out != null) out.flush();
+                 } catch (IOException ignored) {
+@@ -149,7 +164,10 @@
+             }
+         }
+ 
++        private boolean headOnly = false;
++
+         private void handle(InputStream in, OutputStream out) throws IOException {
++            try { socket.setSoTimeout(60000); } catch (Throwable ignored) {}
+             byte[] head = readHead(in);
+             if (head == null || head.length == 0) return;
+             String headText = new String(head, "ISO-8859-1");
+@@ -160,9 +178,17 @@
+                 writeError(out, 400, "bad request");
+                 return;
+             }
+-            String method = requestLine[0];
++            String method = requestLine[0].toUpperCase(java.util.Locale.US);
+             String target = requestLine[1];
+-            if (!"GET".equals(method) && !"POST".equals(method)) {
++            // host-compat-audit1: NanoHTTPD (FongMi) serves any
++            // method through /proxy; players probe with HEAD and
++            // some spiders are driven with PUT/DELETE (webdav).
++            // HEAD dispatches like GET but the body is suppressed
++            // in writeResult/writeError.
++            headOnly = "HEAD".equals(method);
++            if (!"GET".equals(method) && !"POST".equals(method)
++                    && !headOnly && !"PUT".equals(method)
++                    && !"DELETE".equals(method)) {
+                 writeError(out, 405, "method not allowed");
+                 return;
+             }
+@@ -197,49 +223,49 @@
+             // TVBox 一关就断）。补齐 /file 路由，SiteApi 把 ext 里的
+             // 9978 改写到自有端口，蜘蛛读的一直是自家服务。
+             if (path.startsWith("/file/")) {
+-                serveLocalFile(out, path);
++                serveLocalFile(out, path, headers);
+                 return;
+             }
+             if (!path.startsWith("/proxy")) {
+                 writeError(out, 404, "not found");
+                 return;
+             }
+-            // 参数合并（原版顺序）：query → headers → POST 表单体。
+-            // py-proxy-fix4: NanoHTTPD (TVBox) lowercases header
+-            // names in params; spiders read params["range"] /
+-            // ["user-agent"] / ["referer"]. We preserved wire case
+-            // (Range/User-Agent), so those lookups missed and the
+-            // spider forwarded no headers upstream. Lowercase header
+-            // names like TVBox, and let query keys win over headers
+-            // so a header can never clobber do/type/url.
++            // host-compat-audit1: merge order back to FongMi
++            // Proxy.doResponse (query -> headers -> POST files),
++            // header names lowercased like NanoHTTPD. fix4 had
++            // query winning over headers to protect routing keys;
++            // keep only that protection (do/siteKey/sp/type can
++            // never be clobbered by a header), while range /
++            // referer / user-agent headers now win over same-name
++            // query params exactly as in TVBox.
+             Map<String, String> params = new LinkedHashMap<String, String>();
++            params.putAll(parseQuery(query));
+             for (Map.Entry<String, String> e : headers.entrySet()) {
+-                params.put(e.getKey().toLowerCase(java.util.Locale.US), e.getValue());
+-            }
+-            params.putAll(parseQuery(query));
+-            if ("POST".equals(method)) {
+-                String contentType = getHeaderIgnoreCase(headers, "content-type");
+-                String contentLength = getHeaderIgnoreCase(headers, "content-length");
+-                if (contentType != null && contentType.startsWith("application/x-www-form-urlencoded")
+-                        && contentLength != null) {
+-                    int length = 0;
+-                    try {
+-                        length = Integer.parseInt(contentLength.trim());
+-                    } catch (NumberFormatException ignored) {
+-                    }
+-                    if (length > 0 && length <= 1024 * 1024) {
+-                        byte[] body = readFully(in, length);
+-                        if (body != null) {
+-                            params.putAll(parseForm(new String(body, "ISO-8859-1")));
+-                        }
+-                    }
+-                }
++                String name = e.getKey().toLowerCase(java.util.Locale.US);
++                if (("do".equals(name) || "sitekey".equals(name)
++                        || "sp".equals(name) || "type".equals(name))
++                        && params.containsKey(name)) continue;
++                params.put(name, e.getValue());
++            }
++            // NanoHTTPD puts the raw siteKey query key in params
++            // as-is; spiders read params["siteKey"]. The header
++            // guard above used the lowercase name only to decide
++            // clobbering, the query key itself is untouched.
++            if ("POST".equals(method) || "PUT".equals(method)) {
++                readRequestBody(in, out, headers, params);
+             }
+             Object[] rs;
+             try {
+                 rs = dispatcher.dispatch(params);
+             } catch (Throwable e) {
+-                writeError(out, 500, "dispatch failed: " + String.valueOf(e.getMessage()));
++                // host-compat-audit1: log the failure shape (never
++                // param values, they can carry tokens) instead of
++                // silently returning 500 to the player.
++                SpiderLog.log("host-compat-audit1 proxy dispatch fail do="
++                        + params.get("do") + " type=" + params.get("type")
++                        + " site=" + params.get("siteKey")
++                        + " err=" + e.getClass().getSimpleName());
++                writeError(out, 500, "dispatch failed");
+                 return;
+             }
+             if (rs == null || rs.length < 3) {
+@@ -247,6 +273,168 @@
+                 return;
+             }
+             writeResult(out, rs);
++        }
++
++
++        /**
++         * host-compat-audit1: request body shapes NanoHTTPD gives
++         * FongMi spiders via parseBody: urlencoded form fields,
++         * multipart fields plus file parts as temp-file paths
++         * (the files map, merged last), and any other body as
++         * params["postData"]. Chunked transfer encoding and
++         * Expect: 100-continue are honoured; bodies over the cap
++         * are dropped with a log line instead of OOM.
++         */
++        private void readRequestBody(InputStream in, OutputStream out,
++                Map<String, String> headers, Map<String, String> params)
++                throws IOException {
++            String expect = getHeaderIgnoreCase(headers, "expect");
++            if (expect != null && expect.toLowerCase(java.util.Locale.US)
++                    .contains("100-continue")) {
++                out.write("HTTP/1.1 100 Continue\r\n\r\n"
++                        .getBytes("ISO-8859-1"));
++                out.flush();
++            }
++            byte[] body = null;
++            String encoding = getHeaderIgnoreCase(headers, "transfer-encoding");
++            if (encoding != null && encoding.toLowerCase(java.util.Locale.US)
++                    .contains("chunked")) {
++                body = readChunked(in);
++            } else {
++                String contentLength = getHeaderIgnoreCase(headers, "content-length");
++                int length = 0;
++                if (contentLength != null) {
++                    try {
++                        length = Integer.parseInt(contentLength.trim());
++                    } catch (NumberFormatException ignored) {
++                    }
++                }
++                if (length > MAX_BODY_BYTES) {
++                    SpiderLog.log("host-compat-audit1 proxy body too large len=" + length);
++                    return;
++                }
++                if (length > 0) body = readFully(in, length);
++            }
++            if (body == null || body.length == 0) return;
++            String contentType = getHeaderIgnoreCase(headers, "content-type");
++            String lowerType = contentType == null ? ""
++                    : contentType.toLowerCase(java.util.Locale.US);
++            if (lowerType.startsWith("application/x-www-form-urlencoded")) {
++                params.putAll(parseForm(new String(body, "ISO-8859-1")));
++            } else if (lowerType.startsWith("multipart/form-data")) {
++                parseMultipart(body, contentType, params);
++            } else {
++                params.put("postData", new String(body, "UTF-8"));
++            }
++        }
++
++        private byte[] readChunked(InputStream in) throws IOException {
++            java.io.ByteArrayOutputStream buf =
++                    new java.io.ByteArrayOutputStream();
++            while (true) {
++                String sizeLine = readLine(in);
++                if (sizeLine == null) return null;
++                int semi = sizeLine.indexOf(';');
++                if (semi >= 0) sizeLine = sizeLine.substring(0, semi);
++                int size;
++                try {
++                    size = Integer.parseInt(sizeLine.trim(), 16);
++                } catch (NumberFormatException e) {
++                    return null;
++                }
++                if (size == 0) {
++                    String trailer;
++                    while ((trailer = readLine(in)) != null
++                            && trailer.length() > 0) {
++                    }
++                    break;
++                }
++                if (buf.size() + size > MAX_BODY_BYTES) {
++                    SpiderLog.log("host-compat-audit1 proxy chunked body too large");
++                    return null;
++                }
++                byte[] chunk = readFully(in, size);
++                if (chunk == null) return null;
++                buf.write(chunk, 0, chunk.length);
++                readLine(in);
++            }
++            return buf.toByteArray();
++        }
++
++        private String readLine(InputStream in) throws IOException {
++            StringBuilder sb = new StringBuilder();
++            int b;
++            boolean any = false;
++            while ((b = in.read()) != -1) {
++                any = true;
++                if (b == '\n') break;
++                if (b != '\r') sb.append((char) b);
++                if (sb.length() > 8192) break;
++            }
++            return any ? sb.toString() : null;
++        }
++
++        /** Multipart: text fields into params, file parts to temp files. */
++        private void parseMultipart(byte[] body, String contentType,
++                Map<String, String> params) {
++            try {
++                String boundary = null;
++                String[] pieces = contentType.split(";");
++                for (int i = 0; i < pieces.length; i++) {
++                    String piece = pieces[i].trim();
++                    if (piece.toLowerCase(java.util.Locale.US)
++                            .startsWith("boundary=")) {
++                        boundary = piece.substring("boundary=".length())
++                                .replace("\"", "");
++                    }
++                }
++                if (boundary == null || boundary.length() == 0) return;
++                String text = new String(body, "ISO-8859-1");
++                String[] parts = text.split(
++                        java.util.regex.Pattern.quote("--" + boundary));
++                for (int i = 0; i < parts.length; i++) {
++                    String part = parts[i];
++                    int headEnd = part.indexOf("\r\n\r\n");
++                    if (headEnd < 0) continue;
++                    String partHead = part.substring(0, headEnd);
++                    String name = dispositionValue(partHead, "name");
++                    if (name == null) continue;
++                    String value = part.substring(headEnd + 4);
++                    if (value.endsWith("\r\n")) {
++                        value = value.substring(0, value.length() - 2);
++                    }
++                    String filename = dispositionValue(partHead, "filename");
++                    if (filename != null && filename.length() > 0) {
++                        File tmp = File.createTempFile("wm-proxy-", ".bin");
++                        java.io.FileOutputStream fos =
++                                new java.io.FileOutputStream(tmp);
++                        try {
++                            fos.write(value.getBytes("ISO-8859-1"));
++                        } finally {
++                            fos.close();
++                        }
++                        params.put(name, tmp.getAbsolutePath());
++                    } else {
++                        params.put(name, new String(
++                                value.getBytes("ISO-8859-1"), "UTF-8"));
++                    }
++                }
++            } catch (Throwable e) {
++                SpiderLog.log("host-compat-audit1 proxy multipart fail err="
++                        + e.getClass().getSimpleName());
++            }
++        }
++
++        private String dispositionValue(String partHead, String key) {
++            // Search case-insensitively, extract the original-case
++            // value (NanoHTTPD keeps field names as sent).
++            String lowerHead = partHead.toLowerCase(java.util.Locale.US);
++            String needle = key + "=\"";
++            int at = lowerHead.indexOf(needle);
++            if (at < 0) return null;
++            int start = at + needle.length();
++            int end = partHead.indexOf('"', start);
++            return end < 0 ? null : partHead.substring(start, end);
+         }
+ 
+         /** 逐字节读到 \r\n\r\n 为止（头最大 64KB），保证不超读进 body。 */
+@@ -284,8 +472,15 @@
+             return buf;
+         }
+ 
+-        /** bili-host-fix1：/file/<path> 回共享存储根下的文件（照 FongMi Local）。 */
+-        private void serveLocalFile(OutputStream out, String path) throws IOException {
++        /**
++         * bili-host-fix1 / host-compat-audit1: /file/<path> serves
++         * a file under shared storage like FongMi Local, now with
++         * Range (206), Content-Length, Accept-Ranges and a real
++         * mime by extension, so local media/subtitle files seek
++         * and sniff correctly instead of chunked text/plain.
++         */
++        private void serveLocalFile(OutputStream out, String path,
++                Map<String, String> headers) throws IOException {
+             String rel = path.substring("/file/".length());
+             try {
+                 rel = URLDecoder.decode(rel, "UTF-8");
+@@ -300,13 +495,99 @@
+                 writeError(out, 404, "file not found");
+                 return;
+             }
+-            String type = "text/plain; charset=utf-8";
++            long total = file.length();
++            long startAt = 0;
++            long endAt = total - 1;
++            boolean partial = false;
++            String range = getHeaderIgnoreCase(headers, "range");
++            if (range != null && range.startsWith("bytes=") && total > 0) {
++                String spec = range.substring("bytes=".length()).trim();
++                int comma = spec.indexOf(',');
++                if (comma >= 0) spec = spec.substring(0, comma);
++                int dash = spec.indexOf('-');
++                try {
++                    if (dash == 0) {
++                        long suffix = Long.parseLong(spec.substring(1).trim());
++                        startAt = Math.max(0, total - suffix);
++                    } else if (dash > 0) {
++                        startAt = Long.parseLong(spec.substring(0, dash).trim());
++                        String tail = spec.substring(dash + 1).trim();
++                        if (tail.length() > 0) {
++                            endAt = Math.min(total - 1, Long.parseLong(tail));
++                        }
++                    }
++                    partial = startAt > 0 || endAt < total - 1;
++                } catch (NumberFormatException ignored) {
++                    startAt = 0;
++                    endAt = total - 1;
++                    partial = false;
++                }
++            }
++            if (total > 0 && (startAt >= total || endAt < startAt)) {
++                String head = "HTTP/1.1 416 " + reason(416) + "\r\n"
++                        + "Content-Range: bytes */" + total + "\r\n"
++                        + "Content-Length: 0\r\nConnection: close\r\n\r\n";
++                out.write(head.getBytes("ISO-8859-1"));
++                return;
++            }
++            long length = total == 0 ? 0 : endAt - startAt + 1;
++            SpiderLog.log("bili-host-fix1 file served path=" + path
++                    + " len=" + total + " range=" + startAt + "-" + endAt);
++            StringBuilder head = new StringBuilder();
++            head.append("HTTP/1.1 ").append(partial ? 206 : 200).append(' ')
++                    .append(reason(partial ? 206 : 200)).append("\r\n");
++            head.append("Content-Type: ").append(fileMime(filePath)).append("\r\n");
++            head.append("Accept-Ranges: bytes\r\n");
++            if (partial) {
++                head.append("Content-Range: bytes ").append(startAt)
++                        .append('-').append(endAt).append('/').append(total)
++                        .append("\r\n");
++            }
++            head.append("Content-Length: ").append(length).append("\r\n");
++            head.append("Connection: close\r\n\r\n");
++            out.write(head.toString().getBytes("ISO-8859-1"));
++            if (headOnly || length == 0) return;
++            FileInputStream fis = new FileInputStream(file);
++            try {
++                long skipped = 0;
++                while (skipped < startAt) {
++                    long n = fis.skip(startAt - skipped);
++                    if (n <= 0) break;
++                    skipped += n;
++                }
++                byte[] buf = new byte[COPY_BUFFER];
++                long remaining = length;
++                while (remaining > 0) {
++                    int n = fis.read(buf, 0,
++                            (int) Math.min(buf.length, remaining));
++                    if (n < 0) break;
++                    out.write(buf, 0, n);
++                    remaining -= n;
++                }
++            } finally {
++                try { fis.close(); } catch (IOException ignored) {}
++            }
++        }
++
++        private String fileMime(String filePath) {
+             String lower = filePath.toLowerCase(java.util.Locale.US);
+-            if (lower.endsWith(".json")) type = "application/json; charset=utf-8";
+-            SpiderLog.log("bili-host-fix1 file served path=" + path
+-                    + " len=" + file.length());
+-            writeResult(out, new Object[]{Integer.valueOf(200), type,
+-                    new FileInputStream(file)});
++            if (lower.endsWith(".json")) return "application/json; charset=utf-8";
++            if (lower.endsWith(".m3u8")) return "application/vnd.apple.mpegurl";
++            if (lower.endsWith(".mpd")) return "application/dash+xml";
++            if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
++            if (lower.endsWith(".mkv")) return "video/x-matroska";
++            if (lower.endsWith(".ts")) return "video/mp2t";
++            if (lower.endsWith(".flv")) return "video/x-flv";
++            if (lower.endsWith(".webm")) return "video/webm";
++            if (lower.endsWith(".mp3")) return "audio/mpeg";
++            if (lower.endsWith(".m4a") || lower.endsWith(".aac")) return "audio/mp4";
++            if (lower.endsWith(".srt")) return "application/x-subrip; charset=utf-8";
++            if (lower.endsWith(".vtt")) return "text/vtt; charset=utf-8";
++            if (lower.endsWith(".ass") || lower.endsWith(".ssa")) return "text/x-ssa; charset=utf-8";
++            if (lower.endsWith(".xml")) return "application/xml; charset=utf-8";
++            if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
++            if (lower.endsWith(".png")) return "image/png";
++            return "text/plain; charset=utf-8";
+         }
+ 
+         private void writeError(OutputStream out, int status, String message) throws IOException {
+@@ -316,21 +597,40 @@
+                     + "Content-Length: " + body.length + "\r\n"
+                     + "Connection: close\r\n\r\n";
+             out.write(head.getBytes("ISO-8859-1"));
+-            out.write(body);
++            if (!headOnly) out.write(body);
+         }
+ 
+         private void writeResult(OutputStream out, Object[] rs) throws IOException {
++            // host-compat-audit1: normalise every result shape a
++            // spider can hand back. FongMi casts (Integer) rs[0]
++            // and (String) rs[1] and dies on anything else; js/py
++            // spiders do return "200", null mime, header values as
++            // numbers or lists. Accept them all, log the odd ones.
+             int status = 200;
+-            if (rs[0] instanceof Number) status = ((Number) rs[0]).intValue();
++            if (rs[0] instanceof Number) {
++                status = ((Number) rs[0]).intValue();
++            } else if (rs[0] != null) {
++                try {
++                    status = Integer.parseInt(String.valueOf(rs[0]).trim());
++                } catch (NumberFormatException ignored) {
++                    SpiderLog.log("host-compat-audit1 proxy bad status shape="
++                            + rs[0].getClass().getSimpleName());
++                    status = 502;
++                }
++            }
++            if (status < 100 || status > 599) {
++                SpiderLog.log("host-compat-audit1 proxy status out of range=" + status);
++                status = 502;
++            }
+             String contentType = "application/octet-stream";
+-            if (rs[1] instanceof String && ((String) rs[1]).length() > 0) contentType = (String) rs[1];
++            if (rs[1] != null && String.valueOf(rs[1]).trim().length() > 0) {
++                contentType = stripCrlf(String.valueOf(rs[1]).trim());
++            }
+             Object body = rs[2];
+-            Map<String, String> extra = null;
++            Map<?, ?> extra = null;
+             if (rs.length > 3 && rs[3] instanceof Map) {
+-                extra = (Map<String, String>) rs[3];
+-            }
+-            // body 归一化：InputStream 直接流；byte[] / String 转字节；其余一律
+-            // 按字符串处理（防蜘蛛回了奇怪类型）。null 当空 body。
++                extra = (Map<?, ?>) rs[3];
++            }
+             InputStream stream = null;
+             byte[] bytes = null;
+             if (body instanceof InputStream) {
+@@ -344,26 +644,53 @@
+             } else {
+                 bytes = String.valueOf(body).getBytes("UTF-8");
+             }
++            boolean noBody = headOnly || status == 204 || status == 304;
+             StringBuilder head = new StringBuilder();
+             head.append("HTTP/1.1 ").append(status).append(' ').append(reason(status)).append("\r\n");
+             head.append("Content-Type: ").append(contentType).append("\r\n");
+             if (extra != null) {
+-                for (Map.Entry<String, String> e : extra.entrySet()) {
++                for (Map.Entry<?, ?> e : extra.entrySet()) {
+                     if (e.getKey() == null || e.getValue() == null) continue;
+-                    String name = e.getKey().trim();
+-                    if ("content-length".equalsIgnoreCase(name) || "transfer-encoding".equalsIgnoreCase(name)) {
++                    String name = stripCrlf(String.valueOf(e.getKey()).trim());
++                    if (name.length() == 0
++                            || "content-length".equalsIgnoreCase(name)
++                            || "transfer-encoding".equalsIgnoreCase(name)
++                            || "content-type".equalsIgnoreCase(name)
++                            || "connection".equalsIgnoreCase(name)) {
+                         continue;
+                     }
+-                    head.append(name).append(": ").append(e.getValue()).append("\r\n");
+-                }
+-            }
+-            if (stream != null) {
++                    String value;
++                    if (e.getValue() instanceof List) {
++                        StringBuilder joined = new StringBuilder();
++                        for (Object item : (List<?>) e.getValue()) {
++                            if (item == null) continue;
++                            if (joined.length() > 0) joined.append(", ");
++                            joined.append(String.valueOf(item));
++                        }
++                        value = joined.toString();
++                    } else {
++                        value = String.valueOf(e.getValue());
++                    }
++                    head.append(name).append(": ")
++                            .append(stripCrlf(value)).append("\r\n");
++                }
++            }
++            if (stream != null && !noBody) {
+                 head.append("Transfer-Encoding: chunked\r\n");
++            } else if (bytes != null) {
++                head.append("Content-Length: ")
++                        .append(noBody ? 0 : bytes.length).append("\r\n");
+             } else {
+-                head.append("Content-Length: ").append(bytes.length).append("\r\n");
++                head.append("Content-Length: 0\r\n");
+             }
+             head.append("Connection: close\r\n\r\n");
+             out.write(head.toString().getBytes("ISO-8859-1"));
++            if (noBody) {
++                if (stream != null) {
++                    try { stream.close(); } catch (IOException ignored) {}
++                }
++                return;
++            }
+             if (stream != null) {
+                 try {
+                     byte[] buf = new byte[COPY_BUFFER];
+@@ -374,8 +701,16 @@
+                         out.write("\r\n".getBytes("ISO-8859-1"));
+                         out.write(buf, 0, n);
+                         out.write("\r\n".getBytes("ISO-8859-1"));
++                        out.flush();
+                     }
+                     out.write("0\r\n\r\n".getBytes("ISO-8859-1"));
++                } catch (IOException e) {
++                    // Generator/upstream died mid-stream: the socket
++                    // close is the only signal left, but log it so
++                    // a truncated live stream is diagnosable.
++                    SpiderLog.log("host-compat-audit1 proxy stream truncated err="
++                            + e.getClass().getSimpleName());
++                    throw e;
+                 } finally {
+                     try {
+                         stream.close();
+@@ -385,6 +720,10 @@
+             } else {
+                 out.write(bytes);
+             }
++        }
++
++        private String stripCrlf(String value) {
++            return value.replace("\r", " ").replace("\n", " ");
+         }
+     }
+ 
+@@ -431,7 +770,7 @@
+                 key = decodePercent(key);
+                 value = decodePercent(value);
+             }
+-            params.put(key, value);
++            params.put(key.trim(), value);
+         }
+         return params;
+     }
+@@ -485,9 +824,17 @@
+             case 301: return "Moved Permanently";
+             case 302: return "Found";
+             case 304: return "Not Modified";
++            case 307: return "Temporary Redirect";
++            case 308: return "Permanent Redirect";
+             case 400: return "Bad Request";
+             case 401: return "Unauthorized";
+             case 403: return "Forbidden";
++            case 405: return "Method Not Allowed";
++            case 406: return "Not Acceptable";
++            case 408: return "Request Timeout";
++            case 410: return "Gone";
++            case 416: return "Range Not Satisfiable";
++            case 429: return "Too Many Requests";
+             case 404: return "Not Found";
+             case 500: return "Internal Server Error";
+             case 502: return "Bad Gateway";
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -358,10 +358,24 @@
+             // the player retry on its own HLS rhythm. A single
+             // in-flight call cannot be interrupted, so the cap
+             // gates starting another retry.
++            // host-compat-audit1: a null result or a thrown
++            // exception is the same transient upstream failure as
++            // a 502/503 body (py proxyLocal returns null when both
++            // localProxy/proxy miss, jar spiders throw); retry it
++            // under the same budget instead of failing the player
++            // on the first hiccup. Deterministic misses still end
++            // at the budget, never loop.
+             long budgetMs = isPlaylist(params) ? 6000 : 15000;
+             long startMs = System.currentTimeMillis();
+-            Object[] rs = spider.proxyLocal(params);
+-            for (int i = 0; i < backoff.length && isRetryable(rs); i++) {
++            Object[] rs = null;
++            Exception failure = null;
++            try {
++                rs = spider.proxyLocal(params);
++            } catch (Exception e) {
++                failure = e;
++            }
++            for (int i = 0; i < backoff.length
++                    && (rs == null || isRetryable(rs)); i++) {
+                 long elapsed = System.currentTimeMillis() - startMs;
+                 if (elapsed + backoff[i] > budgetMs) {
+                     SpiderLog.log("py-proxy-fix8 proxy retry budget spent elapsed="
+@@ -372,14 +386,24 @@
+                 }
+                 SpiderLog.log("py-proxy-fix5 proxy " + statusOf(rs) + " retry "
+                         + (i + 1) + "/" + backoff.length + " type=" + params.get("type")
+-                        + " site=" + siteKey);
++                        + " site=" + siteKey
++                        + (failure == null ? ""
++                                : " err=" + failure.getClass().getSimpleName()));
+                 try {
+                     Thread.sleep(backoff[i]);
+                 } catch (InterruptedException ignored) {
+                 }
+-                Object[] retry = spider.proxyLocal(params);
+-                if (retry != null) rs = retry;
+-            }
++                try {
++                    Object[] retry = spider.proxyLocal(params);
++                    if (retry != null) {
++                        rs = retry;
++                        failure = null;
++                    }
++                } catch (Exception e) {
++                    failure = e;
++                }
++            }
++            if (rs == null && failure != null) throw failure;
+             return rs;
+         }
+ 
+@@ -443,15 +467,26 @@
+         }
+ 
+         private int statusOf(Object[] rs) {
+-            if (rs != null && rs.length > 0 && rs[0] instanceof Number) {
++            if (rs == null || rs.length == 0 || rs[0] == null) return -1;
++            if (rs[0] instanceof Number) {
+                 return ((Number) rs[0]).intValue();
+             }
+-            return -1;
++            // host-compat-audit1: js/py spiders return "200" as a
++            // string often enough that retry/cache must read it.
++            try {
++                return Integer.parseInt(String.valueOf(rs[0]).trim());
++            } catch (NumberFormatException ignored) {
++                return -1;
++            }
+         }
+ 
+         private boolean isPlaylist(Map<String, String> params) {
+             String type = params.get("type");
+-            return "m3u8".equals(type) || "hls".equals(type);
++            if (type == null) return false;
++            // host-compat-audit1: type=M3U8/HLS from hand-written
++            // proxy urls must get playlist cache/gate treatment.
++            String lower = type.trim().toLowerCase(java.util.Locale.US);
++            return "m3u8".equals(lower) || "hls".equals(lower);
+         }
+ 
+         private boolean isShareable(Object[] rs) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1014,6 +1014,45 @@
+         }
+     }
+ 
++    /**
++     * host-compat-audit1: playerContent fields SpiderHelper
++     * drops. FongMi Result carries "sub" (list of
++     * {url,name,lang,format}) for external subtitles and
++     * "danmaku" (danmu xml url). We have no danmaku renderer:
++     * log it as unsupported instead of silently discarding, so
++     * a source that plays with danmu in TVBox is diagnosable.
++     * A "sub" first entry fills subsUrl when the music-style
++     * "subs" field gave nothing. Values are never logged.
++     */
++    private static SpiderHelper.PlayInfo parsePlayCompat(String json) {
++        SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
++        try {
++            JSONObject obj = new JSONObject(json == null ? "{}" : json);
++            String danmaku = obj.optString("danmaku", "");
++            if (danmaku != null && danmaku.length() > 0) {
++                SpiderLog.log("host-compat-audit1 danmaku unsupported len="
++                        + danmaku.length());
++            }
++            if (info.subsUrl == null || info.subsUrl.length() == 0) {
++                Object sub = obj.opt("sub");
++                String subUrl = "";
++                if (sub instanceof JSONArray && ((JSONArray) sub).length() > 0) {
++                    JSONObject first = ((JSONArray) sub).optJSONObject(0);
++                    if (first != null) subUrl = first.optString("url", "");
++                } else if (sub instanceof String) {
++                    subUrl = (String) sub;
++                }
++                if (subUrl != null && subUrl.length() > 0) {
++                    info.subsUrl = subUrl;
++                    SpiderLog.log("host-compat-audit1 sub field used len="
++                            + subUrl.length());
++                }
++            }
++        } catch (Throwable ignored) {
++        }
++        return info;
++    }
++
+     private void resolveEpisode(String targetEpUrlIn, final int targetIndex) {
+         // bili-quality-fix2：ep id 带多档 acceptQuality 时，按记住的偏好
+         // 档位把该档排到首位再解析（蜘蛛只回首档清单）；没偏好/档不在
+@@ -1057,7 +1096,7 @@
+                         String json = api.playerContent(siteKey, flag, targetEpUrl, "[]",
+                                 attempt > 0);
+                         err = api.getLastError();
+-                        info = SpiderHelper.parsePlay(json);
++                        info = parsePlayCompat(json);
+                         SpiderLog.log("native mpvplayer playerContent done hasUrl="
+                                 + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err + " attempt=" + (attempt + 1));
+                         if (info.url.length() == 0) break;
+@@ -1076,7 +1115,7 @@
+                         // 探活 4xx 两次，兜底再解析一次（不管死活都交给播放器，别卡死）。
+                         String json = api.playerContent(siteKey, flag, targetEpUrl, "[]", true);
+                         err = api.getLastError();
+-                        info = SpiderHelper.parsePlay(json);
++                        info = parsePlayCompat(json);
+                         SpiderLog.log("native mpvplayer playerContent fallback hasUrl="
+                                 + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err);
+                     }
+@@ -1093,7 +1132,7 @@
+                         if (api2 != null) {
+                             String json = api2.playerContent(siteKey, flag, targetEpUrl, "[]");
+                             err = api2.getLastError();
+-                            info = SpiderHelper.parsePlay(json);
++                            info = parsePlayCompat(json);
+                             SpiderLog.log("native mpvplayer playerContent retry hasUrl="
+                                     + (info.url.length() > 0) + " parse=" + info.parse + " err=" + err);
+                         }
+@@ -1584,6 +1623,16 @@
+                     || lower.contains("%23extm3u")) {
+                 return MimeTypes.APPLICATION_M3U8;
+             }
++            // host-compat-audit1: data:;base64,<manifest> with no
++            // mime in the meta (some spiders emit exactly that)
++            // used to fall through as progressive and fail both
++            // engines. Decode just the head and sniff the body.
++            String head = dataManifestHead(url);
++            if (head != null) {
++                String h = head.toLowerCase(Locale.US);
++                if (h.contains("<mpd")) return MimeTypes.APPLICATION_MPD;
++                if (h.contains("#extm3u")) return MimeTypes.APPLICATION_M3U8;
++            }
+             return null;
+         }
+         String path = lower;
+@@ -1592,6 +1641,28 @@
+         if (path.endsWith(".mpd")) return MimeTypes.APPLICATION_MPD;
+         if (path.endsWith(".m3u8")) return MimeTypes.APPLICATION_M3U8;
+         return null;
++    }
++
++    /** host-compat-audit1: first bytes of a data: body, or null. */
++    private static String dataManifestHead(String url) {
++        try {
++            int comma = url.indexOf(',');
++            if (comma < 0) return null;
++            String meta = url.substring(0, comma).toLowerCase(Locale.US);
++            String body = url.substring(comma + 1);
++            if (body.length() > 8192) body = body.substring(0, 8192);
++            if (meta.contains(";base64")) {
++                // Trim to a whole base64 quantum before decoding.
++                int usable = body.length() - (body.length() % 4);
++                if (usable <= 0) return null;
++                byte[] bytes = android.util.Base64.decode(
++                        body.substring(0, usable), android.util.Base64.DEFAULT);
++                return new String(bytes, "UTF-8");
++            }
++            return java.net.URLDecoder.decode(body, "UTF-8");
++        } catch (Throwable ignored) {
++            return null;
++        }
+     }
+ 
+     private static boolean isDataManifest(String url) {
+@@ -1680,6 +1751,22 @@
+ 
+     private boolean isManifestUrl(String url) {
+         return url != null && effectiveManifestMime(url) != null;
++    }
++
++    /** host-compat-audit1: media extensions isMediaUrl misses. */
++    private static boolean isDirectMediaExtension(String url) {
++        if (url == null) return false;
++        String lower = url.toLowerCase(Locale.US);
++        int q = lower.indexOf('?');
++        if (q >= 0) lower = lower.substring(0, q);
++        int h = lower.indexOf('#');
++        if (h >= 0) lower = lower.substring(0, h);
++        return lower.endsWith(".mpd") || lower.endsWith(".ts")
++                || lower.endsWith(".webm") || lower.endsWith(".avi")
++                || lower.endsWith(".mp3") || lower.endsWith(".m4a")
++                || lower.endsWith(".aac") || lower.endsWith(".ogg")
++                || lower.endsWith(".opus") || lower.endsWith(".flac")
++                || lower.endsWith(".wav");
+     }
+ 
+     private boolean isSniffableUrl(String url) {
+@@ -1894,7 +1981,7 @@
+         if (subtitle != null && (subtitle.startsWith("http") || subtitle.startsWith("file://"))) {
+             MediaItem.SubtitleConfiguration sub =
+                     new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle))
+-                            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
++                            .setMimeType(subtitleMimeType(subtitle))
+                             .setLanguage(Locale.getDefault().getLanguage())
+                             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                             .build();
+@@ -1902,6 +1989,26 @@
+                     java.util.Collections.singletonList(sub));
+         }
+         return builder.build();
++    }
++
++    /**
++     * host-compat-audit1: subtitle mime by extension instead of
++     * always SubRip; a .vtt/.ass external sub fed to media3 as
++     * APPLICATION_SUBRIP silently never renders. Local lrc SRT
++     * files still land on SubRip via their .srt name.
++     */
++    private static String subtitleMimeType(String subtitle) {
++        String lower = subtitle.toLowerCase(Locale.US);
++        int q = lower.indexOf('?');
++        if (q >= 0) lower = lower.substring(0, q);
++        if (lower.endsWith(".vtt")) return MimeTypes.TEXT_VTT;
++        if (lower.endsWith(".ass") || lower.endsWith(".ssa")) {
++            return MimeTypes.TEXT_SSA;
++        }
++        if (lower.endsWith(".ttml") || lower.endsWith(".dfxp")) {
++            return MimeTypes.APPLICATION_TTML;
++        }
++        return MimeTypes.APPLICATION_SUBRIP;
+     }
+ 
+     /** Media3 接管时停掉 mpv（如果它在播），避免双声。stop 不会触发自动下一集。 */
+@@ -2150,7 +2257,7 @@
+                     SiteApi api = SpiderHelper.getApi(SpiderMpvPlayerActivity.this);
+                     if (api == null) return;
+                     String json = api.playerContent(nextSiteKey, nextFlag, nextEpUrl, "[]");
+-                    SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
++                    SpiderHelper.PlayInfo info = parsePlayCompat(json);
+                     // 期间用户要是切到别的集了，这份缓存就作废。
+                     if (info != null && info.url != null && info.url.length() > 0
+                             && nextIndex == epIndex + 1) {
+@@ -2250,13 +2357,24 @@
+         // 自家代理 http 地址再播（do=bili 由 jar proxy 生成 MPD 清单）。
+         if (url.startsWith("proxy://")) {
+             int port = SpiderProxyServer.getPort();
+-            if (port > 0) {
+-                String expanded = "http://127.0.0.1:" + port + "/proxy?"
+-                        + url.substring("proxy://".length());
+-                SpiderLog.log("bili-quality-fix2 expand proxy url port=" + port);
+-                url = expanded;
+-                parse = 0;
+-            }
++            if (port <= 0) {
++                // host-compat-audit1: proxy server not up (cold
++                // start straight into the player). Feeding the raw
++                // proxy:// url to an engine or the sniffer only
++                // burns the failure path; say so plainly.
++                SpiderLog.log("host-compat-audit1 proxy url but proxy server down");
++                showFailDialog("本地代理未启动，无法播放代理地址");
++                return;
++            }
++            String rest = url.substring("proxy://".length());
++            // host-compat-audit1: also accept the long form
++            // proxy://127.0.0.1:9978/proxy?do=.. some spiders emit.
++            int proxyPath = rest.indexOf("/proxy?");
++            if (proxyPath >= 0) rest = rest.substring(proxyPath + "/proxy?".length());
++            String expanded = "http://127.0.0.1:" + port + "/proxy?" + rest;
++            SpiderLog.log("bili-quality-fix2 expand proxy url port=" + port);
++            url = expanded;
++            parse = 0;
+         }
+         sniffed = false;
+         currentPlayParse = parse;
+@@ -2280,7 +2398,14 @@
+         // 第 7 期 fix8：parse==0 是 spider 已经解析出的直链（比如油管3601 的
+         // googlevideo videoplayback 直链，没有 .mp4/.m3u8 后缀也一样），永远
+         // 直接播、不嗅探；只有 parse==1 且地址本身不是媒体地址时才启动嗅探。
+-        if (parse == 0 || SpiderSniffer.isMediaUrl(url)) {
++        // host-compat-audit1: parse=1 with a declared format /
++        // manifest / local-proxy / direct-media-extension url is
++        // already a stream, not a web page; sniffing it (the old
++        // isMediaUrl misses .mpd/.ts/.webm/audio) wasted the
++        // sniff timeout. Only true web pages go to the sniffer.
++        if (parse == 0 || SpiderSniffer.isMediaUrl(url)
++                || isManifestUrl(url) || isLocalProxyUrl(url)
++                || isDirectMediaExtension(url)) {
+             currentPlayUrl = url;
+             // fix58：这集头部已缓存好就播本地中继地址（先吃本地头部立刻起播，
+             // 剩下的字节中继从源地址边下边吐）；没缓存好就直接走源地址。
+@@ -6414,7 +6539,7 @@
+                         return new String[]{"", ""};
+                     }
+                     String json = api.playerContent(resolveSiteKey, resolveFlag, epUrl, "[]");
+-                    SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
++                    SpiderHelper.PlayInfo info = parsePlayCompat(json);
+                     if (info == null || info.url == null || info.url.length() == 0) {
+                         SpiderLog.log("native music fetchMedia empty ep=" + epUrl);
+                         return new String[]{"", ""};
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/Site.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/Site.java
+index 8652080..6afa0aa 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/Site.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/Site.java
+@@ -2,6 +2,9 @@ package com.github.warren_bank.webmonkey.spider;
+ 
+ import com.google.gson.Gson;
+ import com.google.gson.JsonElement;
++import com.google.gson.JsonPrimitive;
++
++import java.io.File;
+ 
+ /**
+  * 配置里的一个站点（最小版 Site bean，只抄数据模型，不抄 TVBox 的 ApiConfig 全文）。
+@@ -45,7 +48,10 @@ public class Site {
+             try {
+                 this.ext = new Gson().fromJson(extJson, JsonElement.class);
+             } catch (Throwable ignored) {
+-                this.ext = null;
++                // host-compat-audit1: bare ext (plain path/URL/token) is not
++                // valid JSON; keep it as a plain string instead of dropping
++                // it to empty (callers no longer need to pre-quote it).
++                this.ext = new JsonPrimitive(extJson);
+             }
+         }
+     }
+@@ -78,6 +84,31 @@ public class Site {
+         return ext.toString();
+     }
+ 
++    /**
++     * host-compat-audit1: resolve a plain-string ext that is explicitly
++     * relative ("./x.txt" / "../x.json") against the config file dir,
++     * same rule as spider/api paths. Only ./ ../ prefixes qualify, so
++     * URLs, absolute paths, JSON object/array ext and plain tokens are
++     * never rewritten; cookie-bearing ext forms stay byte-identical.
++     * Returns true when rewritten. Logs key only, never the ext value.
++     */
++    boolean resolveRelativeExt(File dir) {
++        if (dir == null || ext == null || !ext.isJsonPrimitive()) return false;
++        JsonPrimitive prim = ext.getAsJsonPrimitive();
++        if (!prim.isString()) return false;
++        String value = prim.getAsString();
++        if (value == null || !(value.startsWith("./") || value.startsWith("../"))) return false;
++        String resolved;
++        try {
++            resolved = new File(dir, value).getCanonicalPath();
++        } catch (Throwable ignored) {
++            resolved = new File(dir, value).getAbsolutePath();
++        }
++        ext = new JsonPrimitive(resolved);
++        SpiderLog.log("host-compat-audit1 ext relative resolved site=" + key);
++        return true;
++    }
++
+     public int getSearchable() {
+         return searchable;
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
+index 04b1981..e22d1b3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
+@@ -3,6 +3,15 @@ package com.github.warren_bank.webmonkey.spider;
+ import android.content.Context;
+ 
+ import com.google.gson.Gson;
++import com.google.gson.GsonBuilder;
++import com.google.gson.JsonDeserializationContext;
++import com.google.gson.JsonDeserializer;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonParseException;
++
++import java.lang.reflect.Type;
++import java.util.HashSet;
++import java.util.Set;
+ 
+ import java.io.ByteArrayOutputStream;
+ import java.io.File;
+@@ -55,6 +64,12 @@ public class SpiderConfig {
+         // 第 6 期 fix4：记下配置文件所在目录，站点 api 里的相对文件路径
+         // （例如 ../py/sy/文件.py）也要按这个目录解析（见 resolveApiPath）。
+         config.baseDir = f.getParentFile();
++        // host-compat-audit1: ./ ../ ext paths resolve against config dir.
++        if (config.sites != null) {
++            for (Site site : config.sites) {
++                if (site != null) site.resolveRelativeExt(f.getParentFile());
++            }
++        }
+         // 第 6 期 fix3：相对 jar 路径按配置文件所在目录解析（TVBox 的规矩）。
+         config.resolveSpiderAgainst(f.getParentFile());
+         return config;
+@@ -70,14 +85,29 @@ public class SpiderConfig {
+      */
+     public void resolveSpiderAgainst(File dir) {
+         if (spider == null || spider.length() == 0) return;
+-        if (spider.startsWith("/") || spider.startsWith("http://") || spider.startsWith("https://")) return;
++        if (spider.startsWith("http://") || spider.startsWith("https://")) return;
++        // host-compat-audit1: local spider may carry a TVBox ";md5;hash"
++        // suffix ("./x.jar;md5;..."). Canonicalising the whole string
++        // baked the suffix into the filename and JarLoader then looked
++        // for a file literally named "x.jar;md5;...". Split it off,
++        // resolve the path part, drop the suffix for local files
++        // (SpiderJarCache only verifies md5 for remote jars anyway).
++        String path = spider;
++        int sep = path.indexOf(";md5;");
++        if (sep >= 0) path = path.substring(0, sep);
++        if (path.startsWith("/")) {
++            if (!path.equals(spider)) {
++                SpiderLog.log("host-compat-audit1 spider local md5 suffix stripped");
++                spider = path;
++            }
++            return;
++        }
+         if (dir == null) return;
+         String resolved;
+         try {
+-            // getCanonicalPath 会把 "./" 和 "../" 消掉，日志里就是干净的绝对路径。
+-            resolved = new File(dir, spider).getCanonicalPath();
++            resolved = new File(dir, path).getCanonicalPath();
+         } catch (Throwable ignored) {
+-            resolved = new File(dir, spider).getAbsolutePath();
++            resolved = new File(dir, path).getAbsolutePath();
+         }
+         SpiderLog.log("native line: spider resolved " + spider + " -> " + resolved);
+         spider = resolved;
+@@ -198,11 +228,82 @@ public class SpiderConfig {
+         }
+     }
+ 
++    /**
++     * host-compat-audit1: tolerant int for site fields. Real TVBox
++     * configs write type/searchable/quickSearch/filterable as numbers,
++     * numeric strings ("3") or booleans (true); plain Gson int binding
++     * fails the WHOLE config on the first such site. Numbers pass
++     * through, strings parse, booleans map to 1/0, anything else is 0.
++     */
++    private static Gson tolerantGson() {
++        return new GsonBuilder()
++                .registerTypeAdapter(int.class, new JsonDeserializer<Integer>() {
++                    @Override
++                    public Integer deserialize(JsonElement el, Type type,
++                                               JsonDeserializationContext ctx)
++                            throws JsonParseException {
++                        if (el == null || el.isJsonNull()) return Integer.valueOf(0);
++                        try {
++                            if (el.isJsonPrimitive()) {
++                                com.google.gson.JsonPrimitive prim = el.getAsJsonPrimitive();
++                                if (prim.isBoolean()) {
++                                    return Integer.valueOf(prim.getAsBoolean() ? 1 : 0);
++                                }
++                                if (prim.isNumber()) return Integer.valueOf(prim.getAsInt());
++                                if (prim.isString()) {
++                                    String text = prim.getAsString().trim();
++                                    if (text.length() == 0) return Integer.valueOf(0);
++                                    if ("true".equalsIgnoreCase(text)) return Integer.valueOf(1);
++                                    if ("false".equalsIgnoreCase(text)) return Integer.valueOf(0);
++                                    return Integer.valueOf((int) Double.parseDouble(text));
++                                }
++                            }
++                        } catch (Throwable ignored) {
++                        }
++                        return Integer.valueOf(0);
++                    }
++                })
++                .create();
++    }
++
+     /** JSON 文本 → SpiderConfig（三种加载入口共用）。 */
+     public static SpiderConfig parse(String json) throws Exception {
+-        SpiderConfig config = new Gson().fromJson(json, SpiderConfig.class);
++        // host-compat-audit1: strip a UTF-8 BOM (file configs saved by
++        // Windows editors carry one; lines.json/cj.json already strip,
++        // the main config did not and Gson chokes on it).
++        if (json != null && json.startsWith("\uFEFF")) json = json.substring(1);
++        SpiderConfig config = tolerantGson().fromJson(json, SpiderConfig.class);
+         if (config == null) throw new IllegalStateException("empty config");
+         if (config.sites == null) config.sites = new ArrayList<Site>();
++        // host-compat-audit1: sanitise the site list once, here, so every
++        // consumer sees the same list: drop null / key-less entries
++        // (unusable, and a null key poisons spider caches) and dedupe
++        // by key first-wins (getSite already returned the first match;
++        // duplicates only showed twice in the source picker). Sites
++        // with an empty api are kept (per-site error, like TVBox) but
++        // counted in the log. No ext values are logged.
++        List<Site> clean = new ArrayList<Site>();
++        Set<String> seen = new HashSet<String>();
++        int dropped = 0;
++        int dup = 0;
++        int noApi = 0;
++        for (Site site : config.sites) {
++            if (site == null || site.getKey() == null || site.getKey().trim().length() == 0) {
++                dropped++;
++                continue;
++            }
++            if (!seen.add(site.getKey())) {
++                dup++;
++                continue;
++            }
++            if (site.getApi() == null || site.getApi().trim().length() == 0) noApi++;
++            clean.add(site);
++        }
++        if (dropped > 0 || dup > 0 || noApi > 0) {
++            SpiderLog.log("host-compat-audit1 config sites=" + clean.size()
++                    + " droppedNoKey=" + dropped + " dupKey=" + dup + " noApi=" + noApi);
++        }
++        config.sites = clean;
+         return config;
+     }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLine.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLine.java
+index fa8c8cd..4c7a1b2 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLine.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderLine.java
+@@ -176,6 +176,10 @@ public class SpiderLine {
+      * 就能看到新线路。只清列表缓存，不动 applyLine 的线路缓存。 */
+     public static synchronized void refreshLocalLines() {
+         cachedLocalLines = null;
++        // host-compat-audit1: the xl group in SpiderSources is built from
++        // this list and cached process-wide; without invalidating it a
++        // lines.json edit refreshed the picker but not the xl group.
++        SpiderSources.invalidateXlCache();
+     }
+ 
+     /** 解析 lines.json，返回有效线路（builtin/file/url 三种）。 */
+@@ -319,14 +323,19 @@ public class SpiderLine {
+      * "site not found"，这时调它重建一次再重试就能好。只清缓存键再调
+      * applyLine，读配置、补 jar、setApi 的逻辑全复用，不另写一份。
+      */
+-    public static boolean applyLineForced(Context ctx) {
++    // host-compat-audit1: applyLine/applyLineForced are called from the
++    // home, detail, player and browser threads; unsynchronised they
++    // could interleave (double config download, an older setApi landing
++    // after a newer one, cache keys describing a different SiteApi than
++    // the shared one). Serialise on the class monitor; forced re-enters.
++    public static synchronized boolean applyLineForced(Context ctx) {
+         cachedLinePref = null;
+         cachedFileSig = null;
+         cachedUrlAppliedAt = 0;
+         return applyLine(ctx);
+     }
+ 
+-    public static boolean applyLine(Context ctx) {
++    public static synchronized boolean applyLine(Context ctx) {
+         Line line = getSavedLine(ctx);
+         String pref = line.toPref();
+         String sig = lineFileSig(line);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+index efea4ac..89e03fb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+@@ -129,9 +129,43 @@ public class SpiderSources {
+     private static List<Source> cachedCj = null;
+     private static List<Source> cachedXl = null;
+ 
++    /** host-compat-audit1: xl group rebuilt on next scan after lines refresh. */
++    // volatile + unsynchronised on purpose: SpiderLine.refreshLocalLines
++    // holds the SpiderLine monitor while calling this, and
++    // ensureDynamicScanned holds this class monitor while calling back
++    // into SpiderLine.scanLocalLines; synchronising here could deadlock.
++    private static volatile boolean xlStale = false;
++
++    public static void invalidateXlCache() {
++        xlStale = true;
++    }
++
+     /** 只扫一次：第一次调用时扫 py/js 目录、cj.json、线路文件并缓存；之后直接返回。 */
+     private static synchronized void ensureDynamicScanned() {
+-        if (dynamicScanned) return;
++        if (dynamicScanned) {
++            if (xlStale) {
++                xlStale = false;
++                cachedXl = scanXlSources();
++                SpiderLog.log("host-compat-audit1 sources xl rescan count=" + cachedXl.size());
++            }
++            return;
++        }
++        // host-compat-audit1: do not poison the once-only cache when
++        // nothing is readable yet (all-files permission not granted yet,
++        // /lz not mounted at cold start): py/js/cj would stay empty for
++        // the whole process with no way back but a restart the user
++        // cannot diagnose. If none of the three inputs exists, defer
++        // and retry on the next call (three stat calls); once any input
++        // exists the scan-once rule applies exactly as before.
++        if (!new File(PY_DIR).isDirectory() && !new File(JS_DIR).isDirectory()
++                && !new File(CJ_FILE).isFile()) {
++            SpiderLog.log("host-compat-audit1 sources scan deferred: no py/js/cj input readable yet");
++            if (cachedPy == null) cachedPy = new ArrayList<Source>();
++            if (cachedJs == null) cachedJs = new ArrayList<Source>();
++            if (cachedCj == null) cachedCj = new ArrayList<Source>();
++            if (cachedXl == null) cachedXl = scanXlSources();
++            return;
++        }
+         cachedPy = scanDirSources(PY_DIR, ".py", TYPE_PY);
+         SpiderLog.log("native sources py scan dir=" + PY_DIR + " count=" + cachedPy.size());
+         cachedJs = scanDirSources(JS_DIR, ".js", TYPE_JS);
+@@ -170,7 +204,10 @@ public class SpiderSources {
+                 Site site = new Site(absPath, name, 3, "csp_" + absPath);
+                 out.add(new Source(type, absPath, name, site, null));
+             }
+-        } catch (Throwable ignored) {
++        } catch (Throwable e) {
++            // host-compat-audit1: was silent; an unreadable dir looked
++            // exactly like an empty one in the log.
++            SpiderLog.log("host-compat-audit1 sources scan dir fail dir=" + dirPath + " err=" + e);
+         }
+         return out;
+     }
+@@ -198,6 +235,13 @@ public class SpiderSources {
+                 String name = o.optString("name", "").trim();
+                 String api = o.optString("api", "").trim();
+                 if (name.length() == 0 || api.length() == 0) continue;
++                // host-compat-audit1: cj key is the name; dedupe first-wins
++                // so the picker and getSite agree on which entry a key means.
++                boolean dupName = false;
++                for (Source prev : out) {
++                    if (name.equals(prev.key)) { dupName = true; break; }
++                }
++                if (dupName) continue;
+                 // extJson 只含非空字段。
+                 JSONObject extObj = new JSONObject();
+                 String detail = o.optString("detail", "").trim();
+@@ -209,7 +253,8 @@ public class SpiderSources {
+                 Site site = new Site(name, name, Site.TYPE_CMS, api, extObj.toString());
+                 out.add(new Source(TYPE_CJ, name, name, site, null));
+             }
+-        } catch (Throwable ignored) {
++        } catch (Throwable e) {
++            SpiderLog.log("host-compat-audit1 sources cj parse fail err=" + e);
+         }
+         return out;
+     }

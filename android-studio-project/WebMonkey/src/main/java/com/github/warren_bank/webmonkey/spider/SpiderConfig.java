@@ -3,6 +3,15 @@ package com.github.warren_bank.webmonkey.spider;
 import android.content.Context;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
+
+import java.lang.reflect.Type;
+import java.util.HashSet;
+import java.util.Set;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -55,6 +64,12 @@ public class SpiderConfig {
         // 第 6 期 fix4：记下配置文件所在目录，站点 api 里的相对文件路径
         // （例如 ../py/sy/文件.py）也要按这个目录解析（见 resolveApiPath）。
         config.baseDir = f.getParentFile();
+        // host-compat-audit1: ./ ../ ext paths resolve against config dir.
+        if (config.sites != null) {
+            for (Site site : config.sites) {
+                if (site != null) site.resolveRelativeExt(f.getParentFile());
+            }
+        }
         // 第 6 期 fix3：相对 jar 路径按配置文件所在目录解析（TVBox 的规矩）。
         config.resolveSpiderAgainst(f.getParentFile());
         return config;
@@ -70,14 +85,29 @@ public class SpiderConfig {
      */
     public void resolveSpiderAgainst(File dir) {
         if (spider == null || spider.length() == 0) return;
-        if (spider.startsWith("/") || spider.startsWith("http://") || spider.startsWith("https://")) return;
+        if (spider.startsWith("http://") || spider.startsWith("https://")) return;
+        // host-compat-audit1: local spider may carry a TVBox ";md5;hash"
+        // suffix ("./x.jar;md5;..."). Canonicalising the whole string
+        // baked the suffix into the filename and JarLoader then looked
+        // for a file literally named "x.jar;md5;...". Split it off,
+        // resolve the path part, drop the suffix for local files
+        // (SpiderJarCache only verifies md5 for remote jars anyway).
+        String path = spider;
+        int sep = path.indexOf(";md5;");
+        if (sep >= 0) path = path.substring(0, sep);
+        if (path.startsWith("/")) {
+            if (!path.equals(spider)) {
+                SpiderLog.log("host-compat-audit1 spider local md5 suffix stripped");
+                spider = path;
+            }
+            return;
+        }
         if (dir == null) return;
         String resolved;
         try {
-            // getCanonicalPath 会把 "./" 和 "../" 消掉，日志里就是干净的绝对路径。
-            resolved = new File(dir, spider).getCanonicalPath();
+            resolved = new File(dir, path).getCanonicalPath();
         } catch (Throwable ignored) {
-            resolved = new File(dir, spider).getAbsolutePath();
+            resolved = new File(dir, path).getAbsolutePath();
         }
         SpiderLog.log("native line: spider resolved " + spider + " -> " + resolved);
         spider = resolved;
@@ -198,11 +228,82 @@ public class SpiderConfig {
         }
     }
 
+    /**
+     * host-compat-audit1: tolerant int for site fields. Real TVBox
+     * configs write type/searchable/quickSearch/filterable as numbers,
+     * numeric strings ("3") or booleans (true); plain Gson int binding
+     * fails the WHOLE config on the first such site. Numbers pass
+     * through, strings parse, booleans map to 1/0, anything else is 0.
+     */
+    private static Gson tolerantGson() {
+        return new GsonBuilder()
+                .registerTypeAdapter(int.class, new JsonDeserializer<Integer>() {
+                    @Override
+                    public Integer deserialize(JsonElement el, Type type,
+                                               JsonDeserializationContext ctx)
+                            throws JsonParseException {
+                        if (el == null || el.isJsonNull()) return Integer.valueOf(0);
+                        try {
+                            if (el.isJsonPrimitive()) {
+                                com.google.gson.JsonPrimitive prim = el.getAsJsonPrimitive();
+                                if (prim.isBoolean()) {
+                                    return Integer.valueOf(prim.getAsBoolean() ? 1 : 0);
+                                }
+                                if (prim.isNumber()) return Integer.valueOf(prim.getAsInt());
+                                if (prim.isString()) {
+                                    String text = prim.getAsString().trim();
+                                    if (text.length() == 0) return Integer.valueOf(0);
+                                    if ("true".equalsIgnoreCase(text)) return Integer.valueOf(1);
+                                    if ("false".equalsIgnoreCase(text)) return Integer.valueOf(0);
+                                    return Integer.valueOf((int) Double.parseDouble(text));
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        return Integer.valueOf(0);
+                    }
+                })
+                .create();
+    }
+
     /** JSON 文本 → SpiderConfig（三种加载入口共用）。 */
     public static SpiderConfig parse(String json) throws Exception {
-        SpiderConfig config = new Gson().fromJson(json, SpiderConfig.class);
+        // host-compat-audit1: strip a UTF-8 BOM (file configs saved by
+        // Windows editors carry one; lines.json/cj.json already strip,
+        // the main config did not and Gson chokes on it).
+        if (json != null && json.startsWith("\uFEFF")) json = json.substring(1);
+        SpiderConfig config = tolerantGson().fromJson(json, SpiderConfig.class);
         if (config == null) throw new IllegalStateException("empty config");
         if (config.sites == null) config.sites = new ArrayList<Site>();
+        // host-compat-audit1: sanitise the site list once, here, so every
+        // consumer sees the same list: drop null / key-less entries
+        // (unusable, and a null key poisons spider caches) and dedupe
+        // by key first-wins (getSite already returned the first match;
+        // duplicates only showed twice in the source picker). Sites
+        // with an empty api are kept (per-site error, like TVBox) but
+        // counted in the log. No ext values are logged.
+        List<Site> clean = new ArrayList<Site>();
+        Set<String> seen = new HashSet<String>();
+        int dropped = 0;
+        int dup = 0;
+        int noApi = 0;
+        for (Site site : config.sites) {
+            if (site == null || site.getKey() == null || site.getKey().trim().length() == 0) {
+                dropped++;
+                continue;
+            }
+            if (!seen.add(site.getKey())) {
+                dup++;
+                continue;
+            }
+            if (site.getApi() == null || site.getApi().trim().length() == 0) noApi++;
+            clean.add(site);
+        }
+        if (dropped > 0 || dup > 0 || noApi > 0) {
+            SpiderLog.log("host-compat-audit1 config sites=" + clean.size()
+                    + " droppedNoKey=" + dropped + " dupKey=" + dup + " noApi=" + noApi);
+        }
+        config.sites = clean;
         return config;
     }
 

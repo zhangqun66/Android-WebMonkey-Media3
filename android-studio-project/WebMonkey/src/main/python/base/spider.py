@@ -1,5 +1,6 @@
 import json
 import re
+import sys
 import requests
 from lxml import etree
 from urllib.parse import urlencode
@@ -9,9 +10,66 @@ from com.github.catvod.crawler import Spider as JavaSpider
 
 from .net import DialogAdapter, JsAdapter, LocalAdapter, NetAdapter
 
+# host-compat-audit1: py print() only reached logcat through
+# Chaquopy, never the spider-debug log the user actually reads.
+# Bridge stdout/stderr lines into SpiderLog once, keeping the
+# original streams as fallback if the Java side is unavailable.
+_WM_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+
+
+def _wm_install_print_bridge():
+    if getattr(sys.stdout, "_wm_spider_log", False):
+        return
+    try:
+        from com.github.warren_bank.webmonkey.spider import SpiderLog
+    except Exception:
+        return
+
+    class _Writer:
+        _wm_spider_log = True
+
+        def __init__(self, tag):
+            self._tag = tag
+            self._buf = ""
+
+        def write(self, text):
+            if not isinstance(text, str):
+                text = str(text)
+            self._buf += text
+            while "\n" in self._buf:
+                line, self._buf = self._buf.split("\n", 1)
+                if line.strip():
+                    try:
+                        SpiderLog.log(self._tag + line[:1000])
+                    except Exception:
+                        pass
+            return len(text)
+
+        def flush(self):
+            if self._buf.strip():
+                try:
+                    SpiderLog.log(self._tag + self._buf[:1000])
+                except Exception:
+                    pass
+            self._buf = ""
+
+        def isatty(self):
+            return False
+
+    sys.stdout = _Writer("py print: ")
+    sys.stderr = _Writer("py stderr: ")
+
+
+_wm_install_print_bridge()
+
 
 class Spider:
-    _instance = None
+    # host-compat-audit1: no singleton. The old __new__ returned one
+    # shared instance per class, so two sites on the same spider
+    # class (and loadSpider children of the same class) shared
+    # net/local/siteKey state and reset each other in __init__.
+    # The host already caches one instance per site.
 
     def __init__(self):
         self.extend = ""
@@ -65,14 +123,20 @@ class Spider:
                 object.__setattr__(self, "_wm_proxy_url", value)
             return
         object.__setattr__(self, name, value)
-
-    def __new__(cls, *args, **kwargs):
-        if cls.__dict__.get("_instance") is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
+        if name == "siteKey" and isinstance(value, str) and value:
+            # host-compat-audit1: siteKey arrives after __init__, so
+            # self.local was bound to the shared "default" store for
+            # every site. Rebind to this site's own store.
+            try:
+                object.__setattr__(self, "local", LocalAdapter(value))
+            except Exception:
+                pass
 
     def init(self, extend=""):
-        pass
+        # host-compat-audit1: remember extend; _wm_site_key() and
+        # loadModule() sibling lookup rely on it, and subclasses
+        # that call super().init() expect it stored.
+        self.extend = extend
 
     # 第 11 期 fix21：经典 base 本来就该有的 HTTP 助手。UVod 这类 py
     # 蜘蛛全部走 self.post(url, data=..., headers=..., timeout=...) 取数，
@@ -82,7 +146,16 @@ class Spider:
     # 直接返回 requests 的 Response（有 .status_code/.text/.content/
     # .json()/.headers），和蜘蛛期望的接口一致。
     def get(self, url, **kwargs):
-        return requests.get(url, **kwargs)
+        # host-compat-audit1: default UA + timeout; bare
+        # python-requests UA is blocked by many sources and a
+        # missing timeout can hang a spider call forever.
+        headers = dict(kwargs.pop("headers", None) or {})
+        if not any(k.lower() == "user-agent" for k in headers):
+            headers["User-Agent"] = _WM_UA
+        kwargs.setdefault("timeout", 10)
+        rsp = requests.get(url, headers=headers, **kwargs)
+        rsp.encoding = "utf-8"
+        return rsp
 
     # 第 11 期 fix22：改成经典 base 的显式签名（用户贴的经典 base
     # 原样），并显式设 utf-8 编码。fix21 的 **kwargs 透传版没设
@@ -90,12 +163,18 @@ class Spider:
     # json 模块名，方法体没用到 json 模块，没影响。
     def post(self, url, params=None, data=None, json=None, cookies=None, headers=None,
              timeout=5, verify=True, stream=False, allow_redirects=True):
+        headers = dict(headers or {})
+        if not any(k.lower() == "user-agent" for k in headers):
+            headers["User-Agent"] = _WM_UA
         rsp = requests.post(url, params=params, data=data, json=json, cookies=cookies, headers=headers,
                             timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
         rsp.encoding = 'utf-8'
         return rsp
 
     def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=False, allow_redirects=True):
+        headers = dict(headers or {})
+        if not any(k.lower() == "user-agent" for k in headers):
+            headers["User-Agent"] = _WM_UA
         rsp = requests.get(url, params=params, cookies=cookies, headers=headers,
                            timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
         rsp.encoding = 'utf-8'
@@ -178,10 +257,29 @@ class Spider:
         # Chaquopy 下 cwd 不是蜘蛛目录）。名字冲突的坑：两个蜘蛛各带一个
         # 同名兄弟模块时会共用 sys.modules 里的第一个，样例的名字够独特，
         # 暂不处理，见 APPLY。
+        import hashlib
         import importlib.util
         import os
         import sys
 
+        # host-compat-audit1: prefer the sibling file next to this
+        # spider and load it under a site-unique module name, so two
+        # spiders shipping a same-named helper do not share the
+        # first one's module (and its state) via sys.modules.
+        ext = getattr(self, "extend", "") or ""
+        if isinstance(ext, str) and ext.endswith(".py"):
+            sibling = os.path.join(os.path.dirname(ext), name + ".py")
+            if os.path.isfile(sibling):
+                unique = "wm_%s_%s" % (
+                    hashlib.md5(sibling.encode("utf-8")).hexdigest()[:12], name)
+                if unique in sys.modules:
+                    return sys.modules[unique]
+                spec = importlib.util.spec_from_file_location(unique, sibling)
+                if spec is not None and spec.loader is not None:
+                    module = importlib.util.module_from_spec(spec)
+                    sys.modules[unique] = module
+                    spec.loader.exec_module(module)
+                    return module
         if name in sys.modules:
             return sys.modules[name]
         spec = importlib.util.find_spec(name)
@@ -217,8 +315,12 @@ class Spider:
 
     def proxyUrl(self, params=None, local=True):
         params = {} if params is None else params
-        if not isinstance(params, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in params.items()):
-            raise TypeError("Proxy parameters require a dict with string keys and values")
+        if not isinstance(params, dict):
+            raise TypeError("Proxy parameters require a dict")
+        # host-compat-audit1: spiders commonly pass int/bool values;
+        # coerce instead of raising (FongMi stringifies query values).
+        params = {str(k): ("true" if v is True else "false" if v is False else str(v))
+                  for k, v in params.items() if v is not None}
         if not isinstance(local, bool):
             raise TypeError("Proxy local flag requires a boolean")
         if "do" in params or "siteKey" in params:
@@ -274,8 +376,9 @@ class Spider:
             params = None
         if params is not None and not isinstance(params, dict):
             raise TypeError("getProxyUrl requires a dict of string params or a boolean")
-        if params is not None and any(not isinstance(key, str) or not isinstance(value, str) for key, value in params.items()):
-            raise TypeError("getProxyUrl requires a dict with string keys and values")
+        if params is not None:
+            params = {str(k): ("true" if v is True else "false" if v is False else str(v))
+                      for k, v in params.items() if v is not None}
         base = getattr(self, "_wm_proxy_url", None) or str(Proxy.getUrl(local))
         base = base.split("?", 1)[0]
         if params:
@@ -295,12 +398,26 @@ class Spider:
         return {}
 
     def getCache(self, key):
-        return None
+        # host-compat-audit1: was a stub returning None, so classic
+        # spiders re-fetched/re-logged-in on every call. Back it by
+        # the per-site local store.
+        try:
+            return self.local.get("cache:" + str(key))
+        except Exception:
+            return None
 
     def setCache(self, key, value):
+        try:
+            self.local.set("cache:" + str(key), value)
+        except Exception:
+            pass
         return 'succeed'
 
     def delCache(self, key):
+        try:
+            self.local.delete("cache:" + str(key))
+        except Exception:
+            pass
         return 'succeed'
 
     def getName(self):

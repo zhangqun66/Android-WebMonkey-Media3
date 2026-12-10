@@ -48,7 +48,9 @@ public class SiteApi {
     // bili-ext-fix2：每个缓存蜘蛛实例 init 时实际用的 ext。ext 变了
     // （配置改了、cookie 合并结果变了）旧实例是旧登录状态，不能复用。
     private final Map<String, String> spiderExts = new HashMap<String, String>();
-    private String lastError = "";
+    // host-compat-audit1: written from spider worker threads, read
+    // from UI/bridge threads; volatile so a stale error is not shown.
+    private volatile String lastError = "";
 
     // py-proxy-fix6: process-wide cache for direct py/js file spiders.
     // The per-instance spiders map above dies with its SiteApi, and
@@ -185,8 +187,12 @@ public class SiteApi {
                     // 是原始 ext 原样（对象/数组直接嵌，普通字符串当字符串）。
                     // JsExternalSpider 的 normalizePath 不解析 JSON、只把 ext 当纯
                     // 路径（读 jar 源码核对过），所以 .js 保持纯路径不动。
-                    String rawExtForLog = ext.length() > 200 ? ext.substring(0, 200) : ext;
-                    SpiderLog.log("native line: py ext kept site=" + site.getKey() + " ext=" + rawExtForLog);
+                    // host-compat-audit1: never log ext text (may carry
+                    // cookie/token); length + shape only.
+                    SpiderLog.log("host-compat-audit1 py ext kept site=" + site.getKey()
+                            + " extLen=" + ext.length()
+                            + " extForm=" + (ext.trim().startsWith("{") ? "object"
+                                    : ext.trim().startsWith("[") ? "array" : "plain"));
                     ext = buildPyExtJson(resolved, ext);
                 } else if (lower.endsWith(".js")) {
                     // 第 11 期 fix23-js：新版 JS（FongMi 新运行时：ES import +
@@ -197,6 +203,15 @@ public class SiteApi {
                     // 展开后的路径交给 jar；classic JS 或预处理失败时
                     // preprocess 返回原路径，不比原来更差。
                     ext = SpiderJsPreprocess.preprocess(appContext, resolved);
+                    // host-compat-audit1: direct local .js runs in
+                    // WmJsSpider, which understands the JSON ext form;
+                    // keep the site config instead of dropping it the
+                    // way the jar JsExternalSpider path must.
+                    if (name.startsWith("/") && ext != null
+                            && site.getExt() != null && site.getExt().length() > 0
+                            && !site.getExt().equals(name)) {
+                        ext = buildPyExtJson(ext, site.getExt());
+                    }
                 } else {
                     ext = resolved;
                 }
@@ -227,6 +242,9 @@ public class SiteApi {
                         if (cached instanceof WmPySpider) {
                             ((WmPySpider) cached).setSiteKey(site.getKey());
                         }
+                        if (cached instanceof WmJsSpider) {
+                            ((WmJsSpider) cached).setSiteKey(site.getKey());
+                        }
                         SpiderProxyServer.start(this);
                         spiders.put(site.getKey(), cached);
                         SpiderLog.log("py-proxy-fix6 instance reuse id="
@@ -250,6 +268,9 @@ public class SiteApi {
                 // site was opened first.
                 if (direct instanceof WmPySpider) {
                     ((WmPySpider) direct).setSiteKey(site.getKey());
+                }
+                if (direct instanceof WmJsSpider) {
+                    ((WmJsSpider) direct).setSiteKey(site.getKey());
                 }
                 SpiderProxyServer.start(this);
                 direct.init(appContext, ext);
@@ -519,6 +540,14 @@ public class SiteApi {
 
     /** 调指定站点的 homeContent，返回 JSON 字符串；失败时返回 "{}"，原因记在 lastError 里，不抛异常。 */
     public String homeContent(String siteKey) {
+        return homeContent(siteKey, true);
+    }
+
+    // host-compat-audit1: FongMi passes the filter flag through
+    // homeContent(filter); keep the old entry defaulting to true
+    // (configs that omit filterable must not lose filters) and let
+    // callers that know the site setting pass it explicitly.
+    public String homeContent(String siteKey, boolean filter) {
         lastError = "";
         SpiderLog.log("SiteApi homeContent " + siteKey + " start");
         try {
@@ -529,7 +558,7 @@ public class SiteApi {
                 return "{}";
             }
             Spider spider = getSpider(site);
-            String json = spider.homeContent(true);
+            String json = spider.homeContent(filter);
             json = mapKindsToClasses(siteKey, json);
             SpiderLog.log("SiteApi homeContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
             logErrorPayloadIfAny(siteKey, json);
@@ -539,6 +568,32 @@ public class SiteApi {
             if (e.getCause() != null) lastError += " caused by " + e.getCause();
             SpiderLog.log("SiteApi homeContent " + siteKey + " fail: " + lastError + " configSites=" + (config.getSites() == null ? -1 : config.getSites().size()));
             Log.e(TAG, "homeContent failed: " + siteKey, e);
+            return "{}";
+        }
+    }
+
+    // host-compat-audit1: FongMi calls homeVideoContent() separately
+    // for the home recommendation list; SiteApi had no entry at all,
+    // so spiders that only fill list there showed an empty home.
+    public String homeVideoContent(String siteKey) {
+        lastError = "";
+        try {
+            Site site = config.getSite(siteKey);
+            if (site == null) {
+                lastError = "site not found: " + siteKey;
+                SpiderLog.log("host-compat-audit1 homeVideoContent fail: " + lastError);
+                return "{}";
+            }
+            String json = getSpider(site).homeVideoContent();
+            SpiderLog.log("host-compat-audit1 homeVideoContent " + siteKey
+                    + " ok len=" + (json == null ? -1 : json.length()));
+            return json == null ? "{}" : json;
+        } catch (Throwable e) {
+            lastError = String.valueOf(e);
+            if (e.getCause() != null) lastError += " caused by " + e.getCause();
+            SpiderLog.log("host-compat-audit1 homeVideoContent " + siteKey
+                    + " fail: " + lastError);
+            Log.e(TAG, "homeVideoContent failed: " + siteKey, e);
             return "{}";
         }
     }
@@ -627,13 +682,30 @@ public class SiteApi {
                 return "{}";
             }
             Spider spider = getSpider(site);
+            // host-compat-audit1: FongMi always hands spiders a
+            // non-null tid, a page string starting at "1" and a
+            // HashMap<String,String> extend. Normalize nulls here
+            // instead of letting each spider trip over them, and a
+            // malformed extendJson degrades to no filters (logged)
+            // rather than failing the whole category.
+            if (tid == null) tid = "";
+            if (pg == null || pg.length() == 0) pg = "1";
             HashMap<String, String> extend = new HashMap<String, String>();
-            if (extendJson != null && extendJson.length() > 0) {
-                JSONObject obj = new JSONObject(extendJson);
-                java.util.Iterator<String> keys = obj.keys();
-                while (keys.hasNext()) {
-                    String k = keys.next();
-                    extend.put(k, obj.optString(k, ""));
+            if (extendJson != null && extendJson.trim().length() > 0) {
+                try {
+                    JSONObject obj = new JSONObject(extendJson);
+                    java.util.Iterator<String> keys = obj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        Object v = obj.opt(k);
+                        if (v == null || v == JSONObject.NULL) continue;
+                        extend.put(k, String.valueOf(v));
+                    }
+                } catch (Throwable extendError) {
+                    SpiderLog.log("host-compat-audit1 categoryContent extendJson"
+                            + " unparsable site=" + siteKey
+                            + " len=" + extendJson.length()
+                            + " err=" + extendError + " using empty extend");
                 }
             }
             String json = spider.categoryContent(tid, pg, filter, extend);
@@ -720,7 +792,7 @@ public class SiteApi {
             }
             Spider spider = getSpider(site);
             List<String> ids = new ArrayList<String>();
-            ids.add(id);
+            ids.add(id == null ? "" : id);
             String json = spider.detailContent(ids);
             SpiderLog.log("SiteApi detailContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
             return json == null ? "{}" : json;
@@ -798,10 +870,29 @@ public class SiteApi {
             // when a spider hand-writes a proxy URL with no
             // siteKey and no sp (TVBox routes by last spider).
             SpiderProxyServer.notePlayerSite(site);
+            if (flag == null) flag = "";
+            if (id == null) id = "";
             List<String> vipFlags = new ArrayList<String>();
-            if (vipFlagsJson != null && vipFlagsJson.length() > 0) {
-                JSONArray arr = new JSONArray(vipFlagsJson);
-                for (int i = 0; i < arr.length(); i++) vipFlags.add(arr.optString(i, ""));
+            if (vipFlagsJson != null && vipFlagsJson.trim().length() > 0) {
+                // host-compat-audit1: vipFlags is a List<String> in
+                // the FongMi contract; a malformed or non-array
+                // payload must not fail playback resolution.
+                try {
+                    JSONArray arr = new JSONArray(vipFlagsJson);
+                    for (int i = 0; i < arr.length(); i++) {
+                        String v = arr.optString(i, "");
+                        if (v.length() > 0) vipFlags.add(v);
+                    }
+                } catch (Throwable vipError) {
+                    String single = vipFlagsJson.trim();
+                    if (!single.startsWith("[") && !single.startsWith("{")) {
+                        vipFlags.add(single);
+                    }
+                    SpiderLog.log("host-compat-audit1 playerContent vipFlags"
+                            + " unparsable site=" + siteKey
+                            + " len=" + vipFlagsJson.length()
+                            + " kept=" + vipFlags.size() + " err=" + vipError);
+                }
             }
             String json = spider.playerContent(flag, id, vipFlags);
             SpiderLog.log("SiteApi playerContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
@@ -831,6 +922,7 @@ public class SiteApi {
                 return "{}";
             }
             Spider spider = getSpider(site);
+            if (key == null) key = "";
             String json = spider.searchContent(key, quick, (pg == null || pg.length() == 0) ? "1" : pg);
             // fix80h：兜底——jar 里的老蜘蛛（PyExternalSpider/JsExternalSpider）
             // 可能还没补 3 参数版，3 参数版掉回基类会返回空；这时改调 2 参数版
@@ -839,7 +931,12 @@ public class SiteApi {
                 SpiderLog.log("SiteApi searchContent " + siteKey + " 3-arg empty, fallback to 2-arg");
                 try {
                     json = spider.searchContent(key, quick);
-                } catch (Throwable ignored) {
+                } catch (Throwable fallbackError) {
+                    // host-compat-audit1: do not swallow; the 2-arg
+                    // fallback failing is the real search error.
+                    SpiderLog.log("host-compat-audit1 searchContent 2-arg"
+                            + " fallback fail site=" + siteKey
+                            + " err=" + fallbackError);
                 }
             }
             SpiderLog.log("SiteApi searchContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));

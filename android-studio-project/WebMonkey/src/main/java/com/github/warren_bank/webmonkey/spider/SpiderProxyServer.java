@@ -358,10 +358,24 @@ public class SpiderProxyServer {
             // the player retry on its own HLS rhythm. A single
             // in-flight call cannot be interrupted, so the cap
             // gates starting another retry.
+            // host-compat-audit1: a null result or a thrown
+            // exception is the same transient upstream failure as
+            // a 502/503 body (py proxyLocal returns null when both
+            // localProxy/proxy miss, jar spiders throw); retry it
+            // under the same budget instead of failing the player
+            // on the first hiccup. Deterministic misses still end
+            // at the budget, never loop.
             long budgetMs = isPlaylist(params) ? 6000 : 15000;
             long startMs = System.currentTimeMillis();
-            Object[] rs = spider.proxyLocal(params);
-            for (int i = 0; i < backoff.length && isRetryable(rs); i++) {
+            Object[] rs = null;
+            Exception failure = null;
+            try {
+                rs = spider.proxyLocal(params);
+            } catch (Exception e) {
+                failure = e;
+            }
+            for (int i = 0; i < backoff.length
+                    && (rs == null || isRetryable(rs)); i++) {
                 long elapsed = System.currentTimeMillis() - startMs;
                 if (elapsed + backoff[i] > budgetMs) {
                     SpiderLog.log("py-proxy-fix8 proxy retry budget spent elapsed="
@@ -372,14 +386,24 @@ public class SpiderProxyServer {
                 }
                 SpiderLog.log("py-proxy-fix5 proxy " + statusOf(rs) + " retry "
                         + (i + 1) + "/" + backoff.length + " type=" + params.get("type")
-                        + " site=" + siteKey);
+                        + " site=" + siteKey
+                        + (failure == null ? ""
+                                : " err=" + failure.getClass().getSimpleName()));
                 try {
                     Thread.sleep(backoff[i]);
                 } catch (InterruptedException ignored) {
                 }
-                Object[] retry = spider.proxyLocal(params);
-                if (retry != null) rs = retry;
+                try {
+                    Object[] retry = spider.proxyLocal(params);
+                    if (retry != null) {
+                        rs = retry;
+                        failure = null;
+                    }
+                } catch (Exception e) {
+                    failure = e;
+                }
             }
+            if (rs == null && failure != null) throw failure;
             return rs;
         }
 
@@ -443,15 +467,26 @@ public class SpiderProxyServer {
         }
 
         private int statusOf(Object[] rs) {
-            if (rs != null && rs.length > 0 && rs[0] instanceof Number) {
+            if (rs == null || rs.length == 0 || rs[0] == null) return -1;
+            if (rs[0] instanceof Number) {
                 return ((Number) rs[0]).intValue();
             }
-            return -1;
+            // host-compat-audit1: js/py spiders return "200" as a
+            // string often enough that retry/cache must read it.
+            try {
+                return Integer.parseInt(String.valueOf(rs[0]).trim());
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
         }
 
         private boolean isPlaylist(Map<String, String> params) {
             String type = params.get("type");
-            return "m3u8".equals(type) || "hls".equals(type);
+            if (type == null) return false;
+            // host-compat-audit1: type=M3U8/HLS from hand-written
+            // proxy urls must get playlist cache/gate treatment.
+            String lower = type.trim().toLowerCase(java.util.Locale.US);
+            return "m3u8".equals(lower) || "hls".equals(lower);
         }
 
         private boolean isShareable(Object[] rs) {

@@ -129,9 +129,43 @@ public class SpiderSources {
     private static List<Source> cachedCj = null;
     private static List<Source> cachedXl = null;
 
+    /** host-compat-audit1: xl group rebuilt on next scan after lines refresh. */
+    // volatile + unsynchronised on purpose: SpiderLine.refreshLocalLines
+    // holds the SpiderLine monitor while calling this, and
+    // ensureDynamicScanned holds this class monitor while calling back
+    // into SpiderLine.scanLocalLines; synchronising here could deadlock.
+    private static volatile boolean xlStale = false;
+
+    public static void invalidateXlCache() {
+        xlStale = true;
+    }
+
     /** 只扫一次：第一次调用时扫 py/js 目录、cj.json、线路文件并缓存；之后直接返回。 */
     private static synchronized void ensureDynamicScanned() {
-        if (dynamicScanned) return;
+        if (dynamicScanned) {
+            if (xlStale) {
+                xlStale = false;
+                cachedXl = scanXlSources();
+                SpiderLog.log("host-compat-audit1 sources xl rescan count=" + cachedXl.size());
+            }
+            return;
+        }
+        // host-compat-audit1: do not poison the once-only cache when
+        // nothing is readable yet (all-files permission not granted yet,
+        // /lz not mounted at cold start): py/js/cj would stay empty for
+        // the whole process with no way back but a restart the user
+        // cannot diagnose. If none of the three inputs exists, defer
+        // and retry on the next call (three stat calls); once any input
+        // exists the scan-once rule applies exactly as before.
+        if (!new File(PY_DIR).isDirectory() && !new File(JS_DIR).isDirectory()
+                && !new File(CJ_FILE).isFile()) {
+            SpiderLog.log("host-compat-audit1 sources scan deferred: no py/js/cj input readable yet");
+            if (cachedPy == null) cachedPy = new ArrayList<Source>();
+            if (cachedJs == null) cachedJs = new ArrayList<Source>();
+            if (cachedCj == null) cachedCj = new ArrayList<Source>();
+            if (cachedXl == null) cachedXl = scanXlSources();
+            return;
+        }
         cachedPy = scanDirSources(PY_DIR, ".py", TYPE_PY);
         SpiderLog.log("native sources py scan dir=" + PY_DIR + " count=" + cachedPy.size());
         cachedJs = scanDirSources(JS_DIR, ".js", TYPE_JS);
@@ -170,7 +204,10 @@ public class SpiderSources {
                 Site site = new Site(absPath, name, 3, "csp_" + absPath);
                 out.add(new Source(type, absPath, name, site, null));
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            // host-compat-audit1: was silent; an unreadable dir looked
+            // exactly like an empty one in the log.
+            SpiderLog.log("host-compat-audit1 sources scan dir fail dir=" + dirPath + " err=" + e);
         }
         return out;
     }
@@ -198,6 +235,13 @@ public class SpiderSources {
                 String name = o.optString("name", "").trim();
                 String api = o.optString("api", "").trim();
                 if (name.length() == 0 || api.length() == 0) continue;
+                // host-compat-audit1: cj key is the name; dedupe first-wins
+                // so the picker and getSite agree on which entry a key means.
+                boolean dupName = false;
+                for (Source prev : out) {
+                    if (name.equals(prev.key)) { dupName = true; break; }
+                }
+                if (dupName) continue;
                 // extJson 只含非空字段。
                 JSONObject extObj = new JSONObject();
                 String detail = o.optString("detail", "").trim();
@@ -209,7 +253,8 @@ public class SpiderSources {
                 Site site = new Site(name, name, Site.TYPE_CMS, api, extObj.toString());
                 out.add(new Source(TYPE_CJ, name, name, site, null));
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            SpiderLog.log("host-compat-audit1 sources cj parse fail err=" + e);
         }
         return out;
     }

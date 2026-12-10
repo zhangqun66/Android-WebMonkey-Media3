@@ -2,6 +2,9 @@ package com.github.warren_bank.webmonkey.spider;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonPrimitive;
+
+import java.io.File;
 
 /**
  * 配置里的一个站点（最小版 Site bean，只抄数据模型，不抄 TVBox 的 ApiConfig 全文）。
@@ -45,7 +48,10 @@ public class Site {
             try {
                 this.ext = new Gson().fromJson(extJson, JsonElement.class);
             } catch (Throwable ignored) {
-                this.ext = null;
+                // host-compat-audit1: bare ext (plain path/URL/token) is not
+                // valid JSON; keep it as a plain string instead of dropping
+                // it to empty (callers no longer need to pre-quote it).
+                this.ext = new JsonPrimitive(extJson);
             }
         }
     }
@@ -76,6 +82,31 @@ public class Site {
         if (ext == null || ext.isJsonNull()) return "";
         if (ext.isJsonPrimitive()) return ext.getAsString();
         return ext.toString();
+    }
+
+    /**
+     * host-compat-audit1: resolve a plain-string ext that is explicitly
+     * relative ("./x.txt" / "../x.json") against the config file dir,
+     * same rule as spider/api paths. Only ./ ../ prefixes qualify, so
+     * URLs, absolute paths, JSON object/array ext and plain tokens are
+     * never rewritten; cookie-bearing ext forms stay byte-identical.
+     * Returns true when rewritten. Logs key only, never the ext value.
+     */
+    boolean resolveRelativeExt(File dir) {
+        if (dir == null || ext == null || !ext.isJsonPrimitive()) return false;
+        JsonPrimitive prim = ext.getAsJsonPrimitive();
+        if (!prim.isString()) return false;
+        String value = prim.getAsString();
+        if (value == null || !(value.startsWith("./") || value.startsWith("../"))) return false;
+        String resolved;
+        try {
+            resolved = new File(dir, value).getCanonicalPath();
+        } catch (Throwable ignored) {
+            resolved = new File(dir, value).getAbsolutePath();
+        }
+        ext = new JsonPrimitive(resolved);
+        SpiderLog.log("host-compat-audit1 ext relative resolved site=" + key);
+        return true;
     }
 
     public int getSearchable() {

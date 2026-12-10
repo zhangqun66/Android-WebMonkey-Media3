@@ -50,7 +50,16 @@ public class WmPySpider extends Spider {
 
     public void setSiteKey(String key) {
         siteKey = key == null ? "" : key;
+        // host-compat-audit1: instance reuse may set the key after
+        // init; push it into the live py object too (rebinds
+        // self.local to this site in base Spider.__setattr__).
+        if (pyModule != null && siteKey.length() > 0) injectSiteKey();
     }
+
+    // host-compat-audit1: true when the last callPythonMethod raised
+    // (vs legitimately returning empty), so searchContent only falls
+    // back to the 2-arg form on a real TypeError, not on empty hits.
+    private volatile boolean lastCallFailed = false;
     private Object jsonModule = null; 
 
     private Class<?> pythonClass;
@@ -64,25 +73,65 @@ public class WmPySpider extends Spider {
 
     @Override
     public void init(Context context, String extend) {
-        try { super.init(context, extend); } catch (Throwable ignored) {}
-
-        if (extend == null || extend.isEmpty()) {
-            extend = "/storage/emulated/0/lz/py/sy/apple.py";
+        try { super.init(context, extend); } catch (Throwable e) {
+            SpiderLog.log("host-compat-audit1 py super.init fail: " + e);
         }
-
-        File scriptFile = new File(extend);
-
+        // host-compat-audit1: accept the jar PyExternalSpider ext
+        // forms: plain script path, or JSON {"path":..., "extend":cfg}
+        // where cfg (string/object/array) is what py init(cfg) gets.
+        // Before this, a JSON ext was treated as a file path, the
+        // file "did not exist" and every call silently returned "".
+        String scriptPath = extend;
+        String cfg = extend;
+        if (extend != null && extend.trim().startsWith("{")) {
+            try {
+                JSONObject obj = new JSONObject(extend);
+                String path = obj.optString("path", "");
+                if (path.length() > 0) {
+                    scriptPath = path;
+                    Object rawCfg = obj.opt("extend");
+                    cfg = rawCfg == null || rawCfg == JSONObject.NULL ? ""
+                            : String.valueOf(rawCfg);
+                }
+            } catch (Throwable e) {
+                SpiderLog.log("host-compat-audit1 py ext json parse fail: " + e);
+            }
+        }
+        if (scriptPath == null || scriptPath.isEmpty()) {
+            scriptPath = "/storage/emulated/0/lz/py/sy/apple.py";
+            cfg = scriptPath;
+        }
+        File scriptFile = new File(scriptPath);
         try {
             initPythonEnv(context);
-            
-            if (scriptFile.exists()) {
-                loadExternalScript(extend);
-                injectSiteKey();
-                // 注入 TVBox 壳的代理能力给 Python
-                injectProxyCapability();
-                callPythonMethod("init", extend);
+            if (!scriptFile.isFile()) {
+                SpiderLog.log("host-compat-audit1 py script missing: "
+                        + scriptPath + " site=" + siteKey);
+                return;
             }
-        } catch (Throwable ignored) {
+            loadExternalScript(scriptPath);
+            if (pyModule == null) {
+                SpiderLog.log("host-compat-audit1 py module load failed: "
+                        + scriptPath + " site=" + siteKey);
+                return;
+            }
+            injectSiteKey();
+            // host-compat-audit1: base _wm_site_key() falls back to
+            // self.extend ending in .py; set it before init so a
+            // spider that does not call super().init() still has it.
+            try {
+                safeCallAttr(pyModule, "__setattr__", "extend", cfg);
+            } catch (Throwable e) {
+                SpiderLog.log("host-compat-audit1 py extend inject fail: " + e);
+            }
+            injectProxyCapability();
+            callPythonMethod("init", cfg);
+            SpiderLog.log("host-compat-audit1 py init done site=" + siteKey
+                    + " cfgLen=" + (cfg == null ? -1 : cfg.length())
+                    + " failed=" + lastCallFailed);
+        } catch (Throwable e) {
+            SpiderLog.log("host-compat-audit1 py init fail site=" + siteKey
+                    + " cause=" + causeText(e));
         }
     }
 
@@ -142,7 +191,11 @@ public class WmPySpider extends Spider {
             "        sys.path.append(path_to_add)\n" + 
             "    \n" +
             "    file_path = '" + escapedFilePath + "'\n" +
-            "    module_name = 'dynamic_spider_mod_" + Integer.toHexString(filePath.hashCode()) + "'\n" +
+            // host-compat-audit1: unique module name per instance so
+            // two sites running the same file (or a hash collision)
+            // do not share module-level state through sys.modules.
+            "    module_name = 'dynamic_spider_mod_" + Integer.toHexString(filePath.hashCode())
+                    + "_" + instanceId + "'\n" +
             "    \n" +
             "    spec = importlib.util.spec_from_file_location(module_name, file_path)\n" +
             "    if spec and spec.loader:\n" +
@@ -152,9 +205,21 @@ public class WmPySpider extends Spider {
             "    else:\n" +
             "        loaded_module = None\n" +
             "except Exception as e:\n" +
-            "    pass";
+            // host-compat-audit1: import errors were swallowed by
+            // "except: pass"; surface the traceback and stash it
+            // for the Java log line.
+            "    import traceback\n" +
+            "    traceback.print_exc()\n" +
+            "    load_error = traceback.format_exc()\n";
 
         safeCallAttr(builtins, "exec", loaderScript, globalsDict);
+        Object loadError = safeCallAttr(globalsDict, "get", "load_error");
+        if (loadError != null) {
+            String text = String.valueOf(loadError).replace('\n', ' ');
+            if (text.length() > 800) text = text.substring(0, 800);
+            SpiderLog.log("host-compat-audit1 py load error " + filePath
+                    + " : " + text);
+        }
         Object loadedModule = safeCallAttr(globalsDict, "get", "loaded_module");
 
         if (loadedModule == null) return;
@@ -195,24 +260,44 @@ public class WmPySpider extends Spider {
                 Method getProxyMethod = getClass().getMethod("getProxyUrl");
                 proxyUrl = (String) getProxyMethod.invoke(this);
             } catch (Throwable t) {
-                // 如果父类没有实现，兜底为默认格式
-                proxyUrl = "http://127.0.0.1:9978/proxy?do=py";
+                proxyUrl = "";
             }
-
-            if (proxyUrl != null && !proxyUrl.isEmpty()) {
+            // host-compat-audit1: fallback must use the port actually
+            // bound (9978 may be held by TVBox, we may be on 9979)
+            // and carry a routable siteKey; the old hardcoded
+            // 9978/no-siteKey URL could never be routed back here.
+            proxyUrl = rewriteProxyPort(proxyUrl);
+            if (proxyUrl == null || proxyUrl.isEmpty()
+                    || proxyUrl.indexOf("siteKey=") < 0) {
+                int port = SpiderProxyServer.getPort();
+                if (port <= 0) port = 9978;
+                String key = siteKey;
+                try {
+                    key = java.net.URLEncoder.encode(siteKey, "UTF-8");
+                } catch (Throwable ignored) {
+                }
+                proxyUrl = "http://127.0.0.1:" + port
+                        + "/proxy?do=py&siteKey=" + key;
+            }
+            if (!proxyUrl.isEmpty()) {
                 Object builtins = getModuleMethod.invoke(pythonInstance, "builtins");
-                String injectCode = "def _get_proxy(): return '" + proxyUrl + "'\n" +
+                String escaped = proxyUrl.replace("\\", "\\\\")
+                        .replace("'", "\\'");
+                String injectCode = "def _get_proxy(): return '" + escaped + "'\n" +
                                     "setattr(target, 'getProxyUrl', _get_proxy)";
                 Object localDict = safeCallAttr(builtins, "dict");
                 safeCallAttr(localDict, "__setitem__", "target", pyModule);
                 safeCallAttr(builtins, "exec", injectCode, localDict);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            SpiderLog.log("host-compat-audit1 py proxy inject fail: " + e);
         }
     }
 
     private String callPythonMethod(String funcName, Object... args) {
+        lastCallFailed = false;
         if (pyModule == null) {
+            lastCallFailed = true;
             SpiderLog.log("py-return-fix1 " + funcName + " pyModule null");
             return "";
         }
@@ -231,12 +316,42 @@ public class WmPySpider extends Spider {
                 if ("str".equals(typeName)) {
                     return rewriteProxyPort((String) toStringMethod.invoke(resultObj));
                 }
+                // host-compat-audit1: py returning None used to
+                // json.dumps into the literal string "null", which
+                // then reached the UI as a payload.
+                if ("NoneType".equals(typeName)) {
+                    SpiderLog.log("host-compat-audit1 py " + funcName
+                            + " returned None");
+                    return "";
+                }
                 SpiderLog.log("py-return-fix1 " + funcName + " type=" + typeName);
             } catch (Throwable ignored) {
             }
             if (jsonModule != null) {
-                Object jsonStrObj = callAttrMethod.invoke(jsonModule, "dumps", new Object[]{resultObj});
-                return rewriteProxyPort((String) toStringMethod.invoke(jsonStrObj));
+                try {
+                    Object jsonStrObj = callAttrMethod.invoke(jsonModule, "dumps", new Object[]{resultObj});
+                    return rewriteProxyPort((String) toStringMethod.invoke(jsonStrObj));
+                } catch (Throwable dumpsError) {
+                    // host-compat-audit1: dict/list holding bytes or
+                    // other non-JSON values (common in playerContent
+                    // headers) made the whole call return "". Retry
+                    // with default=str like tolerant hosts do.
+                    SpiderLog.log("host-compat-audit1 py " + funcName
+                            + " dumps fail, retry default=str: "
+                            + causeText(dumpsError));
+                    Object builtins = getModuleMethod.invoke(pythonInstance, "builtins");
+                    Object localDict = safeCallAttr(builtins, "dict");
+                    safeCallAttr(localDict, "__setitem__", "obj", resultObj);
+                    safeCallAttr(builtins, "exec",
+                            "import json\n"
+                            + "out = json.dumps(obj, ensure_ascii=False, default=str)",
+                            localDict);
+                    Object out = safeCallAttr(localDict, "get", "out");
+                    if (out != null) {
+                        return rewriteProxyPort(String.valueOf(out));
+                    }
+                    throw dumpsError;
+                }
             }
             return rewriteProxyPort((String) toStringMethod.invoke(resultObj));
         } catch (Throwable e) {
@@ -245,6 +360,7 @@ public class WmPySpider extends Spider {
             Throwable cause = (e instanceof java.lang.reflect.InvocationTargetException
                     && ((java.lang.reflect.InvocationTargetException) e).getTargetException() != null)
                     ? ((java.lang.reflect.InvocationTargetException) e).getTargetException() : e;
+            lastCallFailed = true;
             String msg = String.valueOf(cause);
             if (msg.length() > 500) msg = msg.substring(0, 500);
             SpiderLog.log("py-return-fix1 " + funcName + " fail: " + msg);
@@ -641,9 +757,40 @@ public class WmPySpider extends Spider {
 
     @Override
     public void destroy() {
-        // 销毁时通知 Python 清理本地缓存和内存
-        callPythonMethod("destroy");
+        if (pyModule != null) callPythonMethod("destroy");
         super.destroy();
+    }
+
+    // host-compat-audit1: FongMi Spider contract methods the py
+    // spider may override but the host never forwarded, so sniffing
+    // and live/danmaku/action hooks silently used base defaults.
+    // No @Override: harmless if a jar base class lacks one of them.
+    public boolean isVideoFormat(String url) {
+        if (pyModule == null) return false;
+        String out = callPythonMethod("isVideoFormat", url == null ? "" : url);
+        return "true".equalsIgnoreCase(out == null ? "" : out.trim());
+    }
+
+    public boolean manualVideoCheck() {
+        if (pyModule == null) return false;
+        String out = callPythonMethod("manualVideoCheck");
+        return "true".equalsIgnoreCase(out == null ? "" : out.trim());
+    }
+
+    public String liveContent(String url) {
+        if (pyModule == null) return "";
+        return callPythonMethod("liveContent", url == null ? "" : url);
+    }
+
+    public String action(String action) {
+        if (pyModule == null) return "";
+        return callPythonMethod("action", action == null ? "" : action);
+    }
+
+    public String getName() {
+        if (pyModule == null) return "Spider";
+        String out = callPythonMethod("getName");
+        return out == null || out.length() == 0 ? "Spider" : out;
     }
 
     // ========== 基础接口透传 ==========
@@ -673,7 +820,8 @@ public class WmPySpider extends Spider {
         } catch (Exception e) {
             pyExtend = extend;
         }
-        return callPythonMethod("categoryContent", tid, pg, filter, pyExtend);
+        return callPythonMethod("categoryContent", tid == null ? "" : tid,
+                pg == null || pg.length() == 0 ? "1" : pg, filter, pyExtend);
     }
 
 @Override
@@ -691,6 +839,8 @@ public class WmPySpider extends Spider {
 
             return callPythonMethod("detailContent", pyIds);
         } catch (Exception e) {
+            SpiderLog.log("host-compat-audit1 py detailContent convert fail: "
+                    + causeText(e));
             return "";
         }
     }
@@ -709,7 +859,10 @@ public class WmPySpider extends Spider {
     public String searchContent(String key, boolean quick, String pg) {
         String result = callPythonMethod("searchContent", key, quick,
                 (pg == null || pg.length() == 0) ? "1" : pg);
-        if (result == null || result.length() == 0) {
+        // host-compat-audit1: only a raised call (classic 2-arg
+        // spider TypeError) falls back; a legit empty result must
+        // not run the search a second time against the source.
+        if (lastCallFailed) {
             // py-compat-fix1: classic spiders define searchContent(key,
             // quick) only (TVBox calls the 2-arg form); the 3-arg call
             // raises TypeError and used to surface as empty search.
@@ -735,6 +888,7 @@ public class WmPySpider extends Spider {
         } catch (Throwable e) {
             pyVipFlags = new Object[0];
         }
-        return callPythonMethod("playerContent", flag, id, pyVipFlags);
+        return callPythonMethod("playerContent", flag == null ? "" : flag,
+                id == null ? "" : id, pyVipFlags);
     }
 }

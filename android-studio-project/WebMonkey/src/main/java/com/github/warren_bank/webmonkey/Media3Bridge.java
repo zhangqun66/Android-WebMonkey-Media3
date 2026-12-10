@@ -111,6 +111,12 @@ public final class Media3Bridge {
     CdrmMseStream.onChunk(mime, seq, base64);
   }
 
+  /** sniff-cdrm-js-fix2: hook diagnostics (host/mime/counts only). */
+  @JavascriptInterface
+  public void mseDiag(String msg) {
+    CdrmMseStream.onDiag(msg);
+  }
+
   private String mergeCookie(String url, String jsCookie) {
     String cookie = jsCookie == null ? "" : jsCookie;
 

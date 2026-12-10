@@ -1,6 +1,7 @@
 package com.github.warren_bank.webmonkey;
 
 import android.util.Base64;
+import android.webkit.ValueCallback;
 import android.webkit.WebView;
 
 import com.github.warren_bank.webmonkey.spider.SpiderLog;
@@ -44,6 +45,7 @@ public final class CdrmMseStream {
     final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<byte[]>();
     long bytes = 0L;
     int chunks = 0;
+    int lastSeq = 0;
   }
 
   private static final Track VIDEO = new Track();
@@ -67,12 +69,13 @@ public final class CdrmMseStream {
     if (!isCdrmUrl(mediaUrl)) return;
     resetTracks();
     active = true;
+    droppedLogged = false;
     SpiderLog.log("sniff-cdrm-js prepare page kept alive");
   }
 
   private static void resetTracks() {
-    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; }
-    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; }
+    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; VIDEO.lastSeq = 0; }
+    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; AUDIO.lastSeq = 0; }
   }
 
   /**
@@ -86,19 +89,45 @@ public final class CdrmMseStream {
       return false;
     }
     active = true;
-    page.post(new Runnable() {
-      @Override public void run() {
-        try {
-          WebView p = pageRef == null ? null : pageRef.get();
-          if (p != null) {
-            p.evaluateJavascript(
-                "window.__wmCdrm?window.__wmCdrm.start():'no-hook'", null);
-          }
-        } catch (Throwable ignored) {}
-      }
-    });
+    // sniff-cdrm-js-fix2: re-inject first (hook may have missed
+    // this document), then start with the return value logged --
+    // sent=0 / no-hook was invisible before. Retry twice while
+    // no chunk has arrived (page player may start late, or the
+    // player iframe only gets the postMessage broadcast once
+    // its document exists). Re-flushes are deduped by seq.
+    try { Media3Injector.inject(page); } catch (Throwable ignored) {}
+    evalStart(page, 300L);
+    evalStart(page, 2000L);
+    evalStart(page, 5000L);
     SpiderLog.log("sniff-cdrm-js start forwarding");
     return true;
+  }
+
+  private static void evalStart(final WebView page, long delayMs) {
+    page.postDelayed(new Runnable() {
+      @Override public void run() {
+        if (!active) return;
+        synchronized (VIDEO) { if (VIDEO.chunks > 0) return; }
+        try {
+          page.evaluateJavascript(
+              "window.__wmCdrm?window.__wmCdrm.start():'no-hook host='+location.hostname",
+              new ValueCallback<String>() {
+                @Override public void onReceiveValue(String value) {
+                  SpiderLog.log("sniff-cdrm-js start result=" + value);
+                }
+              });
+        } catch (Throwable e) {
+          SpiderLog.log("sniff-cdrm-js start eval fail " + e);
+        }
+      }
+    }, delayMs);
+  }
+
+  /** sniff-cdrm-js-fix2: page hook diagnostics to spider-debug. */
+  public static void onDiag(String msg) {
+    if (msg == null) return;
+    String clean = msg.length() > 240 ? msg.substring(0, 240) : msg;
+    SpiderLog.log("sniff-cdrm-js diag " + clean);
   }
 
   public static void stop() {
@@ -125,8 +154,17 @@ public final class CdrmMseStream {
   }
 
   /** Bridge entry: one descrambled fMP4 chunk from the page. */
+  private static volatile boolean droppedLogged = false;
+
   public static void onChunk(String mime, int seq, String base64) {
-    if (!active || base64 == null || base64.length() == 0) return;
+    if (!active || base64 == null || base64.length() == 0) {
+      if (!droppedLogged) {
+        droppedLogged = true;
+        SpiderLog.log("sniff-cdrm-js chunk dropped active=" + active
+            + " seq=" + seq);
+      }
+      return;
+    }
     final byte[] data;
     try {
       data = Base64.decode(base64, Base64.DEFAULT);
@@ -140,6 +178,10 @@ public final class CdrmMseStream {
     boolean isInit = data.length > 8
         && data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p';
     synchronized (track) {
+      // sniff-cdrm-js-fix2: start retries re-flush init+recent;
+      // drop seq already queued so mpv never sees duplicates.
+      if (seq > 0 && seq <= track.lastSeq && track.chunks > 0) return;
+      if (seq > track.lastSeq) track.lastSeq = seq;
       if (isInit) {
         track.init = data;
         track.queue.clear();

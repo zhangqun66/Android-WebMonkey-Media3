@@ -4,6 +4,7 @@ import com.github.warren_bank.webmonkey.R;
 import com.github.warren_bank.webmonkey.settings.SettingsUtils;
 import com.github.warren_bank.webmonkey.settings.WebViewSettingsMgr;
 import com.github.warren_bank.webmonkey.spider.SpiderCookieBridge;
+import com.github.warren_bank.webmonkey.spider.SpiderLog;
 
 import at.pardus.android.webview.gm.run.WebViewClientGm;
 import at.pardus.android.webview.gm.run.WebViewGm;
@@ -22,6 +23,8 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -93,7 +96,10 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     }
     injectAntiWebdriver(view);
     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
+    // sniff-cdrm-js-fix2: 同步注 + 400ms 再注，document 还没建好
+    // 时第一次会丢，第二次补上（脚本幂等）。
     Media3Injector.inject(view);
+    Media3Injector.inject(view, 400);
     // 导航栏：新页开始加载，刷后退/前进置灰和锁图标（只刷当前标签）。
     notifyNavBar(view);
   }
@@ -105,6 +111,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     injectAntiWebdriver(view);
     // Media3：DOM 就绪后再注一次（幂等），单页应用跳转也覆盖。
     Media3Injector.inject(view, 150);
+    Media3Injector.inject(view, 1200);
     // 导航栏：页面加载完，刷后退/前进置灰和锁图标（只刷当前标签）。
     notifyNavBar(view);
     // 历史记录：页面加载完记一条，标题这时一般已经到了。
@@ -211,14 +218,20 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     }
     try {
       if (request == null) return null;
-      if (!request.isForMainFrame()) return null;
       if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
       android.net.Uri uri = request.getUrl();
       if (uri == null) return null;
       String scheme = uri.getScheme();
       if (scheme == null
               || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) return null;
-      return fetchWithoutXRequestedWith(request);
+      // sniff-cdrm-js-fix2: cctv/cntv 的播放器多半在跨域 iframe
+      // 里，主框架 evaluateJavascript 注不进去、postMessage 广播
+      // 也要子框架先有 hook。所以 cctv/cntv 的 HTML 文档（主框架
+      // + iframe）都接手重发，把 hook 写进 <head> 最前面，页面
+      // 任何脚本跑之前 hook 就在。其他站仍只接手主文档。
+      boolean cdrmDoc = isCctvHost(uri.getHost()) && isHtmlDocument(request);
+      if (!request.isForMainFrame() && !cdrmDoc) return null;
+      return fetchWithoutXRequestedWith(request, cdrmDoc);
     } catch (Throwable ignored) {
       return null;
     }
@@ -229,7 +242,38 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
    * 成功返回 WebResourceResponse；任何失败返回 null（= 不拦截）。
    * 成功时不断开连接——流的读取权交给 WebView，读完它会关流。
    */
+  private static boolean isCctvHost(String host) {
+    if (host == null) return false;
+    String h = host.toLowerCase(java.util.Locale.US);
+    // fix2: tv.cctv.com is .com, player hosts may be .cn.
+    return h.equals("cctv.com") || h.endsWith(".cctv.com")
+        || h.equals("cctv.cn") || h.endsWith(".cctv.cn")
+        || h.equals("cntv.com") || h.endsWith(".cntv.com")
+        || h.equals("cntv.cn") || h.endsWith(".cntv.cn");
+  }
+
+  private static boolean isHtmlDocument(WebResourceRequest request) {
+    try {
+      Map<String, String> headers = request.getRequestHeaders();
+      if (headers == null) return request.isForMainFrame();
+      for (Map.Entry<String, String> e : headers.entrySet()) {
+        if (e.getKey() == null || e.getValue() == null) continue;
+        String k = e.getKey().toLowerCase(java.util.Locale.US);
+        String v = e.getValue().toLowerCase(java.util.Locale.US);
+        if (k.equals("accept") && v.contains("text/html")) return true;
+        if (k.equals("sec-fetch-dest")
+            && (v.contains("document") || v.contains("iframe"))) return true;
+      }
+    } catch (Throwable ignored) {}
+    return request.isForMainFrame();
+  }
+
   private WebResourceResponse fetchWithoutXRequestedWith(WebResourceRequest request) {
+    return fetchWithoutXRequestedWith(request, false);
+  }
+
+  private WebResourceResponse fetchWithoutXRequestedWith(WebResourceRequest request,
+      boolean injectCdrmHook) {
     HttpURLConnection conn = null;
     try {
       String urlStr = request.getUrl().toString();
@@ -311,6 +355,28 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
         }
       }
       InputStream in = conn.getInputStream();
+      if (injectCdrmHook && mimeType.toLowerCase(java.util.Locale.US).contains("html")) {
+        // sniff-cdrm-js-fix2: inline hook 会被页面 CSP 挡掉，
+        // 这类文档去掉 CSP 头（只 cctv/cntv HTML）。
+        respHeaders.remove("Content-Security-Policy");
+        respHeaders.remove("content-security-policy");
+        respHeaders.remove("Content-Security-Policy-Report-Only");
+        respHeaders.remove("content-security-policy-report-only");
+        byte[] body = readAllCapped(in, 6 * 1024 * 1024);
+        if (body != null) {
+          byte[] injected = injectCdrmHookIntoHtml(body, encoding, urlStr);
+          return new WebResourceResponse(mimeType, encoding, 200, "OK",
+              respHeaders, new ByteArrayInputStream(injected));
+        }
+        // body 太大读不完：流已消费，只能把读到的部分还回去会截断
+        // 页面，所以这种情况上面 readAllCapped 返回 null 前已读
+        // 满上限——直接返回已读字节同样截断。实际 cctv 文档远小
+        // 于上限，这里兜底返回空流让 WebView 显示错误而不是乱码。
+        SpiderLog.log("sniff-cdrm-js diag html too big, no inject url-host="
+            + request.getUrl().getHost());
+        return new WebResourceResponse(mimeType, encoding, 200, "OK",
+            respHeaders, new ByteArrayInputStream(new byte[0]));
+      }
       // 注意：4 参数的 WebResourceResponse 构造器不存在，要用 6 参数版
       //（mimeType、encoding、状态码、原因短语、响应头、流）。
       return new WebResourceResponse(mimeType, encoding, 200, "OK", respHeaders, in);
@@ -319,6 +385,55 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
         try { conn.disconnect(); } catch (Throwable ignored) {}
       }
       return null;
+    }
+  }
+
+  private static byte[] readAllCapped(InputStream in, int cap) {
+    try {
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      byte[] buf = new byte[16384];
+      int n;
+      while ((n = in.read(buf)) > 0) {
+        out.write(buf, 0, n);
+        if (out.size() > cap) return null;
+      }
+      return out.toByteArray();
+    } catch (Throwable e) {
+      return null;
+    } finally {
+      try { in.close(); } catch (Throwable ignored) {}
+    }
+  }
+
+  /** sniff-cdrm-js-fix2: hook 写进 <head> 最前面（document-start）。 */
+  private byte[] injectCdrmHookIntoHtml(byte[] body, String encoding, String urlStr) {
+    try {
+      String script = Media3Injector.getScriptSource(context);
+      if (script == null || script.length() == 0) return body;
+      String html = new String(body, encoding);
+      String safe = script.replace("</script", "<\\/script");
+      String tag = "<script>try{window.__wm3Src="
+          + org.json.JSONObject.quote(script) + ";}catch(e){}"
+          + safe + "</script>";
+      String lower = html.toLowerCase(java.util.Locale.US);
+      int head = lower.indexOf("<head");
+      int insertAt = -1;
+      if (head >= 0) {
+        int gt = html.indexOf('>', head);
+        if (gt >= 0) insertAt = gt + 1;
+      }
+      if (insertAt < 0) {
+        int firstScript = lower.indexOf("<script");
+        insertAt = firstScript >= 0 ? firstScript : 0;
+      }
+      String out = html.substring(0, insertAt) + tag + html.substring(insertAt);
+      SpiderLog.log("sniff-cdrm-js diag html hook injected host="
+          + android.net.Uri.parse(urlStr).getHost()
+          + " at=" + insertAt + " bytes=" + body.length);
+      return out.getBytes(encoding);
+    } catch (Throwable e) {
+      SpiderLog.log("sniff-cdrm-js diag html inject fail " + e);
+      return body;
     }
   }
 

@@ -1078,6 +1078,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     private void resolveEpisode(String targetEpUrlIn, final int targetIndex) {
+        // sniff-cdrm-js-fix2: direct sniffed play (incl. cdrm proxy
+        // stream) has no spider site; resolving it only produced
+        // site-not-found dialogs over a playing stream.
+        if (forceMpvEngine && siteKey.length() == 0 && playUrl.length() > 0) {
+            SpiderLog.log("sniff-cdrm-js skip resolve direct play");
+            return;
+        }
         // bili-quality-fix2：ep id 带多档 acceptQuality 时，按记住的偏好
         // 档位把该档排到首位再解析（蜘蛛只回首档清单）；没偏好/档不在
         // 列表里就原样。日志打档数与当前档，不打 cookie。

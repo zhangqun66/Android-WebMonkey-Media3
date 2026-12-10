@@ -4,9 +4,9 @@
     var api = window.WebMonkeyMedia3;
     if (!api) return;
 
-    var st = { net: [], last: '', lastTs: 0, gestureAt: 0, tries: {}, auto: false };
+    var st = { net: [], last: '', lastTs: 0, gestureAt: 0, tries: {}, auto: false, enabled: true };
     try {
-      if (!api.enabled()) return;
+      st.enabled = !!api.enabled();
       st.auto = !!api.autoHandoff();
     } catch (e) {}
     window.__wm3 = st;
@@ -56,14 +56,18 @@
        hls.js transmux 成 fMP4 喂 MSE。拦截 appendBuffer 拿到解扰后
        的 init+媒体块，转发给原生播放器（本地代理 -> mpv）。
        只在 cctv/cntv 域名装 hook，其他站零开销。 */
-    var isCctv = /(^|\.)(cctv|cntv)\.cn$/i.test(location.hostname || '');
+    var isCctv = /(^|\.)(cctv|cntv)\.(com|cn)$/i.test(location.hostname || ''); // fix2: tv.cctv.com is .com
     function isCdrm(u) {
       if (!isHttp(u)) return false;
       var path = u.split('?')[0].toLowerCase();
       return path.indexOf('cdrmld') >= 0 || path.indexOf('/cdrm') >= 0;
     }
-    if (isCctv && window.MediaSource && window.SourceBuffer && api.mseChunk) {
-      var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] } };
+    function cdrmDiag(msg) {
+      try { if (api.mseDiag) api.mseDiag(String(msg).slice(0, 220)); } catch (e) {}
+    }
+    if (isCctv) {
+      var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] },
+                   sb: 0, appends: 0, bytes: 0, diagAt: 0 };
       function cdrmTrack(mime) {
         return /audio/i.test(mime || '') ? 'audio' : 'video';
       }
@@ -75,14 +79,49 @@
         return btoa(out);
       }
       function cdrmSend(mime, seq, bytes) {
-        try { api.mseChunk(mime || '', seq, cdrmB64(bytes)); } catch (e) {}
+        try { api.mseChunk(mime || '', seq, cdrmB64(bytes)); } catch (e) {
+          cdrmDiag('send fail ' + e);
+        }
+      }
+      function cdrmVideos() {
+        var out = [];
+        try {
+          var vs = document.querySelectorAll('video');
+          for (var i = 0; i < vs.length; i++) {
+            var v = vs[i];
+            out.push('paused=' + v.paused + ' ready=' + v.readyState
+              + ' src=' + String(v.currentSrc || v.src || '').slice(0, 48));
+          }
+        } catch (e) {}
+        return out.join(' | ') || 'none';
+      }
+      function cdrmStatus() {
+        return 'host=' + location.hostname + ' top=' + (window.top === window)
+          + ' mse=' + !!window.MediaSource + ' sb=' + cdrm.sb
+          + ' appends=' + cdrm.appends + ' bytes=' + cdrm.bytes
+          + ' initV=' + !!cdrm.init.video + ' initA=' + !!cdrm.init.audio
+          + ' recentV=' + cdrm.recent.video.length
+          + ' recentA=' + cdrm.recent.audio.length
+          + ' on=' + cdrm.on + ' videos=[' + cdrmVideos() + ']';
+      }
+      function cdrmBroadcast(action) {
+        try {
+          var fs = document.querySelectorAll('iframe');
+          for (var i = 0; i < fs.length; i++) {
+            try { fs[i].contentWindow.postMessage({ __wmCdrm: action }, '*'); } catch (e) {}
+          }
+        } catch (e) {}
       }
       window.__wmCdrm = {
         start: function () {
           cdrm.on = true;
+          cdrmBroadcast('start');
           try {
             var vs = document.querySelectorAll('video');
-            for (var i = 0; i < vs.length; i++) { vs[i].muted = true; }
+            for (var i = 0; i < vs.length; i++) {
+              vs[i].muted = true;
+              if (vs[i].paused) { var pr = vs[i].play(); if (pr && pr.catch) pr.catch(function () {}); }
+            }
           } catch (e) {}
           var sent = 0;
           ['video', 'audio'].forEach(function (tr) {
@@ -93,51 +132,81 @@
               cdrmSend(rec[j].mime, rec[j].seq, rec[j].data); sent++;
             }
           });
-          return 'ok sent=' + sent;
+          cdrmDiag('start sent=' + sent + ' ' + cdrmStatus());
+          return 'ok sent=' + sent + ' ' + cdrmStatus();
         },
         stop: function () {
           cdrm.on = false;
+          cdrmBroadcast('stop');
           try {
             var vs = document.querySelectorAll('video');
             for (var i = 0; i < vs.length; i++) { vs[i].muted = false; }
           } catch (e) {}
           return 'ok';
-        }
+        },
+        status: function () { return cdrmStatus(); }
       };
       try {
-        var _addSB = MediaSource.prototype.addSourceBuffer;
-        MediaSource.prototype.addSourceBuffer = function (mime) {
-          var sb = _addSB.apply(this, arguments);
-          try { sb.__wmMime = mime || ''; } catch (e) {}
-          return sb;
-        };
-        var _append = SourceBuffer.prototype.appendBuffer;
-        SourceBuffer.prototype.appendBuffer = function (data) {
+        window.addEventListener('message', function (ev) {
           try {
-            var bytes;
-            if (data instanceof ArrayBuffer) bytes = new Uint8Array(data.slice(0));
-            else if (ArrayBuffer.isView(data)) {
-              bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
-            }
-            if (bytes && bytes.length) {
-              var mime = this.__wmMime || '';
-              var tr = cdrmTrack(mime);
-              var seq = ++cdrm.seq;
-              var isInit = bytes.length > 8 && bytes[4] === 0x66 && bytes[5] === 0x74
-                && bytes[6] === 0x79 && bytes[7] === 0x70;
-              if (isInit) {
-                cdrm.init[tr] = { mime: mime, seq: seq, data: bytes };
-                cdrm.recent[tr] = [];
-              } else {
-                cdrm.recent[tr].push({ mime: mime, seq: seq, data: bytes });
-                while (cdrm.recent[tr].length > 4) cdrm.recent[tr].shift();
-              }
-              if (cdrm.on) cdrmSend(mime, seq, bytes);
-            }
+            if (!ev.data || !ev.data.__wmCdrm) return;
+            if (ev.data.__wmCdrm === 'start' && !cdrm.on) window.__wmCdrm.start();
+            if (ev.data.__wmCdrm === 'stop' && cdrm.on) window.__wmCdrm.stop();
           } catch (e) {}
-          return _append.apply(this, arguments);
-        };
+        }, false);
       } catch (e) {}
+      cdrmDiag('hook installed ' + cdrmStatus()
+        + ' mseChunk=' + !!api.mseChunk + ' enabled=' + st.enabled);
+      try {
+        var MS = window.MediaSource || window.ManagedMediaSource;
+        if (MS && MS.prototype && MS.prototype.addSourceBuffer
+            && window.SourceBuffer && SourceBuffer.prototype.appendBuffer) {
+          var _addSB = MS.prototype.addSourceBuffer;
+          MS.prototype.addSourceBuffer = function (mime) {
+            var sb = _addSB.apply(this, arguments);
+            try { sb.__wmMime = mime || ''; } catch (e) {}
+            cdrm.sb++;
+            cdrmDiag('addSourceBuffer mime=' + mime + ' ' + cdrmStatus());
+            return sb;
+          };
+          var _append = SourceBuffer.prototype.appendBuffer;
+          SourceBuffer.prototype.appendBuffer = function (data) {
+            try {
+              var bytes;
+              if (data instanceof ArrayBuffer) bytes = new Uint8Array(data.slice(0));
+              else if (ArrayBuffer.isView(data)) {
+                bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+              }
+              if (bytes && bytes.length) {
+                var mime = this.__wmMime || '';
+                var tr = cdrmTrack(mime);
+                var seq = ++cdrm.seq;
+                cdrm.appends++;
+                cdrm.bytes += bytes.length;
+                var isInit = bytes.length > 8 && bytes[4] === 0x66 && bytes[5] === 0x74
+                  && bytes[6] === 0x79 && bytes[7] === 0x70;
+                if (isInit) {
+                  cdrm.init[tr] = { mime: mime, seq: seq, data: bytes };
+                  cdrm.recent[tr] = [];
+                  cdrmDiag('init-seen track=' + tr + ' bytes=' + bytes.length + ' mime=' + mime);
+                } else {
+                  cdrm.recent[tr].push({ mime: mime, seq: seq, data: bytes });
+                  while (cdrm.recent[tr].length > 4) cdrm.recent[tr].shift();
+                }
+                if (cdrm.appends <= 3 || now() - cdrm.diagAt > 10000) {
+                  cdrm.diagAt = now();
+                  cdrmDiag('append n=' + cdrm.appends + ' track=' + tr
+                    + ' bytes=' + bytes.length + ' init=' + isInit + ' on=' + cdrm.on);
+                }
+                if (cdrm.on) cdrmSend(mime, seq, bytes);
+              }
+            } catch (e) { cdrmDiag('append hook fail ' + e); }
+            return _append.apply(this, arguments);
+          };
+        } else {
+          cdrmDiag('no MSE in this frame ' + cdrmStatus());
+        }
+      } catch (e) { cdrmDiag('hook fail ' + e); }
     }
 
     function netBest() {
@@ -173,6 +242,7 @@
 
     function handoff(v) {
       if (!v || v.tagName !== 'VIDEO') return false;
+      if (!st.enabled) return false;
       if (!userWants() && !st.auto) return false;
       var url = pick(v);
       if (!url) return false;

@@ -241,6 +241,9 @@
     }
 
     function handoff(v) {
+      // sniff-cdrm-js-fix3: cctv/cntv 不拦 play()，原始网页播放
+      // 照常；原生转发只从嗅探列表/菜单手动触发，失败回网页。
+      if (isCctv) return false;
       if (!v || v.tagName !== 'VIDEO') return false;
       if (!st.enabled) return false;
       if (!userWants() && !st.auto) return false;

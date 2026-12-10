@@ -1,0 +1,204 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java
+index 5afb041..53b50dd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java
+@@ -61,16 +61,6 @@ public final class Media3Injector {
+     }
+   }
+ 
+-  /** sniff-cdrm-js-fix2: raw script for document-head injection
+-   *  into cctv/cntv HTML (main frame and player iframe alike),
+-   *  so the MSE hook exists before any page script runs. */
+-  public static String getScriptSource(Context context) {
+-    if (cachedScript == null && context != null) {
+-      cachedScript = readRaw(context);
+-    }
+-    return cachedScript;
+-  }
+-
+   private static String getWrappedScript(Context context) {
+     if (cachedWrapped != null) return cachedWrapped;
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 7d64873..6ccf278 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -23,8 +23,6 @@ import android.webkit.WebResourceRequest;
+ import android.webkit.WebResourceResponse;
+ import android.webkit.WebView;
+ 
+-import java.io.ByteArrayInputStream;
+-import java.io.ByteArrayOutputStream;
+ import java.io.InputStream;
+ import java.net.HttpURLConnection;
+ import java.net.URL;
+@@ -109,9 +107,11 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     applyPluginIncognitoGate(view);
+     super.onPageFinished(view, url);
+     injectAntiWebdriver(view);
+-    // Media3：DOM 就绪后再注一次（幂等），单页应用跳转也覆盖。
+-    Media3Injector.inject(view, 150);
+-    Media3Injector.inject(view, 1200);
++    // sniff-cdrm-js-fix3: cctv/cntv 只在 onPageStarted 注 hook，
++    // 加载完不再注，免得打扰页面自己的播放器；其他站照旧。
++    if (!isCctvUrl(url)) {
++      Media3Injector.inject(view, 150);
++    }
+     // 导航栏：页面加载完，刷后退/前进置灰和锁图标（只刷当前标签）。
+     notifyNavBar(view);
+     // 历史记录：页面加载完记一条，标题这时一般已经到了。
+@@ -224,14 +224,13 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+       String scheme = uri.getScheme();
+       if (scheme == null
+               || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) return null;
+-      // sniff-cdrm-js-fix2: cctv/cntv 的播放器多半在跨域 iframe
+-      // 里，主框架 evaluateJavascript 注不进去、postMessage 广播
+-      // 也要子框架先有 hook。所以 cctv/cntv 的 HTML 文档（主框架
+-      // + iframe）都接手重发，把 hook 写进 <head> 最前面，页面
+-      // 任何脚本跑之前 hook 就在。其他站仍只接手主文档。
+-      boolean cdrmDoc = isCctvHost(uri.getHost()) && isHtmlDocument(request);
+-      if (!request.isForMainFrame() && !cdrmDoc) return null;
+-      return fetchWithoutXRequestedWith(request, cdrmDoc);
++      // sniff-cdrm-js-fix3: cctv/cntv 一律不接手（主文档和 iframe
++      // 都不重发 HTML、不动 CSP），页面完全按原始方式加载播放；
++      // hook 只靠 onPageStarted 注入，注不上就只是没原生转发，
++      // 网页播放不受影响。其他站仍只接手主文档去 X-Requested-With。
++      if (isCctvHost(uri.getHost())) return null;
++      if (!request.isForMainFrame()) return null;
++      return fetchWithoutXRequestedWith(request);
+     } catch (Throwable ignored) {
+       return null;
+     }
+@@ -252,28 +251,15 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+         || h.equals("cntv.cn") || h.endsWith(".cntv.cn");
+   }
+ 
+-  private static boolean isHtmlDocument(WebResourceRequest request) {
++  private static boolean isCctvUrl(String url) {
+     try {
+-      Map<String, String> headers = request.getRequestHeaders();
+-      if (headers == null) return request.isForMainFrame();
+-      for (Map.Entry<String, String> e : headers.entrySet()) {
+-        if (e.getKey() == null || e.getValue() == null) continue;
+-        String k = e.getKey().toLowerCase(java.util.Locale.US);
+-        String v = e.getValue().toLowerCase(java.util.Locale.US);
+-        if (k.equals("accept") && v.contains("text/html")) return true;
+-        if (k.equals("sec-fetch-dest")
+-            && (v.contains("document") || v.contains("iframe"))) return true;
+-      }
+-    } catch (Throwable ignored) {}
+-    return request.isForMainFrame();
++      return url != null && isCctvHost(android.net.Uri.parse(url).getHost());
++    } catch (Throwable ignored) {
++      return false;
++    }
+   }
+ 
+   private WebResourceResponse fetchWithoutXRequestedWith(WebResourceRequest request) {
+-    return fetchWithoutXRequestedWith(request, false);
+-  }
+-
+-  private WebResourceResponse fetchWithoutXRequestedWith(WebResourceRequest request,
+-      boolean injectCdrmHook) {
+     HttpURLConnection conn = null;
+     try {
+       String urlStr = request.getUrl().toString();
+@@ -355,28 +341,6 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+         }
+       }
+       InputStream in = conn.getInputStream();
+-      if (injectCdrmHook && mimeType.toLowerCase(java.util.Locale.US).contains("html")) {
+-        // sniff-cdrm-js-fix2: inline hook 会被页面 CSP 挡掉，
+-        // 这类文档去掉 CSP 头（只 cctv/cntv HTML）。
+-        respHeaders.remove("Content-Security-Policy");
+-        respHeaders.remove("content-security-policy");
+-        respHeaders.remove("Content-Security-Policy-Report-Only");
+-        respHeaders.remove("content-security-policy-report-only");
+-        byte[] body = readAllCapped(in, 6 * 1024 * 1024);
+-        if (body != null) {
+-          byte[] injected = injectCdrmHookIntoHtml(body, encoding, urlStr);
+-          return new WebResourceResponse(mimeType, encoding, 200, "OK",
+-              respHeaders, new ByteArrayInputStream(injected));
+-        }
+-        // body 太大读不完：流已消费，只能把读到的部分还回去会截断
+-        // 页面，所以这种情况上面 readAllCapped 返回 null 前已读
+-        // 满上限——直接返回已读字节同样截断。实际 cctv 文档远小
+-        // 于上限，这里兜底返回空流让 WebView 显示错误而不是乱码。
+-        SpiderLog.log("sniff-cdrm-js diag html too big, no inject url-host="
+-            + request.getUrl().getHost());
+-        return new WebResourceResponse(mimeType, encoding, 200, "OK",
+-            respHeaders, new ByteArrayInputStream(new byte[0]));
+-      }
+       // 注意：4 参数的 WebResourceResponse 构造器不存在，要用 6 参数版
+       //（mimeType、encoding、状态码、原因短语、响应头、流）。
+       return new WebResourceResponse(mimeType, encoding, 200, "OK", respHeaders, in);
+@@ -388,55 +352,6 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     }
+   }
+ 
+-  private static byte[] readAllCapped(InputStream in, int cap) {
+-    try {
+-      ByteArrayOutputStream out = new ByteArrayOutputStream();
+-      byte[] buf = new byte[16384];
+-      int n;
+-      while ((n = in.read(buf)) > 0) {
+-        out.write(buf, 0, n);
+-        if (out.size() > cap) return null;
+-      }
+-      return out.toByteArray();
+-    } catch (Throwable e) {
+-      return null;
+-    } finally {
+-      try { in.close(); } catch (Throwable ignored) {}
+-    }
+-  }
+-
+-  /** sniff-cdrm-js-fix2: hook 写进 <head> 最前面（document-start）。 */
+-  private byte[] injectCdrmHookIntoHtml(byte[] body, String encoding, String urlStr) {
+-    try {
+-      String script = Media3Injector.getScriptSource(context);
+-      if (script == null || script.length() == 0) return body;
+-      String html = new String(body, encoding);
+-      String safe = script.replace("</script", "<\\/script");
+-      String tag = "<script>try{window.__wm3Src="
+-          + org.json.JSONObject.quote(script) + ";}catch(e){}"
+-          + safe + "</script>";
+-      String lower = html.toLowerCase(java.util.Locale.US);
+-      int head = lower.indexOf("<head");
+-      int insertAt = -1;
+-      if (head >= 0) {
+-        int gt = html.indexOf('>', head);
+-        if (gt >= 0) insertAt = gt + 1;
+-      }
+-      if (insertAt < 0) {
+-        int firstScript = lower.indexOf("<script");
+-        insertAt = firstScript >= 0 ? firstScript : 0;
+-      }
+-      String out = html.substring(0, insertAt) + tag + html.substring(insertAt);
+-      SpiderLog.log("sniff-cdrm-js diag html hook injected host="
+-          + android.net.Uri.parse(urlStr).getHost()
+-          + " at=" + insertAt + " bytes=" + body.length);
+-      return out.getBytes(encoding);
+-    } catch (Throwable e) {
+-      SpiderLog.log("sniff-cdrm-js diag html inject fail " + e);
+-      return body;
+-    }
+-  }
+-
+   @Override
+   public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
+     if (context.getString(R.string.pref_run_at_document_end_implementation_key).equals(key)) {
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 00e9f52..3357431 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -241,6 +241,9 @@
+     }
+ 
+     function handoff(v) {
++      // sniff-cdrm-js-fix3: cctv/cntv 不拦 play()，原始网页播放
++      // 照常；原生转发只从嗅探列表/菜单手动触发，失败回网页。
++      if (isCctv) return false;
+       if (!v || v.tagName !== 'VIDEO') return false;
+       if (!st.enabled) return false;
+       if (!userWants() && !st.auto) return false;

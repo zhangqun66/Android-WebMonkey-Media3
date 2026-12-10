@@ -61,16 +61,6 @@ public final class Media3Injector {
     }
   }
 
-  /** sniff-cdrm-js-fix2: raw script for document-head injection
-   *  into cctv/cntv HTML (main frame and player iframe alike),
-   *  so the MSE hook exists before any page script runs. */
-  public static String getScriptSource(Context context) {
-    if (cachedScript == null && context != null) {
-      cachedScript = readRaw(context);
-    }
-    return cachedScript;
-  }
-
   private static String getWrappedScript(Context context) {
     if (cachedWrapped != null) return cachedWrapped;
 

@@ -8,6 +8,7 @@ import com.github.catvod.crawler.Spider;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
@@ -321,11 +322,20 @@ public class SpiderProxyServer {
                 // and make our own call (not registered, one-off).
                 return callGated(siteKey, spider, params, key, null);
             }
+            Object[] result = null;
             try {
-                return callGated(siteKey, spider, params, key, mine);
+                result = callGated(siteKey, spider, params, key, mine);
+                return result;
             } finally {
-                inFlight.remove(key, mine);
-                mine.done.countDown();
+                // py-proxy-fix13: a recording stream finishes the
+                // single-flight (shared copy + latch) at EOF, so a
+                // duplicate warm/player request waits for the same
+                // segment instead of re-hitting upstream.
+                if (result == null || result.length < 3
+                        || !(result[2] instanceof RecordingInputStream)) {
+                    inFlight.remove(key, mine);
+                    mine.done.countDown();
+                }
             }
         }
 
@@ -340,6 +350,7 @@ public class SpiderProxyServer {
                 gate = raced != null ? raced : fresh;
             }
             acquire(gate, playlist);
+            boolean gateHeldByStream = false;
             try {
                 Object[] rs = materialize(callWithRetry(siteKey, spider, params),
                         playlist);
@@ -367,10 +378,25 @@ public class SpiderProxyServer {
                 if (isShareable(rs)) {
                     cachePut(key, rs, playlist);
                     if (mine != null) mine.shared = copyResult(rs);
+                } else if (!playlist && statusOf(rs) == 200
+                        && rs.length > 2 && rs[2] instanceof InputStream
+                        && !(rs[2] instanceof ByteArrayInputStream)) {
+                    // py-proxy-fix13: streamed segment. Record while
+                    // the player reads (cache + single-flight copy
+                    // at EOF) and keep the segment gate held until
+                    // EOF/close: the call itself now returns in
+                    // ms, so releasing here would let parallel
+                    // segment downloads hammer upstream (fix9 599).
+                    RecordingInputStream rec = new RecordingInputStream(
+                            (InputStream) rs[2], key, rs, mine, gate);
+                    Object[] copy = copyResult(rs);
+                    copy[2] = rec;
+                    gateHeldByStream = true;
+                    return copy;
                 }
                 return rs;
             } finally {
-                release(gate, playlist);
+                if (!gateHeldByStream) release(gate, playlist);
             }
         }
 
@@ -609,6 +635,81 @@ public class SpiderProxyServer {
                     cacheBytes -= eldest.getValue().bytes;
                     it.remove();
                 }
+            }
+        }
+
+        // py-proxy-fix13: tee a streamed segment into memory
+        // (cap 8MB) while serving it; at EOF publish cache +
+        // single-flight shared copy, release the segment gate
+        // and complete the in-flight latch. Close before EOF
+        // releases everything without publishing a partial copy.
+        private class RecordingInputStream extends InputStream {
+            private final InputStream in;
+            private final String key;
+            private final Object[] template;
+            private final InFlight mine;
+            private final Gate gate;
+            private final ByteArrayOutputStream buf =
+                    new ByteArrayOutputStream();
+            private boolean overflow = false;
+            private boolean finished = false;
+
+            RecordingInputStream(InputStream in, String key,
+                    Object[] template, InFlight mine, Gate gate) {
+                this.in = in;
+                this.key = key;
+                this.template = template;
+                this.mine = mine;
+                this.gate = gate;
+            }
+
+            @Override
+            public int read() throws IOException {
+                int b = in.read();
+                if (b == -1) finish(true);
+                else if (!overflow) {
+                    buf.write(b);
+                    if (buf.size() > 8 * 1024 * 1024) overflow = true;
+                }
+                return b;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                int n = in.read(b, off, len);
+                if (n == -1) finish(true);
+                else if (n > 0 && !overflow) {
+                    buf.write(b, off, n);
+                    if (buf.size() > 8 * 1024 * 1024) overflow = true;
+                }
+                return n;
+            }
+
+            @Override
+            public void close() throws IOException {
+                try {
+                    in.close();
+                } finally {
+                    finish(false);
+                }
+            }
+
+            private synchronized void finish(boolean eof) {
+                if (finished) return;
+                finished = true;
+                if (eof && !overflow) {
+                    Object[] copy = copyResult(template);
+                    copy[2] = buf.toByteArray();
+                    cachePut(key, copy, false);
+                    if (mine != null) mine.shared = copyResult(copy);
+                    SpiderLog.log("py-proxy-fix13 segment recorded bytes="
+                            + buf.size());
+                }
+                if (mine != null) {
+                    inFlight.remove(key, mine);
+                    mine.done.countDown();
+                }
+                release(gate, false);
             }
         }
 

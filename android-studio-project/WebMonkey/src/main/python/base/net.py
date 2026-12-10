@@ -46,6 +46,100 @@ import requests
 from requests.adapters import HTTPAdapter
 
 
+# py-proxy-fix13: classic base fetch/post/get default stream=False
+# (same signature as TVBox catvod base), and sources write
+# rsp = self.fetch(url); return [200, mime, rsp.content]. With
+# stream=False requests downloads the WHOLE segment inside
+# fetch()/.content before localProxy returns, so the player
+# waits 12-18s for first byte (yangshipin log 2026-12-10 20:34,
+# callMs=12736/18276) even though playlist calls are 71-135ms.
+# Fix at the requests layer: every Session.request runs with
+# stream=True and the response class is swapped so .content on
+# a large/binary body returns a lazy bytes subclass carrying
+# iter_content; the host proxy recognises iter_content and
+# streams chunk by chunk to the player. Small/text bodies are
+# materialised eagerly so .text/.json()/len() behave exactly
+# as before and connections return to the pool promptly.
+class _WmLazyBytes(bytes):
+    """Empty bytes shell standing in for a not-yet-downloaded
+    body. Only the host proxy should consume it (via
+    iter_content); len() reports Content-Length when known."""
+    def __new__(cls, response, length):
+        obj = bytes.__new__(cls, b"")
+        obj._wm_response = response
+        obj._wm_length = length
+        return obj
+
+    def __len__(self):
+        return self._wm_length if self._wm_length > 0 else 1
+
+    def __bool__(self):
+        return True
+
+    def iter_content(self, chunk_size=65536):
+        try:
+            for chunk in self._wm_response.iter_content(chunk_size=chunk_size):
+                if chunk:
+                    yield chunk
+        finally:
+            try:
+                self._wm_response.close()
+            except Exception:
+                pass
+
+
+def _wm_is_stream_body(response):
+    try:
+        length = int(response.headers.get("Content-Length") or 0)
+    except Exception:
+        length = 0
+    ctype = (response.headers.get("Content-Type") or "").lower()
+    if length > 512 * 1024:
+        return True, length
+    if any(t in ctype for t in ("video/", "audio/", "octet-stream",
+                                "mp2t", "x-mpegurl", "dash+xml")):
+        return length > 256 * 1024 or length == 0, length
+    return False, length
+
+
+class _WmStreamResponse(requests.Response):
+    @property
+    def content(self):
+        if self._content is not None:
+            return self._content
+        stream, length = _wm_is_stream_body(self)
+        if stream:
+            return _WmLazyBytes(self, length)
+        return requests.Response.content.fget(self)
+
+
+def _wm_install_stream_patch():
+    if getattr(requests.Session.request, "_wm_stream", False):
+        return
+    original = requests.Session.request
+
+    def _request(self, method, url, **kwargs):
+        kwargs.setdefault("stream", True)
+        rsp = original(self, method, url, **kwargs)
+        try:
+            if kwargs.get("stream") and rsp._content is None:
+                rsp.__class__ = _WmStreamResponse
+                stream, _length = _wm_is_stream_body(rsp)
+                if not stream:
+                    # Small/text: download now, release connection,
+                    # .content/.text/.json() identical to before.
+                    _ = rsp.content
+        except Exception:
+            pass
+        return rsp
+
+    _request._wm_stream = True
+    requests.Session.request = _request
+
+
+_wm_install_stream_patch()
+
+
 def _wm_session():
     # py-proxy-fix12: pooled keep-alive session. A fresh
     # requests.get() per segment discards the urllib3 pool, so
@@ -298,8 +392,9 @@ class NetAdapter:
         """发一次请求。默认走本 session（自动带 Cookie、自动存 Set-Cookie）；
         options cookie: False 时走一次性的 requests.request（不带也不存
         Cookie，隔离请求）。"""
-        if options.get("stream"):
-            kwargs["stream"] = True
+        # py-proxy-fix13: always stream at requests layer; small
+        # bodies materialise on .text/.content access below.
+        kwargs["stream"] = True
         if options.get("cookie") is False:
             return requests.request(**kwargs)
         return self._session.request(**kwargs)

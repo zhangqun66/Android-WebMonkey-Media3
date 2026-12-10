@@ -211,6 +211,7 @@ class Spider:
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA
         kwargs.setdefault("timeout", 10)
+        kwargs.setdefault("stream", True)  # py-proxy-fix13
         rsp = _wm_pooled_session().get(url, headers=headers, **kwargs)
         rsp.encoding = "utf-8"
         return rsp
@@ -220,7 +221,7 @@ class Spider:
     # encoding，个别中文页会乱码。json=None 只遮住本方法内的
     # json 模块名，方法体没用到 json 模块，没影响。
     def post(self, url, params=None, data=None, json=None, cookies=None, headers=None,
-             timeout=5, verify=True, stream=False, allow_redirects=True):
+             timeout=5, verify=True, stream=True, allow_redirects=True):
         headers = dict(headers or {})
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA
@@ -229,7 +230,7 @@ class Spider:
         rsp.encoding = 'utf-8'
         return rsp
 
-    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=False, allow_redirects=True):
+    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=True, allow_redirects=True):  # py-proxy-fix13 stream default
         headers = dict(headers or {})
         if not any(k.lower() == "user-agent" for k in headers):
             headers["User-Agent"] = _WM_UA

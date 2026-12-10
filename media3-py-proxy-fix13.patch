@@ -1,0 +1,344 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 2849769..4a2906b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -8,6 +8,7 @@ import com.github.catvod.crawler.Spider;
+ 
+ import java.io.ByteArrayInputStream;
+ import java.io.ByteArrayOutputStream;
++import java.io.IOException;
+ import java.io.InputStream;
+ import java.io.SequenceInputStream;
+ import java.nio.charset.StandardCharsets;
+@@ -321,11 +322,20 @@ public class SpiderProxyServer {
+                 // and make our own call (not registered, one-off).
+                 return callGated(siteKey, spider, params, key, null);
+             }
++            Object[] result = null;
+             try {
+-                return callGated(siteKey, spider, params, key, mine);
++                result = callGated(siteKey, spider, params, key, mine);
++                return result;
+             } finally {
+-                inFlight.remove(key, mine);
+-                mine.done.countDown();
++                // py-proxy-fix13: a recording stream finishes the
++                // single-flight (shared copy + latch) at EOF, so a
++                // duplicate warm/player request waits for the same
++                // segment instead of re-hitting upstream.
++                if (result == null || result.length < 3
++                        || !(result[2] instanceof RecordingInputStream)) {
++                    inFlight.remove(key, mine);
++                    mine.done.countDown();
++                }
+             }
+         }
+ 
+@@ -340,6 +350,7 @@ public class SpiderProxyServer {
+                 gate = raced != null ? raced : fresh;
+             }
+             acquire(gate, playlist);
++            boolean gateHeldByStream = false;
+             try {
+                 Object[] rs = materialize(callWithRetry(siteKey, spider, params),
+                         playlist);
+@@ -367,10 +378,25 @@ public class SpiderProxyServer {
+                 if (isShareable(rs)) {
+                     cachePut(key, rs, playlist);
+                     if (mine != null) mine.shared = copyResult(rs);
++                } else if (!playlist && statusOf(rs) == 200
++                        && rs.length > 2 && rs[2] instanceof InputStream
++                        && !(rs[2] instanceof ByteArrayInputStream)) {
++                    // py-proxy-fix13: streamed segment. Record while
++                    // the player reads (cache + single-flight copy
++                    // at EOF) and keep the segment gate held until
++                    // EOF/close: the call itself now returns in
++                    // ms, so releasing here would let parallel
++                    // segment downloads hammer upstream (fix9 599).
++                    RecordingInputStream rec = new RecordingInputStream(
++                            (InputStream) rs[2], key, rs, mine, gate);
++                    Object[] copy = copyResult(rs);
++                    copy[2] = rec;
++                    gateHeldByStream = true;
++                    return copy;
+                 }
+                 return rs;
+             } finally {
+-                release(gate, playlist);
++                if (!gateHeldByStream) release(gate, playlist);
+             }
+         }
+ 
+@@ -612,6 +638,81 @@ public class SpiderProxyServer {
+             }
+         }
+ 
++        // py-proxy-fix13: tee a streamed segment into memory
++        // (cap 8MB) while serving it; at EOF publish cache +
++        // single-flight shared copy, release the segment gate
++        // and complete the in-flight latch. Close before EOF
++        // releases everything without publishing a partial copy.
++        private class RecordingInputStream extends InputStream {
++            private final InputStream in;
++            private final String key;
++            private final Object[] template;
++            private final InFlight mine;
++            private final Gate gate;
++            private final ByteArrayOutputStream buf =
++                    new ByteArrayOutputStream();
++            private boolean overflow = false;
++            private boolean finished = false;
++
++            RecordingInputStream(InputStream in, String key,
++                    Object[] template, InFlight mine, Gate gate) {
++                this.in = in;
++                this.key = key;
++                this.template = template;
++                this.mine = mine;
++                this.gate = gate;
++            }
++
++            @Override
++            public int read() throws IOException {
++                int b = in.read();
++                if (b == -1) finish(true);
++                else if (!overflow) {
++                    buf.write(b);
++                    if (buf.size() > 8 * 1024 * 1024) overflow = true;
++                }
++                return b;
++            }
++
++            @Override
++            public int read(byte[] b, int off, int len) throws IOException {
++                int n = in.read(b, off, len);
++                if (n == -1) finish(true);
++                else if (n > 0 && !overflow) {
++                    buf.write(b, off, n);
++                    if (buf.size() > 8 * 1024 * 1024) overflow = true;
++                }
++                return n;
++            }
++
++            @Override
++            public void close() throws IOException {
++                try {
++                    in.close();
++                } finally {
++                    finish(false);
++                }
++            }
++
++            private synchronized void finish(boolean eof) {
++                if (finished) return;
++                finished = true;
++                if (eof && !overflow) {
++                    Object[] copy = copyResult(template);
++                    copy[2] = buf.toByteArray();
++                    cachePut(key, copy, false);
++                    if (mine != null) mine.shared = copyResult(copy);
++                    SpiderLog.log("py-proxy-fix13 segment recorded bytes="
++                            + buf.size());
++                }
++                if (mine != null) {
++                    inFlight.remove(key, mine);
++                    mine.done.countDown();
++                }
++                release(gate, false);
++            }
++        }
++
+         private void acquire(Gate gate, boolean playlist) {
+             long deadline = System.currentTimeMillis() + 45000;
+             synchronized (gate) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+index 695b64f..1a86980 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPySpider.java
+@@ -581,7 +581,7 @@ public class WmPySpider extends Spider {
+                 } catch (Throwable e) {
+                     if (causeText(e).contains("StopIteration")) {
+                         done = true;
+-                        SpiderLog.log("py-proxy-fix12 stream done bytes=" + total
++                        SpiderLog.log("py-proxy-fix13 stream done bytes=" + total
+                                     + " firstByteMs=" + firstByteMs
+                                     + " totalMs=" + (System.currentTimeMillis() - startMs)
+                                     + " site=" + siteKey);
+@@ -602,7 +602,7 @@ public class WmPySpider extends Spider {
+                 total += current.length;
+                 if (firstByteMs < 0 && current.length > 0) {
+                     firstByteMs = System.currentTimeMillis() - startMs;
+-                    SpiderLog.log("py-proxy-fix12 stream firstByteMs="
++                    SpiderLog.log("py-proxy-fix13 stream firstByteMs="
+                             + firstByteMs + " site=" + siteKey);
+                 }
+             }
+@@ -725,8 +725,11 @@ public class WmPySpider extends Spider {
+             // back as the body streams via iter_content instead
+             // of convertProxyBody buffering it whole.
+             Object iterContent = null;
++            // py-proxy-fix13: _WmLazyBytes (rsp.content of a large
++            // streamed body) is a bytes subclass exposing
++            // iter_content; plain bytes/str have no iter_content,
++            // so probe every non-iterator body.
+             if (!isPyIterator(bodyObj) && bodyObj != null
+-                    && !("bytes".equals(typeOfBody(bodyObj)))
+                     && !("str".equals(typeOfBody(bodyObj)))) {
+                 try {
+                     Object has = safeCallAttr(
+@@ -826,7 +829,7 @@ public class WmPySpider extends Spider {
+                 }
+                 Object[] normalized = normalizeProxyResult(resultObj, name);
+                 if (normalized != null) {
+-                    SpiderLog.log("py-proxy-fix12 proxyLocal callMs="
++                    SpiderLog.log("py-proxy-fix13 proxyLocal callMs="
+                             + (System.currentTimeMillis() - callStart)
+                             + " type=" + params.get("type")
+                             + " site=" + siteKey);
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/net.py b/android-studio-project/WebMonkey/src/main/python/base/net.py
+index 0591e5a..02051c2 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/net.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/net.py
+@@ -46,6 +46,100 @@ import requests
+ from requests.adapters import HTTPAdapter
+ 
+ 
++# py-proxy-fix13: classic base fetch/post/get default stream=False
++# (same signature as TVBox catvod base), and sources write
++# rsp = self.fetch(url); return [200, mime, rsp.content]. With
++# stream=False requests downloads the WHOLE segment inside
++# fetch()/.content before localProxy returns, so the player
++# waits 12-18s for first byte (yangshipin log 2026-12-10 20:34,
++# callMs=12736/18276) even though playlist calls are 71-135ms.
++# Fix at the requests layer: every Session.request runs with
++# stream=True and the response class is swapped so .content on
++# a large/binary body returns a lazy bytes subclass carrying
++# iter_content; the host proxy recognises iter_content and
++# streams chunk by chunk to the player. Small/text bodies are
++# materialised eagerly so .text/.json()/len() behave exactly
++# as before and connections return to the pool promptly.
++class _WmLazyBytes(bytes):
++    """Empty bytes shell standing in for a not-yet-downloaded
++    body. Only the host proxy should consume it (via
++    iter_content); len() reports Content-Length when known."""
++    def __new__(cls, response, length):
++        obj = bytes.__new__(cls, b"")
++        obj._wm_response = response
++        obj._wm_length = length
++        return obj
++
++    def __len__(self):
++        return self._wm_length if self._wm_length > 0 else 1
++
++    def __bool__(self):
++        return True
++
++    def iter_content(self, chunk_size=65536):
++        try:
++            for chunk in self._wm_response.iter_content(chunk_size=chunk_size):
++                if chunk:
++                    yield chunk
++        finally:
++            try:
++                self._wm_response.close()
++            except Exception:
++                pass
++
++
++def _wm_is_stream_body(response):
++    try:
++        length = int(response.headers.get("Content-Length") or 0)
++    except Exception:
++        length = 0
++    ctype = (response.headers.get("Content-Type") or "").lower()
++    if length > 512 * 1024:
++        return True, length
++    if any(t in ctype for t in ("video/", "audio/", "octet-stream",
++                                "mp2t", "x-mpegurl", "dash+xml")):
++        return length > 256 * 1024 or length == 0, length
++    return False, length
++
++
++class _WmStreamResponse(requests.Response):
++    @property
++    def content(self):
++        if self._content is not None:
++            return self._content
++        stream, length = _wm_is_stream_body(self)
++        if stream:
++            return _WmLazyBytes(self, length)
++        return requests.Response.content.fget(self)
++
++
++def _wm_install_stream_patch():
++    if getattr(requests.Session.request, "_wm_stream", False):
++        return
++    original = requests.Session.request
++
++    def _request(self, method, url, **kwargs):
++        kwargs.setdefault("stream", True)
++        rsp = original(self, method, url, **kwargs)
++        try:
++            if kwargs.get("stream") and rsp._content is None:
++                rsp.__class__ = _WmStreamResponse
++                stream, _length = _wm_is_stream_body(rsp)
++                if not stream:
++                    # Small/text: download now, release connection,
++                    # .content/.text/.json() identical to before.
++                    _ = rsp.content
++        except Exception:
++            pass
++        return rsp
++
++    _request._wm_stream = True
++    requests.Session.request = _request
++
++
++_wm_install_stream_patch()
++
++
+ def _wm_session():
+     # py-proxy-fix12: pooled keep-alive session. A fresh
+     # requests.get() per segment discards the urllib3 pool, so
+@@ -298,8 +392,9 @@ class NetAdapter:
+         """发一次请求。默认走本 session（自动带 Cookie、自动存 Set-Cookie）；
+         options cookie: False 时走一次性的 requests.request（不带也不存
+         Cookie，隔离请求）。"""
+-        if options.get("stream"):
+-            kwargs["stream"] = True
++        # py-proxy-fix13: always stream at requests layer; small
++        # bodies materialise on .text/.content access below.
++        kwargs["stream"] = True
+         if options.get("cookie") is False:
+             return requests.request(**kwargs)
+         return self._session.request(**kwargs)
+diff --git a/android-studio-project/WebMonkey/src/main/python/base/spider.py b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+index 24f4ed4..e08128c 100644
+--- a/android-studio-project/WebMonkey/src/main/python/base/spider.py
++++ b/android-studio-project/WebMonkey/src/main/python/base/spider.py
+@@ -211,6 +211,7 @@ class Spider:
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+         kwargs.setdefault("timeout", 10)
++        kwargs.setdefault("stream", True)  # py-proxy-fix13
+         rsp = _wm_pooled_session().get(url, headers=headers, **kwargs)
+         rsp.encoding = "utf-8"
+         return rsp
+@@ -220,7 +221,7 @@ class Spider:
+     # encoding，个别中文页会乱码。json=None 只遮住本方法内的
+     # json 模块名，方法体没用到 json 模块，没影响。
+     def post(self, url, params=None, data=None, json=None, cookies=None, headers=None,
+-             timeout=5, verify=True, stream=False, allow_redirects=True):
++             timeout=5, verify=True, stream=True, allow_redirects=True):
+         headers = dict(headers or {})
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA
+@@ -229,7 +230,7 @@ class Spider:
+         rsp.encoding = 'utf-8'
+         return rsp
+ 
+-    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=False, allow_redirects=True):
++    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=True, stream=True, allow_redirects=True):  # py-proxy-fix13 stream default
+         headers = dict(headers or {})
+         if not any(k.lower() == "user-agent" for k in headers):
+             headers["User-Agent"] = _WM_UA

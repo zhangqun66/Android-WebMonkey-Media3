@@ -175,6 +175,8 @@ public class Media3PlayerActivity extends Activity {
 
   // 从蜘蛛播放页交过来时为 true（带了 siteKey + epUrl），右上角出现“用 mpv 播放”。
   private boolean fromSpider = false;
+  // sniff-cdrm-webonly: CCTV CDRM scrambled HLS, web player only.
+  private boolean cdrmWebOnly = false;
   private Button btnMpv;
   private Button btnQuality;
 
@@ -231,6 +233,21 @@ public class Media3PlayerActivity extends Activity {
     if (savedInstanceState != null) {
       startPositionMs = Math.max(startPositionMs, savedInstanceState.getLong(STATE_POSITION, 0L));
       resizeMode = savedInstanceState.getInt(STATE_RESIZE, RESIZE_FIT);
+    }
+
+    // sniff-cdrm-webonly: CCTV cdrm HLS segments are scrambled by
+    // CCTV's own CDRM (no EXT-X-KEY in the playlist; the web player
+    // descrambles in page JS). Native media3/mpv, hard or soft
+    // decode, only render green mosaic with concealing errors, so
+    // do not hand it to a native player at all: go back to the web
+    // page, which is the only place it plays correctly.
+    if (!fromSpider && isCdrmUrl(mediaUrl)) {
+      cdrmWebOnly = true;
+      SpiderLog.log("sniff-cdrm-webonly cdrm hls web only, back to page");
+      Toast.makeText(this, "央视加密流，只能在网页里播放",
+          Toast.LENGTH_LONG).show();
+      finish();
+      return;
     }
 
     buildUi();
@@ -801,6 +818,7 @@ public class Media3PlayerActivity extends Activity {
    * Cookie) and forceMpv so it does not bounce back to Media3.
    */
   private void switchToMpvFallback(String reason) {
+    if (cdrmWebOnly) return;
     if (mpvFallbackDone || isFinishing()) return;
     mpvFallbackDone = true;
     SpiderLog.log("sniff-live-mpvfallback switch to mpv reason=" + reason
@@ -1007,7 +1025,7 @@ public class Media3PlayerActivity extends Activity {
   }
 
   private void initPlayer() {
-    if (player != null) return;
+    if (player != null || cdrmWebOnly) return;
     // sniff-live-softfix: hw decoder renders first frame but mosaic on
     // this device for sniffed live HLS; default to software for HLS.
     if (isHlsUrl(mediaUrl) && !preferSoftwareDecoder && !hardwareFallback) {
@@ -1233,6 +1251,18 @@ public class Media3PlayerActivity extends Activity {
     }
 
     return builder.build();
+  }
+
+  // sniff-cdrm-webonly: CCTV CDRM variant names its streams
+  // cdrmld<channel>_1_<quality> (official API also lists the
+  // udrmld unscrambled variant under a different CDN). Match the
+  // path only, so a query string cannot trigger this.
+  private static boolean isCdrmUrl(String url) {
+    if (url == null) return false;
+    String lower = url.toLowerCase(Locale.US);
+    int cut = lower.indexOf('?');
+    String path = cut < 0 ? lower : lower.substring(0, cut);
+    return path.contains("cdrmld") || path.contains("/cdrm");
   }
 
   private static boolean isHlsUrl(String url) {

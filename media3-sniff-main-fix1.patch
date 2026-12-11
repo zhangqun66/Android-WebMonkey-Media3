@@ -1,0 +1,184 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index 2c44d73..79505e2 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -130,6 +130,31 @@ public final class Media3Bridge {
+     return "ok";
+   }
+ 
++  private static long lastNotifyTs;
++
++  /** sniff-main-fix1: hint only, never auto-launch media3. */
++  @JavascriptInterface
++  public String notify(String json) {
++    try {
++      JSONObject o = new JSONObject(json == null ? "{}" : json);
++      String url = o.optString("url", "");
++      if (url.isEmpty()) return "no-url";
++      Media3Sniffer.noteCandidate(webView, url);
++      long now = System.currentTimeMillis();
++      if (now - lastNotifyTs > 8000L) {
++        lastNotifyTs = now;
++        activity.runOnUiThread(new Runnable() {
++          @Override public void run() {
++            Toast.makeText(activity, "已嗅到主视频，点菜单嗅探列表播放", Toast.LENGTH_SHORT).show();
++          }
++        });
++      }
++      SpiderLog.log("sniff-main-fix1 notify score=" + o.optInt("score", 0)
++              + " durMs=" + o.optLong("dur", 0L));
++      return "ok";
++    } catch (Exception e) { return "bad-payload"; }
++  }
++
+   /** sniff-cdrm-js: descrambled fMP4 chunk from the page MSE hook. */
+   @JavascriptInterface
+   public void mseChunk(String mime, int seq, String base64) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index ecdc682..a696142 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -85,6 +85,8 @@ public final class Media3Sniffer {
+     if (cut < 0) cut = lower.indexOf('#');
+     String path = (cut < 0) ? lower : lower.substring(0, cut);
+ 
++    // sniff-main-fix1: drop ad direct links from sniff list
++    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$).*")) return;
+     boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
+     boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
+       || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
+@@ -105,6 +107,22 @@ public final class Media3Sniffer {
+     }
+   }
+ 
++  /** sniff-main-fix1: main-video candidate from page, list head. */
++  public static void noteCandidate(WebView view, String url) {
++    if (view == null || url == null || url.isEmpty()) return;
++    if (url.startsWith("blob:") || url.contains("/stream/")) {
++      synchronized (states) { noteList(stateFor(view, true), url); }
++      return;
++    }
++    note(view, url);
++    synchronized (states) {
++      State state = stateFor(view, false);
++      if (state != null && state.list.contains(url)) {
++        state.list.remove(url); state.list.add(0, url);
++      }
++    }
++  }
++
+   /** newest usable media URL for this tab, manifests first */
+   public static String recent(WebView view) {
+     synchronized (states) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 6ccf278..7d2cb15 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -464,7 +464,13 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     try { page = view.getUrl(); } catch (Exception ignored) {}
+     try { cookie = android.webkit.CookieManager.getInstance().getCookie(url); } catch (Exception ignored) {}
+ 
+-    return Media3Launcher.launch((android.app.Activity) context, url, page, ua, cookie);
++    // sniff-main-fix1: hint only, stay on page, manual sniff list play.
++    Media3Sniffer.noteCandidate(view, url);
++    try {
++      android.widget.Toast.makeText(context, "已嗅到视频，点菜单嗅探列表播放", android.widget.Toast.LENGTH_SHORT).show();
++    } catch (Exception ignored) {}
++    SpiderLog.log("sniff-main-fix1 direct link hint only");
++    return true;
+   }
+ 
+   @Override
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+index d558ab8..44c8509 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+@@ -175,12 +175,7 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
+       return;
+     }
+ 
+-    if (tryHandOffToMedia3()) {
+-      try {
+-        callback.onCustomViewHidden();
+-      } catch (Exception ignored) {}
+-      return;
+-    }
++    // sniff-main-fix1: fullscreen stays in web, no auto media3.
+ 
+     if (customView != null) {
+       try {
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index c41571f..f0fe50b 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -27,8 +27,10 @@
+ 
+     /* 网络嗅探：给 blob:/MSE 站点留一条拿到真实媒体地址的路 */
+     var isTg = /(^|\.)telegram\.org$/i.test(location.hostname || '');
++    var RE_AD = /(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$)/i;
++    function isAdUrl(u) { return RE_AD.test(String(u || '')); }
+     function remember(u) {
+-      if (!isHttp(u)) return;
++      if (!isHttp(u) || isAdUrl(u)) return;
+       // tg-stream-fix1: TG service-worker stream URL has no media
+       // suffix; remember it, page fetch Range can read it.
+       if (isTg && u.indexOf('/stream/') >= 0) { st.tgUrl = u; return; }
+@@ -358,6 +360,26 @@
+       return { title: cleanText(title, 160), desc: cleanText(desc, 800), source: cleanText(source, 80) };
+     }
+ 
++    // sniff-main-fix1: ads are short/muted/small or ad-hosted;
++    // main video is large, visible, longer. Never auto-handoff.
++    function isAdVideo(v, url) {
++      if (isAdUrl(url)) return true;
++      var d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
++      var r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
++      var small = r.width > 0 && (r.width < 320 || r.height < 180);
++      if (d > 0 && d < 45 && (v.muted || small)) return true;
++      if (small && v.muted && v.autoplay) return true;
++      return false;
++    }
++    function mainScore(v) {
++      var r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
++      var d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
++      var score = Math.min(r.width * r.height / 10000, 200);
++      if (d >= 120) score += 100; else if (d >= 45) score += 40;
++      if (!v.muted) score += 20;
++      if (v.currentSrc && /^blob:/i.test(v.currentSrc)) score += 30; // MSE main
++      return score;
++    }
+     function handoff(v) {
+       // sniff-cdrm-js-fix3: cctv/cntv 不拦 play()，原始网页播放
+       // 照常；原生转发只从嗅探列表/菜单手动触发，失败回网页。
+@@ -376,6 +398,7 @@
+       if (n >= 2) return false;
+       st.tries[url] = n + 1;
+ 
++      if (!isTg && isAdVideo(v, url)) return false;
+       var intro = collectIntro(v);
+       var payload = {
+         url: url,
+@@ -394,18 +417,12 @@
+         tg: isTg ? 1 : 0
+       };
+ 
++      payload.score = Math.round(mainScore(v));
++      // sniff-main-fix1: hint only, web keeps playing; user opens
++      // sniff list manually to play in media3.
+       var r = '';
+-      try { r = api.play(JSON.stringify(payload)); } catch (e) { r = ''; }
+-      if (r === 'ok') {
+-        st.last = url;
+-        st.lastTs = t;
+-        if (isCdrm(url)) {
+-          /* sniff-cdrm-webonly2: 回网页播，不静音、不暂停页面 */
+-        } else {
+-          try { v.pause(); } catch (e) {}
+-        }
+-        return true;
+-      }
++      try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
++      if (r === 'ok') { st.last = url; st.lastTs = t; }
+       return false;
+     }
+ 

@@ -130,6 +130,31 @@ public final class Media3Bridge {
     return "ok";
   }
 
+  private static long lastNotifyTs;
+
+  /** sniff-main-fix1: hint only, never auto-launch media3. */
+  @JavascriptInterface
+  public String notify(String json) {
+    try {
+      JSONObject o = new JSONObject(json == null ? "{}" : json);
+      String url = o.optString("url", "");
+      if (url.isEmpty()) return "no-url";
+      Media3Sniffer.noteCandidate(webView, url);
+      long now = System.currentTimeMillis();
+      if (now - lastNotifyTs > 8000L) {
+        lastNotifyTs = now;
+        activity.runOnUiThread(new Runnable() {
+          @Override public void run() {
+            Toast.makeText(activity, "已嗅到主视频，点菜单嗅探列表播放", Toast.LENGTH_SHORT).show();
+          }
+        });
+      }
+      SpiderLog.log("sniff-main-fix1 notify score=" + o.optInt("score", 0)
+              + " durMs=" + o.optLong("dur", 0L));
+      return "ok";
+    } catch (Exception e) { return "bad-payload"; }
+  }
+
   /** sniff-cdrm-js: descrambled fMP4 chunk from the page MSE hook. */
   @JavascriptInterface
   public void mseChunk(String mime, int seq, String base64) {

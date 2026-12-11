@@ -85,6 +85,8 @@ public final class Media3Sniffer {
     if (cut < 0) cut = lower.indexOf('#');
     String path = (cut < 0) ? lower : lower.substring(0, cut);
 
+    // sniff-main-fix1: drop ad direct links from sniff list
+    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$).*")) return;
     boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
     boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
       || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
@@ -102,6 +104,22 @@ public final class Media3Sniffer {
         state.lastFileTs = now;
       }
       noteList(state, url);
+    }
+  }
+
+  /** sniff-main-fix1: main-video candidate from page, list head. */
+  public static void noteCandidate(WebView view, String url) {
+    if (view == null || url == null || url.isEmpty()) return;
+    if (url.startsWith("blob:") || url.contains("/stream/")) {
+      synchronized (states) { noteList(stateFor(view, true), url); }
+      return;
+    }
+    note(view, url);
+    synchronized (states) {
+      State state = stateFor(view, false);
+      if (state != null && state.list.contains(url)) {
+        state.list.remove(url); state.list.add(0, url);
+      }
     }
   }
 

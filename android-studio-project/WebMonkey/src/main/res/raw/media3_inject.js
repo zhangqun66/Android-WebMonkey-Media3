@@ -27,8 +27,10 @@
 
     /* 网络嗅探：给 blob:/MSE 站点留一条拿到真实媒体地址的路 */
     var isTg = /(^|\.)telegram\.org$/i.test(location.hostname || '');
+    var RE_AD = /(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$)/i;
+    function isAdUrl(u) { return RE_AD.test(String(u || '')); }
     function remember(u) {
-      if (!isHttp(u)) return;
+      if (!isHttp(u) || isAdUrl(u)) return;
       // tg-stream-fix1: TG service-worker stream URL has no media
       // suffix; remember it, page fetch Range can read it.
       if (isTg && u.indexOf('/stream/') >= 0) { st.tgUrl = u; return; }
@@ -358,6 +360,26 @@
       return { title: cleanText(title, 160), desc: cleanText(desc, 800), source: cleanText(source, 80) };
     }
 
+    // sniff-main-fix1: ads are short/muted/small or ad-hosted;
+    // main video is large, visible, longer. Never auto-handoff.
+    function isAdVideo(v, url) {
+      if (isAdUrl(url)) return true;
+      var d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+      var r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
+      var small = r.width > 0 && (r.width < 320 || r.height < 180);
+      if (d > 0 && d < 45 && (v.muted || small)) return true;
+      if (small && v.muted && v.autoplay) return true;
+      return false;
+    }
+    function mainScore(v) {
+      var r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
+      var d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+      var score = Math.min(r.width * r.height / 10000, 200);
+      if (d >= 120) score += 100; else if (d >= 45) score += 40;
+      if (!v.muted) score += 20;
+      if (v.currentSrc && /^blob:/i.test(v.currentSrc)) score += 30; // MSE main
+      return score;
+    }
     function handoff(v) {
       // sniff-cdrm-js-fix3: cctv/cntv 不拦 play()，原始网页播放
       // 照常；原生转发只从嗅探列表/菜单手动触发，失败回网页。
@@ -376,6 +398,7 @@
       if (n >= 2) return false;
       st.tries[url] = n + 1;
 
+      if (!isTg && isAdVideo(v, url)) return false;
       var intro = collectIntro(v);
       var payload = {
         url: url,
@@ -394,18 +417,12 @@
         tg: isTg ? 1 : 0
       };
 
+      payload.score = Math.round(mainScore(v));
+      // sniff-main-fix1: hint only, web keeps playing; user opens
+      // sniff list manually to play in media3.
       var r = '';
-      try { r = api.play(JSON.stringify(payload)); } catch (e) { r = ''; }
-      if (r === 'ok') {
-        st.last = url;
-        st.lastTs = t;
-        if (isCdrm(url)) {
-          /* sniff-cdrm-webonly2: 回网页播，不静音、不暂停页面 */
-        } else {
-          try { v.pause(); } catch (e) {}
-        }
-        return true;
-      }
+      try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
+      if (r === 'ok') { st.last = url; st.lastTs = t; }
       return false;
     }
 

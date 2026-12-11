@@ -175,12 +175,7 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
       return;
     }
 
-    if (tryHandOffToMedia3()) {
-      try {
-        callback.onCustomViewHidden();
-      } catch (Exception ignored) {}
-      return;
-    }
+    // sniff-main-fix1: fullscreen stays in web, no auto media3.
 
     if (customView != null) {
       try {

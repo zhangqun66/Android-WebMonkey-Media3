@@ -464,7 +464,13 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     try { page = view.getUrl(); } catch (Exception ignored) {}
     try { cookie = android.webkit.CookieManager.getInstance().getCookie(url); } catch (Exception ignored) {}
 
-    return Media3Launcher.launch((android.app.Activity) context, url, page, ua, cookie);
+    // sniff-main-fix1: hint only, stay on page, manual sniff list play.
+    Media3Sniffer.noteCandidate(view, url);
+    try {
+      android.widget.Toast.makeText(context, "已嗅到视频，点菜单嗅探列表播放", android.widget.Toast.LENGTH_SHORT).show();
+    } catch (Exception ignored) {}
+    SpiderLog.log("sniff-main-fix1 direct link hint only");
+    return true;
   }
 
   @Override

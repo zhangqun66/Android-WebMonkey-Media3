@@ -457,7 +457,9 @@
       var d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
       var r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
       var small = r.width > 0 && (r.width < 320 || r.height < 180);
-      if (d > 0 && d < 45 && (v.muted || small)) return true;
+      // sniff-main-fix2: 2-3s previews/loops are not main video
+      if (d > 0 && d < 15) return true;
+      if (d > 0 && d < 45 && (v.muted || small || v.loop || v.autoplay)) return true;
       if (small && v.muted && v.autoplay) return true;
       return false;
     }
@@ -508,6 +510,11 @@
       };
 
       payload.score = Math.round(mainScore(v));
+      // sniff-main-fix2: dedupe repeated notify for same video
+      st.notified = st.notified || {};
+      var nkey = url + '|' + payload.dur;
+      if (st.notified[nkey] && (t - st.notified[nkey]) < 120000) return false;
+      st.notified[nkey] = t;
       // sniff-main-fix1: hint only, web keeps playing; user opens
       // sniff list manually to play in media3.
       var r = '';

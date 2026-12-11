@@ -132,6 +132,8 @@ public final class Media3Bridge {
   }
 
   private static long lastNotifyTs;
+  private static String lastNotifyKey;
+  private static long lastNotifyKeyTs;
 
   /** sniff-main-fix1: hint only, never auto-launch media3. */
   @JavascriptInterface
@@ -140,7 +142,16 @@ public final class Media3Bridge {
       JSONObject o = new JSONObject(json == null ? "{}" : json);
       String url = o.optString("url", "");
       if (url.isEmpty()) return "no-url";
-      Media3Sniffer.noteCandidate(webView, url);
+      long dur = o.optLong("dur", 0L);
+      // sniff-main-fix2: drop short previews, dedupe repeats
+      if (dur > 0L && dur < 15000L && o.optInt("tg", 0) != 1) return "short";
+      long nowMs = System.currentTimeMillis();
+      String key = url + "|" + dur;
+      if (key.equals(lastNotifyKey) && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
+      lastNotifyKey = key;
+      lastNotifyKeyTs = nowMs;
+      Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
+              o.optString("desc", ""), o.optString("source", ""), dur);
       long now = System.currentTimeMillis();
       if (now - lastNotifyTs > 8000L) {
         lastNotifyTs = now;
@@ -150,8 +161,8 @@ public final class Media3Bridge {
           }
         });
       }
-      SpiderLog.log("sniff-main-fix1 notify score=" + o.optInt("score", 0)
-              + " durMs=" + o.optLong("dur", 0L));
+      SpiderLog.log("sniff-main-fix2 notify score=" + o.optInt("score", 0)
+              + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }
   }

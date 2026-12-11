@@ -1,0 +1,188 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-11 21:43:43.155450300 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-11 21:43:51.138823087 +0000
+@@ -2355,7 +2355,20 @@
+     } catch (Exception ignored) {}
+ 
+     CdrmMseStream.prepareIfCdrm(webViewGm, mediaUrl);
+-    boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie);
++    // sniff-main-fix2: list play carries saved intro meta
++    BrowserTab cur = currentTab();
++    String[] meta = Media3Sniffer.metaFor(cur == null ? null : cur.webView, mediaUrl);
++    String title = null, desc = null, source = null;
++    long durMs = 0L;
++    if (meta != null && meta.length >= 4) {
++      title = meta[0]; desc = meta[1]; source = meta[2];
++      try { durMs = Long.parseLong(meta[3]); } catch (Exception ignored) {}
++    }
++    if (title == null || title.isEmpty()) {
++      try { title = webViewGm.getTitle(); } catch (Exception ignored) {}
++    }
++    boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie,
++            title, null, 0L, desc, source, durMs);
+     if (!started) {
+       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
+     }
+@@ -2375,7 +2388,12 @@
+       return;
+     }
+     final String[] items = new String[urls.size()];
+-    for (int i = 0; i < urls.size(); i++) items[i] = sniffLabel(urls.get(i));
++    BrowserTab curTab = currentTab();
++    for (int i = 0; i < urls.size(); i++) {
++      String[] m = Media3Sniffer.metaFor(curTab == null ? null : curTab.webView, urls.get(i));
++      items[i] = (m != null && m.length > 0 && !m[0].isEmpty())
++              ? m[0] + "  " + sniffLabel(urls.get(i)) : sniffLabel(urls.get(i));
++    }
+     new android.app.AlertDialog.Builder(this)
+         .setTitle(getString(R.string.menu_media3_sniff_list) + " (" + urls.size() + ")")
+         .setItems(items, new android.content.DialogInterface.OnClickListener() {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java	2026-12-11 21:43:43.155284191 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java	2026-12-11 21:43:51.134271137 +0000
+@@ -132,6 +132,8 @@
+   }
+ 
+   private static long lastNotifyTs;
++  private static String lastNotifyKey;
++  private static long lastNotifyKeyTs;
+ 
+   /** sniff-main-fix1: hint only, never auto-launch media3. */
+   @JavascriptInterface
+@@ -140,7 +142,16 @@
+       JSONObject o = new JSONObject(json == null ? "{}" : json);
+       String url = o.optString("url", "");
+       if (url.isEmpty()) return "no-url";
+-      Media3Sniffer.noteCandidate(webView, url);
++      long dur = o.optLong("dur", 0L);
++      // sniff-main-fix2: drop short previews, dedupe repeats
++      if (dur > 0L && dur < 15000L && o.optInt("tg", 0) != 1) return "short";
++      long nowMs = System.currentTimeMillis();
++      String key = url + "|" + dur;
++      if (key.equals(lastNotifyKey) && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
++      lastNotifyKey = key;
++      lastNotifyKeyTs = nowMs;
++      Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
++              o.optString("desc", ""), o.optString("source", ""), dur);
+       long now = System.currentTimeMillis();
+       if (now - lastNotifyTs > 8000L) {
+         lastNotifyTs = now;
+@@ -150,8 +161,8 @@
+           }
+         });
+       }
+-      SpiderLog.log("sniff-main-fix1 notify score=" + o.optInt("score", 0)
+-              + " durMs=" + o.optLong("dur", 0L));
++      SpiderLog.log("sniff-main-fix2 notify score=" + o.optInt("score", 0)
++              + " durMs=" + dur);
+       return "ok";
+     } catch (Exception e) { return "bad-payload"; }
+   }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java	2026-12-11 21:43:43.155325122 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java	2026-12-11 21:43:51.134023124 +0000
+@@ -3,6 +3,7 @@
+ import android.webkit.WebView;
+ 
+ import java.util.ArrayList;
++import java.util.HashMap;
+ import java.util.WeakHashMap;
+ 
+ /**
+@@ -26,6 +27,9 @@
+ 
+   private static final class State {
+     final ArrayList<String> list = new ArrayList<String>();
++    // sniff-main-fix2: intro meta per url + pinned main candidate
++    final HashMap<String, String[]> meta = new HashMap<String, String[]>();
++    String candidateUrl;
+     String lastManifestUrl;
+     long lastManifestTs;
+     String lastFileUrl;
+@@ -65,6 +69,8 @@
+       State state = stateFor(view, false);
+       if (state == null) return;
+       state.list.clear();
++      state.meta.clear();
++      state.candidateUrl = null;
+       state.lastManifestUrl = null;
+       state.lastFileUrl = null;
+     }
+@@ -73,7 +79,11 @@
+   /** 记一条媒体地址进本标签列表（去重、最新在前、超 20 条丢最旧的）。 */
+   private static void noteList(State state, String url) {
+     state.list.remove(url);
+-    state.list.add(0, url);
++    // sniff-main-fix2: main candidate stays at head, network
++    // variants queue behind it instead of pushing it down
++    int at = (state.candidateUrl != null && !state.candidateUrl.equals(url)
++            && state.list.contains(state.candidateUrl)) ? 1 : 0;
++    state.list.add(at, url);
+     while (state.list.size() > MAX_LIST) state.list.remove(state.list.size() - 1);
+   }
+ 
+@@ -86,7 +96,7 @@
+     String path = (cut < 0) ? lower : lower.substring(0, cut);
+ 
+     // sniff-main-fix1: drop ad direct links from sniff list
+-    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$).*")) return;
++    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice|preview|trailer|sample|teaser)([./_-]|$).*")) return;
+     boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
+     boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
+       || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
+@@ -107,6 +117,29 @@
+     }
+   }
+ 
++  /** sniff-main-fix2: intro meta saved with candidate for list play. */
++  public static String[] metaFor(WebView view, String url) {
++    synchronized (states) {
++      State state = stateFor(view, false);
++      if (state == null || url == null) return null;
++      String[] m = state.meta.get(url);
++      return (m == null) ? null : m.clone();
++    }
++  }
++
++  public static void noteCandidate(WebView view, String url, String title,
++                                   String desc, String source, long durMs) {
++    if (view == null || url == null || url.isEmpty()) return;
++    synchronized (states) {
++      State state = stateFor(view, true);
++      state.candidateUrl = url;
++      state.meta.put(url, new String[]{title == null ? "" : title,
++              desc == null ? "" : desc, source == null ? "" : source,
++              String.valueOf(durMs)});
++    }
++    noteCandidate(view, url);
++  }
++
+   /** sniff-main-fix1: main-video candidate from page, list head. */
+   public static void noteCandidate(WebView view, String url) {
+     if (view == null || url == null || url.isEmpty()) return;
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-11 21:43:43.155629129 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-11 21:43:51.133553458 +0000
+@@ -457,7 +457,9 @@
+       var d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+       var r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
+       var small = r.width > 0 && (r.width < 320 || r.height < 180);
+-      if (d > 0 && d < 45 && (v.muted || small)) return true;
++      // sniff-main-fix2: 2-3s previews/loops are not main video
++      if (d > 0 && d < 15) return true;
++      if (d > 0 && d < 45 && (v.muted || small || v.loop || v.autoplay)) return true;
+       if (small && v.muted && v.autoplay) return true;
+       return false;
+     }
+@@ -508,6 +510,11 @@
+       };
+ 
+       payload.score = Math.round(mainScore(v));
++      // sniff-main-fix2: dedupe repeated notify for same video
++      st.notified = st.notified || {};
++      var nkey = url + '|' + payload.dur;
++      if (st.notified[nkey] && (t - st.notified[nkey]) < 120000) return false;
++      st.notified[nkey] = t;
+       // sniff-main-fix1: hint only, web keeps playing; user opens
+       // sniff list manually to play in media3.
+       var r = '';

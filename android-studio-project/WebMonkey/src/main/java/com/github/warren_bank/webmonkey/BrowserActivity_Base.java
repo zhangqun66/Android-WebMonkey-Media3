@@ -2355,7 +2355,20 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } catch (Exception ignored) {}
 
     CdrmMseStream.prepareIfCdrm(webViewGm, mediaUrl);
-    boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie);
+    // sniff-main-fix2: list play carries saved intro meta
+    BrowserTab cur = currentTab();
+    String[] meta = Media3Sniffer.metaFor(cur == null ? null : cur.webView, mediaUrl);
+    String title = null, desc = null, source = null;
+    long durMs = 0L;
+    if (meta != null && meta.length >= 4) {
+      title = meta[0]; desc = meta[1]; source = meta[2];
+      try { durMs = Long.parseLong(meta[3]); } catch (Exception ignored) {}
+    }
+    if (title == null || title.isEmpty()) {
+      try { title = webViewGm.getTitle(); } catch (Exception ignored) {}
+    }
+    boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie,
+            title, null, 0L, desc, source, durMs);
     if (!started) {
       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
     }
@@ -2375,7 +2388,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       return;
     }
     final String[] items = new String[urls.size()];
-    for (int i = 0; i < urls.size(); i++) items[i] = sniffLabel(urls.get(i));
+    BrowserTab curTab = currentTab();
+    for (int i = 0; i < urls.size(); i++) {
+      String[] m = Media3Sniffer.metaFor(curTab == null ? null : curTab.webView, urls.get(i));
+      items[i] = (m != null && m.length > 0 && !m[0].isEmpty())
+              ? m[0] + "  " + sniffLabel(urls.get(i)) : sniffLabel(urls.get(i));
+    }
     new android.app.AlertDialog.Builder(this)
         .setTitle(getString(R.string.menu_media3_sniff_list) + " (" + urls.size() + ")")
         .setItems(items, new android.content.DialogInterface.OnClickListener() {

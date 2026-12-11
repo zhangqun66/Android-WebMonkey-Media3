@@ -1,0 +1,12 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index 79505e2..c82b748 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -1,6 +1,7 @@
+ package com.github.warren_bank.webmonkey;
+ 
+ import com.github.warren_bank.webmonkey.settings.SettingsUtils;
++import com.github.warren_bank.webmonkey.spider.SpiderLog;
+ 
+ import android.app.Activity;
+ import android.content.Intent;

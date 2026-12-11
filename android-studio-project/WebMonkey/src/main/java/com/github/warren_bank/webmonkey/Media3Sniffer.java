@@ -3,6 +3,7 @@ package com.github.warren_bank.webmonkey;
 import android.webkit.WebView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.WeakHashMap;
 
 /**
@@ -26,6 +27,9 @@ public final class Media3Sniffer {
 
   private static final class State {
     final ArrayList<String> list = new ArrayList<String>();
+    // sniff-main-fix2: intro meta per url + pinned main candidate
+    final HashMap<String, String[]> meta = new HashMap<String, String[]>();
+    String candidateUrl;
     String lastManifestUrl;
     long lastManifestTs;
     String lastFileUrl;
@@ -65,6 +69,8 @@ public final class Media3Sniffer {
       State state = stateFor(view, false);
       if (state == null) return;
       state.list.clear();
+      state.meta.clear();
+      state.candidateUrl = null;
       state.lastManifestUrl = null;
       state.lastFileUrl = null;
     }
@@ -73,7 +79,11 @@ public final class Media3Sniffer {
   /** 记一条媒体地址进本标签列表（去重、最新在前、超 20 条丢最旧的）。 */
   private static void noteList(State state, String url) {
     state.list.remove(url);
-    state.list.add(0, url);
+    // sniff-main-fix2: main candidate stays at head, network
+    // variants queue behind it instead of pushing it down
+    int at = (state.candidateUrl != null && !state.candidateUrl.equals(url)
+            && state.list.contains(state.candidateUrl)) ? 1 : 0;
+    state.list.add(at, url);
     while (state.list.size() > MAX_LIST) state.list.remove(state.list.size() - 1);
   }
 
@@ -86,7 +96,7 @@ public final class Media3Sniffer {
     String path = (cut < 0) ? lower : lower.substring(0, cut);
 
     // sniff-main-fix1: drop ad direct links from sniff list
-    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$).*")) return;
+    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice|preview|trailer|sample|teaser)([./_-]|$).*")) return;
     boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
     boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
       || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
@@ -105,6 +115,29 @@ public final class Media3Sniffer {
       }
       noteList(state, url);
     }
+  }
+
+  /** sniff-main-fix2: intro meta saved with candidate for list play. */
+  public static String[] metaFor(WebView view, String url) {
+    synchronized (states) {
+      State state = stateFor(view, false);
+      if (state == null || url == null) return null;
+      String[] m = state.meta.get(url);
+      return (m == null) ? null : m.clone();
+    }
+  }
+
+  public static void noteCandidate(WebView view, String url, String title,
+                                   String desc, String source, long durMs) {
+    if (view == null || url == null || url.isEmpty()) return;
+    synchronized (states) {
+      State state = stateFor(view, true);
+      state.candidateUrl = url;
+      state.meta.put(url, new String[]{title == null ? "" : title,
+              desc == null ? "" : desc, source == null ? "" : source,
+              String.valueOf(durMs)});
+    }
+    noteCandidate(view, url);
   }
 
   /** sniff-main-fix1: main-video candidate from page, list head. */

@@ -1,0 +1,132 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index b13821c..6a471bd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -546,7 +546,7 @@ public class Media3PlayerActivity extends Activity {
+         });
+         infoArea.addView(introView);
+       }
+-      SpiderLog.log("sniff-intro-fix1 intro source=" + (srcName == null ? 0 : srcName.length())
++      SpiderLog.log("sniff-intro-fix2 intro source=" + (srcName == null ? 0 : srcName.length())
+           + " descLen=" + (introDesc == null ? 0 : introDesc.length()));
+     }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index f0fe50b..7a7e941 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -330,6 +330,95 @@
+     function cleanText(t, cap) {
+       return String(t || '').replace(/\s+/g, ' ').trim().slice(0, cap || 800);
+     }
++    // sniff-intro-fix2: borrow TG catalog parsing (main.go/media.go):
++    // title cleanup, episode range, intro fields, hashtag filtering.
++    function cnNum(t) {
++      if (/^\d+$/.test(t)) return parseInt(t, 10);
++      var d = {'零':0,'〇':0,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
++      var n = 0, cur = 0;
++      for (var i = 0; i < t.length; i++) {
++        var c = t[i];
++        if (d[c] !== undefined) cur = d[c];
++        else if (c === '十') { n += (cur || 1) * 10; cur = 0; }
++        else if (c === '百') { n += (cur || 1) * 100; cur = 0; }
++      }
++      return n + cur;
++    }
++    function epLabel(text) {
++      var m = text.match(/[【\[]\s*第\s*([\d一二三四五六七八九十百零〇]+)\s*[集话話]\s*[】\]]/)
++        || text.match(/第\s*([\d一二三四五六七八九十百零〇]+)\s*[集话話]/);
++      if (m) { var n = cnNum(m[1]); if (n > 0) return '第' + n + '集'; }
++      m = text.match(/S\s*\d+\s*E\s*(\d+)/i);
++      if (m) return '第' + parseInt(m[1], 10) + '集';
++      m = text.match(/(\d{1,3})\s*[-~到至]\s*(\d{1,3})\s*(?:[集话話]|合集|全集)/);
++      if (m) return '第' + m[1] + '-' + m[2] + '集';
++      if (text.indexOf('上集') >= 0) return '上集';
++      if (text.indexOf('下集') >= 0) return '下集';
++      return '';
++    }
++    function cleanTitle(t) {
++      t = cleanText(t, 160).replace(/^【[^】]*】\s*/, '');
++      var idx = t.indexOf('#');
++      if (idx > 0) t = t.slice(0, idx).replace(/[_\-,，、\s]+$/, '');
++      t = t.replace(/第\s*([\d一二三四五六七八九十百零〇]+)\s*([集话話])/g, '第$1$2');
++      return t.trim();
++    }
++    function extractField(text, keys) {
++      var stop = '片名|名称|标题|剧名|又名|主演|演员|导演|监制|类型|地区|国家|语言|年份|年代|简介|剧情简介|剧情介绍|内容简介|介绍|剧情';
++      var re = new RegExp('(?:^|\\n|。|；|;)\\s*(?:' + keys + ')(?:[:：\\s]+|讲述了|叙述了|讲述|叙述)?\\s*([\\s\\S]+)$');
++      var m = text.match(re);
++      if (!m) return '';
++      var res = m[1];
++      var sm = res.match(new RegExp('\\n\\s*(?:' + stop + ')\\s*[:：]|\\n\\s*#|\\n\\s*【'));
++      if (sm) res = res.slice(0, sm.index);
++      return cleanText(res.split('\n#')[0], 500);
++    }
++    function parseCatalog(raw, fallbackTitle) {
++      var text = String(raw || '').slice(0, 4000);
++      var title = '';
++      var m = text.match(/(?:片名|名称|标题|剧名)\s*[:：]\s*([^\n]+)/);
++      if (m) title = cleanTitle(m[1].replace(/#/g, ''));
++      if (!title) { m = text.match(/《([^》]{1,60})》/); if (m) title = cleanTitle(m[1]); }
++      if (!title) {
++        var lines = text.split('\n');
++        for (var i = 0; i < lines.length && i < 4; i++) {
++          var line = lines[i].trim();
++          if (!line || line[0] === '@' || /^(主演|导演|类型|地区|语言|年份|简介)\s*[:：]/.test(line)) continue;
++          var tm = line.match(/^(?:AI短剧|AI漫剧|短剧|电影|电视剧|剧集|纪录片|影视)\s*[:：]\s*(.+)$/);
++          title = cleanTitle(tm ? tm[1] : line.replace(/#\S+/g, ''));
++          if (title && title.length <= 60 && !/https?:|t\.me\/|telegram/i.test(title)) break;
++          title = '';
++        }
++      }
++      if (!title || /^\d+$/.test(title)) title = cleanTitle(fallbackTitle || '');
++      var ep = epLabel(title) || epLabel(text.slice(0, 300));
++      if (ep && title.indexOf(ep) < 0) title = title ? title + ' ' + ep : ep;
++      var plot = extractField(text, '简介|剧情简介|剧情介绍|内容简介|介绍|剧情');
++      if (!plot && text) {
++        var valid = [];
++        text.split('\n').forEach(function(l) {
++          l = cleanText(l.replace(/#\S+/g, ''), 500);
++          if (l) valid.push(l);
++        });
++        plot = valid.length > 1 ? valid.slice(1).join(' ') : (valid[0] || '');
++      }
++      var deny = /计划|创作者|共创|抖音|即梦|热门|推荐|全集|合集|剧集|电影|短剧|创作|成长|造梦/;
++      var tags = [], seen = {};
++      var tagRe = /#([^\s#\n]+)/g, tg;
++      while ((tg = tagRe.exec(text)) && tags.length < 8) {
++        var tag = tg[1].replace(/[_\-,，、;；.。!！?？]+$/, '');
++        if (tag && !seen[tag] && !deny.test(tag) && !/^\d+$/.test(tag)) { seen[tag] = 1; tags.push(tag); }
++      }
++      var fields = [];
++      [['类型','类型'],['地区','地区|国家|制片国家|产地'],['语言','语言|语种'],['年份','年份|年代'],['导演','导演|监制'],['主演','主演|演员']].forEach(function(pair) {
++        var val = extractField(text, pair[1]);
++        if (val) fields.push(pair[0] + '：' + cleanText(val, 120));
++      });
++      if (tags.length) fields.push('标签：' + tags.join(' / '));
++      var desc = fields.join('\n');
++      if (plot) desc = desc ? desc + '\n简介：' + cleanText(plot, 700) : cleanText(plot, 800);
++      return { title: cleanText(title, 160), desc: desc.slice(0, 1000), ep: ep, tags: tags.length };
++    }
+     function collectIntro(v) {
+       var title = metaVal('meta[property="og:title"]') || metaVal('meta[name="twitter:title"]');
+       var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
+@@ -338,7 +427,7 @@
+       try {
+         if (isTg && v && v.closest) {
+           var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole');
+-          var mt = msg ? cleanText(msg.innerText || msg.textContent, 800) : '';
++          var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
+           if (mt && mt.length > desc.length) desc = mt;
+           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
+           if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);
+@@ -357,7 +446,8 @@
+       if (!title) {
+         try { var h1 = document.querySelector('h1'); if (h1) title = cleanText(h1.innerText, 120); } catch (e) {}
+       }
+-      return { title: cleanText(title, 160), desc: cleanText(desc, 800), source: cleanText(source, 80) };
++      var cat = parseCatalog(desc, title);
++      return { title: cat.title || cleanText(title, 160), desc: cat.desc || cleanText(desc, 800), source: cleanText(source, 80) };
+     }
+ 
+     // sniff-main-fix1: ads are short/muted/small or ad-hosted;

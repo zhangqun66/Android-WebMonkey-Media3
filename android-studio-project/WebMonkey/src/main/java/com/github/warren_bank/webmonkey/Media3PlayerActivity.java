@@ -546,7 +546,7 @@ public class Media3PlayerActivity extends Activity {
         });
         infoArea.addView(introView);
       }
-      SpiderLog.log("sniff-intro-fix1 intro source=" + (srcName == null ? 0 : srcName.length())
+      SpiderLog.log("sniff-intro-fix2 intro source=" + (srcName == null ? 0 : srcName.length())
           + " descLen=" + (introDesc == null ? 0 : introDesc.length()));
     }
 

@@ -184,8 +184,9 @@ public final class Media3Bridge {
           }
         });
       }
-      SpiderLog.log("tg-early-fix1 notify score=" + o.optInt("score", 0)
-              + " durMs=" + dur);
+      SpiderLog.log((o.optInt("early", 0) == 1
+              ? "tg-takeover-fix1 notify early score=" : "tg-early-fix1 notify score=")
+              + o.optInt("score", 0) + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }
   }

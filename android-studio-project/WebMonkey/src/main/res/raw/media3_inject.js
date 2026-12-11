@@ -21,6 +21,32 @@
       try { window.addEventListener(ge[gi], mark, true); } catch (e) {}
     }
 
+    // tg-takeover-fix1: tapping a TG message is the takeover
+    // intent. Remember which message (intro/poster) was tapped so
+    // we can notify as soon as a stream/blob address exists, even
+    // while the web viewer is still spinning with no metadata.
+    if (/(^|\.)telegram\.org$/i.test(location.hostname || '')) {
+      try {
+        window.addEventListener('click', function (ev) {
+          try {
+            var t = ev.target;
+            if (!t || !t.closest) return;
+            var msg = t.closest('[data-mid], .bubble, .Message, .message');
+            var viewer = t.closest('[class*="media-viewer"], [class*="MediaViewer"]');
+            if (!msg && !viewer) return;
+            var scope = msg || viewer;
+            var hasMedia = !!(scope.querySelector && scope.querySelector('video, img, [class*="media"], [class*="Media"]'));
+            if (!hasMedia && !viewer) return;
+            var raw = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
+            var cat = raw ? parseCatalog(raw, '') : { title: '', desc: '' };
+            st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
+                            poster: collectPoster(null, msg) || '' };
+            try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+          } catch (e) {}
+        }, true);
+      } catch (e) {}
+    }
+
     function isHttp(u) { return typeof u === 'string' && /^https?:\/\//i.test(u); }
     var RE_MANIFEST = /\.(m3u8|mpd)(\?|#|$)/i;
     var RE_FILE = /\.(mp4|webm|mkv|flv|mov|m4v)(\?|#|$)/i;
@@ -33,7 +59,16 @@
       if (!isHttp(u) || isAdUrl(u)) return;
       // tg-stream-fix1: TG service-worker stream URL has no media
       // suffix; remember it, page fetch Range can read it.
-      if (isTg && u.indexOf('/stream/') >= 0) { st.tgUrl = u; return; }
+      if (isTg && u.indexOf('/stream/') >= 0) {
+        var _new = st.tgUrl !== u;
+        st.tgUrl = u; st.tgUrlAt = now();
+        // tg-takeover-fix1: stream address appearing IS the sniff
+        // signal. Do not wait for the page video to buffer/metadata
+        // (web spinning = no notify). If the user just tapped a
+        // message or the viewer is open, hint right now.
+        if (_new) { try { setTimeout(function () { tgTakeover(); }, 0); } catch (e) {} }
+        return;
+      }
       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
       while (st.net.length > 16) st.net.shift();
@@ -529,6 +564,55 @@
       if (v.currentSrc && /^blob:/i.test(v.currentSrc)) score += 30; // MSE main
       return score;
     }
+    // tg-takeover-fix1: notify from stream address + tapped
+    // message alone, without waiting for a playable <video>.
+    // Web page spinning no longer means sniff silence: user can
+    // open the sniff list and relay-play while web still loads.
+    function tgTakeover() {
+      try {
+        if (!isTg || !st.enabled) return false;
+        var intent = st.tgIntent;
+        var viewer = document.querySelector('[class*="media-viewer"], [class*="MediaViewer"]');
+        if ((!intent || (now() - intent.at) > 120000) && !viewer) return false;
+        var vs = document.querySelectorAll('video');
+        var v = null, bestArea = -1;
+        for (var i = 0; i < vs.length; i++) {
+          var r = vs[i].getBoundingClientRect ? vs[i].getBoundingClientRect() : {width:0,height:0};
+          var area = r.width * r.height;
+          if (area > bestArea) { bestArea = area; v = vs[i]; }
+        }
+        var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
+        if (!url) return false;
+        var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+        if (d > 0 && d < 15) return false; // known short preview
+        var intro = v ? collectIntro(v) : { title: '', desc: '', source: '', poster: '' };
+        if (intent) {
+          if (!intro.title && intent.title) intro.title = intent.title;
+          if ((intro.desc || '').length < (intent.desc || '').length) intro.desc = intent.desc;
+          if (!intro.poster && intent.poster) intro.poster = intent.poster;
+        }
+        var payload = {
+          url: url, page: location.href, ua: navigator.userAgent,
+          cookie: (document.cookie || '').substring(0, 4096),
+          title: intro.title || document.title || '', desc: intro.desc || '',
+          source: intro.source || '', vw: v ? (v.videoWidth || 0) : 0,
+          vh: v ? (v.videoHeight || 0) : 0,
+          pos: 0, dur: d ? Math.round(d * 1000) : 0,
+          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160
+        };
+        st.notified = st.notified || {};
+        var t = now(), prevN = st.notified[url];
+        var improved = prevN && ((prevN.dur === 0 && payload.dur > 0)
+          || (payload.desc || '').length > (prevN.descLen || 0) + 20);
+        if (prevN && !improved && (t - prevN.t) < 120000) return false;
+        st.notified[url] = { t: t, dur: payload.dur, descLen: (payload.desc || '').length };
+        var r = '';
+        try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
+        if (r === 'ok') { st.last = url; st.lastTs = t; return true; }
+        return false;
+      } catch (e) { return false; }
+    }
+
     function handoff(v) {
       // sniff-cdrm-js-fix3: cctv/cntv 不拦 play()，原始网页播放
       // 照常；原生转发只从嗅探列表/菜单手动触发，失败回网页。
@@ -546,6 +630,13 @@
       var _main = _r.width >= 300 && _r.height >= 160
         && ((_d >= 45) || (isTg && !v.muted && (_d === 0 || _d >= 45)
             && (v.videoWidth || 0) >= 640 && _r.width >= 340));
+      // tg-takeover-fix1: user tapped this message and a TG
+      // stream/blob address exists: that is the main video even
+      // if the viewer is still spinning (paused, readyState 0,
+      // videoWidth/duration still 0). Known short dur still
+      // blocked by isAdVideo below.
+      if (isTg && st.tgIntent && (now() - st.tgIntent.at) < 120000
+          && (st.tgUrl || /^blob:/i.test(v.currentSrc || v.src || ''))) _main = true;
       if (!_main && !userWants() && !st.auto) return false;
       var url = pick(v);
       if (!url) return false;
@@ -675,10 +766,14 @@
     try {
       setInterval(function () {
         try {
+          // tg-takeover-fix1: poll takeover while web spins;
+          // paused/readyState-0 TG viewer video still counts.
+          if (isTg) tgTakeover();
           var vs = document.querySelectorAll('video');
           for (var i = 0; i < vs.length; i++) {
             var v = vs[i];
-            if (!v.paused || (isTg && v.readyState >= 1)) { watch(v); handoff(v); }
+            var _pr = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0};
+            if (!v.paused || (isTg && _pr.width >= 300)) { watch(v); handoff(v); }
           }
         } catch (e) {}
       }, 1000);

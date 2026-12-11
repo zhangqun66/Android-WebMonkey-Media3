@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.github.catvod.net.OkDns;
 import com.github.catvod.net.OkHttp;
 
 import okhttp3.Call;
@@ -213,9 +214,10 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
                     e, dataSpec, HttpDataSourceException.TYPE_OPEN);
         }
         responseCode = response.code();
-        SpiderLog.log("tvbox-align-fix4 resp code=" + responseCode
+        SpiderLog.log("tvbox-align-fix6 resp code=" + responseCode
                 + " proto=" + response.protocol()
-                + " host=" + response.request().url().host());
+                + " host=" + response.request().url().host()
+                + " dnsDiag=" + OkDns.lastDiag);
         if (responseCode == 416 && dataSpec.position != 0) {
             // media3 official: seek at/past end is EOF, not error.
             closeQuietly();

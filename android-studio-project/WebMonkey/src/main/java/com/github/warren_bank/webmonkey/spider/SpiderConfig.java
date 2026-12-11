@@ -368,10 +368,10 @@ public class SpiderConfig {
             boolean defaultDoh = dohUrls.isEmpty();
             if (defaultDoh) {
                 dohUrls.add("https://doh.pub/dns-query");
-                dohUrls.add("https://dns.alidns.com/dns-query");
+                dohUrls.add("https://dns.alidns.com/resolve");
             }
             com.github.catvod.net.OkHttp.setConfig(dohUrls, hostList, rules);
-            SpiderLog.log("tvbox-align-fix5 config doh=" + dohUrls.size()
+            SpiderLog.log("tvbox-align-fix6 config doh=" + dohUrls.size()
                     + " defaultDoh=" + defaultDoh
                     + " hosts=" + hostList.size() + " headerRules=" + rules.size());
         } catch (Throwable t) {

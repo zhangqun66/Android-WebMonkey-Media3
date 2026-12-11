@@ -1,0 +1,86 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 65e8050..b9c92a8 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -180,6 +180,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     // guazi-fix1: one forced fresh re-resolve after HTTP 403.
+     private boolean freshRetryDone = false;
+     private boolean forceFreshNextResolve = false;
++    // ysp-live-fix1: direct-CDN live (yangshipin.py) starts then
++    // segment/playlist 403s seconds later as the signed url
++    // expires. One fresh re-resolve (ole-fix1) is not enough and
++    // falling back to mpv replays the same dead url. Allow a
++    // bounded number of fresh playerContent re-signs with
++    // backoff; sustained playback resets the budget so quota
++    // is not burned in a tight loop.
++    private int freshRetryCount = 0;
++    private long exoReadySinceMs = 0;
+     // py-proxy-fix9: consecutive media3 network-error recoveries
+     // on local-proxy live streams; reset on STATE_READY.
+     private int exoLiveRetryCount = 0;
+@@ -1094,7 +1103,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         final String targetEpUrl = applyRememberedQn(targetEpUrlIn);
+         final boolean forceFreshResolve = forceFreshNextResolve;
+         forceFreshNextResolve = false;
+-        if (!forceFreshResolve) freshRetryDone = false;
++        if (!forceFreshResolve) { freshRetryDone = false; freshRetryCount = 0; }
+         resolving = true;
+         showSpinner();
+         setButtonsEnabled(false);
+@@ -1323,6 +1332,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // 把保存的比例档位同步到 PlayerView（mpv 切过来时 PlayerView 还是默认 FIT）。
+         applyAspectMode();
+         fileLoaded = false;
++        exoReadySinceMs = 0;
+         paused = false;
+         exoErrorHandled = false;
+         updatePlayBtn();
+@@ -1469,6 +1479,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             public void onPlaybackStateChanged(int state) {
+                 if (state == Player.STATE_READY) {
+                     exoLiveRetryCount = 0;
++                    if (exoReadySinceMs == 0) exoReadySinceMs = System.currentTimeMillis();
+                     // 第一次就绪 = 开始播了（seek 后的 READY 不重复走，
+                     // fileLoaded 已经 true）。和 mpv 的 FILE_LOADED 同款：
+                     // 记尺寸、藏转圈、同步按钮、按比例改窗口、纯音频显示封面。
+@@ -1688,24 +1699,35 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                         || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                         || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+-                        && !freshRetryDone && siteKey.length() > 0
++                        && freshRetryCount < 4 && siteKey.length() > 0
+                         && epUrl != null && epUrl.length() > 0
+                         && currentPlayUrl != null
+                         && !currentPlayUrl.contains("127.0.0.1")
+                         && !currentPlayUrl.contains("localhost")) {
+-                    freshRetryDone = true;
++                    long playedMs = exoReadySinceMs > 0
++                            ? System.currentTimeMillis() - exoReadySinceMs : 0;
++                    if (playedMs >= 60000) freshRetryCount = 0;
++                    freshRetryCount++;
++                    freshRetryDone = freshRetryCount >= 4;
+                     forceFreshNextResolve = true;
+-                    SpiderLog.log("ole-fix1 media3 io error, fresh re-resolve once code=" + error.getErrorCodeName());
++                    final long delayMs = freshRetryCount <= 1 ? 3000L
++                            : freshRetryCount == 2 ? 6000L
++                            : freshRetryCount == 3 ? 12000L : 20000L;
++                    SpiderLog.log("ysp-live-fix1 media3 io error fresh re-sign attempt="
++                            + freshRetryCount + "/4 delayMs=" + delayMs
++                            + " playedMs=" + playedMs
++                            + " code=" + error.getErrorCodeName());
+                     final String retryEp = epUrl;
+                     final int retryIdx = epIndex;
+-                    runOnUiThread(new Runnable() {
++                    new android.os.Handler(android.os.Looper.getMainLooper())
++                            .postDelayed(new Runnable() {
+                         @Override
+                         public void run() {
+                             if (!destroyed && !isFinishing()) {
+                                 resolveEpisode(retryEp, retryIdx);
+                             }
+                         }
+-                    });
++                    }, delayMs);
+                     return;
+                 }
+                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）

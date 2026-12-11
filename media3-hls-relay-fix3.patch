@@ -1,0 +1,192 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 35794ad..310b5f8 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -482,6 +482,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private String currentLoadUrl = "";
+     private boolean relayActive = false;
+     private boolean relayBypass = false;
++    // hls-relay-fix3: direct url behind the hlsrelay address.
++    // fix2 overwrote currentPlayUrl with the relay url, so
++    // the relay-fail fallback had no source url left and
++    // media3 looped on relay 500s. Keep direct for fallback.
++    private String hlsRelayDirectUrl = "";
+ 
+     private boolean surfaceReady = false;
+     private boolean mpvReady = false;
+@@ -1206,8 +1211,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                                     ? "" : finalInfo.format;
+                             epUrl = targetEpUrl;
+                             epIndex = targetIndex;
+-                            // fix58：新一集，中继失败标志清零（上一集的中继失败不影响这集）。
+-                            relayBypass = false;
++                            // hls-relay-fix3: do NOT clear
++                            // relayBypass here -- fresh re-resolve
++                            // of the SAME episode after a relay
++                            // failure would re-register relay and
++                            // loop. Episode jump clears it.
+                             currentPlayUrl = finalInfo.url;
+                             notePlayLyrics(finalInfo);
+                             notePlayLines(finalInfo);
+@@ -1283,14 +1291,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                                 if (finalInfo.parse == 0 && hlsLike
+                                         && (low.startsWith("http://")
+                                         || low.startsWith("https://"))
+-                                        && !isLocalProxyUrl(playUrl)) {
++                                        && !isLocalProxyUrl(playUrl)
++                                        && !relayBypass) {
+                                     String relay = SpiderProxyServer
+                                             .registerHlsRelay(playUrl, playHeaders);
+                                     if (relay != null) {
+-                                        SpiderLog.log("hls-relay-fix2 hls via relay flag=" + flag);
++                                        hlsRelayDirectUrl = playUrl;
++                                        SpiderLog.log("hls-relay-fix3 hls via relay flag=" + flag);
+                                         playUrl = relay;
+                                         currentPlayUrl = relay;
+                                     }
++                                } else if (relayBypass && hlsLike) {
++                                    SpiderLog.log("hls-relay-fix3 relay bypassed, direct play flag=" + flag);
+                                 }
+                             } catch (Throwable ignored) {
+                             }
+@@ -1632,6 +1644,31 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     depth++;
+                 }
+                 SpiderLog.log(errLog.toString());
++                // hls-relay-fix3: hlsrelay 500/503 -> direct
++                // media3 once (headers already in datasource).
++                // Must run before py-proxy-fix9 live recover,
++                // which treated any 127.0.0.1 url as live and
++                // looped VOD relay failures 6 times.
++                if (currentPlayUrl != null
++                        && currentPlayUrl.contains("do=hlsrelay")
++                        && hlsRelayDirectUrl != null
++                        && hlsRelayDirectUrl.length() > 0
++                        && !relayBypass) {
++                    relayBypass = true;
++                    final String directUrl = hlsRelayDirectUrl;
++                    SpiderLog.log("hls-relay-fix3 relay fail, fallback direct media3 code="
++                            + error.getErrorCodeName());
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            if (!destroyed && !isFinishing()) {
++                                exoErrorHandled = false;
++                                playCandidateUrl(directUrl, 0);
++                            }
++                        }
++                    });
++                    return;
++                }
+                 // 中继地址失败先退回源地址播一次（和 mpv 的失败处理同款）。
+                 if (relayActive && !relayBypass && currentPlayUrl != null
+                         && currentPlayUrl.length() > 0) {
+@@ -1700,6 +1737,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         && currentPlayUrl != null
+                         && (currentPlayUrl.contains("127.0.0.1")
+                                 || currentPlayUrl.contains("localhost"))
++                        && !currentPlayUrl.contains("do=hlsrelay")
+                         && exoLiveRetryCount < 6) {
+                     exoLiveRetryCount++;
+                     final long delayMs = Math.min(2000L * exoLiveRetryCount, 10000L);
+@@ -2147,6 +2185,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private void fallbackToMpv() {
+         if (destroyed || isFinishing()) return;
+         String srcUrl = currentPlayUrl;
++        // hls-relay-fix3: mpv gets the direct url + headers,
++        // not the dead relay address.
++        if (srcUrl != null && srcUrl.contains("do=hlsrelay")
++                && hlsRelayDirectUrl != null
++                && hlsRelayDirectUrl.length() > 0) {
++            SpiderLog.log("hls-relay-fix3 fallback mpv direct");
++            srcUrl = hlsRelayDirectUrl;
++            currentPlayUrl = srcUrl;
++            relayBypass = true;
++        }
+         if (srcUrl == null || srcUrl.length() == 0) {
+             showFailDialog("Media3 播放出错");
+             return;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 624c5dd..0703264 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -230,7 +230,18 @@ public class SpiderProxyServer {
+     private static Object[] dispatchRelay(Map<String, String> params) throws Exception {
+         String id = params.get("id");
+         RelaySession sess = id == null ? null : relaySessions.get(id);
+-        if (sess == null) throw new IllegalArgumentException("relay session gone");
++        if (sess == null) {
++            // hls-relay-fix3: never throw out of relay dispatch;
++            // the generic dispatcher only logs the exception
++            // class (proxy dispatch fail err=IOException) and
++            // media3 sees an opaque 500. Log cause + return
++            // a status the player can fall back from.
++            SpiderLog.log("hls-relay-fix3 session gone id=" + id);
++            return new Object[]{Integer.valueOf(410),
++                    "text/plain; charset=utf-8",
++                    new ByteArrayInputStream(
++                            "relay session gone".getBytes(StandardCharsets.UTF_8))};
++        }
+         String target = sess.url;
+         String u = params.get("u");
+         if (u != null && u.length() > 0) {
+@@ -238,7 +249,11 @@ public class SpiderProxyServer {
+                     StandardCharsets.UTF_8);
+         }
+         if (!target.startsWith("http://") && !target.startsWith("https://")) {
+-            throw new IllegalArgumentException("relay bad target");
++            SpiderLog.log("hls-relay-fix3 bad target scheme");
++            return new Object[]{Integer.valueOf(400),
++                    "text/plain; charset=utf-8",
++                    new ByteArrayInputStream(
++                            "relay bad target".getBytes(StandardCharsets.UTF_8))};
+         }
+         String host = "";
+         try { host = new URL(target).getHost(); } catch (Throwable ignored) {}
+@@ -287,8 +302,10 @@ public class SpiderProxyServer {
+                     conn.disconnect(); conn = null;
+                     if (loc == null || loc.length() == 0) break;
+                     cur = new URL(new URL(cur), loc).toString();
++                    try { host = new URL(cur).getHost(); }
++                    catch (Throwable ignored) {}
+                     SpiderLog.log("hls-relay-fix2 redirect hop=" + hop
+-                            + " host=" + host);
++                            + " host=" + host + " code=" + code);
+                     continue;
+                 }
+                 break;
+@@ -344,6 +361,20 @@ public class SpiderProxyServer {
+                 return relayResult(entry);
+             } catch (Exception e) {
+                 lastErr = e;
++                // hls-relay-fix3: full cause (class+message+
++                // cause class), host/status context only --
++                // never the signed url or header values. This
++                // distinguishes EOF/reset/timeout/SSL, which
++                // the old dispatch-fail line hid completely.
++                Throwable cause = e.getCause();
++                SpiderLog.log("hls-relay-fix3 upstream fail host=" + host
++                        + " playlist=" + playlist
++                        + " attempt=" + attempt
++                        + " err=" + e.getClass().getSimpleName()
++                        + ": " + e.getMessage()
++                        + (cause == null ? ""
++                                : " cause=" + cause.getClass().getSimpleName()
++                                        + ": " + cause.getMessage()));
+                 if (attempt == 0) { Thread.sleep(800); continue; }
+             } finally {
+                 if (conn != null) conn.disconnect();
+@@ -353,7 +384,12 @@ public class SpiderProxyServer {
+             SpiderLog.log("ysp-relay-fix1 stale served host=" + host + " err=" + lastErr);
+             return relayResult(cached);
+         }
+-        throw lastErr == null ? new IOException("relay fail") : lastErr;
++        SpiderLog.log("hls-relay-fix3 upstream exhausted host=" + host
++                + " playlist=" + playlist + " err=" + lastErr);
++        return new Object[]{Integer.valueOf(503),
++                "text/plain; charset=utf-8",
++                new ByteArrayInputStream(
++                        "relay upstream fail".getBytes(StandardCharsets.UTF_8))};
+     }
+ 
+     /** 把 /proxy 请求按原版规则分流到蜘蛛的 proxyLocal。 */

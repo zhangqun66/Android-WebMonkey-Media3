@@ -230,7 +230,18 @@ public class SpiderProxyServer {
     private static Object[] dispatchRelay(Map<String, String> params) throws Exception {
         String id = params.get("id");
         RelaySession sess = id == null ? null : relaySessions.get(id);
-        if (sess == null) throw new IllegalArgumentException("relay session gone");
+        if (sess == null) {
+            // hls-relay-fix3: never throw out of relay dispatch;
+            // the generic dispatcher only logs the exception
+            // class (proxy dispatch fail err=IOException) and
+            // media3 sees an opaque 500. Log cause + return
+            // a status the player can fall back from.
+            SpiderLog.log("hls-relay-fix3 session gone id=" + id);
+            return new Object[]{Integer.valueOf(410),
+                    "text/plain; charset=utf-8",
+                    new ByteArrayInputStream(
+                            "relay session gone".getBytes(StandardCharsets.UTF_8))};
+        }
         String target = sess.url;
         String u = params.get("u");
         if (u != null && u.length() > 0) {
@@ -238,7 +249,11 @@ public class SpiderProxyServer {
                     StandardCharsets.UTF_8);
         }
         if (!target.startsWith("http://") && !target.startsWith("https://")) {
-            throw new IllegalArgumentException("relay bad target");
+            SpiderLog.log("hls-relay-fix3 bad target scheme");
+            return new Object[]{Integer.valueOf(400),
+                    "text/plain; charset=utf-8",
+                    new ByteArrayInputStream(
+                            "relay bad target".getBytes(StandardCharsets.UTF_8))};
         }
         String host = "";
         try { host = new URL(target).getHost(); } catch (Throwable ignored) {}
@@ -287,8 +302,10 @@ public class SpiderProxyServer {
                     conn.disconnect(); conn = null;
                     if (loc == null || loc.length() == 0) break;
                     cur = new URL(new URL(cur), loc).toString();
+                    try { host = new URL(cur).getHost(); }
+                    catch (Throwable ignored) {}
                     SpiderLog.log("hls-relay-fix2 redirect hop=" + hop
-                            + " host=" + host);
+                            + " host=" + host + " code=" + code);
                     continue;
                 }
                 break;
@@ -344,6 +361,20 @@ public class SpiderProxyServer {
                 return relayResult(entry);
             } catch (Exception e) {
                 lastErr = e;
+                // hls-relay-fix3: full cause (class+message+
+                // cause class), host/status context only --
+                // never the signed url or header values. This
+                // distinguishes EOF/reset/timeout/SSL, which
+                // the old dispatch-fail line hid completely.
+                Throwable cause = e.getCause();
+                SpiderLog.log("hls-relay-fix3 upstream fail host=" + host
+                        + " playlist=" + playlist
+                        + " attempt=" + attempt
+                        + " err=" + e.getClass().getSimpleName()
+                        + ": " + e.getMessage()
+                        + (cause == null ? ""
+                                : " cause=" + cause.getClass().getSimpleName()
+                                        + ": " + cause.getMessage()));
                 if (attempt == 0) { Thread.sleep(800); continue; }
             } finally {
                 if (conn != null) conn.disconnect();
@@ -353,7 +384,12 @@ public class SpiderProxyServer {
             SpiderLog.log("ysp-relay-fix1 stale served host=" + host + " err=" + lastErr);
             return relayResult(cached);
         }
-        throw lastErr == null ? new IOException("relay fail") : lastErr;
+        SpiderLog.log("hls-relay-fix3 upstream exhausted host=" + host
+                + " playlist=" + playlist + " err=" + lastErr);
+        return new Object[]{Integer.valueOf(503),
+                "text/plain; charset=utf-8",
+                new ByteArrayInputStream(
+                        "relay upstream fail".getBytes(StandardCharsets.UTF_8))};
     }
 
     /** 把 /proxy 请求按原版规则分流到蜘蛛的 proxyLocal。 */

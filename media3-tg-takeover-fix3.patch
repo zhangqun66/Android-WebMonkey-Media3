@@ -1,0 +1,91 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index c58e3ec..d0edb37 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2363,7 +2363,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     // (and its service worker) alive while media3 plays.
+     String playUrl = mediaUrl;
+     if (TgStreamRelay.isTelegramPage(pageUrl)
+-            || mediaUrl.startsWith("blob:") || mediaUrl.contains("/stream/")) {
++            || mediaUrl.startsWith("blob:") || mediaUrl.contains("stream/")) {
+       BrowserTab tgTab = currentTab();
+       android.webkit.WebView tgView = (tgTab != null && tgTab.webView != null)
+               ? tgTab.webView : webViewGm;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 1386d21..00e35ba 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -142,9 +142,9 @@ public final class Media3Sniffer {
+       // tg-takeover-fix2: a stream candidate replaces any earlier
+       // blob candidate (blob relay fetch fails); a late blob must
+       // never overwrite a stream candidate already pinned.
+-      boolean isStream = url.contains("/stream/");
++      boolean isStream = url.contains("stream/");
+       if (url.startsWith("blob:") && state.candidateUrl != null
+-              && state.candidateUrl.contains("/stream/")) return;
++              && state.candidateUrl.contains("stream/")) return;
+       if (isStream) {
+         java.util.Iterator<String> it = state.list.iterator();
+         while (it.hasNext()) {
+@@ -179,11 +179,11 @@ public final class Media3Sniffer {
+   /** sniff-main-fix1: main-video candidate from page, list head. */
+   public static void noteCandidate(WebView view, String url) {
+     if (view == null || url == null || url.isEmpty()) return;
+-    if (url.startsWith("blob:") || url.contains("/stream/")) {
++    if (url.startsWith("blob:") || url.contains("stream/")) {
+       synchronized (states) {
+         State state = stateFor(view, true);
+         if (url.startsWith("blob:") && state.candidateUrl != null
+-                && state.candidateUrl.contains("/stream/")) return;
++                && state.candidateUrl.contains("stream/")) return;
+         noteList(state, url);
+       }
+       return;
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 3b3851b..a61fa3b 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -56,10 +56,20 @@
+     var RE_AD = /(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$)/i;
+     function isAdUrl(u) { return RE_AD.test(String(u || '')); }
+     function remember(u) {
++      // tg-takeover-fix3: WebK getFileURL returns RELATIVE
++      // 'stream/<encoded>' / 'hls/<encoded>' (no leading slash,
++      // no origin); hls.js fetches those relative strings, so
++      // isHttp() rejected every one and only the MediaSource
++      // blob: src was ever seen (blob=true fetch fail). Resolve
++      // against the page first. HLS videos have no /stream/ at
++      // all: playlist hls/<enc>, variant hls_quality_file/<id>,
++      // segments are absolute hls_stream/<enc> whole-file Range
++      // URLs -- relay can range-fetch those like stream/.
++      try { if (typeof u === 'string' && u) u = new URL(u, location.href).href; } catch (e) {}
+       if (!isHttp(u) || isAdUrl(u)) return;
+       // tg-stream-fix1: TG service-worker stream URL has no media
+       // suffix; remember it, page fetch Range can read it.
+-      if (isTg && u.indexOf('/stream/') >= 0) {
++      if (isTg && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) {
+         var _new = st.tgUrl !== u;
+         st.tgUrl = u; st.tgUrlAt = now(); st.tgBlobAt = 0; st.tgBlobUrl = '';
+         // tg-takeover-fix1: stream address appearing IS the sniff
+@@ -86,7 +96,7 @@
+         var es = performance.getEntriesByType('resource');
+         for (var i = es.length - 1; i >= 0; i--) {
+           var u = es[i] && es[i].name;
+-          if (u && u.indexOf('/stream/') >= 0) { remember(u); return; }
++          if (u && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) { remember(u); return; }
+         }
+       } catch (e) {}
+     }
+@@ -96,7 +106,11 @@
+     function tgBlobWait(url) {
+       if (!isTg || !/^blob:/i.test(url || '') || st.tgUrl) return false;
+       if (st.tgBlobUrl !== url) { st.tgBlobUrl = url; st.tgBlobAt = now(); }
+-      return (now() - st.tgBlobAt) < 10000;
++      // tg-takeover-fix3: never fall back to blob -- page fetch
++      // of a MediaSource blob always fails at start=0. Keep
++      // waiting (1s poll) for stream/hls_stream instead of
++      // pinning a dead blob candidate in the sniff list.
++      return true;
+     }
+ 
+     try {

@@ -56,10 +56,20 @@
     var RE_AD = /(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$)/i;
     function isAdUrl(u) { return RE_AD.test(String(u || '')); }
     function remember(u) {
+      // tg-takeover-fix3: WebK getFileURL returns RELATIVE
+      // 'stream/<encoded>' / 'hls/<encoded>' (no leading slash,
+      // no origin); hls.js fetches those relative strings, so
+      // isHttp() rejected every one and only the MediaSource
+      // blob: src was ever seen (blob=true fetch fail). Resolve
+      // against the page first. HLS videos have no /stream/ at
+      // all: playlist hls/<enc>, variant hls_quality_file/<id>,
+      // segments are absolute hls_stream/<enc> whole-file Range
+      // URLs -- relay can range-fetch those like stream/.
+      try { if (typeof u === 'string' && u) u = new URL(u, location.href).href; } catch (e) {}
       if (!isHttp(u) || isAdUrl(u)) return;
       // tg-stream-fix1: TG service-worker stream URL has no media
       // suffix; remember it, page fetch Range can read it.
-      if (isTg && u.indexOf('/stream/') >= 0) {
+      if (isTg && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) {
         var _new = st.tgUrl !== u;
         st.tgUrl = u; st.tgUrlAt = now(); st.tgBlobAt = 0; st.tgBlobUrl = '';
         // tg-takeover-fix1: stream address appearing IS the sniff
@@ -86,7 +96,7 @@
         var es = performance.getEntriesByType('resource');
         for (var i = es.length - 1; i >= 0; i--) {
           var u = es[i] && es[i].name;
-          if (u && u.indexOf('/stream/') >= 0) { remember(u); return; }
+          if (u && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) { remember(u); return; }
         }
       } catch (e) {}
     }
@@ -96,7 +106,11 @@
     function tgBlobWait(url) {
       if (!isTg || !/^blob:/i.test(url || '') || st.tgUrl) return false;
       if (st.tgBlobUrl !== url) { st.tgBlobUrl = url; st.tgBlobAt = now(); }
-      return (now() - st.tgBlobAt) < 10000;
+      // tg-takeover-fix3: never fall back to blob -- page fetch
+      // of a MediaSource blob always fails at start=0. Keep
+      // waiting (1s poll) for stream/hls_stream instead of
+      // pinning a dead blob candidate in the sniff list.
+      return true;
     }
 
     try {

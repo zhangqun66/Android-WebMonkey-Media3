@@ -2363,7 +2363,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // (and its service worker) alive while media3 plays.
     String playUrl = mediaUrl;
     if (TgStreamRelay.isTelegramPage(pageUrl)
-            || mediaUrl.startsWith("blob:") || mediaUrl.contains("/stream/")) {
+            || mediaUrl.startsWith("blob:") || mediaUrl.contains("stream/")) {
       BrowserTab tgTab = currentTab();
       android.webkit.WebView tgView = (tgTab != null && tgTab.webView != null)
               ? tgTab.webView : webViewGm;

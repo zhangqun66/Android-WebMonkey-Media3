@@ -142,9 +142,9 @@ public final class Media3Sniffer {
       // tg-takeover-fix2: a stream candidate replaces any earlier
       // blob candidate (blob relay fetch fails); a late blob must
       // never overwrite a stream candidate already pinned.
-      boolean isStream = url.contains("/stream/");
+      boolean isStream = url.contains("stream/");
       if (url.startsWith("blob:") && state.candidateUrl != null
-              && state.candidateUrl.contains("/stream/")) return;
+              && state.candidateUrl.contains("stream/")) return;
       if (isStream) {
         java.util.Iterator<String> it = state.list.iterator();
         while (it.hasNext()) {
@@ -179,11 +179,11 @@ public final class Media3Sniffer {
   /** sniff-main-fix1: main-video candidate from page, list head. */
   public static void noteCandidate(WebView view, String url) {
     if (view == null || url == null || url.isEmpty()) return;
-    if (url.startsWith("blob:") || url.contains("/stream/")) {
+    if (url.startsWith("blob:") || url.contains("stream/")) {
       synchronized (states) {
         State state = stateFor(view, true);
         if (url.startsWith("blob:") && state.candidateUrl != null
-                && state.candidateUrl.contains("/stream/")) return;
+                && state.candidateUrl.contains("stream/")) return;
         noteList(state, url);
       }
       return;

@@ -31,8 +31,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class TgStreamRelay {
 
-  private static final int CHUNK = 2 * 1024 * 1024;
-  private static final int CACHE_CHUNKS = 32; // 64MB LRU per session
+  // tg-early-fix1: 1MB chunks = first bytes sooner through the
+  // base64 page bridge; cache keeps the same 64MB budget.
+  private static final int CHUNK = 1024 * 1024;
+  private static final int CACHE_CHUNKS = 64; // 64MB LRU per session
   private static final java.util.concurrent.ExecutorService PREFETCH =
           java.util.concurrent.Executors.newSingleThreadExecutor();
   private static final long SESSION_TTL_MS = 30L * 60L * 1000L;
@@ -91,6 +93,21 @@ public final class TgStreamRelay {
     String id = Integer.toHexString((url + System.nanoTime()).hashCode());
     if (SESSIONS.size() > 8) SESSIONS.clear();
     SESSIONS.put(id, s);
+    // tg-early-fix1: warm head (ftyp) and tail (moov) chunks now,
+    // while the player activity opens, instead of making the
+    // extractor wait on two cold bridge fetches (spinning start).
+    final Session warm = s;
+    PREFETCH.execute(new Runnable() {
+      @Override public void run() {
+        if (fetchChunk(warm, 0L) == null) return;
+        if (warm.total > CHUNK) {
+          long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
+          if (tail > 0L) fetchChunk(warm, tail);
+        }
+        SpiderLog.log("tg-early-fix1 warm done total=" + warm.total
+                + " cached=" + warm.cache.size());
+      }
+    });
     SpiderLog.log("tg-stream-fix1 registered id=" + id
             + " blob=" + url.startsWith("blob:"));
     return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";

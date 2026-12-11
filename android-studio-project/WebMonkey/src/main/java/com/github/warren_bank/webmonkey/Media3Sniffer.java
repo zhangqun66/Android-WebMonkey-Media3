@@ -140,6 +140,17 @@ public final class Media3Sniffer {
     noteCandidate(view, url);
   }
 
+  /** tg-early-fix1: early candidate turned out short; drop it. */
+  public static void removeCandidate(WebView view, String url) {
+    synchronized (states) {
+      State state = stateFor(view, false);
+      if (state == null || url == null) return;
+      state.list.remove(url);
+      state.meta.remove(url);
+      if (url.equals(state.candidateUrl)) state.candidateUrl = null;
+    }
+  }
+
   /** sniff-main-fix1: main-video candidate from page, list head. */
   public static void noteCandidate(WebView view, String url) {
     if (view == null || url == null || url.isEmpty()) return;
@@ -162,6 +173,13 @@ public final class Media3Sniffer {
       State state = stateFor(view, false);
       if (state == null) return null;
 
+      // tg-early-fix1: "Play with Media3" used recent() only, which
+      // never returns the pinned blob:/stream candidate, so the
+      // button did nothing on TG while list play worked. Candidate
+      // is this page's main video; prefer it (clear() resets it).
+      if (state.candidateUrl != null && !state.candidateUrl.isEmpty()) {
+        return state.candidateUrl;
+      }
       long now = System.currentTimeMillis();
 
       if (state.lastManifestUrl != null && (now - state.lastManifestTs) <= MAX_AGE_MS) {

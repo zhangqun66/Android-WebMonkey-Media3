@@ -1251,11 +1251,11 @@ public class Media3PlayerActivity extends Activity {
     boolean tgRelay = mediaUrl != null && mediaUrl.contains("do=tgstream");
     DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
       .setBufferDurationsMs(tgRelay ? 15000 : 45000,
-          tgRelay ? 60000 : 120000, tgRelay ? 1000 : 5000,
-          tgRelay ? 2000 : 10000)
+          tgRelay ? 60000 : 120000, tgRelay ? 500 : 5000,
+          tgRelay ? 1500 : 10000)
       .setPrioritizeTimeOverSizeThresholds(true)
       .build();
-    if (tgRelay) SpiderLog.log("tg-stream-fix2 loadcontrol fast start");
+    if (tgRelay) SpiderLog.log("tg-early-fix1 loadcontrol fast start");
     // sniff-live-videofix: never let adaptive selection settle on an
     // audio-only variant for slow sniffed live streams.
     DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);

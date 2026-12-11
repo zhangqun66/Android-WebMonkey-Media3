@@ -2376,6 +2376,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         return;
       }
       playUrl = relayUrl;
+      // tg-early-fix1: page video keeps pulling the same stream
+      // through the service worker and starves the relay (spinning
+      // start). Pause page videos; relay fetch does not need them.
+      try {
+        tgView.evaluateJavascript(
+            "document.querySelectorAll('video').forEach(function(v){try{v.pause()}catch(e){}})",
+            null);
+      } catch (Exception ignored) {}
+      SpiderLog.log("tg-early-fix1 page video paused for relay");
     }
     // sniff-main-fix2: list play carries saved intro meta
     BrowserTab cur = currentTab();

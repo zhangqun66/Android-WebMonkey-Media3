@@ -1,0 +1,260 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 5b94b1e..98574d2 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2376,6 +2376,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+         return;
+       }
+       playUrl = relayUrl;
++      // tg-early-fix1: page video keeps pulling the same stream
++      // through the service worker and starves the relay (spinning
++      // start). Pause page videos; relay fetch does not need them.
++      try {
++        tgView.evaluateJavascript(
++            "document.querySelectorAll('video').forEach(function(v){try{v.pause()}catch(e){}})",
++            null);
++      } catch (Exception ignored) {}
++      SpiderLog.log("tg-early-fix1 page video paused for relay");
+     }
+     // sniff-main-fix2: list play carries saved intro meta
+     BrowserTab cur = currentTab();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index 1f88d9b..37bdb17 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -134,6 +134,8 @@ public final class Media3Bridge {
+   private static long lastNotifyTs;
+   private static String lastNotifyKey;
+   private static long lastNotifyKeyTs;
++  private static int lastNotifyDescLen;
++  private static long lastNotifyDur;
+ 
+   /** sniff-main-fix1: hint only, never auto-launch media3. */
+   @JavascriptInterface
+@@ -144,12 +146,33 @@ public final class Media3Bridge {
+       if (url.isEmpty()) return "no-url";
+       long dur = o.optLong("dur", 0L);
+       // sniff-main-fix2: drop short previews, dedupe repeats
+-      if (dur > 0L && dur < 15000L) return "short"; // sniff-main-fix3: TG included
++      if (dur > 0L && dur < 15000L) {
++        // tg-early-fix1: was early-notified with dur unknown
++        Media3Sniffer.removeCandidate(webView, url);
++        return "short";
++      }
+       long nowMs = System.currentTimeMillis();
+-      String key = url + "|" + dur;
+-      if (key.equals(lastNotifyKey) && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
+-      lastNotifyKey = key;
++      // tg-early-fix1: early hint (dur/desc not ready) then an
++      // update with real duration/description must refresh meta,
++      // not be dropped as dup; only toast/log the first one.
++      int descLen = o.optString("desc", "").length();
++      boolean update = url.equals(lastNotifyKey)
++              && (nowMs - lastNotifyKeyTs) < 120000L
++              && ((lastNotifyDur == 0L && dur > 0L)
++                  || descLen > lastNotifyDescLen + 20);
++      if (url.equals(lastNotifyKey) && !update
++              && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
++      lastNotifyKey = url;
+       lastNotifyKeyTs = nowMs;
++      lastNotifyDescLen = descLen;
++      lastNotifyDur = dur;
++      if (update) {
++        Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
++                o.optString("desc", ""), o.optString("source", ""), dur);
++        SpiderLog.log("tg-early-fix1 notify update durMs=" + dur
++                + " descLen=" + descLen);
++        return "ok";
++      }
+       Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
+               o.optString("desc", ""), o.optString("source", ""), dur);
+       long now = System.currentTimeMillis();
+@@ -161,7 +184,7 @@ public final class Media3Bridge {
+           }
+         });
+       }
+-      SpiderLog.log("sniff-main-fix3 notify score=" + o.optInt("score", 0)
++      SpiderLog.log("tg-early-fix1 notify score=" + o.optInt("score", 0)
+               + " durMs=" + dur);
+       return "ok";
+     } catch (Exception e) { return "bad-payload"; }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 6a471bd..580f2c4 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -1251,11 +1251,11 @@ public class Media3PlayerActivity extends Activity {
+     boolean tgRelay = mediaUrl != null && mediaUrl.contains("do=tgstream");
+     DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+       .setBufferDurationsMs(tgRelay ? 15000 : 45000,
+-          tgRelay ? 60000 : 120000, tgRelay ? 1000 : 5000,
+-          tgRelay ? 2000 : 10000)
++          tgRelay ? 60000 : 120000, tgRelay ? 500 : 5000,
++          tgRelay ? 1500 : 10000)
+       .setPrioritizeTimeOverSizeThresholds(true)
+       .build();
+-    if (tgRelay) SpiderLog.log("tg-stream-fix2 loadcontrol fast start");
++    if (tgRelay) SpiderLog.log("tg-early-fix1 loadcontrol fast start");
+     // sniff-live-videofix: never let adaptive selection settle on an
+     // audio-only variant for slow sniffed live streams.
+     DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index b858599..d04ccf1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -140,6 +140,17 @@ public final class Media3Sniffer {
+     noteCandidate(view, url);
+   }
+ 
++  /** tg-early-fix1: early candidate turned out short; drop it. */
++  public static void removeCandidate(WebView view, String url) {
++    synchronized (states) {
++      State state = stateFor(view, false);
++      if (state == null || url == null) return;
++      state.list.remove(url);
++      state.meta.remove(url);
++      if (url.equals(state.candidateUrl)) state.candidateUrl = null;
++    }
++  }
++
+   /** sniff-main-fix1: main-video candidate from page, list head. */
+   public static void noteCandidate(WebView view, String url) {
+     if (view == null || url == null || url.isEmpty()) return;
+@@ -162,6 +173,13 @@ public final class Media3Sniffer {
+       State state = stateFor(view, false);
+       if (state == null) return null;
+ 
++      // tg-early-fix1: "Play with Media3" used recent() only, which
++      // never returns the pinned blob:/stream candidate, so the
++      // button did nothing on TG while list play worked. Candidate
++      // is this page's main video; prefer it (clear() resets it).
++      if (state.candidateUrl != null && !state.candidateUrl.isEmpty()) {
++        return state.candidateUrl;
++      }
+       long now = System.currentTimeMillis();
+ 
+       if (state.lastManifestUrl != null && (now - state.lastManifestTs) <= MAX_AGE_MS) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index 7163abf..8197eba 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -31,8 +31,10 @@ import java.util.concurrent.atomic.AtomicInteger;
+  */
+ public final class TgStreamRelay {
+ 
+-  private static final int CHUNK = 2 * 1024 * 1024;
+-  private static final int CACHE_CHUNKS = 32; // 64MB LRU per session
++  // tg-early-fix1: 1MB chunks = first bytes sooner through the
++  // base64 page bridge; cache keeps the same 64MB budget.
++  private static final int CHUNK = 1024 * 1024;
++  private static final int CACHE_CHUNKS = 64; // 64MB LRU per session
+   private static final java.util.concurrent.ExecutorService PREFETCH =
+           java.util.concurrent.Executors.newSingleThreadExecutor();
+   private static final long SESSION_TTL_MS = 30L * 60L * 1000L;
+@@ -91,6 +93,21 @@ public final class TgStreamRelay {
+     String id = Integer.toHexString((url + System.nanoTime()).hashCode());
+     if (SESSIONS.size() > 8) SESSIONS.clear();
+     SESSIONS.put(id, s);
++    // tg-early-fix1: warm head (ftyp) and tail (moov) chunks now,
++    // while the player activity opens, instead of making the
++    // extractor wait on two cold bridge fetches (spinning start).
++    final Session warm = s;
++    PREFETCH.execute(new Runnable() {
++      @Override public void run() {
++        if (fetchChunk(warm, 0L) == null) return;
++        if (warm.total > CHUNK) {
++          long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
++          if (tail > 0L) fetchChunk(warm, tail);
++        }
++        SpiderLog.log("tg-early-fix1 warm done total=" + warm.total
++                + " cached=" + warm.cache.size());
++      }
++    });
+     SpiderLog.log("tg-stream-fix1 registered id=" + id
+             + " blob=" + url.startsWith("blob:"));
+     return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 47c60e7..87c67fb 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -320,7 +320,9 @@
+       try {
+         if (navigator.userActivation && navigator.userActivation.isActive) return true;
+       } catch (e) {}
+-      return (now() - st.gestureAt) < 15000; // sniff-main-fix3: TG viewer opens after tap
++      // tg-early-fix1: TG viewer + stream load can take far longer
++      // than 15s after the tap; keep the gesture window open there.
++      return (now() - st.gestureAt) < (isTg ? 90000 : 15000);
+     }
+ 
+     // sniff-intro-fix1: page meta / TG message text for intro area
+@@ -434,8 +436,13 @@
+           var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole, [class*="media-viewer"], [class*="MediaViewer"]');
+           var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
+           if (!mt) {
+-            var cap = document.querySelector('[class*="media-viewer"] [class*="caption"], [class*="MediaViewer"] [class*="caption"], .media-viewer-caption');
+-            if (cap) mt = String(cap.innerText || cap.textContent || '').slice(0, 4000);
++            // tg-early-fix1: viewer caption class names vary; take
++            // the longest caption-ish text on the page.
++            var caps = document.querySelectorAll('[class*="caption"], [class*="Caption"]');
++            for (var ci = 0; ci < caps.length; ci++) {
++              var ct = String(caps[ci].innerText || caps[ci].textContent || '').slice(0, 4000);
++              if (ct.length > mt.length && !/cloud-based mobile/i.test(ct)) mt = ct;
++            }
+           }
+           if (mt && mt.length > desc.length) desc = mt;
+           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
+@@ -491,7 +498,13 @@
+       // (TG viewer) or duration unknown at play(); long+large = main
+       var _d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+       var _r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
+-      var _main = _d >= 45 && _r.width >= 320 && _r.height >= 180;
++      // tg-early-fix1: TG viewer video is large+unmuted long before
++      // duration/metadata arrive (web buffers first, notify was 49s
++      // late); treat that as main so we hint at tap time, not after
++      // the page has already loaded the video.
++      var _main = _r.width >= 300 && _r.height >= 160
++        && ((_d >= 45) || (isTg && !v.muted && (_d === 0 || _d >= 45)
++            && (v.videoWidth || 0) >= 640 && _r.width >= 340));
+       if (!_main && !userWants() && !st.auto) return false;
+       var url = pick(v);
+       if (!url) return false;
+@@ -527,9 +540,15 @@
+       payload.score = Math.round(mainScore(v));
+       // sniff-main-fix2: dedupe repeated notify for same video
+       st.notified = st.notified || {};
+-      var nkey = url + '|' + payload.dur;
+-      if (st.notified[nkey] && (t - st.notified[nkey]) < 120000) return false;
+-      st.notified[nkey] = t;
++      // tg-early-fix1: early hint may carry dur=0/desc='' (metadata
++      // and caption not in DOM yet); allow one update notify when
++      // duration or a real description shows up, so list meta and
++      // intro fill in instead of staying empty (descLen=0 log).
++      var prevN = st.notified[url];
++      var improved = prevN && ((prevN.dur === 0 && payload.dur > 0)
++        || (payload.desc || '').length > (prevN.descLen || 0) + 20);
++      if (prevN && !improved && (t - prevN.t) < 120000) return false;
++      st.notified[url] = { t: t, dur: payload.dur, descLen: (payload.desc || '').length };
+       // sniff-main-fix1: hint only, web keeps playing; user opens
+       // sniff list manually to play in media3.
+       var r = '';
+@@ -608,5 +627,20 @@
+ 
+     scan(document);
+     bootFrames();
++    // tg-early-fix1: events alone miss TG main video when play()
++    // fires before duration/size are known and no further event
++    // comes until buffering ends. Poll visible videos 1/s; handoff
++    // dedupes, short previews stay blocked by isAdVideo/bridge.
++    try {
++      setInterval(function () {
++        try {
++          var vs = document.querySelectorAll('video');
++          for (var i = 0; i < vs.length; i++) {
++            var v = vs[i];
++            if (!v.paused || (isTg && v.readyState >= 1)) { watch(v); handoff(v); }
++          }
++        } catch (e) {}
++      }, 1000);
++    } catch (e) {}
+   } catch (e) {}
+ })();

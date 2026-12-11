@@ -134,6 +134,8 @@ public final class Media3Bridge {
   private static long lastNotifyTs;
   private static String lastNotifyKey;
   private static long lastNotifyKeyTs;
+  private static int lastNotifyDescLen;
+  private static long lastNotifyDur;
 
   /** sniff-main-fix1: hint only, never auto-launch media3. */
   @JavascriptInterface
@@ -144,12 +146,33 @@ public final class Media3Bridge {
       if (url.isEmpty()) return "no-url";
       long dur = o.optLong("dur", 0L);
       // sniff-main-fix2: drop short previews, dedupe repeats
-      if (dur > 0L && dur < 15000L) return "short"; // sniff-main-fix3: TG included
+      if (dur > 0L && dur < 15000L) {
+        // tg-early-fix1: was early-notified with dur unknown
+        Media3Sniffer.removeCandidate(webView, url);
+        return "short";
+      }
       long nowMs = System.currentTimeMillis();
-      String key = url + "|" + dur;
-      if (key.equals(lastNotifyKey) && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
-      lastNotifyKey = key;
+      // tg-early-fix1: early hint (dur/desc not ready) then an
+      // update with real duration/description must refresh meta,
+      // not be dropped as dup; only toast/log the first one.
+      int descLen = o.optString("desc", "").length();
+      boolean update = url.equals(lastNotifyKey)
+              && (nowMs - lastNotifyKeyTs) < 120000L
+              && ((lastNotifyDur == 0L && dur > 0L)
+                  || descLen > lastNotifyDescLen + 20);
+      if (url.equals(lastNotifyKey) && !update
+              && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
+      lastNotifyKey = url;
       lastNotifyKeyTs = nowMs;
+      lastNotifyDescLen = descLen;
+      lastNotifyDur = dur;
+      if (update) {
+        Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
+                o.optString("desc", ""), o.optString("source", ""), dur);
+        SpiderLog.log("tg-early-fix1 notify update durMs=" + dur
+                + " descLen=" + descLen);
+        return "ok";
+      }
       Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
               o.optString("desc", ""), o.optString("source", ""), dur);
       long now = System.currentTimeMillis();
@@ -161,7 +184,7 @@ public final class Media3Bridge {
           }
         });
       }
-      SpiderLog.log("sniff-main-fix3 notify score=" + o.optInt("score", 0)
+      SpiderLog.log("tg-early-fix1 notify score=" + o.optInt("score", 0)
               + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }

@@ -320,7 +320,9 @@
       try {
         if (navigator.userActivation && navigator.userActivation.isActive) return true;
       } catch (e) {}
-      return (now() - st.gestureAt) < 15000; // sniff-main-fix3: TG viewer opens after tap
+      // tg-early-fix1: TG viewer + stream load can take far longer
+      // than 15s after the tap; keep the gesture window open there.
+      return (now() - st.gestureAt) < (isTg ? 90000 : 15000);
     }
 
     // sniff-intro-fix1: page meta / TG message text for intro area
@@ -434,8 +436,13 @@
           var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole, [class*="media-viewer"], [class*="MediaViewer"]');
           var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
           if (!mt) {
-            var cap = document.querySelector('[class*="media-viewer"] [class*="caption"], [class*="MediaViewer"] [class*="caption"], .media-viewer-caption');
-            if (cap) mt = String(cap.innerText || cap.textContent || '').slice(0, 4000);
+            // tg-early-fix1: viewer caption class names vary; take
+            // the longest caption-ish text on the page.
+            var caps = document.querySelectorAll('[class*="caption"], [class*="Caption"]');
+            for (var ci = 0; ci < caps.length; ci++) {
+              var ct = String(caps[ci].innerText || caps[ci].textContent || '').slice(0, 4000);
+              if (ct.length > mt.length && !/cloud-based mobile/i.test(ct)) mt = ct;
+            }
           }
           if (mt && mt.length > desc.length) desc = mt;
           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
@@ -491,7 +498,13 @@
       // (TG viewer) or duration unknown at play(); long+large = main
       var _d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
       var _r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
-      var _main = _d >= 45 && _r.width >= 320 && _r.height >= 180;
+      // tg-early-fix1: TG viewer video is large+unmuted long before
+      // duration/metadata arrive (web buffers first, notify was 49s
+      // late); treat that as main so we hint at tap time, not after
+      // the page has already loaded the video.
+      var _main = _r.width >= 300 && _r.height >= 160
+        && ((_d >= 45) || (isTg && !v.muted && (_d === 0 || _d >= 45)
+            && (v.videoWidth || 0) >= 640 && _r.width >= 340));
       if (!_main && !userWants() && !st.auto) return false;
       var url = pick(v);
       if (!url) return false;
@@ -527,9 +540,15 @@
       payload.score = Math.round(mainScore(v));
       // sniff-main-fix2: dedupe repeated notify for same video
       st.notified = st.notified || {};
-      var nkey = url + '|' + payload.dur;
-      if (st.notified[nkey] && (t - st.notified[nkey]) < 120000) return false;
-      st.notified[nkey] = t;
+      // tg-early-fix1: early hint may carry dur=0/desc='' (metadata
+      // and caption not in DOM yet); allow one update notify when
+      // duration or a real description shows up, so list meta and
+      // intro fill in instead of staying empty (descLen=0 log).
+      var prevN = st.notified[url];
+      var improved = prevN && ((prevN.dur === 0 && payload.dur > 0)
+        || (payload.desc || '').length > (prevN.descLen || 0) + 20);
+      if (prevN && !improved && (t - prevN.t) < 120000) return false;
+      st.notified[url] = { t: t, dur: payload.dur, descLen: (payload.desc || '').length };
       // sniff-main-fix1: hint only, web keeps playing; user opens
       // sniff list manually to play in media3.
       var r = '';
@@ -608,5 +627,20 @@
 
     scan(document);
     bootFrames();
+    // tg-early-fix1: events alone miss TG main video when play()
+    // fires before duration/size are known and no further event
+    // comes until buffering ends. Poll visible videos 1/s; handoff
+    // dedupes, short previews stay blocked by isAdVideo/bridge.
+    try {
+      setInterval(function () {
+        try {
+          var vs = document.querySelectorAll('video');
+          for (var i = 0; i < vs.length; i++) {
+            var v = vs[i];
+            if (!v.paused || (isTg && v.readyState >= 1)) { watch(v); handoff(v); }
+          }
+        } catch (e) {}
+      }, 1000);
+    } catch (e) {}
   } catch (e) {}
 })();

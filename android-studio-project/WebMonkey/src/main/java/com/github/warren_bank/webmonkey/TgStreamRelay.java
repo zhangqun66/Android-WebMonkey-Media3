@@ -8,6 +8,8 @@ import android.webkit.WebView;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -138,43 +140,142 @@ public final class TgStreamRelay {
 
     long start = 0;
     long end = -1;
+    long suffix = -1;
+    boolean hasRange = false;
     String range = headerIgnoreCase(params, "range");
     if (range != null) {
       try {
         String r = range.trim().toLowerCase(java.util.Locale.US);
         if (r.startsWith("bytes=")) {
+          hasRange = true;
           String spec = r.substring(6);
+          int comma = spec.indexOf(',');
+          if (comma >= 0) spec = spec.substring(0, comma);
           int dash = spec.indexOf('-');
           if (dash > 0) start = Long.parseLong(spec.substring(0, dash).trim());
           if (dash >= 0 && dash + 1 < spec.length()) {
-            end = Long.parseLong(spec.substring(dash + 1).trim());
+            long tail = Long.parseLong(spec.substring(dash + 1).trim());
+            if (dash == 0) suffix = tail; else end = tail;
           }
         }
       } catch (Throwable ignored) {}
     }
-    long chunkStart = (start / CHUNK) * CHUNK;
+    // tg-stream-fix3: fetch the first chunk up front only to learn
+    // total/mime, then stream continuously to the requested end.
+    // fix1/fix2 returned a single <=2MB chunk as the whole 206 body:
+    // legal HTTP, but Media3's MP4 extractor reads an open-ended
+    // range as one continuous stream, hit EOF in the middle of the
+    // tail moov box, and restarted sniffing head/tail forever
+    // (device log 2026-12-12: repeated start=0 / tail serves, no
+    // first frame). A short Content-Range does not make the
+    // progressive loader reopen at the next offset.
+    long probeStart = suffix > 0 && s.total > 0
+            ? Math.max(0, s.total - suffix) : start;
+    long chunkStart = (probeStart / CHUNK) * CHUNK;
     byte[] chunk = fetchChunk(s, chunkStart);
     if (chunk == null) return fail(503, "tg fetch fail");
+    if (suffix > 0 && s.total > 0) {
+      start = Math.max(0, s.total - suffix);
+      end = s.total - 1;
+      chunkStart = (start / CHUNK) * CHUNK;
+      if (chunkStart != (probeStart / CHUNK) * CHUNK) {
+        chunk = fetchChunk(s, chunkStart);
+        if (chunk == null) return fail(503, "tg fetch fail");
+      }
+    }
+    if (s.total > 0 && start >= s.total) return fail(416, "range not satisfiable");
     int off = (int) (start - chunkStart);
-    if (off >= chunk.length) return fail(416, "range not satisfiable");
-    int len = chunk.length - off;
-    if (end >= start && end - start + 1 < len) len = (int) (end - start + 1);
-    byte[] body = new byte[len];
-    System.arraycopy(chunk, off, body, 0, len);
-    long respEnd = start + body.length - 1;
+    if (off >= chunk.length && s.total <= 0) return fail(416, "range not satisfiable");
+    long respEnd;
+    if (end >= start) respEnd = end;
+    else if (s.total > 0) respEnd = s.total - 1;
+    else respEnd = -1;
+    if (s.total > 0 && respEnd >= s.total) respEnd = s.total - 1;
     Map<String, String> extra = new LinkedHashMap<String, String>();
     extra.put("Accept-Ranges", "bytes");
-    if (s.total > 0) {
+    if (hasRange && s.total > 0) {
       extra.put("Content-Range", "bytes " + start + "-" + respEnd + "/" + s.total);
     }
-    String mime = s.mime.isEmpty() ? "video/mp4" : s.mime;
-    SpiderLog.log("tg-stream-fix2 serve start=" + start + " bytes=" + body.length
-            + " total=" + s.total + " cached=" + s.cache.size());
-    // Sequential prefetch: playback reads forward from the head;
-    // warm the next chunks so the bridge latency hides behind play.
-    if (s.total <= 0 || chunkStart < s.total / 2) prefetch(s, chunkStart);
-    int status = extra.containsKey("Content-Range") ? 206 : 200;
+    String mime = s.mime;
+    if (mime == null || mime.isEmpty()
+            || "application/octet-stream".equalsIgnoreCase(mime)) {
+      mime = "video/mp4";
+    }
+    SpiderLog.log("tg-stream-fix3 serve start=" + start + " end=" + respEnd
+            + " total=" + s.total + " mime=" + mime
+            + " cached=" + s.cache.size());
+    prefetch(s, chunkStart);
+    int status = hasRange && s.total > 0 ? 206 : 200;
+    InputStream body = new RelayInputStream(s, start, respEnd, chunkStart, chunk);
     return new Object[]{Integer.valueOf(status), mime, body, extra};
+  }
+
+  /**
+   * Continuous range stream: serves chunk after chunk (cache-first,
+   * page-bridge fetch on miss) until the requested end or EOF, so
+   * the extractor sees one unbroken byte stream per Range request.
+   * ProxyHttpServer writes InputStream bodies chunked; the
+   * Content-Range header above carries start/end/total.
+   */
+  private static final class RelayInputStream extends InputStream {
+    private final Session session;
+    private final long end; // inclusive, -1 = to EOF
+    private long pos;
+    private long chunkStart;
+    private byte[] chunk;
+    private boolean closed;
+
+    RelayInputStream(Session s, long start, long end,
+                     long chunkStart, byte[] firstChunk) {
+      this.session = s;
+      this.pos = start;
+      this.end = end;
+      this.chunkStart = chunkStart;
+      this.chunk = firstChunk;
+    }
+
+    @Override public int read() throws IOException {
+      byte[] one = new byte[1];
+      int n = read(one, 0, 1);
+      return n < 0 ? -1 : (one[0] & 0xff);
+    }
+
+    @Override public int read(byte[] b, int off, int len) throws IOException {
+      if (closed) throw new IOException("tg stream closed");
+      if (len == 0) return 0;
+      if (end >= 0 && pos > end) return -1;
+      while (chunk == null || pos - chunkStart >= chunk.length) {
+        long next = chunk == null ? (pos / CHUNK) * CHUNK
+                : chunkStart + CHUNK;
+        if (end >= 0 && next > end) return -1;
+        if (session.total > 0 && next >= session.total) return -1;
+        byte[] fetched = fetchChunk(session, next);
+        if (fetched == null || fetched.length == 0) {
+          if (pos == 0 || (end >= 0 && pos <= end
+                  && session.total > 0 && pos < session.total)) {
+            throw new IOException("tg fetch fail at " + next);
+          }
+          return -1;
+        }
+        chunkStart = next;
+        chunk = fetched;
+        session.at = System.currentTimeMillis();
+        // Read-ahead: warm following chunks while this one plays.
+        prefetch(session, chunkStart);
+      }
+      int avail = (int) (chunk.length - (pos - chunkStart));
+      int n = Math.min(len, avail);
+      if (end >= 0) n = (int) Math.min(n, end - pos + 1);
+      if (n <= 0) return -1;
+      System.arraycopy(chunk, (int) (pos - chunkStart), b, off, n);
+      pos += n;
+      return n;
+    }
+
+    @Override public void close() {
+      closed = true;
+      chunk = null;
+    }
   }
 
   private static void prefetch(final Session s, final long chunkStart) {

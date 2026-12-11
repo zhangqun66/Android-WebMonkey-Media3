@@ -320,7 +320,7 @@
       try {
         if (navigator.userActivation && navigator.userActivation.isActive) return true;
       } catch (e) {}
-      return (now() - st.gestureAt) < 3000;
+      return (now() - st.gestureAt) < 15000; // sniff-main-fix3: TG viewer opens after tap
     }
 
     // sniff-intro-fix1: page meta / TG message text for intro area
@@ -478,7 +478,12 @@
       if (isCctv) return false;
       if (!v || v.tagName !== 'VIDEO') return false;
       if (!st.enabled) return false;
-      if (!userWants() && !st.auto) return false;
+      // sniff-main-fix3: clicked main video often starts >3s after tap
+      // (TG viewer) or duration unknown at play(); long+large = main
+      var _d = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+      var _r = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0,height:0};
+      var _main = _d >= 45 && _r.width >= 320 && _r.height >= 180;
+      if (!_main && !userWants() && !st.auto) return false;
       var url = pick(v);
       if (!url) return false;
       if (!isTg && /^(blob|data|file|about):/i.test(url)) return false;
@@ -487,10 +492,11 @@
       var t = now();
       if (url === st.last && (t - st.lastTs) < 4000) return false;
       var n = st.tries[url] || 0;
-      if (n >= 2) return false;
+      if (n >= 2 && !_main) return false;
       st.tries[url] = n + 1;
 
-      if (!isTg && isAdVideo(v, url)) return false;
+      // sniff-main-fix3: no TG exemption, short previews blocked everywhere
+      if (isAdVideo(v, url)) return false;
       var intro = collectIntro(v);
       var payload = {
         url: url,
@@ -546,6 +552,10 @@
       v.__wm3w = 1;
       try {
         v.addEventListener('play', function () { handoff(v); }, true);
+        // sniff-main-fix3: retry when duration/size known
+        v.addEventListener('loadedmetadata', function () { if (!v.paused) handoff(v); }, true);
+        v.addEventListener('canplay', function () { if (!v.paused) handoff(v); }, true);
+        v.addEventListener('playing', function () { handoff(v); }, true);
       } catch (e) {}
     }
 

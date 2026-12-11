@@ -144,7 +144,7 @@ public final class Media3Bridge {
       if (url.isEmpty()) return "no-url";
       long dur = o.optLong("dur", 0L);
       // sniff-main-fix2: drop short previews, dedupe repeats
-      if (dur > 0L && dur < 15000L && o.optInt("tg", 0) != 1) return "short";
+      if (dur > 0L && dur < 15000L) return "short"; // sniff-main-fix3: TG included
       long nowMs = System.currentTimeMillis();
       String key = url + "|" + dur;
       if (key.equals(lastNotifyKey) && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
@@ -161,7 +161,7 @@ public final class Media3Bridge {
           }
         });
       }
-      SpiderLog.log("sniff-main-fix2 notify score=" + o.optInt("score", 0)
+      SpiderLog.log("sniff-main-fix3 notify score=" + o.optInt("score", 0)
               + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }

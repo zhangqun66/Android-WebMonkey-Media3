@@ -563,19 +563,12 @@ public class SpiderDetailActivity extends Activity {
         SpiderLog.log("player-lines-fix1 detail sources=" + sources.size()
                 + " srcIdx=" + srcIdx + " recalled=" + recalled);
         updatePlayEnabled();
-        // fix58：详情页刚打开还没播，只预取默认线路第 1、2 集的头部，
-        // 点播放进播放页立刻起播；再往后的集等进了播放页再说。
-        if (!sources.isEmpty() && srcIdx < sources.size()
-                && sources.get(srcIdx).eps != null
-                && !sources.get(srcIdx).eps.isEmpty()
-                && !SpiderEpisodePrefetch.isQuotaSensitive(
-                        sources.get(srcIdx).from, v.vod_name, siteKey, v.vod_tag)) {
-            try {
-                SpiderEpisodePrefetch.prefetchDetailHeads(this, siteKey,
-                        sources.get(srcIdx).from, sources.get(srcIdx).eps);
-            } catch (Throwable ignored) {
-            }
-        }
+        // ole-fix1: detail prefetch OFF. It ran playerContent for
+        // ep0+ep1 and warmed the m3u8 before the player opened;
+        // signed/one-time CDN urls (ole/guazi) were consumed or
+        // rotated by that warm fetch, then the player reused the
+        // 30s-cached url and ate 403/EOF. TVBox resolves once, at
+        // play time. Playback first, no detail prefetch.
 
         // TMDB 增强：后台查，命中才动背景/meta/简介；无 key/无网/没
         // 匹配回调 null，头部保持列表海报直显+小卡（不虚化）。

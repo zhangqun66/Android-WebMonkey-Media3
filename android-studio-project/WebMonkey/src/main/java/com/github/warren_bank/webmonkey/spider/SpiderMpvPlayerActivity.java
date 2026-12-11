@@ -1130,8 +1130,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         // py-proxy-fix7: first attempt reuses the
                         // detail-prefetch result (30s cache); only a
                         // dead probe forces a fresh signature.
+                        // ole-fix1: always fresh at play time (TVBox
+                        // contract); 30s cache only served prefetched
+                        // signed urls that CDN then 403/EOF.
                         String json = api.playerContent(siteKey, flag, targetEpUrl, "[]",
-                                attempt > 0 || forceFreshResolve);
+                                true);
                         err = api.getLastError();
                         info = parsePlayCompat(json);
                         SpiderLog.log("native mpvplayer playerContent done hasUrl="
@@ -1221,6 +1224,24 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             }
                             SpiderLog.log("bili-quality-fix1 cookieLen="
                                     + (cookieVal == null ? -1 : cookieVal.length()));
+                            // ole-fix1: header values diag (no secrets):
+                            // referer host + ua length/prefix only.
+                            try {
+                                String refV = finalInfo.headers == null ? null
+                                        : finalInfo.headers.get("Referer");
+                                String uaV = finalInfo.headers == null ? null
+                                        : finalInfo.headers.get("User-Agent");
+                                String refHost = "";
+                                if (refV != null) {
+                                    try { refHost = new java.net.URL(refV).getHost(); }
+                                    catch (Throwable ignored2) { refHost = "unparsed"; }
+                                }
+                                SpiderLog.log("ole-fix1 headers refererHost=" + refHost
+                                        + " uaLen=" + (uaV == null ? -1 : uaV.length())
+                                        + " uaPrefix=" + (uaV == null ? ""
+                                                : uaV.substring(0, Math.min(20, uaV.length()))));
+                            } catch (Throwable ignored) {
+                            }
                             lastPlayInfo = finalInfo;
                             updateEngineButton();
                             // 引擎在本页内选：playCandidateUrl 按 SpiderPlayerPrefs
@@ -1230,10 +1251,25 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             // 第 7 期 fix7：parse==1 不再直接跳过——先看地址本身是不是
                             // 媒体，是就直接播；不是就启动内置 WebView 嗅探出真地址再播。
                             playCandidateUrl(finalInfo.url, finalInfo.parse);
-                            // 本集开始播了，后台把下一集的地址先取好，切集时秒播。
-                            prefetchNextEpisode();
-                            // fix58：滑动窗口也跟着滑到新一集（下一集、下下集、再往后一集）。
-                            updateHeadWindow();
+                            // ole-fix1: defer next-ep/head prefetch 25s.
+                            // Running it at resolve time fired extra
+                            // playerContent + playlist warm while the
+                            // current signed url was still starting,
+                            // rotating/consuming it (403/EOF). Only
+                            // prefetch once this episode is playing.
+                            final int prefetchIdx = epIndex;
+                            new android.os.Handler(android.os.Looper.getMainLooper())
+                                    .postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (destroyed || isFinishing()
+                                            || epIndex != prefetchIdx) return;
+                                    SpiderLog.log("ole-fix1 deferred prefetch ep="
+                                            + prefetchIdx);
+                                    prefetchNextEpisode();
+                                    updateHeadWindow();
+                                }
+                            }, 25000);
                         }
                     });
                 } catch (final Throwable e) {
@@ -1645,7 +1681,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 // expired / is one-time. Same url+headers in mpv will
                 // 403 again (-13). Force one fresh playerContent
                 // (bypass 30s cache) and replay; only then fall back.
-                if (errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                // ole-fix1: EOF/timeout on signed CDN is same class
+                // as 403 (ole play.xluuss unexpected EOF), not only
+                // BAD_HTTP_STATUS. Fresh re-resolve once for all IO.
+                if ((errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                        || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
                         && !freshRetryDone && siteKey.length() > 0
                         && epUrl != null && epUrl.length() > 0
                         && currentPlayUrl != null
@@ -1653,7 +1695,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         && !currentPlayUrl.contains("localhost")) {
                     freshRetryDone = true;
                     forceFreshNextResolve = true;
-                    SpiderLog.log("guazi-fix1 media3 http error, fresh re-resolve once");
+                    SpiderLog.log("ole-fix1 media3 io error, fresh re-resolve once code=" + error.getErrorCodeName());
                     final String retryEp = epUrl;
                     final int retryIdx = epIndex;
                     runOnUiThread(new Runnable() {
@@ -6081,26 +6123,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         renderEpsGrid();
         SpiderLog.log("native mpvplayer jump idx=" + index + " ep=" + epName);
         if (bgMode) updateBgNotification("正在后台播放，点此回到播放");
-        // 预取命中：直接用缓存的地址，照常走 playCandidateUrl。
-        if (prefetchedEpIndex == index && prefetchedPlayInfo != null
-                && prefetchedPlayInfo.url != null && prefetchedPlayInfo.url.length() > 0) {
-            SpiderHelper.PlayInfo info = prefetchedPlayInfo;
-            prefetchedEpIndex = -1;
-            prefetchedPlayInfo = null;
-            playHeaders = info.headers == null
-                    ? new HashMap<String, String>() : info.headers;
-            currentPlayFormat = info.format == null ? "" : info.format;
-            epUrl = ep.url;
-            currentPlayUrl = info.url;
-            notePlayLyrics(info);
-            notePlayLines(info);
-            retrySniffed = false;
-            playCandidateUrl(info.url, info.parse);
-            prefetchNextEpisode();
-            // fix58：滑动窗口也跟着滑到新一集。
-            updateHeadWindow();
-            return;
-        }
+        // ole-fix1: prefetched-hit path disabled; signed urls go
+        // stale between prefetch and switch. Always fresh resolve.
         // 换到别的集了，旧的预取作废。
         prefetchedEpIndex = -1;
         prefetchedPlayInfo = null;

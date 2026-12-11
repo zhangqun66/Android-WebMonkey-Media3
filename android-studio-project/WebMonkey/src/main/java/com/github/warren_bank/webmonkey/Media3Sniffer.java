@@ -129,13 +129,25 @@ public final class Media3Sniffer {
 
   public static void noteCandidate(WebView view, String url, String title,
                                    String desc, String source, long durMs) {
+    noteCandidate(view, url, title, desc, source, durMs, "");
+  }
+
+  // sniff-detail-ui-fix1: meta[4] = poster for detail-style header
+  public static void noteCandidate(WebView view, String url, String title,
+                                   String desc, String source, long durMs,
+                                   String poster) {
     if (view == null || url == null || url.isEmpty()) return;
     synchronized (states) {
       State state = stateFor(view, true);
       state.candidateUrl = url;
+      String[] old = state.meta.get(url);
+      String keepPoster = (poster != null && !poster.isEmpty()) ? poster
+              : (old != null && old.length > 4 ? old[4] : "");
+      String keepDesc = (desc != null && desc.length() >= 10) ? desc
+              : (old != null && old.length > 1 ? old[1] : (desc == null ? "" : desc));
       state.meta.put(url, new String[]{title == null ? "" : title,
-              desc == null ? "" : desc, source == null ? "" : source,
-              String.valueOf(durMs)});
+              keepDesc, source == null ? "" : source,
+              String.valueOf(durMs), keepPoster});
     }
     noteCandidate(view, url);
   }

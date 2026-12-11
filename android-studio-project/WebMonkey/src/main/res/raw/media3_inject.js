@@ -421,6 +421,53 @@
       if (plot) desc = desc ? desc + '\n简介：' + cleanText(plot, 700) : cleanText(plot, 800);
       return { title: cleanText(title, 160), desc: desc.slice(0, 1000), ep: ep, tags: tags.length };
     }
+    // sniff-detail-ui-fix1: TG viewer overlay text is just
+    // "0:01 / 46:17" + icon glyphs (descLen=24 log) - not intro.
+    function stripViewerText(t) {
+      return String(t || '')
+        .replace(/\d{1,2}:\d{2}(?::\d{2})?\s*\/\s*\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
+        .replace(/[\uE000-\uF8FF\uFFFD]/g, ' ')
+        .replace(/\s+/g, ' ').trim();
+    }
+    function tgMessageText(v) {
+      // The clicked message caption is NOT inside the media viewer;
+      // search the chat DOM for the best message body instead.
+      var best = '', bestScore = 0;
+      var sels = '[data-mid], .bubble, .Message, .message, [class*="message-content"], [class*="MessageContent"], [class*="text-content"], [class*="caption"], [class*="Caption"]';
+      var nodes = document.querySelectorAll(sels);
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (el.closest && el.closest('[class*="media-viewer"], [class*="MediaViewer"], [class*="chat-list"], [class*="ChatList"]')) continue;
+        var raw = String(el.innerText || el.textContent || '').slice(0, 4000);
+        var clean = stripViewerText(raw);
+        if (clean.length < 30) continue;
+        var score = Math.min(clean.length, 800);
+        if (/片名|简介|剧情|主演|导演|类型|地区|年份/.test(clean)) score += 600;
+        if (/#\S+/.test(clean)) score += 80;
+        if (/《[^》]{2,60}》/.test(clean)) score += 200;
+        // chat-list rows / many timestamps = not a message body
+        if ((clean.match(/\d{1,2}:\d{2}/g) || []).length > 3) score -= 500;
+        if (score > bestScore) { bestScore = score; best = raw; }
+      }
+      return bestScore >= 120 ? best : '';
+    }
+    function collectPoster(v, msgEl) {
+      try {
+        if (v && isHttp(v.poster)) return v.poster;
+        var og = metaVal('meta[property="og:image"]') || metaVal('meta[name="twitter:image"]');
+        if (isHttp(og)) return og;
+        var scope = msgEl || document;
+        var imgs = scope.querySelectorAll ? scope.querySelectorAll('img') : [];
+        var best = '', bestArea = 0;
+        for (var i = 0; i < imgs.length; i++) {
+          var src = imgs[i].currentSrc || imgs[i].src || '';
+          if (!isHttp(src)) continue;
+          var area = (imgs[i].naturalWidth || imgs[i].width || 0) * (imgs[i].naturalHeight || imgs[i].height || 0);
+          if (area > bestArea) { bestArea = area; best = src; }
+        }
+        return best;
+      } catch (e) { return ''; }
+    }
     function collectIntro(v) {
       var title = metaVal('meta[property="og:title"]') || metaVal('meta[name="twitter:title"]');
       var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
@@ -433,18 +480,10 @@
           // message text (or nothing) is what shows.
           if (/telegram/i.test(title)) title = '';
           if (/cloud-based mobile/i.test(desc)) desc = '';
-          var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole, [class*="media-viewer"], [class*="MediaViewer"]');
+          var msg = v.closest('[data-mid], .bubble, .Message, .message');
           var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
-          if (!mt) {
-            // tg-early-fix1: viewer caption class names vary; take
-            // the longest caption-ish text on the page.
-            var caps = document.querySelectorAll('[class*="caption"], [class*="Caption"]');
-            for (var ci = 0; ci < caps.length; ci++) {
-              var ct = String(caps[ci].innerText || caps[ci].textContent || '').slice(0, 4000);
-              if (ct.length > mt.length && !/cloud-based mobile/i.test(ct)) mt = ct;
-            }
-          }
-          if (mt && mt.length > desc.length) desc = mt;
+          if (stripViewerText(mt).length < 30) mt = tgMessageText(v);
+          if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
           if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);
           if (!title || /telegram/i.test(title)) title = source || title;
@@ -463,7 +502,9 @@
         try { var h1 = document.querySelector('h1'); if (h1) title = cleanText(h1.innerText, 120); } catch (e) {}
       }
       var cat = parseCatalog(desc, title);
-      return { title: cat.title || cleanText(title, 160), desc: cat.desc || cleanText(desc, 800), source: cleanText(source, 80) };
+      var finalDesc = cat.desc || cleanText(desc, 800);
+      if (stripViewerText(finalDesc).length < 10) finalDesc = '';
+      return { title: cat.title || cleanText(title, 160), desc: finalDesc, source: cleanText(source, 80), poster: collectPoster(v, null) };
     }
 
     // sniff-main-fix1: ads are short/muted/small or ad-hosted;
@@ -532,7 +573,7 @@
         vh: v.videoHeight || 0,
         pos: Math.max(0, Math.round((v.currentTime || 0) * 1000)),
         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
-        poster: isHttp(v.poster) ? v.poster : '',
+        poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
         tg: isTg ? 1 : 0
       };

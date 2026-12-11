@@ -168,13 +168,13 @@ public final class Media3Bridge {
       lastNotifyDur = dur;
       if (update) {
         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
-                o.optString("desc", ""), o.optString("source", ""), dur);
+                o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
         SpiderLog.log("tg-early-fix1 notify update durMs=" + dur
                 + " descLen=" + descLen);
         return "ok";
       }
       Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
-              o.optString("desc", ""), o.optString("source", ""), dur);
+              o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
       long now = System.currentTimeMillis();
       if (now - lastNotifyTs > 8000L) {
         lastNotifyTs = now;

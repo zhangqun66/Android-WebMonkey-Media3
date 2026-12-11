@@ -6,7 +6,10 @@ import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,6 +28,8 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.ScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -202,6 +207,7 @@ public class Media3PlayerActivity extends Activity {
   // 算高度，最高不超过屏高的 72%），点全屏才铺满整个屏。
   private FrameLayout videoContainer;
   private LinearLayout infoArea;
+  private ScrollView infoScroll;
   private TextView titleView;
   private Button btnBgPlay;   // 后台播放开关
   private Button btnPip;      // 小窗
@@ -433,23 +439,94 @@ public class Media3PlayerActivity extends Activity {
     infoArea.setOrientation(LinearLayout.VERTICAL);
     infoArea.setBackgroundColor(Color.BLACK);
     infoArea.setLayoutParams(new LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    // sniff-detail-ui-fix1: info area scrolls like spider detail page
+    infoScroll = new ScrollView(this);
+    infoScroll.setBackgroundColor(Color.BLACK);
+    infoScroll.setFillViewport(true);
+    infoScroll.setLayoutParams(new LinearLayout.LayoutParams(
       ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-    root.addView(infoArea);
+    infoScroll.addView(infoArea);
+    root.addView(infoScroll);
 
-    titleView = new TextView(this);
+    // sniff-detail-ui-fix1: backdrop header like spider/TMDB detail:
+    // poster background + gradient + big title + source/duration pill
     String title = getIntent().getStringExtra(EXTRA_TITLE);
     if (title == null || title.isEmpty()) {
-      try {
-        title = Uri.parse(mediaUrl).getHost();
-      } catch (Throwable ignored) {
-      }
+      try { title = Uri.parse(mediaUrl).getHost(); } catch (Throwable ignored) {}
       if (title == null || title.isEmpty()) title = mediaUrl;
     }
+    FrameLayout header = new FrameLayout(this);
+    header.setLayoutParams(new LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
+    GradientDrawable headerBg = new GradientDrawable(
+      GradientDrawable.Orientation.TOP_BOTTOM,
+      new int[]{0xFF263238, 0xFF000000});
+    header.setBackground(headerBg);
+    final ImageView backdrop = new ImageView(this);
+    backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    backdrop.setLayoutParams(new FrameLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    header.addView(backdrop);
+    View shade = new View(this);
+    shade.setBackground(new GradientDrawable(
+      GradientDrawable.Orientation.TOP_BOTTOM,
+      new int[]{0x22000000, 0xE6000000}));
+    shade.setLayoutParams(new FrameLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    header.addView(shade);
+    LinearLayout headerText = new LinearLayout(this);
+    headerText.setOrientation(LinearLayout.VERTICAL);
+    headerText.setPadding(dp(16), dp(12), dp(16), dp(14));
+    FrameLayout.LayoutParams htLp = new FrameLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+      Gravity.BOTTOM);
+    headerText.setLayoutParams(htLp);
+    titleView = new TextView(this);
     titleView.setText(title);
     titleView.setTextColor(Color.WHITE);
-    titleView.setTextSize(16f);
-    titleView.setPadding(32, 28, 32, 8);
-    infoArea.addView(titleView);
+    titleView.setTextSize(21f);
+    titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+    titleView.setMaxLines(2);
+    titleView.setEllipsize(TextUtils.TruncateAt.END);
+    headerText.addView(titleView);
+    String pillSrc = getIntent().getStringExtra(EXTRA_SOURCE);
+    String pillRef = getIntent().getStringExtra(EXTRA_REFERER);
+    String pillHost = "";
+    try { pillHost = Uri.parse(pillRef == null || pillRef.isEmpty() ? mediaUrl : pillRef).getHost(); } catch (Throwable ignored) {}
+    StringBuilder pill = new StringBuilder();
+    if (pillSrc != null && !pillSrc.trim().isEmpty()) pill.append(pillSrc.trim());
+    if (pillHost != null && !pillHost.isEmpty() && pill.indexOf(pillHost) < 0) {
+      if (pill.length() > 0) pill.append("  ·  ");
+      pill.append(pillHost);
+    }
+    long pillDur = getIntent().getLongExtra(EXTRA_DURATION, 0L);
+    if (pillDur > 0) {
+      if (pill.length() > 0) pill.append("  ·  ");
+      pill.append(fmtDuration(pillDur));
+    }
+    if (pill.length() > 0) {
+      TextView pillView = new TextView(this);
+      pillView.setText(pill.toString());
+      pillView.setTextColor(0xFFDDDDDD);
+      pillView.setTextSize(12.5f);
+      pillView.setPadding(dp(10), dp(4), dp(10), dp(4));
+      GradientDrawable pillBg = new GradientDrawable();
+      pillBg.setColor(0x66000000);
+      pillBg.setCornerRadius(dp(12));
+      pillBg.setStroke(1, 0x55FFFFFF);
+      pillView.setBackground(pillBg);
+      LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+      pillLp.topMargin = dp(8);
+      pillView.setLayoutParams(pillLp);
+      headerText.addView(pillView);
+    }
+    header.addView(headerText);
+    infoArea.addView(header);
+    loadBackdrop(backdrop);
+    SpiderLog.log("sniff-detail-ui-fix1 header titleLen=" + title.length()
+        + " poster=" + (getIntent().getStringExtra(EXTRA_POSTER) != null));
 
     LinearLayout btnRow = new LinearLayout(this);
     btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -508,45 +585,44 @@ public class Media3PlayerActivity extends Activity {
     infoLineView.setText("Media3 · 等待起播");
     infoArea.addView(infoLineView);
 
-    // sniff-intro-fix1: 介绍区（嗅探页也有）：来源 + 简介，点简介展开
+    // sniff-detail-ui-fix1: intro card like spider detail synopsis
     if (!fromSpider) {
-      String srcName = getIntent().getStringExtra(EXTRA_SOURCE);
-      String ref = getIntent().getStringExtra(EXTRA_REFERER);
-      String host = "";
-      try { host = Uri.parse(ref == null || ref.isEmpty() ? mediaUrl : ref).getHost(); } catch (Throwable ignored) {}
-      StringBuilder srcLine = new StringBuilder("来源：");
-      if (srcName != null && !srcName.trim().isEmpty()) srcLine.append(srcName.trim());
-      if (host != null && !host.isEmpty()) {
-        if (srcLine.length() > 3) srcLine.append(" · ");
-        srcLine.append(host);
-      }
-      long durMs = getIntent().getLongExtra(EXTRA_DURATION, 0L);
-      if (durMs > 0) srcLine.append(" · 时长 ").append(fmtDuration(durMs));
-      TextView srcView = new TextView(this);
-      srcView.setText(srcLine.toString());
-      srcView.setTextColor(0xFFBBBBBB);
-      srcView.setTextSize(13f);
-      srcView.setPadding(32, 8, 32, 4);
-      infoArea.addView(srcView);
+      TextView introHead = new TextView(this);
+      introHead.setText("简介");
+      introHead.setTextColor(Color.WHITE);
+      introHead.setTextSize(15f);
+      introHead.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+      introHead.setPadding(dp(16), dp(14), dp(16), dp(6));
+      infoArea.addView(introHead);
       String introDesc = getIntent().getStringExtra(EXTRA_DESC);
-      if (introDesc != null && !introDesc.trim().isEmpty()) {
-        final TextView introView = new TextView(this);
-        introView.setText(introDesc.trim());
-        introView.setTextColor(0xFF999999);
-        introView.setTextSize(13f);
-        introView.setMaxLines(4);
-        introView.setEllipsize(TextUtils.TruncateAt.END);
-        introView.setPadding(32, 4, 32, 12);
-        introView.setOnClickListener(new View.OnClickListener() {
-          @Override public void onClick(View v) {
-            boolean folded = introView.getMaxLines() == 4;
-            introView.setMaxLines(folded ? Integer.MAX_VALUE : 4);
-            introView.setEllipsize(folded ? null : TextUtils.TruncateAt.END);
-          }
-        });
-        infoArea.addView(introView);
-      }
-      SpiderLog.log("sniff-intro-fix2 intro source=" + (srcName == null ? 0 : srcName.length())
+      final TextView introView = new TextView(this);
+      introView.setText(introDesc != null && !introDesc.trim().isEmpty()
+          ? introDesc.trim() : "暂无简介");
+      introView.setTextColor(0xFFCCCCCC);
+      introView.setTextSize(14f);
+      introView.setLineSpacing(0f, 1.25f);
+      introView.setMaxLines(6);
+      introView.setEllipsize(TextUtils.TruncateAt.END);
+      introView.setPadding(dp(14), dp(12), dp(14), dp(12));
+      GradientDrawable cardBg = new GradientDrawable();
+      cardBg.setColor(0xFF1A1A1A);
+      cardBg.setCornerRadius(dp(12));
+      cardBg.setStroke(1, 0xFF333333);
+      introView.setBackground(cardBg);
+      LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+      introLp.setMargins(dp(16), 0, dp(16), dp(16));
+      introView.setLayoutParams(introLp);
+      introView.setOnClickListener(new View.OnClickListener() {
+        @Override public void onClick(View v) {
+          boolean folded = introView.getMaxLines() == 6;
+          introView.setMaxLines(folded ? Integer.MAX_VALUE : 6);
+          introView.setEllipsize(folded ? null : TextUtils.TruncateAt.END);
+        }
+      });
+      infoArea.addView(introView);
+      String srcName = getIntent().getStringExtra(EXTRA_SOURCE);
+      SpiderLog.log("sniff-detail-ui-fix1 intro source=" + (srcName == null ? 0 : srcName.length())
           + " descLen=" + (introDesc == null ? 0 : introDesc.length()));
     }
 
@@ -627,12 +703,48 @@ public class Media3PlayerActivity extends Activity {
   }
 
   /** 功能区里的小按钮：黑底白字，等宽排开。 */
+
+  // sniff-detail-ui-fix1: poster/backdrop for detail-style header
+  private void loadBackdrop(final ImageView target) {
+    final String poster = getIntent().getStringExtra(EXTRA_POSTER);
+    if (poster == null || !poster.startsWith("http")) return;
+    final String ua = getIntent().getStringExtra(EXTRA_USER_AGENT);
+    final String ref = getIntent().getStringExtra(EXTRA_REFERER);
+    new Thread(new Runnable() {
+      @Override public void run() {
+        HttpURLConnection conn = null;
+        try {
+          conn = (HttpURLConnection) new URL(poster).openConnection();
+          conn.setConnectTimeout(6000);
+          conn.setReadTimeout(6000);
+          if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
+          if (ref != null && !ref.isEmpty()) conn.setRequestProperty("Referer", ref);
+          InputStream in = conn.getInputStream();
+          final Bitmap bmp = BitmapFactory.decodeStream(in);
+          in.close();
+          if (bmp != null) {
+            target.post(new Runnable() {
+              @Override public void run() { target.setImageBitmap(bmp); }
+            });
+          }
+        } catch (Throwable ignored) {
+        } finally {
+          if (conn != null) conn.disconnect();
+        }
+      }
+    }).start();
+  }
+
   private Button makeFeatureButton(LinearLayout row, String text) {
     Button b = new Button(this);
     b.setText(text);
     b.setTextSize(13f);
     b.setTextColor(Color.WHITE);
-    b.setBackgroundColor(0xFF222222);
+    GradientDrawable btnBg = new GradientDrawable();
+    btnBg.setColor(0xFF222222);
+    btnBg.setCornerRadius(dp(10));
+    btnBg.setStroke(1, 0xFF3A3A3A);
+    b.setBackground(btnBg);
     b.setPadding(28, 12, 28, 12);
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
       0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -732,7 +844,7 @@ public class Media3PlayerActivity extends Activity {
     inPip = isInPictureInPictureMode;
     if (isInPictureInPictureMode) {
       // 小窗里只留视频：信息区和浮动按钮都藏，控制条也藏，视频窗口铺满小窗。
-      if (infoArea != null) infoArea.setVisibility(View.GONE);
+      if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
       if (btnQuality != null) btnQuality.setVisibility(View.GONE);
       if (btnMpv != null) btnMpv.setVisibility(View.GONE);
       if (videoContainer != null) {
@@ -747,7 +859,7 @@ public class Media3PlayerActivity extends Activity {
       if (btnQuality != null) btnQuality.setVisibility(View.VISIBLE);
       if (btnMpv != null) btnMpv.setVisibility(View.VISIBLE);
       if (isFullscreen) {
-        if (infoArea != null) infoArea.setVisibility(View.GONE);
+        if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
         if (videoContainer != null) {
           LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
           lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -755,7 +867,7 @@ public class Media3PlayerActivity extends Activity {
           videoContainer.setLayoutParams(lp);
         }
       } else {
-        if (infoArea != null) infoArea.setVisibility(View.VISIBLE);
+        if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.VISIBLE);
         updateVideoWindowHeight();
       }
     }
@@ -826,7 +938,7 @@ public class Media3PlayerActivity extends Activity {
   private void setFullscreen(boolean fullscreen) {
     isFullscreen = fullscreen;
     if (isFullscreen) {
-      if (infoArea != null) infoArea.setVisibility(View.GONE);
+      if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
       if (videoContainer != null) {
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
         lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -855,7 +967,7 @@ public class Media3PlayerActivity extends Activity {
       applyImmersiveMode();
       Toast.makeText(this, "全屏", Toast.LENGTH_SHORT).show();
     } else {
-      if (infoArea != null) infoArea.setVisibility(View.VISIBLE);
+      if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.VISIBLE);
       updateVideoWindowHeight();
       resizeMode = RESIZE_FIT;
       playerView.setResizeMode(RESIZE_FIT);

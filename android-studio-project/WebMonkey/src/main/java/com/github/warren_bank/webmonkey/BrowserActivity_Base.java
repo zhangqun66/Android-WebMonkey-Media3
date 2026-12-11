@@ -2389,17 +2389,18 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // sniff-main-fix2: list play carries saved intro meta
     BrowserTab cur = currentTab();
     String[] meta = Media3Sniffer.metaFor(cur == null ? null : cur.webView, mediaUrl);
-    String title = null, desc = null, source = null;
+    String title = null, desc = null, source = null, poster = null;
     long durMs = 0L;
     if (meta != null && meta.length >= 4) {
       title = meta[0]; desc = meta[1]; source = meta[2];
       try { durMs = Long.parseLong(meta[3]); } catch (Exception ignored) {}
+      if (meta.length > 4) poster = meta[4];
     }
     if (title == null || title.isEmpty()) {
       try { title = webViewGm.getTitle(); } catch (Exception ignored) {}
     }
     boolean started = Media3Launcher.launch(this, playUrl, pageUrl, ua, cookie,
-            title, null, 0L, desc, source, durMs);
+            title, poster, 0L, desc, source, durMs);
     if (!started) {
       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
     }

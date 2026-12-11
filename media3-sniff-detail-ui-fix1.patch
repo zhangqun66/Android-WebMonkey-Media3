@@ -1,0 +1,485 @@
+diff -ru wm-base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java wm-tip/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2389,17 +2389,18 @@
+     // sniff-main-fix2: list play carries saved intro meta
+     BrowserTab cur = currentTab();
+     String[] meta = Media3Sniffer.metaFor(cur == null ? null : cur.webView, mediaUrl);
+-    String title = null, desc = null, source = null;
++    String title = null, desc = null, source = null, poster = null;
+     long durMs = 0L;
+     if (meta != null && meta.length >= 4) {
+       title = meta[0]; desc = meta[1]; source = meta[2];
+       try { durMs = Long.parseLong(meta[3]); } catch (Exception ignored) {}
++      if (meta.length > 4) poster = meta[4];
+     }
+     if (title == null || title.isEmpty()) {
+       try { title = webViewGm.getTitle(); } catch (Exception ignored) {}
+     }
+     boolean started = Media3Launcher.launch(this, playUrl, pageUrl, ua, cookie,
+-            title, null, 0L, desc, source, durMs);
++            title, poster, 0L, desc, source, durMs);
+     if (!started) {
+       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
+     }
+diff -ru wm-base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java wm-tip/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -168,13 +168,13 @@
+       lastNotifyDur = dur;
+       if (update) {
+         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
+-                o.optString("desc", ""), o.optString("source", ""), dur);
++                o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
+         SpiderLog.log("tg-early-fix1 notify update durMs=" + dur
+                 + " descLen=" + descLen);
+         return "ok";
+       }
+       Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
+-              o.optString("desc", ""), o.optString("source", ""), dur);
++              o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
+       long now = System.currentTimeMillis();
+       if (now - lastNotifyTs > 8000L) {
+         lastNotifyTs = now;
+diff -ru wm-base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java wm-tip/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -6,7 +6,10 @@
+ import android.content.Intent;
+ import android.content.pm.ActivityInfo;
+ import android.content.res.Configuration;
++import android.graphics.Bitmap;
++import android.graphics.BitmapFactory;
+ import android.graphics.Color;
++import android.graphics.drawable.GradientDrawable;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
+@@ -25,6 +28,8 @@
+ import android.widget.Button;
+ import android.widget.FrameLayout;
+ import android.widget.HorizontalScrollView;
++import android.widget.ImageView;
++import android.widget.ScrollView;
+ import android.widget.LinearLayout;
+ import android.widget.TextView;
+ import android.widget.Toast;
+@@ -202,6 +207,7 @@
+   // 算高度，最高不超过屏高的 72%），点全屏才铺满整个屏。
+   private FrameLayout videoContainer;
+   private LinearLayout infoArea;
++  private ScrollView infoScroll;
+   private TextView titleView;
+   private Button btnBgPlay;   // 后台播放开关
+   private Button btnPip;      // 小窗
+@@ -433,23 +439,94 @@
+     infoArea.setOrientation(LinearLayout.VERTICAL);
+     infoArea.setBackgroundColor(Color.BLACK);
+     infoArea.setLayoutParams(new LinearLayout.LayoutParams(
++      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++    // sniff-detail-ui-fix1: info area scrolls like spider detail page
++    infoScroll = new ScrollView(this);
++    infoScroll.setBackgroundColor(Color.BLACK);
++    infoScroll.setFillViewport(true);
++    infoScroll.setLayoutParams(new LinearLayout.LayoutParams(
+       ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+-    root.addView(infoArea);
++    infoScroll.addView(infoArea);
++    root.addView(infoScroll);
+ 
+-    titleView = new TextView(this);
++    // sniff-detail-ui-fix1: backdrop header like spider/TMDB detail:
++    // poster background + gradient + big title + source/duration pill
+     String title = getIntent().getStringExtra(EXTRA_TITLE);
+     if (title == null || title.isEmpty()) {
+-      try {
+-        title = Uri.parse(mediaUrl).getHost();
+-      } catch (Throwable ignored) {
+-      }
++      try { title = Uri.parse(mediaUrl).getHost(); } catch (Throwable ignored) {}
+       if (title == null || title.isEmpty()) title = mediaUrl;
+     }
++    FrameLayout header = new FrameLayout(this);
++    header.setLayoutParams(new LinearLayout.LayoutParams(
++      ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
++    GradientDrawable headerBg = new GradientDrawable(
++      GradientDrawable.Orientation.TOP_BOTTOM,
++      new int[]{0xFF263238, 0xFF000000});
++    header.setBackground(headerBg);
++    final ImageView backdrop = new ImageView(this);
++    backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
++    backdrop.setLayoutParams(new FrameLayout.LayoutParams(
++      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
++    header.addView(backdrop);
++    View shade = new View(this);
++    shade.setBackground(new GradientDrawable(
++      GradientDrawable.Orientation.TOP_BOTTOM,
++      new int[]{0x22000000, 0xE6000000}));
++    shade.setLayoutParams(new FrameLayout.LayoutParams(
++      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
++    header.addView(shade);
++    LinearLayout headerText = new LinearLayout(this);
++    headerText.setOrientation(LinearLayout.VERTICAL);
++    headerText.setPadding(dp(16), dp(12), dp(16), dp(14));
++    FrameLayout.LayoutParams htLp = new FrameLayout.LayoutParams(
++      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
++      Gravity.BOTTOM);
++    headerText.setLayoutParams(htLp);
++    titleView = new TextView(this);
+     titleView.setText(title);
+     titleView.setTextColor(Color.WHITE);
+-    titleView.setTextSize(16f);
+-    titleView.setPadding(32, 28, 32, 8);
+-    infoArea.addView(titleView);
++    titleView.setTextSize(21f);
++    titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
++    titleView.setMaxLines(2);
++    titleView.setEllipsize(TextUtils.TruncateAt.END);
++    headerText.addView(titleView);
++    String pillSrc = getIntent().getStringExtra(EXTRA_SOURCE);
++    String pillRef = getIntent().getStringExtra(EXTRA_REFERER);
++    String pillHost = "";
++    try { pillHost = Uri.parse(pillRef == null || pillRef.isEmpty() ? mediaUrl : pillRef).getHost(); } catch (Throwable ignored) {}
++    StringBuilder pill = new StringBuilder();
++    if (pillSrc != null && !pillSrc.trim().isEmpty()) pill.append(pillSrc.trim());
++    if (pillHost != null && !pillHost.isEmpty() && pill.indexOf(pillHost) < 0) {
++      if (pill.length() > 0) pill.append("  ·  ");
++      pill.append(pillHost);
++    }
++    long pillDur = getIntent().getLongExtra(EXTRA_DURATION, 0L);
++    if (pillDur > 0) {
++      if (pill.length() > 0) pill.append("  ·  ");
++      pill.append(fmtDuration(pillDur));
++    }
++    if (pill.length() > 0) {
++      TextView pillView = new TextView(this);
++      pillView.setText(pill.toString());
++      pillView.setTextColor(0xFFDDDDDD);
++      pillView.setTextSize(12.5f);
++      pillView.setPadding(dp(10), dp(4), dp(10), dp(4));
++      GradientDrawable pillBg = new GradientDrawable();
++      pillBg.setColor(0x66000000);
++      pillBg.setCornerRadius(dp(12));
++      pillBg.setStroke(1, 0x55FFFFFF);
++      pillView.setBackground(pillBg);
++      LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
++        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++      pillLp.topMargin = dp(8);
++      pillView.setLayoutParams(pillLp);
++      headerText.addView(pillView);
++    }
++    header.addView(headerText);
++    infoArea.addView(header);
++    loadBackdrop(backdrop);
++    SpiderLog.log("sniff-detail-ui-fix1 header titleLen=" + title.length()
++        + " poster=" + (getIntent().getStringExtra(EXTRA_POSTER) != null));
+ 
+     LinearLayout btnRow = new LinearLayout(this);
+     btnRow.setOrientation(LinearLayout.HORIZONTAL);
+@@ -508,45 +585,44 @@
+     infoLineView.setText("Media3 · 等待起播");
+     infoArea.addView(infoLineView);
+ 
+-    // sniff-intro-fix1: 介绍区（嗅探页也有）：来源 + 简介，点简介展开
++    // sniff-detail-ui-fix1: intro card like spider detail synopsis
+     if (!fromSpider) {
+-      String srcName = getIntent().getStringExtra(EXTRA_SOURCE);
+-      String ref = getIntent().getStringExtra(EXTRA_REFERER);
+-      String host = "";
+-      try { host = Uri.parse(ref == null || ref.isEmpty() ? mediaUrl : ref).getHost(); } catch (Throwable ignored) {}
+-      StringBuilder srcLine = new StringBuilder("来源：");
+-      if (srcName != null && !srcName.trim().isEmpty()) srcLine.append(srcName.trim());
+-      if (host != null && !host.isEmpty()) {
+-        if (srcLine.length() > 3) srcLine.append(" · ");
+-        srcLine.append(host);
+-      }
+-      long durMs = getIntent().getLongExtra(EXTRA_DURATION, 0L);
+-      if (durMs > 0) srcLine.append(" · 时长 ").append(fmtDuration(durMs));
+-      TextView srcView = new TextView(this);
+-      srcView.setText(srcLine.toString());
+-      srcView.setTextColor(0xFFBBBBBB);
+-      srcView.setTextSize(13f);
+-      srcView.setPadding(32, 8, 32, 4);
+-      infoArea.addView(srcView);
++      TextView introHead = new TextView(this);
++      introHead.setText("简介");
++      introHead.setTextColor(Color.WHITE);
++      introHead.setTextSize(15f);
++      introHead.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
++      introHead.setPadding(dp(16), dp(14), dp(16), dp(6));
++      infoArea.addView(introHead);
+       String introDesc = getIntent().getStringExtra(EXTRA_DESC);
+-      if (introDesc != null && !introDesc.trim().isEmpty()) {
+-        final TextView introView = new TextView(this);
+-        introView.setText(introDesc.trim());
+-        introView.setTextColor(0xFF999999);
+-        introView.setTextSize(13f);
+-        introView.setMaxLines(4);
+-        introView.setEllipsize(TextUtils.TruncateAt.END);
+-        introView.setPadding(32, 4, 32, 12);
+-        introView.setOnClickListener(new View.OnClickListener() {
+-          @Override public void onClick(View v) {
+-            boolean folded = introView.getMaxLines() == 4;
+-            introView.setMaxLines(folded ? Integer.MAX_VALUE : 4);
+-            introView.setEllipsize(folded ? null : TextUtils.TruncateAt.END);
+-          }
+-        });
+-        infoArea.addView(introView);
+-      }
+-      SpiderLog.log("sniff-intro-fix2 intro source=" + (srcName == null ? 0 : srcName.length())
++      final TextView introView = new TextView(this);
++      introView.setText(introDesc != null && !introDesc.trim().isEmpty()
++          ? introDesc.trim() : "暂无简介");
++      introView.setTextColor(0xFFCCCCCC);
++      introView.setTextSize(14f);
++      introView.setLineSpacing(0f, 1.25f);
++      introView.setMaxLines(6);
++      introView.setEllipsize(TextUtils.TruncateAt.END);
++      introView.setPadding(dp(14), dp(12), dp(14), dp(12));
++      GradientDrawable cardBg = new GradientDrawable();
++      cardBg.setColor(0xFF1A1A1A);
++      cardBg.setCornerRadius(dp(12));
++      cardBg.setStroke(1, 0xFF333333);
++      introView.setBackground(cardBg);
++      LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(
++        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++      introLp.setMargins(dp(16), 0, dp(16), dp(16));
++      introView.setLayoutParams(introLp);
++      introView.setOnClickListener(new View.OnClickListener() {
++        @Override public void onClick(View v) {
++          boolean folded = introView.getMaxLines() == 6;
++          introView.setMaxLines(folded ? Integer.MAX_VALUE : 6);
++          introView.setEllipsize(folded ? null : TextUtils.TruncateAt.END);
++        }
++      });
++      infoArea.addView(introView);
++      String srcName = getIntent().getStringExtra(EXTRA_SOURCE);
++      SpiderLog.log("sniff-detail-ui-fix1 intro source=" + (srcName == null ? 0 : srcName.length())
+           + " descLen=" + (introDesc == null ? 0 : introDesc.length()));
+     }
+ 
+@@ -627,12 +703,48 @@
+   }
+ 
+   /** 功能区里的小按钮：黑底白字，等宽排开。 */
++
++  // sniff-detail-ui-fix1: poster/backdrop for detail-style header
++  private void loadBackdrop(final ImageView target) {
++    final String poster = getIntent().getStringExtra(EXTRA_POSTER);
++    if (poster == null || !poster.startsWith("http")) return;
++    final String ua = getIntent().getStringExtra(EXTRA_USER_AGENT);
++    final String ref = getIntent().getStringExtra(EXTRA_REFERER);
++    new Thread(new Runnable() {
++      @Override public void run() {
++        HttpURLConnection conn = null;
++        try {
++          conn = (HttpURLConnection) new URL(poster).openConnection();
++          conn.setConnectTimeout(6000);
++          conn.setReadTimeout(6000);
++          if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
++          if (ref != null && !ref.isEmpty()) conn.setRequestProperty("Referer", ref);
++          InputStream in = conn.getInputStream();
++          final Bitmap bmp = BitmapFactory.decodeStream(in);
++          in.close();
++          if (bmp != null) {
++            target.post(new Runnable() {
++              @Override public void run() { target.setImageBitmap(bmp); }
++            });
++          }
++        } catch (Throwable ignored) {
++        } finally {
++          if (conn != null) conn.disconnect();
++        }
++      }
++    }).start();
++  }
++
+   private Button makeFeatureButton(LinearLayout row, String text) {
+     Button b = new Button(this);
+     b.setText(text);
+     b.setTextSize(13f);
+     b.setTextColor(Color.WHITE);
+-    b.setBackgroundColor(0xFF222222);
++    GradientDrawable btnBg = new GradientDrawable();
++    btnBg.setColor(0xFF222222);
++    btnBg.setCornerRadius(dp(10));
++    btnBg.setStroke(1, 0xFF3A3A3A);
++    b.setBackground(btnBg);
+     b.setPadding(28, 12, 28, 12);
+     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+       0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+@@ -732,7 +844,7 @@
+     inPip = isInPictureInPictureMode;
+     if (isInPictureInPictureMode) {
+       // 小窗里只留视频：信息区和浮动按钮都藏，控制条也藏，视频窗口铺满小窗。
+-      if (infoArea != null) infoArea.setVisibility(View.GONE);
++      if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
+       if (btnQuality != null) btnQuality.setVisibility(View.GONE);
+       if (btnMpv != null) btnMpv.setVisibility(View.GONE);
+       if (videoContainer != null) {
+@@ -747,7 +859,7 @@
+       if (btnQuality != null) btnQuality.setVisibility(View.VISIBLE);
+       if (btnMpv != null) btnMpv.setVisibility(View.VISIBLE);
+       if (isFullscreen) {
+-        if (infoArea != null) infoArea.setVisibility(View.GONE);
++        if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
+         if (videoContainer != null) {
+           LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+           lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+@@ -755,7 +867,7 @@
+           videoContainer.setLayoutParams(lp);
+         }
+       } else {
+-        if (infoArea != null) infoArea.setVisibility(View.VISIBLE);
++        if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.VISIBLE);
+         updateVideoWindowHeight();
+       }
+     }
+@@ -826,7 +938,7 @@
+   private void setFullscreen(boolean fullscreen) {
+     isFullscreen = fullscreen;
+     if (isFullscreen) {
+-      if (infoArea != null) infoArea.setVisibility(View.GONE);
++      if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
+       if (videoContainer != null) {
+         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+         lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+@@ -855,7 +967,7 @@
+       applyImmersiveMode();
+       Toast.makeText(this, "全屏", Toast.LENGTH_SHORT).show();
+     } else {
+-      if (infoArea != null) infoArea.setVisibility(View.VISIBLE);
++      if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.VISIBLE);
+       updateVideoWindowHeight();
+       resizeMode = RESIZE_FIT;
+       playerView.setResizeMode(RESIZE_FIT);
+diff -ru wm-base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java wm-tip/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -129,13 +129,25 @@
+ 
+   public static void noteCandidate(WebView view, String url, String title,
+                                    String desc, String source, long durMs) {
++    noteCandidate(view, url, title, desc, source, durMs, "");
++  }
++
++  // sniff-detail-ui-fix1: meta[4] = poster for detail-style header
++  public static void noteCandidate(WebView view, String url, String title,
++                                   String desc, String source, long durMs,
++                                   String poster) {
+     if (view == null || url == null || url.isEmpty()) return;
+     synchronized (states) {
+       State state = stateFor(view, true);
+       state.candidateUrl = url;
++      String[] old = state.meta.get(url);
++      String keepPoster = (poster != null && !poster.isEmpty()) ? poster
++              : (old != null && old.length > 4 ? old[4] : "");
++      String keepDesc = (desc != null && desc.length() >= 10) ? desc
++              : (old != null && old.length > 1 ? old[1] : (desc == null ? "" : desc));
+       state.meta.put(url, new String[]{title == null ? "" : title,
+-              desc == null ? "" : desc, source == null ? "" : source,
+-              String.valueOf(durMs)});
++              keepDesc, source == null ? "" : source,
++              String.valueOf(durMs), keepPoster});
+     }
+     noteCandidate(view, url);
+   }
+diff -ru wm-base/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js wm-tip/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -421,6 +421,53 @@
+       if (plot) desc = desc ? desc + '\n简介：' + cleanText(plot, 700) : cleanText(plot, 800);
+       return { title: cleanText(title, 160), desc: desc.slice(0, 1000), ep: ep, tags: tags.length };
+     }
++    // sniff-detail-ui-fix1: TG viewer overlay text is just
++    // "0:01 / 46:17" + icon glyphs (descLen=24 log) - not intro.
++    function stripViewerText(t) {
++      return String(t || '')
++        .replace(/\d{1,2}:\d{2}(?::\d{2})?\s*\/\s*\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
++        .replace(/[\uE000-\uF8FF\uFFFD]/g, ' ')
++        .replace(/\s+/g, ' ').trim();
++    }
++    function tgMessageText(v) {
++      // The clicked message caption is NOT inside the media viewer;
++      // search the chat DOM for the best message body instead.
++      var best = '', bestScore = 0;
++      var sels = '[data-mid], .bubble, .Message, .message, [class*="message-content"], [class*="MessageContent"], [class*="text-content"], [class*="caption"], [class*="Caption"]';
++      var nodes = document.querySelectorAll(sels);
++      for (var i = 0; i < nodes.length; i++) {
++        var el = nodes[i];
++        if (el.closest && el.closest('[class*="media-viewer"], [class*="MediaViewer"], [class*="chat-list"], [class*="ChatList"]')) continue;
++        var raw = String(el.innerText || el.textContent || '').slice(0, 4000);
++        var clean = stripViewerText(raw);
++        if (clean.length < 30) continue;
++        var score = Math.min(clean.length, 800);
++        if (/片名|简介|剧情|主演|导演|类型|地区|年份/.test(clean)) score += 600;
++        if (/#\S+/.test(clean)) score += 80;
++        if (/《[^》]{2,60}》/.test(clean)) score += 200;
++        // chat-list rows / many timestamps = not a message body
++        if ((clean.match(/\d{1,2}:\d{2}/g) || []).length > 3) score -= 500;
++        if (score > bestScore) { bestScore = score; best = raw; }
++      }
++      return bestScore >= 120 ? best : '';
++    }
++    function collectPoster(v, msgEl) {
++      try {
++        if (v && isHttp(v.poster)) return v.poster;
++        var og = metaVal('meta[property="og:image"]') || metaVal('meta[name="twitter:image"]');
++        if (isHttp(og)) return og;
++        var scope = msgEl || document;
++        var imgs = scope.querySelectorAll ? scope.querySelectorAll('img') : [];
++        var best = '', bestArea = 0;
++        for (var i = 0; i < imgs.length; i++) {
++          var src = imgs[i].currentSrc || imgs[i].src || '';
++          if (!isHttp(src)) continue;
++          var area = (imgs[i].naturalWidth || imgs[i].width || 0) * (imgs[i].naturalHeight || imgs[i].height || 0);
++          if (area > bestArea) { bestArea = area; best = src; }
++        }
++        return best;
++      } catch (e) { return ''; }
++    }
+     function collectIntro(v) {
+       var title = metaVal('meta[property="og:title"]') || metaVal('meta[name="twitter:title"]');
+       var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
+@@ -433,18 +480,10 @@
+           // message text (or nothing) is what shows.
+           if (/telegram/i.test(title)) title = '';
+           if (/cloud-based mobile/i.test(desc)) desc = '';
+-          var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole, [class*="media-viewer"], [class*="MediaViewer"]');
++          var msg = v.closest('[data-mid], .bubble, .Message, .message');
+           var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
+-          if (!mt) {
+-            // tg-early-fix1: viewer caption class names vary; take
+-            // the longest caption-ish text on the page.
+-            var caps = document.querySelectorAll('[class*="caption"], [class*="Caption"]');
+-            for (var ci = 0; ci < caps.length; ci++) {
+-              var ct = String(caps[ci].innerText || caps[ci].textContent || '').slice(0, 4000);
+-              if (ct.length > mt.length && !/cloud-based mobile/i.test(ct)) mt = ct;
+-            }
+-          }
+-          if (mt && mt.length > desc.length) desc = mt;
++          if (stripViewerText(mt).length < 30) mt = tgMessageText(v);
++          if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
+           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
+           if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);
+           if (!title || /telegram/i.test(title)) title = source || title;
+@@ -463,7 +502,9 @@
+         try { var h1 = document.querySelector('h1'); if (h1) title = cleanText(h1.innerText, 120); } catch (e) {}
+       }
+       var cat = parseCatalog(desc, title);
+-      return { title: cat.title || cleanText(title, 160), desc: cat.desc || cleanText(desc, 800), source: cleanText(source, 80) };
++      var finalDesc = cat.desc || cleanText(desc, 800);
++      if (stripViewerText(finalDesc).length < 10) finalDesc = '';
++      return { title: cat.title || cleanText(title, 160), desc: finalDesc, source: cleanText(source, 80), poster: collectPoster(v, null) };
+     }
+ 
+     // sniff-main-fix1: ads are short/muted/small or ad-hosted;
+@@ -532,7 +573,7 @@
+         vh: v.videoHeight || 0,
+         pos: Math.max(0, Math.round((v.currentTime || 0) * 1000)),
+         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
+-        poster: isHttp(v.poster) ? v.poster : '',
++        poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
+         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
+         tg: isTg ? 1 : 0
+       };

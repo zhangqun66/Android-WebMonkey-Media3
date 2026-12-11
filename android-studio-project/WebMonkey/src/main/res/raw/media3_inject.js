@@ -26,8 +26,12 @@
     var RE_FILE = /\.(mp4|webm|mkv|flv|mov|m4v)(\?|#|$)/i;
 
     /* 网络嗅探：给 blob:/MSE 站点留一条拿到真实媒体地址的路 */
+    var isTg = /(^|\.)telegram\.org$/i.test(location.hostname || '');
     function remember(u) {
       if (!isHttp(u)) return;
+      // tg-stream-fix1: TG service-worker stream URL has no media
+      // suffix; remember it, page fetch Range can read it.
+      if (isTg && u.indexOf('/stream/') >= 0) { st.tgUrl = u; return; }
       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
       while (st.net.length > 16) st.net.shift();
@@ -295,6 +299,9 @@
     }
 
     function pick(v) {
+      // tg-stream-fix1: prefer remembered stream URL, else blob src
+      // itself (page fetch can read both, native cannot).
+      if (isTg) return st.tgUrl || v.currentSrc || v.src || '';
       if (isHttp(v.currentSrc)) return v.currentSrc;
       if (isHttp(v.src)) return v.src;
       var ss = v.querySelectorAll ? v.querySelectorAll('source') : null;
@@ -323,7 +330,7 @@
       if (!userWants() && !st.auto) return false;
       var url = pick(v);
       if (!url) return false;
-      if (/^(blob|data|file|about):/i.test(url)) return false;
+      if (!isTg && /^(blob|data|file|about):/i.test(url)) return false;
       if (url === location.href) return false;
 
       var t = now();
@@ -341,7 +348,8 @@
         pos: Math.max(0, Math.round((v.currentTime || 0) * 1000)),
         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
         poster: isHttp(v.poster) ? v.poster : '',
-        mime: (v.getAttribute ? (v.getAttribute('type') || '') : '')
+        mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
+        tg: isTg ? 1 : 0
       };
 
       var r = '';

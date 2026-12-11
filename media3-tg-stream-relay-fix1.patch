@@ -1,0 +1,409 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index db08a2f..4286c97 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -67,7 +67,9 @@ public final class Media3Bridge {
+ 
+       url = o.optString("url", "");
+       if (url.isEmpty()) return "no-url";
+-      if (!(url.startsWith("http://") || url.startsWith("https://"))) return "scheme";
++      boolean tg = o.optInt("tg", 0) == 1
++              || TgStreamRelay.isTelegramPage(o.optString("page", ""));
++      if (!tg && !(url.startsWith("http://") || url.startsWith("https://"))) return "scheme";
+ 
+       page = o.optString("page", "");
+       String uaValue = o.optString("ua", "");
+@@ -88,6 +90,23 @@ public final class Media3Bridge {
+       return "bad-payload";
+     }
+ 
++    // tg-stream-fix1: TG src is blob:/service-worker only the page
++    // can read; relay Range fetches through the local proxy.
++    if (TgStreamRelay.isTelegramPage(page)) {
++      final String relayUrl = TgStreamRelay.register(webView, url);
++      if (relayUrl == null) return "tg-relay-fail";
++      activity.runOnUiThread(new Runnable() {
++        @Override
++        public void run() {
++          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position);
++          if (!started) {
++            Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
++          }
++        }
++      });
++      return "ok";
++    }
++
+     // sniff-cdrm-js: register the page (and keep it alive) before
+     // the player opens; CDRM descramble happens in this page.
+     CdrmMseStream.prepareIfCdrm(webView, url);
+@@ -111,6 +130,17 @@ public final class Media3Bridge {
+     CdrmMseStream.onChunk(mime, seq, base64);
+   }
+ 
++  /** tg-stream-fix1: Range chunk fetched in TG page context. */
++  @JavascriptInterface
++  public void tgChunk(int reqId, int status, String contentRange, String mime, String base64) {
++    TgStreamRelay.onChunk(reqId, status, contentRange, mime, base64);
++  }
++
++  @JavascriptInterface
++  public void tgError(int reqId, String error) {
++    TgStreamRelay.onError(reqId, error);
++  }
++
+   /** sniff-cdrm-js-fix2: hook diagnostics (host/mime/counts only). */
+   @JavascriptInterface
+   public void mseDiag(String msg) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 9a89c9a..315a140 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1184,7 +1184,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     // 它加载完查脚本会撞已关闭的脚本库。
+     // sniff-cdrm-js: the CCTV page is the descrambler; while mpv
+     // plays its MSE output the page must keep loading/playing.
+-    if (!CdrmMseStream.isActive()) {
++    if (!CdrmMseStream.isActive() && !TgStreamRelay.isActive()) {
+       for (BrowserTab tab : tabs) {
+         try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
+       }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+index 0703264..888aba7 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderProxyServer.java
+@@ -404,6 +404,9 @@ public class SpiderProxyServer {
+                 return new Object[]{Integer.valueOf(200), "video/mp4",
+                         com.github.warren_bank.webmonkey.CdrmMseStream.openStream(track)};
+             }
++            if ("tgstream".equals(action)) {
++                return com.github.warren_bank.webmonkey.TgStreamRelay.serve(params);
++            }
+             if ("hlsrelay".equals(action)) {
+                 return dispatchRelay(params);
+             }
+diff --git a/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java b/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
+index c53203e..9102928 100644
+--- a/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
++++ b/android-studio-project/WebMonkey/src/main/java/at/pardus/android/webview/gm/demo/WebViewGmImpl.java
+@@ -138,7 +138,8 @@ public class WebViewGmImpl extends ScriptManagerActivity {
+       SettingsUtils.setLastUrl(this, scriptBrowser.getCurrentUrl());
+       // sniff-cdrm-js: keep page JS timers running while the
+       // native player consumes the page's descrambled MSE output.
+-      if (!com.github.warren_bank.webmonkey.CdrmMseStream.isActive()) {
++      if (!com.github.warren_bank.webmonkey.CdrmMseStream.isActive()
++          && !com.github.warren_bank.webmonkey.TgStreamRelay.isActive()) {
+         scriptBrowser.pause();
+       }
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index d0c7e6b..5158cad 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -26,8 +26,12 @@
+     var RE_FILE = /\.(mp4|webm|mkv|flv|mov|m4v)(\?|#|$)/i;
+ 
+     /* 网络嗅探：给 blob:/MSE 站点留一条拿到真实媒体地址的路 */
++    var isTg = /(^|\.)telegram\.org$/i.test(location.hostname || '');
+     function remember(u) {
+       if (!isHttp(u)) return;
++      // tg-stream-fix1: TG service-worker stream URL has no media
++      // suffix; remember it, page fetch Range can read it.
++      if (isTg && u.indexOf('/stream/') >= 0) { st.tgUrl = u; return; }
+       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
+       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
+       while (st.net.length > 16) st.net.shift();
+@@ -295,6 +299,9 @@
+     }
+ 
+     function pick(v) {
++      // tg-stream-fix1: prefer remembered stream URL, else blob src
++      // itself (page fetch can read both, native cannot).
++      if (isTg) return st.tgUrl || v.currentSrc || v.src || '';
+       if (isHttp(v.currentSrc)) return v.currentSrc;
+       if (isHttp(v.src)) return v.src;
+       var ss = v.querySelectorAll ? v.querySelectorAll('source') : null;
+@@ -323,7 +330,7 @@
+       if (!userWants() && !st.auto) return false;
+       var url = pick(v);
+       if (!url) return false;
+-      if (/^(blob|data|file|about):/i.test(url)) return false;
++      if (!isTg && /^(blob|data|file|about):/i.test(url)) return false;
+       if (url === location.href) return false;
+ 
+       var t = now();
+@@ -341,7 +348,8 @@
+         pos: Math.max(0, Math.round((v.currentTime || 0) * 1000)),
+         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
+         poster: isHttp(v.poster) ? v.poster : '',
+-        mime: (v.getAttribute ? (v.getAttribute('type') || '') : '')
++        mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
++        tg: isTg ? 1 : 0
+       };
+ 
+       var r = '';
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+new file mode 100644
+index 0000000..957c6f4
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -0,0 +1,259 @@
++package com.github.warren_bank.webmonkey;
++
++import com.github.warren_bank.webmonkey.spider.SpiderLog;
++
++import android.util.Base64;
++import android.webkit.WebView;
++
++import org.json.JSONObject;
++
++import java.io.ByteArrayInputStream;
++import java.lang.ref.WeakReference;
++import java.nio.charset.StandardCharsets;
++import java.util.LinkedHashMap;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicInteger;
++
++/**
++ * tg-stream-fix1: Telegram web video to native Media3.
++ *
++ * The page video src is a blob:/service-worker stream URL that only
++ * the page itself can read (login state + service worker). Like the
++ * TG media-downloader userscript, fetch it in page context with a
++ * Range header, bridge the bytes back base64, and serve them from
++ * the local proxy as 206 partial content so Media3 can play/seek.
++ * The page stays alive while a session is active (onPause checks).
++ */
++public final class TgStreamRelay {
++
++  private static final int CHUNK = 1024 * 1024;
++  private static final long SESSION_TTL_MS = 30L * 60L * 1000L;
++
++  private static final class Session {
++    WeakReference<WebView> pageRef;
++    String url;
++    long at;
++  }
++
++  private static final class Pending {
++    final CountDownLatch latch = new CountDownLatch(1);
++    int status;
++    String contentRange = "";
++    String mime = "";
++    byte[] body;
++    String error = "";
++  }
++
++  private static final ConcurrentHashMap<String, Session> SESSIONS =
++          new ConcurrentHashMap<String, Session>();
++  private static final ConcurrentHashMap<Integer, Pending> PENDING =
++          new ConcurrentHashMap<Integer, Pending>();
++  private static final AtomicInteger SEQ = new AtomicInteger(1);
++
++  private TgStreamRelay() {}
++
++  public static boolean isTelegramPage(String page) {
++    if (page == null) return false;
++    String p = page.toLowerCase(java.util.Locale.US);
++    return p.contains("://web.telegram.org/") || p.contains("://webk.telegram.org/")
++            || p.contains("://webz.telegram.org/");
++  }
++
++  /** Register a TG stream; returns local proxy URL or null. */
++  public static String register(WebView page, String url) {
++    if (page == null || url == null || url.isEmpty()) return null;
++    com.github.warren_bank.webmonkey.spider.SpiderProxyServer.start(null);
++    int port = com.github.warren_bank.webmonkey.spider.SpiderProxyServer.getPort();
++    if (port <= 0) {
++      SpiderLog.log("tg-stream-fix1 register fail no proxy port");
++      return null;
++    }
++    Session s = new Session();
++    s.pageRef = new WeakReference<WebView>(page);
++    s.url = url;
++    s.at = System.currentTimeMillis();
++    String id = Integer.toHexString((url + System.nanoTime()).hashCode());
++    if (SESSIONS.size() > 8) SESSIONS.clear();
++    SESSIONS.put(id, s);
++    SpiderLog.log("tg-stream-fix1 registered id=" + id
++            + " blob=" + url.startsWith("blob:"));
++    return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";
++  }
++
++  public static boolean isActive() {
++    long now = System.currentTimeMillis();
++    for (Session s : SESSIONS.values()) {
++      if (now - s.at < SESSION_TTL_MS && s.pageRef.get() != null) return true;
++    }
++    return false;
++  }
++
++  /** Bridge callback from page JS. */
++  public static void onChunk(int reqId, int status, String contentRange,
++                             String mime, String base64) {
++    Pending p = PENDING.remove(Integer.valueOf(reqId));
++    if (p == null) return;
++    p.status = status;
++    p.contentRange = contentRange == null ? "" : contentRange;
++    p.mime = mime == null ? "" : mime;
++    try {
++      p.body = (base64 == null || base64.isEmpty())
++              ? new byte[0] : Base64.decode(base64, Base64.DEFAULT);
++    } catch (Throwable e) {
++      p.error = "b64 " + e;
++      p.body = new byte[0];
++    }
++    p.latch.countDown();
++  }
++
++  public static void onError(int reqId, String error) {
++    Pending p = PENDING.remove(Integer.valueOf(reqId));
++    if (p == null) return;
++    p.error = error == null ? "fetch fail" : error;
++    p.latch.countDown();
++  }
++
++  /** Proxy dispatch: params carry query + request headers (Range). */
++  public static Object[] serve(Map<String, String> params) {
++    String id = params.get("id");
++    Session s = id == null ? null : SESSIONS.get(id);
++    if (s == null) return fail(410, "tg session gone");
++    WebView page = s.pageRef.get();
++    if (page == null) return fail(410, "tg page gone");
++    s.at = System.currentTimeMillis();
++
++    long start = 0;
++    long end = -1;
++    String range = headerIgnoreCase(params, "range");
++    if (range != null) {
++      try {
++        String r = range.trim().toLowerCase(java.util.Locale.US);
++        if (r.startsWith("bytes=")) {
++          String spec = r.substring(6);
++          int dash = spec.indexOf('-');
++          if (dash > 0) start = Long.parseLong(spec.substring(0, dash).trim());
++          if (dash >= 0 && dash + 1 < spec.length()) {
++            end = Long.parseLong(spec.substring(dash + 1).trim());
++          }
++        }
++      } catch (Throwable ignored) {}
++    }
++    if (end < 0 || end - start + 1 > CHUNK) end = start + CHUNK - 1;
++
++    final int reqId = SEQ.getAndIncrement();
++    final Pending pending = new Pending();
++    PENDING.put(Integer.valueOf(reqId), pending);
++    final String js = buildFetchJs(s.url, start, end, reqId);
++    page.post(new Runnable() {
++      @Override public void run() {
++        try {
++          WebView p = s.pageRef.get();
++          if (p != null) p.evaluateJavascript(js, null);
++        } catch (Throwable e) {
++          onError(reqId, "eval " + e);
++        }
++      }
++    });
++
++    boolean done;
++    try {
++      done = pending.latch.await(25, TimeUnit.SECONDS);
++    } catch (InterruptedException e) {
++      done = false;
++    }
++    PENDING.remove(Integer.valueOf(reqId));
++    if (!done) {
++      SpiderLog.log("tg-stream-fix1 fetch timeout start=" + start);
++      return fail(503, "tg fetch timeout");
++    }
++    if (!pending.error.isEmpty() || pending.body == null) {
++      SpiderLog.log("tg-stream-fix1 fetch fail start=" + start
++              + " err=" + pending.error);
++      return fail(503, "tg fetch fail");
++    }
++    if (pending.status != 200 && pending.status != 206) {
++      SpiderLog.log("tg-stream-fix1 fetch status=" + pending.status
++              + " start=" + start);
++      return fail(503, "tg fetch status " + pending.status);
++    }
++
++    byte[] body = pending.body;
++    // Page fetch may ignore Range (blob:) and return whole file;
++    // slice locally so the 206 contract still holds.
++    long total = parseTotal(pending.contentRange);
++    if (pending.status == 200 && start > 0) {
++      total = body.length;
++      if (start >= body.length) return fail(416, "range not satisfiable");
++      int from = (int) start;
++      int to = (int) Math.min(body.length - 1, end);
++      byte[] slice = new byte[to - from + 1];
++      System.arraycopy(body, from, slice, 0, slice.length);
++      body = slice;
++    } else if (body.length > CHUNK) {
++      byte[] slice = new byte[CHUNK];
++      System.arraycopy(body, 0, slice, 0, CHUNK);
++      body = slice;
++    }
++
++    long respEnd = start + body.length - 1;
++    Map<String, String> extra = new LinkedHashMap<String, String>();
++    extra.put("Accept-Ranges", "bytes");
++    if (total > 0) {
++      extra.put("Content-Range", "bytes " + start + "-" + respEnd + "/" + total);
++    } else if (!pending.contentRange.isEmpty()) {
++      extra.put("Content-Range", pending.contentRange);
++    }
++    String mime = pending.mime.isEmpty() ? "video/mp4" : pending.mime;
++    SpiderLog.log("tg-stream-fix1 serve start=" + start + " bytes=" + body.length
++            + " total=" + total + " status=" + pending.status);
++    int status = extra.containsKey("Content-Range") ? 206 : 200;
++    return new Object[]{Integer.valueOf(status), mime, body, extra};
++  }
++
++  private static long parseTotal(String contentRange) {
++    if (contentRange == null) return -1;
++    int slash = contentRange.lastIndexOf('/');
++    if (slash < 0) return -1;
++    try {
++      return Long.parseLong(contentRange.substring(slash + 1).trim());
++    } catch (Throwable e) {
++      return -1;
++    }
++  }
++
++  private static String headerIgnoreCase(Map<String, String> params, String name) {
++    for (Map.Entry<String, String> e : params.entrySet()) {
++      if (e.getKey() != null && name.equalsIgnoreCase(e.getKey())) return e.getValue();
++    }
++    return null;
++  }
++
++  private static Object[] fail(int status, String msg) {
++    return new Object[]{Integer.valueOf(status), "text/plain; charset=utf-8",
++            new ByteArrayInputStream(msg.getBytes(StandardCharsets.UTF_8))};
++  }
++
++  private static String buildFetchJs(String url, long start, long end, int reqId) {
++    String quoted;
++    try {
++      quoted = JSONObject.quote(url);
++    } catch (Throwable e) {
++      quoted = "\"\"";
++    }
++    return "(function(){var api=window.WebMonkeyMedia3;if(!api||!api.tgChunk)return;"
++            + "fetch(" + quoted + ",{method:'GET',credentials:'include',"
++            + "headers:{Range:'bytes=" + start + "-" + end + "'}})"
++            + ".then(function(res){var cr=res.headers.get('Content-Range')||'';"
++            + "var ct=(res.headers.get('Content-Type')||'').split(';')[0];"
++            + "return res.arrayBuffer().then(function(buf){"
++            + "var bytes=new Uint8Array(buf);var bin='';var CH=32768;"
++            + "for(var i=0;i<bytes.length;i+=CH){"
++            + "bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));}"
++            + "api.tgChunk(" + reqId + ",res.status,cr,ct,btoa(bin));});})"
++            + ".catch(function(e){try{api.tgError(" + reqId
++            + ",String(e&&e.message||e));}catch(_){}});})();";
++  }
++}

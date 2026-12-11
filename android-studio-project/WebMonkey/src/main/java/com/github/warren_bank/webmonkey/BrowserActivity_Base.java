@@ -1184,7 +1184,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 它加载完查脚本会撞已关闭的脚本库。
     // sniff-cdrm-js: the CCTV page is the descrambler; while mpv
     // plays its MSE output the page must keep loading/playing.
-    if (!CdrmMseStream.isActive()) {
+    if (!CdrmMseStream.isActive() && !TgStreamRelay.isActive()) {
       for (BrowserTab tab : tabs) {
         try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
       }

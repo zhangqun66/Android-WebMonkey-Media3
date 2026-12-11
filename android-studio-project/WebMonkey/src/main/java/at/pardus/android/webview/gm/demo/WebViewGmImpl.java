@@ -138,7 +138,8 @@ public class WebViewGmImpl extends ScriptManagerActivity {
       SettingsUtils.setLastUrl(this, scriptBrowser.getCurrentUrl());
       // sniff-cdrm-js: keep page JS timers running while the
       // native player consumes the page's descrambled MSE output.
-      if (!com.github.warren_bank.webmonkey.CdrmMseStream.isActive()) {
+      if (!com.github.warren_bank.webmonkey.CdrmMseStream.isActive()
+          && !com.github.warren_bank.webmonkey.TgStreamRelay.isActive()) {
         scriptBrowser.pause();
       }
     }

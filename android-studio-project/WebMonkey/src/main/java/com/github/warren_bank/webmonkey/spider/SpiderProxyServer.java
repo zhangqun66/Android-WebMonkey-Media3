@@ -404,6 +404,9 @@ public class SpiderProxyServer {
                 return new Object[]{Integer.valueOf(200), "video/mp4",
                         com.github.warren_bank.webmonkey.CdrmMseStream.openStream(track)};
             }
+            if ("tgstream".equals(action)) {
+                return com.github.warren_bank.webmonkey.TgStreamRelay.serve(params);
+            }
             if ("hlsrelay".equals(action)) {
                 return dispatchRelay(params);
             }

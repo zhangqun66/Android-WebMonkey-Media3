@@ -67,7 +67,9 @@ public final class Media3Bridge {
 
       url = o.optString("url", "");
       if (url.isEmpty()) return "no-url";
-      if (!(url.startsWith("http://") || url.startsWith("https://"))) return "scheme";
+      boolean tg = o.optInt("tg", 0) == 1
+              || TgStreamRelay.isTelegramPage(o.optString("page", ""));
+      if (!tg && !(url.startsWith("http://") || url.startsWith("https://"))) return "scheme";
 
       page = o.optString("page", "");
       String uaValue = o.optString("ua", "");
@@ -86,6 +88,23 @@ public final class Media3Bridge {
     } catch (Exception e) {
       Log.w(TAG, "bad payload: " + e.getMessage());
       return "bad-payload";
+    }
+
+    // tg-stream-fix1: TG src is blob:/service-worker only the page
+    // can read; relay Range fetches through the local proxy.
+    if (TgStreamRelay.isTelegramPage(page)) {
+      final String relayUrl = TgStreamRelay.register(webView, url);
+      if (relayUrl == null) return "tg-relay-fail";
+      activity.runOnUiThread(new Runnable() {
+        @Override
+        public void run() {
+          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position);
+          if (!started) {
+            Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
+          }
+        }
+      });
+      return "ok";
     }
 
     // sniff-cdrm-js: register the page (and keep it alive) before
@@ -109,6 +128,17 @@ public final class Media3Bridge {
   @JavascriptInterface
   public void mseChunk(String mime, int seq, String base64) {
     CdrmMseStream.onChunk(mime, seq, base64);
+  }
+
+  /** tg-stream-fix1: Range chunk fetched in TG page context. */
+  @JavascriptInterface
+  public void tgChunk(int reqId, int status, String contentRange, String mime, String base64) {
+    TgStreamRelay.onChunk(reqId, status, contentRange, mime, base64);
+  }
+
+  @JavascriptInterface
+  public void tgError(int reqId, String error) {
+    TgStreamRelay.onError(reqId, error);
   }
 
   /** sniff-cdrm-js-fix2: hook diagnostics (host/mime/counts only). */

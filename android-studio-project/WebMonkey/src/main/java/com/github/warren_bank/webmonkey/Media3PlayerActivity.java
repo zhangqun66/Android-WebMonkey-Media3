@@ -457,32 +457,25 @@ public class Media3PlayerActivity extends Activity {
       try { title = Uri.parse(mediaUrl).getHost(); } catch (Throwable ignored) {}
       if (title == null || title.isEmpty()) title = mediaUrl;
     }
-    FrameLayout header = new FrameLayout(this);
+    // sniff-poster-clear-fix1: poster shown as clear original image,
+    // full width at natural aspect, no crop, no dark shade over it;
+    // title/pill sit below the image instead of on top of it.
+    LinearLayout header = new LinearLayout(this);
+    header.setOrientation(LinearLayout.VERTICAL);
+    header.setBackgroundColor(Color.BLACK);
     header.setLayoutParams(new LinearLayout.LayoutParams(
-      ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
-    GradientDrawable headerBg = new GradientDrawable(
-      GradientDrawable.Orientation.TOP_BOTTOM,
-      new int[]{0xFF263238, 0xFF000000});
-    header.setBackground(headerBg);
+      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     final ImageView backdrop = new ImageView(this);
-    backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
-    backdrop.setLayoutParams(new FrameLayout.LayoutParams(
-      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    backdrop.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    backdrop.setBackgroundColor(Color.BLACK);
+    backdrop.setLayoutParams(new LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
     header.addView(backdrop);
-    View shade = new View(this);
-    shade.setBackground(new GradientDrawable(
-      GradientDrawable.Orientation.TOP_BOTTOM,
-      new int[]{0x22000000, 0xE6000000}));
-    shade.setLayoutParams(new FrameLayout.LayoutParams(
-      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-    header.addView(shade);
     LinearLayout headerText = new LinearLayout(this);
     headerText.setOrientation(LinearLayout.VERTICAL);
     headerText.setPadding(dp(16), dp(12), dp(16), dp(14));
-    FrameLayout.LayoutParams htLp = new FrameLayout.LayoutParams(
-      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-      Gravity.BOTTOM);
-    headerText.setLayoutParams(htLp);
+    headerText.setLayoutParams(new LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     titleView = new TextView(this);
     titleView.setText(title);
     titleView.setTextColor(Color.WHITE);
@@ -526,7 +519,7 @@ public class Media3PlayerActivity extends Activity {
     header.addView(headerText);
     infoArea.addView(header);
     loadBackdrop(backdrop);
-    SpiderLog.log("sniff-detail-ui-fix1 header titleLen=" + title.length()
+    SpiderLog.log("sniff-poster-clear-fix1 header titleLen=" + title.length()
         + " poster=" + (getIntent().getStringExtra(EXTRA_POSTER) != null));
 
     LinearLayout btnRow = new LinearLayout(this);
@@ -725,7 +718,21 @@ public class Media3PlayerActivity extends Activity {
           in.close();
           if (bmp != null) {
             target.post(new Runnable() {
-              @Override public void run() { target.setImageBitmap(bmp); }
+              @Override public void run() {
+                target.setImageBitmap(bmp);
+                // sniff-poster-clear-fix1: height follows natural aspect
+                // so the whole poster shows uncropped and unshaded.
+                int w = target.getWidth();
+                if (w > 0 && bmp.getWidth() > 0) {
+                  int h = (int) ((long) w * bmp.getHeight() / bmp.getWidth());
+                  h = Math.max(dp(120), Math.min(dp(300), h));
+                  ViewGroup.LayoutParams lp = target.getLayoutParams();
+                  lp.height = h;
+                  target.setLayoutParams(lp);
+                }
+                SpiderLog.log("sniff-poster-clear-fix1 poster "
+                    + bmp.getWidth() + "x" + bmp.getHeight() + " fit-center");
+              }
             });
           }
         } catch (Throwable ignored) {

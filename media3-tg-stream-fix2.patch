@@ -1,0 +1,233 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 628b0dc..41e68cb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -1201,10 +1201,17 @@ public class Media3PlayerActivity extends Activity {
+     // sniff-live-greenfix: sniffed live segments can take 15s; default
+     // load control starts on a partial GOP and hw decoder shows green
+     // mosaic. Hold more, start after 3s of media, resume at 6s.
++    // tg-stream-fix2: TG relay chunks arrive slowly through the page
++    // bridge; waiting for 5s of media before first frame on a 1.7GB
++    // file meant no picture at all. Start on 1s, rebuffer at 2s.
++    boolean tgRelay = mediaUrl != null && mediaUrl.contains("do=tgstream");
+     DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+-      .setBufferDurationsMs(45000, 120000, 5000, 10000)
++      .setBufferDurationsMs(tgRelay ? 15000 : 45000,
++          tgRelay ? 60000 : 120000, tgRelay ? 1000 : 5000,
++          tgRelay ? 2000 : 10000)
+       .setPrioritizeTimeOverSizeThresholds(true)
+       .build();
++    if (tgRelay) SpiderLog.log("tg-stream-fix2 loadcontrol fast start");
+     // sniff-live-videofix: never let adaptive selection settle on an
+     // audio-only variant for slow sniffed live streams.
+     DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index 957c6f4..c71f0c6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -29,13 +29,24 @@ import java.util.concurrent.atomic.AtomicInteger;
+  */
+ public final class TgStreamRelay {
+ 
+-  private static final int CHUNK = 1024 * 1024;
++  private static final int CHUNK = 2 * 1024 * 1024;
++  private static final int CACHE_CHUNKS = 32; // 64MB LRU per session
++  private static final java.util.concurrent.ExecutorService PREFETCH =
++          java.util.concurrent.Executors.newSingleThreadExecutor();
+   private static final long SESSION_TTL_MS = 30L * 60L * 1000L;
+ 
+   private static final class Session {
+     WeakReference<WebView> pageRef;
+     String url;
+     long at;
++    long total = -1;
++    String mime = "";
++    // tg-stream-fix2: chunk cache. The MP4 extractor re-requests the
++    // head and the tail (moov at end of a 1.7GB file) several times
++    // before first frame; without cache every repeat re-fetched 1MB
++    // through the page bridge and playback never started.
++    final LinkedHashMap<Long, byte[]> cache =
++            new LinkedHashMap<Long, byte[]>(16, 0.75f, true);
+   }
+ 
+   private static final class Pending {
+@@ -141,76 +152,117 @@ public final class TgStreamRelay {
+         }
+       } catch (Throwable ignored) {}
+     }
+-    if (end < 0 || end - start + 1 > CHUNK) end = start + CHUNK - 1;
++    long chunkStart = (start / CHUNK) * CHUNK;
++    byte[] chunk = fetchChunk(s, chunkStart);
++    if (chunk == null) return fail(503, "tg fetch fail");
++    int off = (int) (start - chunkStart);
++    if (off >= chunk.length) return fail(416, "range not satisfiable");
++    int len = chunk.length - off;
++    if (end >= start && end - start + 1 < len) len = (int) (end - start + 1);
++    byte[] body = new byte[len];
++    System.arraycopy(chunk, off, body, 0, len);
++    long respEnd = start + body.length - 1;
++    Map<String, String> extra = new LinkedHashMap<String, String>();
++    extra.put("Accept-Ranges", "bytes");
++    if (s.total > 0) {
++      extra.put("Content-Range", "bytes " + start + "-" + respEnd + "/" + s.total);
++    }
++    String mime = s.mime.isEmpty() ? "video/mp4" : s.mime;
++    SpiderLog.log("tg-stream-fix2 serve start=" + start + " bytes=" + body.length
++            + " total=" + s.total + " cached=" + s.cache.size());
++    // Sequential prefetch: playback reads forward from the head;
++    // warm the next chunks so the bridge latency hides behind play.
++    if (s.total <= 0 || chunkStart < s.total / 2) prefetch(s, chunkStart);
++    int status = extra.containsKey("Content-Range") ? 206 : 200;
++    return new Object[]{Integer.valueOf(status), mime, body, extra};
++  }
+ 
+-    final int reqId = SEQ.getAndIncrement();
+-    final Pending pending = new Pending();
+-    PENDING.put(Integer.valueOf(reqId), pending);
+-    final String js = buildFetchJs(s.url, start, end, reqId);
+-    page.post(new Runnable() {
++  private static void prefetch(final Session s, final long chunkStart) {
++    PREFETCH.execute(new Runnable() {
+       @Override public void run() {
+-        try {
+-          WebView p = s.pageRef.get();
+-          if (p != null) p.evaluateJavascript(js, null);
+-        } catch (Throwable e) {
+-          onError(reqId, "eval " + e);
++        for (int i = 1; i <= 3; i++) {
++          long next = chunkStart + (long) i * CHUNK;
++          if (s.total > 0 && next >= s.total) return;
++          synchronized (s.cache) {
++            if (s.cache.containsKey(Long.valueOf(next))) continue;
++          }
++          if (fetchChunk(s, next) == null) return;
+         }
+       }
+     });
++  }
+ 
+-    boolean done;
+-    try {
+-      done = pending.latch.await(25, TimeUnit.SECONDS);
+-    } catch (InterruptedException e) {
+-      done = false;
+-    }
+-    PENDING.remove(Integer.valueOf(reqId));
+-    if (!done) {
+-      SpiderLog.log("tg-stream-fix1 fetch timeout start=" + start);
+-      return fail(503, "tg fetch timeout");
+-    }
+-    if (!pending.error.isEmpty() || pending.body == null) {
+-      SpiderLog.log("tg-stream-fix1 fetch fail start=" + start
+-              + " err=" + pending.error);
+-      return fail(503, "tg fetch fail");
+-    }
+-    if (pending.status != 200 && pending.status != 206) {
+-      SpiderLog.log("tg-stream-fix1 fetch status=" + pending.status
+-              + " start=" + start);
+-      return fail(503, "tg fetch status " + pending.status);
+-    }
+-
+-    byte[] body = pending.body;
+-    // Page fetch may ignore Range (blob:) and return whole file;
+-    // slice locally so the 206 contract still holds.
+-    long total = parseTotal(pending.contentRange);
+-    if (pending.status == 200 && start > 0) {
+-      total = body.length;
+-      if (start >= body.length) return fail(416, "range not satisfiable");
+-      int from = (int) start;
+-      int to = (int) Math.min(body.length - 1, end);
+-      byte[] slice = new byte[to - from + 1];
+-      System.arraycopy(body, from, slice, 0, slice.length);
+-      body = slice;
+-    } else if (body.length > CHUNK) {
+-      byte[] slice = new byte[CHUNK];
+-      System.arraycopy(body, 0, slice, 0, CHUNK);
+-      body = slice;
++  /** Cache-first chunk fetch; serialized per session (single-flight). */
++  private static byte[] fetchChunk(Session s, long chunkStart) {
++    synchronized (s.cache) {
++      byte[] hit = s.cache.get(Long.valueOf(chunkStart));
++      if (hit != null) {
++        SpiderLog.log("tg-stream-fix2 cache hit start=" + chunkStart);
++        return hit;
++      }
+     }
+-
+-    long respEnd = start + body.length - 1;
+-    Map<String, String> extra = new LinkedHashMap<String, String>();
+-    extra.put("Accept-Ranges", "bytes");
+-    if (total > 0) {
+-      extra.put("Content-Range", "bytes " + start + "-" + respEnd + "/" + total);
+-    } else if (!pending.contentRange.isEmpty()) {
+-      extra.put("Content-Range", pending.contentRange);
++    synchronized (s) {
++      synchronized (s.cache) {
++        byte[] hit = s.cache.get(Long.valueOf(chunkStart));
++        if (hit != null) return hit;
++      }
++      WebView page = s.pageRef.get();
++      if (page == null) return null;
++      long fetchEnd = chunkStart + CHUNK - 1;
++      final int reqId = SEQ.getAndIncrement();
++      final Pending pending = new Pending();
++      PENDING.put(Integer.valueOf(reqId), pending);
++      final String js = buildFetchJs(s.url, chunkStart, fetchEnd, reqId);
++      final Session fs = s;
++      page.post(new Runnable() {
++        @Override public void run() {
++          try {
++            WebView p = fs.pageRef.get();
++            if (p != null) p.evaluateJavascript(js, null);
++          } catch (Throwable e) {
++            onError(reqId, "eval " + e);
++          }
++        }
++      });
++      boolean done;
++      try {
++        done = pending.latch.await(25, TimeUnit.SECONDS);
++      } catch (InterruptedException e) {
++        done = false;
++      }
++      PENDING.remove(Integer.valueOf(reqId));
++      if (!done || !pending.error.isEmpty() || pending.body == null
++              || (pending.status != 200 && pending.status != 206)) {
++        SpiderLog.log("tg-stream-fix2 fetch fail start=" + chunkStart
++                + " status=" + pending.status + " err=" + pending.error);
++        return null;
++      }
++      byte[] body = pending.body;
++      long total = parseTotal(pending.contentRange);
++      if (total > 0) s.total = total;
++      if (!pending.mime.isEmpty()) s.mime = pending.mime;
++      if (pending.status == 200 && chunkStart > 0) {
++        // Range ignored (blob:): whole file came back, slice chunk.
++        s.total = body.length;
++        if (chunkStart >= body.length) return null;
++        int to = (int) Math.min(body.length, chunkStart + CHUNK);
++        byte[] slice = new byte[to - (int) chunkStart];
++        System.arraycopy(body, (int) chunkStart, slice, 0, slice.length);
++        body = slice;
++      } else if (body.length > CHUNK) {
++        byte[] slice = new byte[CHUNK];
++        System.arraycopy(body, 0, slice, 0, CHUNK);
++        body = slice;
++      }
++      synchronized (s.cache) {
++        s.cache.put(Long.valueOf(chunkStart), body);
++        while (s.cache.size() > CACHE_CHUNKS) {
++          Long eldest = s.cache.keySet().iterator().next();
++          s.cache.remove(eldest);
++        }
++      }
++      return body;
+     }
+-    String mime = pending.mime.isEmpty() ? "video/mp4" : pending.mime;
+-    SpiderLog.log("tg-stream-fix1 serve start=" + start + " bytes=" + body.length
+-            + " total=" + total + " status=" + pending.status);
+-    int status = extra.containsKey("Content-Range") ? 206 : 200;
+-    return new Object[]{Integer.valueOf(status), mime, body, extra};
+   }
+ 
+   private static long parseTotal(String contentRange) {

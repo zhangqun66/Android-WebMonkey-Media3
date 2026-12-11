@@ -1201,10 +1201,17 @@ public class Media3PlayerActivity extends Activity {
     // sniff-live-greenfix: sniffed live segments can take 15s; default
     // load control starts on a partial GOP and hw decoder shows green
     // mosaic. Hold more, start after 3s of media, resume at 6s.
+    // tg-stream-fix2: TG relay chunks arrive slowly through the page
+    // bridge; waiting for 5s of media before first frame on a 1.7GB
+    // file meant no picture at all. Start on 1s, rebuffer at 2s.
+    boolean tgRelay = mediaUrl != null && mediaUrl.contains("do=tgstream");
     DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-      .setBufferDurationsMs(45000, 120000, 5000, 10000)
+      .setBufferDurationsMs(tgRelay ? 15000 : 45000,
+          tgRelay ? 60000 : 120000, tgRelay ? 1000 : 5000,
+          tgRelay ? 2000 : 10000)
       .setPrioritizeTimeOverSizeThresholds(true)
       .build();
+    if (tgRelay) SpiderLog.log("tg-stream-fix2 loadcontrol fast start");
     // sniff-live-videofix: never let adaptive selection settle on an
     // audio-only variant for slow sniffed live streams.
     DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);

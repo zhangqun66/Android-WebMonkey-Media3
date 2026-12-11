@@ -1259,7 +1259,42 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             // 内置 WebView，嗅到直链后再按引擎播。
                             // 第 7 期 fix7：parse==1 不再直接跳过——先看地址本身是不是
                             // 媒体，是就直接播；不是就启动内置 WebView 嗅探出真地址再播。
-                            playCandidateUrl(finalInfo.url, finalInfo.parse);
+                            // ysp-relay-fix1: live direct signed HLS
+                            // goes through host relay (headers,
+                            // segment cache, stale playlist, 403
+                            // backoff) instead of media3 hitting
+                            // the signed CDN and 403ing every
+                            // 15-30s. VOD/other sources unchanged.
+                            String playUrl = finalInfo.url;
+                            try {
+                                String low = playUrl == null ? ""
+                                        : playUrl.toLowerCase(Locale.US);
+                                // hls-relay-fix2: ALL parse=0 HLS
+                                // (live+VOD: guazi/ole/yangshipin)
+                                // via host relay with spider
+                                // headers. media3 DefaultHttpData-
+                                // Source differs from TVBox OkHttp
+                                // (redirects/EOF/403); relay uses
+                                // manual redirects + empty retry.
+                                boolean hlsLike = low.contains(".m3u8")
+                                        || (finalInfo.format != null
+                                        && finalInfo.format.toLowerCase(Locale.US)
+                                                .contains("mpegurl"));
+                                if (finalInfo.parse == 0 && hlsLike
+                                        && (low.startsWith("http://")
+                                        || low.startsWith("https://"))
+                                        && !isLocalProxyUrl(playUrl)) {
+                                    String relay = SpiderProxyServer
+                                            .registerHlsRelay(playUrl, playHeaders);
+                                    if (relay != null) {
+                                        SpiderLog.log("hls-relay-fix2 hls via relay flag=" + flag);
+                                        playUrl = relay;
+                                        currentPlayUrl = relay;
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            playCandidateUrl(playUrl, finalInfo.parse);
                             // ole-fix1: defer next-ep/head prefetch 25s.
                             // Running it at resolve time fired extra
                             // playerContent + playlist warm while the
@@ -1699,22 +1734,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
                         || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
                         || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
-                        && freshRetryCount < 4 && siteKey.length() > 0
+                        && siteKey.length() > 0
                         && epUrl != null && epUrl.length() > 0
-                        && currentPlayUrl != null
-                        && !currentPlayUrl.contains("127.0.0.1")
-                        && !currentPlayUrl.contains("localhost")) {
+                        && currentPlayUrl != null) {
                     long playedMs = exoReadySinceMs > 0
                             ? System.currentTimeMillis() - exoReadySinceMs : 0;
+                    // hls-relay-fix2: VOD fresh retry once
+                    // only (re-sign loop useless for guazi/
+                    // ole 403/EOF); live keeps 4 with backoff.
+                    boolean liveLike2 = (flag != null
+                            && (flag.contains("央视")
+                            || flag.contains("直播")
+                            || flag.contains("频道")))
+                            || (siteKey != null
+                            && siteKey.contains("央视频"));
+                    int maxRetry = liveLike2 ? 4 : 1;
+                    if (freshRetryCount >= maxRetry) {
+                        // fall through to mpv fallback below
+                    } else {
                     if (playedMs >= 60000) freshRetryCount = 0;
                     freshRetryCount++;
-                    freshRetryDone = freshRetryCount >= 4;
+                    freshRetryDone = freshRetryCount >= maxRetry;
                     forceFreshNextResolve = true;
-                    final long delayMs = freshRetryCount <= 1 ? 3000L
+                    final long delayMs = !liveLike2 ? 800L
+                            : freshRetryCount <= 1 ? 3000L
                             : freshRetryCount == 2 ? 6000L
                             : freshRetryCount == 3 ? 12000L : 20000L;
-                    SpiderLog.log("ysp-live-fix1 media3 io error fresh re-sign attempt="
-                            + freshRetryCount + "/4 delayMs=" + delayMs
+                    SpiderLog.log("hls-relay-fix2 media3 io error fresh re-sign attempt="
+                            + freshRetryCount + "/" + maxRetry + " delayMs=" + delayMs
                             + " playedMs=" + playedMs
                             + " code=" + error.getErrorCodeName());
                     final String retryEp = epUrl;
@@ -1729,6 +1776,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         }
                     }, delayMs);
                     return;
+                    }
                 }
                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）
                 // 先自动兜底 mpv 试一次，还不行才弹选择框，不让用户选。

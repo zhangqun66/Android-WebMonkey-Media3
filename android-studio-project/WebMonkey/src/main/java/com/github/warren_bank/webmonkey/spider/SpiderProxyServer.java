@@ -11,6 +11,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -117,6 +120,242 @@ public class SpiderProxyServer {
         return server != null && server.isRunning();
     }
 
+
+    // ysp-relay-fix1: host live HLS relay. Direct signed CDN urls
+    // (yangshipin.py) start 1080 then 403 after 15-30s in media3;
+    // re-signing works but interrupts. Relay playlist+segments
+    // through 127.0.0.1 with the spider headers, segment cache,
+    // stale playlist and 403 backoff, so media3 never talks to
+    // the signed CDN directly. No source change, no extra signing.
+    private static class RelaySession {
+        String url; Map<String, String> headers;
+    }
+    private static class RelayEntry {
+        byte[] body; String mime; long at;
+        RelayEntry(byte[] b, String m) { body = b; mime = m; at = System.currentTimeMillis(); }
+    }
+    private static final ConcurrentHashMap<String, RelaySession> relaySessions =
+            new ConcurrentHashMap<String, RelaySession>();
+    private static final ConcurrentHashMap<String, RelayEntry> relayCache =
+            new ConcurrentHashMap<String, RelayEntry>();
+    private static final ConcurrentHashMap<String, Long> relayCooldown =
+            new ConcurrentHashMap<String, Long>();
+
+    public static String registerHlsRelay(String url, Map<String, String> headers) {
+        int port = getPort();
+        if (port < 0 || url == null || url.length() == 0) return null;
+        RelaySession sess = new RelaySession();
+        sess.url = url;
+        sess.headers = new LinkedHashMap<String, String>();
+        if (headers != null) {
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                if (e.getKey() == null || e.getValue() == null) continue;
+                String k = e.getKey().toLowerCase(java.util.Locale.US);
+                if (k.equals("user-agent") || k.equals("referer")
+                        || k.equals("cookie") || k.equals("origin")
+                        || k.equals("accept-language")) {
+                    sess.headers.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        String id = Integer.toHexString((url + System.nanoTime()).hashCode());
+        if (relaySessions.size() > 16) relaySessions.clear();
+        relaySessions.put(id, sess);
+        SpiderLog.log("ysp-relay-fix1 registered id=" + id
+                + " headers=" + sess.headers.size());
+        return "http://127.0.0.1:" + port + "/proxy?do=hlsrelay&id=" + id
+                + "&type=m3u8";
+    }
+
+    private static String relayMime(String target, String ctype, boolean playlist) {
+        if (playlist) return "application/vnd.apple.mpegurl";
+        String t = target.toLowerCase(java.util.Locale.US);
+        int q = t.indexOf('?'); if (q >= 0) t = t.substring(0, q);
+        if (t.endsWith(".m4s") || t.endsWith(".mp4")) return "video/mp4";
+        if (t.endsWith(".aac")) return "audio/aac";
+        if (ctype != null && ctype.length() > 0
+                && !ctype.contains("octet-stream")) return ctype;
+        return "video/mp2t";
+    }
+
+    private static Object[] relayResult(RelayEntry e) {
+        return new Object[]{Integer.valueOf(200), e.mime,
+                new ByteArrayInputStream(e.body)};
+    }
+
+    private static byte[] readAll(InputStream in, int cap) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[65536]; int n;
+        while ((n = in.read(buf)) > 0) {
+            out.write(buf, 0, n);
+            if (out.size() > cap) throw new IOException("relay body too large");
+        }
+        return out.toByteArray();
+    }
+
+    private static String rewritePlaylist(String text, String base, String id)
+            throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (String line : text.split("\n", -1)) {
+            String t = line.trim();
+            if (t.length() == 0) { sb.append(line).append("\n"); continue; }
+            if (t.startsWith("#")) {
+                int i = t.indexOf("URI=\"");
+                if (i >= 0) {
+                    int j = t.indexOf('"', i + 5);
+                    if (j > i) {
+                        String uri = t.substring(i + 5, j);
+                        String abs = new URL(new URL(base), uri).toString();
+                        line = t.substring(0, i + 5) + relayUrl(id, abs)
+                                + t.substring(j);
+                    }
+                }
+                sb.append(line).append("\n");
+            } else {
+                String abs = new URL(new URL(base), t).toString();
+                sb.append(relayUrl(id, abs)).append("\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String relayUrl(String id, String abs) throws Exception {
+        String enc = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(abs.getBytes(StandardCharsets.UTF_8));
+        boolean pl = abs.toLowerCase(java.util.Locale.US).contains(".m3u8");
+        return "/proxy?do=hlsrelay&id=" + id + "&u=" + URLEncoder.encode(enc, "UTF-8")
+                + (pl ? "&type=m3u8" : "");
+    }
+
+    private static Object[] dispatchRelay(Map<String, String> params) throws Exception {
+        String id = params.get("id");
+        RelaySession sess = id == null ? null : relaySessions.get(id);
+        if (sess == null) throw new IllegalArgumentException("relay session gone");
+        String target = sess.url;
+        String u = params.get("u");
+        if (u != null && u.length() > 0) {
+            target = new String(java.util.Base64.getUrlDecoder().decode(u),
+                    StandardCharsets.UTF_8);
+        }
+        if (!target.startsWith("http://") && !target.startsWith("https://")) {
+            throw new IllegalArgumentException("relay bad target");
+        }
+        String host = "";
+        try { host = new URL(target).getHost(); } catch (Throwable ignored) {}
+        boolean playlist = target.toLowerCase(java.util.Locale.US).contains(".m3u8")
+                || "m3u8".equals(params.get("type"));
+        RelayEntry cached = relayCache.get(target);
+        long now = System.currentTimeMillis();
+        // segment cache: signed segment urls are immutable, reuse
+        // instead of re-hitting CDN (quota friendly).
+        if (!playlist && cached != null && now - cached.at < 180000) {
+            return relayResult(cached);
+        }
+        Long cool = relayCooldown.get(host);
+        if (cool != null && now < cool.longValue()) {
+            if (cached != null && now - cached.at < 90000) {
+                SpiderLog.log("ysp-relay-fix1 stale served host=" + host
+                        + " playlist=" + playlist);
+                return relayResult(cached);
+            }
+            return new Object[]{Integer.valueOf(503), "text/plain; charset=utf-8",
+                    new ByteArrayInputStream("relay cooldown".getBytes(StandardCharsets.UTF_8))};
+        }
+        Exception lastErr = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            HttpURLConnection conn = null;
+            try {
+                // hls-relay-fix2: manual redirects (incl.
+                // http<->https, OkHttp/TVBox behaviour;
+                // HttpURLConnection auto-follow refuses
+                // cross-protocol and drops headers).
+                String cur = target; int code = -1;
+                for (int hop = 0; hop < 6; hop++) {
+                conn = (HttpURLConnection) new URL(cur).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(12000);
+                conn.setInstanceFollowRedirects(false);
+                for (Map.Entry<String, String> e : sess.headers.entrySet()) {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+                }
+                conn.setRequestProperty("Accept", "*/*");
+                conn.setRequestProperty("Accept-Encoding", "identity");
+                code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303
+                        || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect(); conn = null;
+                    if (loc == null || loc.length() == 0) break;
+                    cur = new URL(new URL(cur), loc).toString();
+                    SpiderLog.log("hls-relay-fix2 redirect hop=" + hop
+                            + " host=" + host);
+                    continue;
+                }
+                break;
+                }
+                if (code == 403 || code == 429 || code >= 500) {
+                    relayCooldown.put(host, Long.valueOf(
+                            System.currentTimeMillis() + 3000));
+                    SpiderLog.log("ysp-relay-fix1 upstream code=" + code
+                            + " host=" + host + " playlist=" + playlist
+                            + " attempt=" + attempt);
+                    if (cached != null && now - cached.at < 90000) {
+                        SpiderLog.log("ysp-relay-fix1 stale served host=" + host);
+                        return relayResult(cached);
+                    }
+                    if (attempt == 0) { Thread.sleep(1200); continue; }
+                    return new Object[]{Integer.valueOf(503),
+                            "text/plain; charset=utf-8",
+                            new ByteArrayInputStream(
+                                    "relay upstream error".getBytes(StandardCharsets.UTF_8))};
+                }
+                if (code < 200 || code >= 300) {
+                    return new Object[]{Integer.valueOf(code),
+                            "text/plain; charset=utf-8",
+                            new ByteArrayInputStream(
+                                    "relay upstream".getBytes(StandardCharsets.UTF_8))};
+                }
+                byte[] body = readAll(conn.getInputStream(),
+                        playlist ? 2 * 1024 * 1024 : 24 * 1024 * 1024);
+                if (body.length == 0) {
+                    // ole EOF class: empty 200 from CDN
+                    SpiderLog.log("hls-relay-fix2 empty body host=" + host
+                            + " playlist=" + playlist
+                            + " attempt=" + attempt);
+                    if (attempt == 0) { Thread.sleep(800); continue; }
+                    return new Object[]{Integer.valueOf(503),
+                            "text/plain; charset=utf-8",
+                            new ByteArrayInputStream(
+                                    "relay empty upstream".getBytes(StandardCharsets.UTF_8))};
+                }
+                String ctype = conn.getContentType();
+                boolean isPl = playlist || (body.length > 7
+                        && new String(body, 0, 7, StandardCharsets.UTF_8)
+                                .startsWith("#EXTM3U"));
+                if (isPl) {
+                    String text = rewritePlaylist(
+                            new String(body, StandardCharsets.UTF_8), cur, id);
+                    body = text.getBytes(StandardCharsets.UTF_8);
+                }
+                RelayEntry entry = new RelayEntry(body,
+                        relayMime(target, ctype, isPl));
+                if (relayCache.size() > 64) relayCache.clear();
+                relayCache.put(target, entry);
+                return relayResult(entry);
+            } catch (Exception e) {
+                lastErr = e;
+                if (attempt == 0) { Thread.sleep(800); continue; }
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        if (cached != null && System.currentTimeMillis() - cached.at < 90000) {
+            SpiderLog.log("ysp-relay-fix1 stale served host=" + host + " err=" + lastErr);
+            return relayResult(cached);
+        }
+        throw lastErr == null ? new IOException("relay fail") : lastErr;
+    }
+
     /** 把 /proxy 请求按原版规则分流到蜘蛛的 proxyLocal。 */
     private static class ProxyDispatcher implements ProxyHttpServer.Dispatcher {
         public Object[] dispatch(Map<String, String> params) throws Exception {
@@ -128,6 +367,9 @@ public class SpiderProxyServer {
                 String track = params.get("track");
                 return new Object[]{Integer.valueOf(200), "video/mp4",
                         com.github.warren_bank.webmonkey.CdrmMseStream.openStream(track)};
+            }
+            if ("hlsrelay".equals(action)) {
+                return dispatchRelay(params);
             }
             if ("ck".equals(action)) {
                 return new Object[]{Integer.valueOf(200), "text/plain; charset=utf-8",

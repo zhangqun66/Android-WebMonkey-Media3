@@ -1813,6 +1813,30 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     return;
                     }
                 }
+                // tvbox-align-fix5: network/IO failure (444/403/
+                // EOF/timeout) on the same url+headers will fail
+                // in mpv too (mpv does not use OkDns/DoH, system
+                // DNS picks the same node) -- the old chain
+                // media3 -> fresh -> media3 -> mpv -> -13 only
+                // wasted ~15s. Show the failure dialog directly.
+                // Decoder/container/format errors below still
+                // fall back to mpv, where a different engine
+                // can actually help.
+                if (errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                        || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED) {
+                    SpiderLog.log("tvbox-align-fix5 io error, no mpv fallback code="
+                            + error.getErrorCodeName());
+                    final String ioMsg = "播放失败（" + error.getErrorCodeName() + "）";
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!destroyed && !isFinishing()) showFailDialog(ioMsg);
+                        }
+                    });
+                    return;
+                }
                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）
                 // 先自动兜底 mpv 试一次，还不行才弹选择框，不让用户选。
                 if (currentPlayUrl != null && currentPlayUrl.length() > 0

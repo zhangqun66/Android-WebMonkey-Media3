@@ -27,7 +27,14 @@ import okhttp3.Response;
 public class OkDns implements Dns {
 
     private final Map<String, String> hosts = new ConcurrentHashMap<String, String>();
-    private final List<String> dohUrls = new ArrayList<String>();
+    // tvbox-align-fix5: default playback DoH = TVBox built-in
+    // candidates (Tencent, then Ali). Set even before a config
+    // is parsed so dynamic py/js/jar playback never falls back
+    // to doh=0 system DNS by accident. Config doh replaces it.
+    private final List<String> dohUrls = new ArrayList<String>() {{
+        add("https://doh.pub/dns-query");
+        add("https://dns.alidns.com/dns-query");
+    }};
     private final Map<String, List<InetAddress>> cache = new ConcurrentHashMap<String, List<InetAddress>>();
     private volatile OkHttpClient dohClient;
 
@@ -45,7 +52,12 @@ public class OkDns implements Dns {
 
     public synchronized void setDoh(List<String> urls) {
         dohUrls.clear();
-        if (urls != null) dohUrls.addAll(urls);
+        if (urls != null && !urls.isEmpty()) {
+            dohUrls.addAll(urls);
+        } else {
+            dohUrls.add("https://doh.pub/dns-query");
+            dohUrls.add("https://dns.alidns.com/dns-query");
+        }
         cache.clear();
     }
 

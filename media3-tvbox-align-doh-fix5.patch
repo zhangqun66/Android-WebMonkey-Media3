@@ -1,0 +1,112 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
+index 02b3c74..3e9d525 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
+@@ -310,6 +310,10 @@ public class SpiderConfig {
+                     + " droppedNoKey=" + dropped + " dupKey=" + dup + " noApi=" + noApi);
+         }
+         config.sites = clean;
++        // tvbox-align-fix5: fix4 defined applyNetworkConfig but
++        // never called it, so config doh/hosts/headers were dead
++        // and playback always used system DNS (doh=0 in log).
++        config.applyNetworkConfig();
+         return config;
+     }
+ 
+@@ -353,11 +357,25 @@ public class SpiderConfig {
+                     }
+                 }
+             }
++            // tvbox-align-fix5: TVBox/FongMi built-in DoH
++            // candidates are Tencent/Ali/360 and default is
++            // off (system DNS). WebMonkey has no DoH picker
++            // yet, so playback defaults to the first two
++            // TVBox candidates when the config gives none;
++            // a config doh list replaces the default. This
++            // changes which CDN node system DNS picks (ole
++            // 444 node) instead of forcing http1/mpv retries.
++            boolean defaultDoh = dohUrls.isEmpty();
++            if (defaultDoh) {
++                dohUrls.add("https://doh.pub/dns-query");
++                dohUrls.add("https://dns.alidns.com/dns-query");
++            }
+             com.github.catvod.net.OkHttp.setConfig(dohUrls, hostList, rules);
+-            SpiderLog.log("tvbox-align-fix4 config doh=" + dohUrls.size()
++            SpiderLog.log("tvbox-align-fix5 config doh=" + dohUrls.size()
++                    + " defaultDoh=" + defaultDoh
+                     + " hosts=" + hostList.size() + " headerRules=" + rules.size());
+         } catch (Throwable t) {
+-            SpiderLog.log("tvbox-align-fix4 config network fail " + t);
++            SpiderLog.log("tvbox-align-fix5 config network fail " + t);
+         }
+     }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 69ab5a4..a76fa2f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1813,6 +1813,30 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     return;
+                     }
+                 }
++                // tvbox-align-fix5: network/IO failure (444/403/
++                // EOF/timeout) on the same url+headers will fail
++                // in mpv too (mpv does not use OkDns/DoH, system
++                // DNS picks the same node) -- the old chain
++                // media3 -> fresh -> media3 -> mpv -> -13 only
++                // wasted ~15s. Show the failure dialog directly.
++                // Decoder/container/format errors below still
++                // fall back to mpv, where a different engine
++                // can actually help.
++                if (errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
++                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
++                        || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
++                        || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED) {
++                    SpiderLog.log("tvbox-align-fix5 io error, no mpv fallback code="
++                            + error.getErrorCodeName());
++                    final String ioMsg = "播放失败（" + error.getErrorCodeName() + "）";
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            if (!destroyed && !isFinishing()) showFailDialog(ioMsg);
++                        }
++                    });
++                    return;
++                }
+                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）
+                 // 先自动兜底 mpv 试一次，还不行才弹选择框，不让用户选。
+                 if (currentPlayUrl != null && currentPlayUrl.length() > 0
+diff --git a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java
+index 49d9b06..4c132c6 100644
+--- a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java
++++ b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java
+@@ -27,7 +27,14 @@ import okhttp3.Response;
+ public class OkDns implements Dns {
+ 
+     private final Map<String, String> hosts = new ConcurrentHashMap<String, String>();
+-    private final List<String> dohUrls = new ArrayList<String>();
++    // tvbox-align-fix5: default playback DoH = TVBox built-in
++    // candidates (Tencent, then Ali). Set even before a config
++    // is parsed so dynamic py/js/jar playback never falls back
++    // to doh=0 system DNS by accident. Config doh replaces it.
++    private final List<String> dohUrls = new ArrayList<String>() {{
++        add("https://doh.pub/dns-query");
++        add("https://dns.alidns.com/dns-query");
++    }};
+     private final Map<String, List<InetAddress>> cache = new ConcurrentHashMap<String, List<InetAddress>>();
+     private volatile OkHttpClient dohClient;
+ 
+@@ -45,7 +52,12 @@ public class OkDns implements Dns {
+ 
+     public synchronized void setDoh(List<String> urls) {
+         dohUrls.clear();
+-        if (urls != null) dohUrls.addAll(urls);
++        if (urls != null && !urls.isEmpty()) {
++            dohUrls.addAll(urls);
++        } else {
++            dohUrls.add("https://doh.pub/dns-query");
++            dohUrls.add("https://dns.alidns.com/dns-query");
++        }
+         cache.clear();
+     }
+ 

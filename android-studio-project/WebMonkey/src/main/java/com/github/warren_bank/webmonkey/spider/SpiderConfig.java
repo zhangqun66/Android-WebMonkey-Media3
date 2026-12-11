@@ -310,6 +310,10 @@ public class SpiderConfig {
                     + " droppedNoKey=" + dropped + " dupKey=" + dup + " noApi=" + noApi);
         }
         config.sites = clean;
+        // tvbox-align-fix5: fix4 defined applyNetworkConfig but
+        // never called it, so config doh/hosts/headers were dead
+        // and playback always used system DNS (doh=0 in log).
+        config.applyNetworkConfig();
         return config;
     }
 
@@ -353,11 +357,25 @@ public class SpiderConfig {
                     }
                 }
             }
+            // tvbox-align-fix5: TVBox/FongMi built-in DoH
+            // candidates are Tencent/Ali/360 and default is
+            // off (system DNS). WebMonkey has no DoH picker
+            // yet, so playback defaults to the first two
+            // TVBox candidates when the config gives none;
+            // a config doh list replaces the default. This
+            // changes which CDN node system DNS picks (ole
+            // 444 node) instead of forcing http1/mpv retries.
+            boolean defaultDoh = dohUrls.isEmpty();
+            if (defaultDoh) {
+                dohUrls.add("https://doh.pub/dns-query");
+                dohUrls.add("https://dns.alidns.com/dns-query");
+            }
             com.github.catvod.net.OkHttp.setConfig(dohUrls, hostList, rules);
-            SpiderLog.log("tvbox-align-fix4 config doh=" + dohUrls.size()
+            SpiderLog.log("tvbox-align-fix5 config doh=" + dohUrls.size()
+                    + " defaultDoh=" + defaultDoh
                     + " hosts=" + hostList.size() + " headerRules=" + rules.size());
         } catch (Throwable t) {
-            SpiderLog.log("tvbox-align-fix4 config network fail " + t);
+            SpiderLog.log("tvbox-align-fix5 config network fail " + t);
         }
     }
 

@@ -1573,6 +1573,16 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
           SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
+          // sniff-entry-fix1: 一级菜单顶部嗅探项带本页已嗅探数量，第一眼可见
+          try {
+            MenuItem sniffItem = popup.getMenu().findItem(R.id.menu_media3_sniff_list);
+            BrowserTab sniffTab = currentTab();
+            int sniffCount = Media3Sniffer.list(sniffTab == null ? null : sniffTab.webView).size();
+            if (sniffItem != null) {
+              sniffItem.setTitle(getString(R.string.menu_media3_sniff_list) + " (" + sniffCount + ")");
+            }
+            SpiderLog.log("sniff-entry-fix1 menu top sniff count=" + sniffCount);
+          } catch (Throwable ignored) {}
           // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
           try {
             MenuItem browseItem = popup.getMenu().findItem(R.id.menu_browse);

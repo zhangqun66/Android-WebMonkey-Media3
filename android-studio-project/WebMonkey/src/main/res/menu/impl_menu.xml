@@ -2,6 +2,13 @@
 <!-- browser-menu-fix1: 一级高频 + 二级归类子菜单，旧功能一个不丢 -->
 <!-- browser-menu-fix2: 每个子菜单顶部加返回一级 -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- sniff-entry-fix1: 嗅探提到一级菜单最上面，不再藏更多工具二级 -->
+    <item
+        android:id="@+id/menu_media3_sniff_list"
+        android:title="@string/menu_media3_sniff_list" />
+    <item
+        android:id="@+id/menu_media3_play"
+        android:title="@string/menu_media3_play" />
     <item
         android:id="@+id/menu_new_tab"
         android:title="@string/menu_new_tab" />
@@ -120,12 +127,6 @@
             <item
                 android:id="@+id/menu_back_tools"
                 android:title="@string/menu_back_to_main" />
-            <item
-                android:id="@+id/menu_media3_sniff_list"
-                android:title="@string/menu_media3_sniff_list" />
-            <item
-                android:id="@+id/menu_media3_play"
-                android:title="@string/menu_media3_play" />
             <item
                 android:id="@+id/menu_select_line"
                 android:title="@string/menu_select_line" />

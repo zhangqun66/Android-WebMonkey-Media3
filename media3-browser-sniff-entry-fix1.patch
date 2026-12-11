@@ -1,0 +1,52 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 315a140..062a0c2 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1573,6 +1573,16 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
+           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
+           SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
++          // sniff-entry-fix1: 一级菜单顶部嗅探项带本页已嗅探数量，第一眼可见
++          try {
++            MenuItem sniffItem = popup.getMenu().findItem(R.id.menu_media3_sniff_list);
++            BrowserTab sniffTab = currentTab();
++            int sniffCount = Media3Sniffer.list(sniffTab == null ? null : sniffTab.webView).size();
++            if (sniffItem != null) {
++              sniffItem.setTitle(getString(R.string.menu_media3_sniff_list) + " (" + sniffCount + ")");
++            }
++            SpiderLog.log("sniff-entry-fix1 menu top sniff count=" + sniffCount);
++          } catch (Throwable ignored) {}
+           // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
+           try {
+             MenuItem browseItem = popup.getMenu().findItem(R.id.menu_browse);
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index fd5df03..2eeedb8 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -2,6 +2,13 @@
+ <!-- browser-menu-fix1: 一级高频 + 二级归类子菜单，旧功能一个不丢 -->
+ <!-- browser-menu-fix2: 每个子菜单顶部加返回一级 -->
+ <menu xmlns:android="http://schemas.android.com/apk/res/android">
++    <!-- sniff-entry-fix1: 嗅探提到一级菜单最上面，不再藏更多工具二级 -->
++    <item
++        android:id="@+id/menu_media3_sniff_list"
++        android:title="@string/menu_media3_sniff_list" />
++    <item
++        android:id="@+id/menu_media3_play"
++        android:title="@string/menu_media3_play" />
+     <item
+         android:id="@+id/menu_new_tab"
+         android:title="@string/menu_new_tab" />
+@@ -120,12 +127,6 @@
+             <item
+                 android:id="@+id/menu_back_tools"
+                 android:title="@string/menu_back_to_main" />
+-            <item
+-                android:id="@+id/menu_media3_sniff_list"
+-                android:title="@string/menu_media3_sniff_list" />
+-            <item
+-                android:id="@+id/menu_media3_play"
+-                android:title="@string/menu_media3_play" />
+             <item
+                 android:id="@+id/menu_select_line"
+                 android:title="@string/menu_select_line" />

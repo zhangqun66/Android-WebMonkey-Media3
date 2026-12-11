@@ -574,8 +574,12 @@ public class SpiderHelper {
             // (object or JSON string each); plural wins per key.
             // Taking only the first dropped Cookie/Referer when a
             // source split them across fields.
+            // tvbox-align-fix4: case-insensitive merge, order kept;
+            // HashMap putAll let Referer/referer both survive and
+            // the winner depended on iteration order.
             java.util.Map<String, String> mergedHeaders =
-                    new java.util.HashMap<String, String>();
+                    new java.util.TreeMap<String, String>(
+                            String.CASE_INSENSITIVE_ORDER);
             String[] headerKeys = {"header", "Header", "headers"};
             for (String hk : headerKeys) {
                 JSONObject part = obj.optJSONObject(hk);

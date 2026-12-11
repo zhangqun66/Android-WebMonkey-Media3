@@ -10,27 +10,24 @@ import androidx.media3.datasource.HttpDataSource;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.util.Collections;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
+import com.github.catvod.net.OkHttp;
 
-import com.github.catvod.net.SSLCompat;
-
-import okhttp3.ConnectionSpec;
-import okhttp3.Dns;
-import okhttp3.Interceptor;
-import okhttp3.MediaType;
+import okhttp3.Call;
+import okhttp3.EventListener;
+import okhttp3.Handshake;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
-import okhttp3.ResponseBody;
-import okio.BufferedSource;
-import okio.Okio;
 
 /**
  * tvbox-align-fix1: TVBox/FongMi plays parse=0 streams through
@@ -67,93 +64,47 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
 
     private static volatile OkHttpClient client;
 
-    // tvbox-align-fix2: ole returned 444 (nginx close) with fix1.
-    // TVBox/catvod does NOT build a raw trust-all SSLContext: it
-    // uses Spider.client() when the jar provides one, else its
-    // own builder with SSLCompat (wraps platform factory, keeps
-    // SNI/ALPN), Spider.safeDns(), connectionSpecs and the
-    // deflate interceptor. A raw SSLContext factory loses the
-    // platform TLS extensions some CDNs fingerprint on.
+    // tvbox-align-fix4: FongMi structure - playback client is
+    // OkHttp.player() (shared builder: OkDns hosts/DoH, trust-all
+    // TLS, manual redirect keeping headers, auth memory, deflate
+    // network interceptor; isolated dispatcher/pool). fix2
+    // reflected the host Spider stub (client()/safeDns() returned
+    // null), silently fell back to system DNS, and invented
+    // connectionSpecs + a truncating deflate interceptor. No
+    // protocol restriction: TVBox does not force http1.
     private static OkHttpClient client() {
         OkHttpClient c = client;
         if (c != null) return c;
         synchronized (WmOkHttpDataSource.class) {
             if (client != null) return client;
-            client = tvboxClient();
+            SpiderLog.log("tvbox-align-fix4 client=OkHttp.player dns="
+                    + OkHttp.dnsMode());
+            client = OkHttp.player().newBuilder()
+                    .eventListenerFactory(new EventListener.Factory() {
+                        @Override public EventListener create(Call call) {
+                            return new EventListener() {
+                                @Override public void connectEnd(Call call,
+                                        InetSocketAddress address, Proxy proxy,
+                                        Protocol protocol) {
+                                    InetAddress ip = address.getAddress();
+                                    SpiderLog.log("tvbox-align-fix4 connect host="
+                                            + call.request().url().host()
+                                            + " ip=" + (ip == null ? "?"
+                                                    : ip.getHostAddress())
+                                            + " proto=" + protocol);
+                                }
+                                @Override public void secureConnectEnd(Call call,
+                                        Handshake handshake) {
+                                    SpiderLog.log("tvbox-align-fix4 tls host="
+                                            + call.request().url().host()
+                                            + " version=" + handshake.tlsVersion());
+                                }
+                            };
+                        }
+                    })
+                    .build();
             return client;
         }
-    }
-
-    private static OkHttpClient tvboxClient() {
-        try {
-            Class<?> spider = Class.forName(
-                    "com.github.catvod.crawler.Spider");
-            Object v = spider.getMethod("client").invoke(null);
-            if (v instanceof OkHttpClient) {
-                SpiderLog.log("tvbox-align-fix2 client=Spider.client");
-                return (OkHttpClient) v;
-            }
-        } catch (Throwable ignored) {
-        }
-        Dns dns = Dns.SYSTEM;
-        try {
-            Class<?> spider = Class.forName(
-                    "com.github.catvod.crawler.Spider");
-            Object v = spider.getMethod("safeDns").invoke(null);
-            if (v instanceof Dns) dns = (Dns) v;
-        } catch (Throwable ignored) {
-        }
-        SpiderLog.log("tvbox-align-fix2 client=catvod-builder dns="
-                + dns.getClass().getSimpleName());
-        return new OkHttpClient.Builder()
-                .connectionSpecs(Arrays.asList(
-                        ConnectionSpec.RESTRICTED_TLS,
-                        ConnectionSpec.COMPATIBLE_TLS,
-                        ConnectionSpec.MODERN_TLS,
-                        ConnectionSpec.CLEARTEXT))
-                .addInterceptor(new Interceptor() {
-                    @Override
-                    public Response intercept(Chain chain)
-                            throws IOException {
-                        Response response = chain.proceed(chain.request());
-                        String encoding = response.header("Content-Encoding");
-                        if (response.body() == null || encoding == null
-                                || !"deflate".equals(encoding)) {
-                            return response;
-                        }
-                        final java.io.InputStream is =
-                                new java.util.zip.InflaterInputStream(
-                                        response.body().byteStream(),
-                                        new java.util.zip.Inflater(true));
-                        final ResponseBody body = response.body();
-                        return response.newBuilder().body(new ResponseBody() {
-                            @Override public MediaType contentType() {
-                                return body.contentType();
-                            }
-                            @Override public long contentLength() {
-                                return body.contentLength();
-                            }
-                            @Override public BufferedSource source() {
-                                return Okio.buffer(Okio.source(is));
-                            }
-                        }).build();
-                    }
-                })
-                .dns(dns)
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .retryOnConnectionFailure(true)
-                .hostnameVerifier(new javax.net.ssl.HostnameVerifier() {
-                    @Override public boolean verify(String hostname,
-                            javax.net.ssl.SSLSession session) {
-                        return true;
-                    }
-                })
-                .sslSocketFactory(new SSLCompat(), SSLCompat.TM)
-                .build();
     }
 
     private final Map<String, String> defaultRequestProperties;
@@ -219,7 +170,6 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
                 new LinkedHashMap<String, String>(defaultRequestProperties);
         headers.putAll(requestProperties);
         headers.putAll(dataSpec.httpRequestHeaders);
-        boolean hasRange = false;
         for (Map.Entry<String, String> e : headers.entrySet()) {
             if (e.getKey() == null || e.getValue() == null) continue;
             // OkHttp owns these; a spider-supplied copy (stale
@@ -227,17 +177,25 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
             if (e.getKey().equalsIgnoreCase("Host")
                     || e.getKey().equalsIgnoreCase("Content-Length")
                     || e.getKey().equalsIgnoreCase("Connection")
-                    || e.getKey().equalsIgnoreCase("Accept-Encoding")) {
+                    || e.getKey().equalsIgnoreCase("Accept-Encoding")
+                    || e.getKey().equalsIgnoreCase("Range")) {
                 continue;
             }
-            if (e.getKey().equalsIgnoreCase("Range")) hasRange = true;
             try {
                 builder.header(e.getKey(), e.getValue());
             } catch (IllegalArgumentException ignored) {
+                SpiderLog.log("tvbox-align-fix4 header dropped key=" + e.getKey());
             }
         }
-        if (!hasRange && (dataSpec.position != 0
-                || dataSpec.length != C.LENGTH_UNSET)) {
+        // tvbox-align-fix4: media3 official OkHttpDataSource
+        // (what TVBox uses) sends identity unless FLAG_ALLOW_GZIP.
+        // fix1-3 stripped spider AE and let OkHttp add gzip, so
+        // segments declared gzip where TVBox never does.
+        if (!dataSpec.isFlagSet(DataSpec.FLAG_ALLOW_GZIP)) {
+            builder.header("Accept-Encoding", "identity");
+        }
+        // dataSpec Range always wins over any spider Range.
+        if (dataSpec.position != 0 || dataSpec.length != C.LENGTH_UNSET) {
             String range = "bytes=" + dataSpec.position + "-";
             if (dataSpec.length != C.LENGTH_UNSET) {
                 range += (dataSpec.position + dataSpec.length - 1);
@@ -255,16 +213,36 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
                     e, dataSpec, HttpDataSourceException.TYPE_OPEN);
         }
         responseCode = response.code();
-        SpiderLog.log("tvbox-align-fix2 resp code=" + responseCode
+        SpiderLog.log("tvbox-align-fix4 resp code=" + responseCode
                 + " proto=" + response.protocol()
                 + " host=" + response.request().url().host());
+        if (responseCode == 416 && dataSpec.position != 0) {
+            // media3 official: seek at/past end is EOF, not error.
+            closeQuietly();
+            opened = true;
+            transferStarted(dataSpec);
+            bytesToRead = 0;
+            return 0;
+        }
         if (responseCode < 200 || responseCode > 299) {
             Map<String, List<String>> headerFields =
                     response.headers().toMultimap();
             String message = response.message();
+            byte[] errorBody = new byte[0];
+            try {
+                if (response.body() != null) {
+                    errorBody = response.body().bytes();
+                    if (errorBody.length > 512) {
+                        byte[] cut = new byte[512];
+                        System.arraycopy(errorBody, 0, cut, 0, 512);
+                        errorBody = cut;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
             closeQuietly();
             throw new InvalidResponseCodeException(responseCode, message,
-                    null, headerFields, dataSpec, new byte[0]);
+                    null, headerFields, dataSpec, errorBody);
         }
         if (response.body() == null) {
             closeQuietly();

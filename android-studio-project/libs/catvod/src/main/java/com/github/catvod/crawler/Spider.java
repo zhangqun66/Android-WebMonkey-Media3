@@ -61,11 +61,13 @@ public abstract class Spider {
     public void destroy() {
     }
 
+    // tvbox-align-fix4: were null stubs; TVBox delegates to the
+    // shared OkHttp singleton (DoH/hosts aware).
     public static Dns safeDns() {
-        return null;
+        return com.github.catvod.net.OkHttp.dns();
     }
 
     public static OkHttpClient client() {
-        return null;
+        return com.github.catvod.net.OkHttp.client();
     }
 }

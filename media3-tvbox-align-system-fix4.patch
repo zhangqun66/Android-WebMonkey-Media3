@@ -1,0 +1,762 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
+index e22d1b3..02b3c74 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderConfig.java
+@@ -35,6 +35,12 @@ public class SpiderConfig {
+ 
+     private String spider;
+     private List<Site> sites;
++    // tvbox-align-fix4: TVBox config network layer. Previously
++    // Gson silently dropped doh/hosts/headers, so playback DNS
++    // and per-host header rules never matched TVBox.
++    private com.google.gson.JsonElement doh;
++    private com.google.gson.JsonElement hosts;
++    private com.google.gson.JsonElement headers;
+ 
+     /** 配置文件所在的目录（loadFromFile 时记下，供 fix4 的 api 路径解析用；Gson 不碰它）。 */
+     private transient File baseDir;
+@@ -307,6 +313,54 @@ public class SpiderConfig {
+         return config;
+     }
+ 
++    /** doh/hosts/headers -> catvod OkHttp (FongMi VodConfig initList). */
++    private void applyNetworkConfig() {
++        try {
++            java.util.List<String> dohUrls = new ArrayList<String>();
++            if (doh != null && doh.isJsonArray()) {
++                for (com.google.gson.JsonElement e : doh.getAsJsonArray()) {
++                    if (e.isJsonObject() && e.getAsJsonObject().has("url")) {
++                        dohUrls.add(e.getAsJsonObject().get("url").getAsString());
++                    } else if (e.isJsonPrimitive()) {
++                        dohUrls.add(e.getAsString());
++                    }
++                }
++            }
++            java.util.List<String> hostList = new ArrayList<String>();
++            if (hosts != null && hosts.isJsonArray()) {
++                for (com.google.gson.JsonElement e : hosts.getAsJsonArray()) {
++                    if (e.isJsonPrimitive()) hostList.add(e.getAsString());
++                }
++            }
++            java.util.Map<String, java.util.Map<String, String>> rules =
++                    new java.util.HashMap<String, java.util.Map<String, String>>();
++            if (headers != null && headers.isJsonArray()) {
++                for (com.google.gson.JsonElement e : headers.getAsJsonArray()) {
++                    if (!e.isJsonObject()) continue;
++                    com.google.gson.JsonObject o = e.getAsJsonObject();
++                    if (!o.has("host") || !o.has("header")) continue;
++                    java.util.Map<String, String> map =
++                            new java.util.LinkedHashMap<String, String>();
++                    com.google.gson.JsonElement h = o.get("header");
++                    if (h.isJsonObject()) {
++                        for (java.util.Map.Entry<String, com.google.gson.JsonElement> en
++                                : h.getAsJsonObject().entrySet()) {
++                            map.put(en.getKey(), en.getValue().getAsString());
++                        }
++                    }
++                    if (!map.isEmpty()) {
++                        rules.put(o.get("host").getAsString().toLowerCase(), map);
++                    }
++                }
++            }
++            com.github.catvod.net.OkHttp.setConfig(dohUrls, hostList, rules);
++            SpiderLog.log("tvbox-align-fix4 config doh=" + dohUrls.size()
++                    + " hosts=" + hostList.size() + " headerRules=" + rules.size());
++        } catch (Throwable t) {
++            SpiderLog.log("tvbox-align-fix4 config network fail " + t);
++        }
++    }
++
+     /** jar 本地路径，例如 /storage/emulated/0/lz/sojar.jar */
+     public String getSpiderJar() {
+         return spider;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+index 9da149a..b11e2f0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+@@ -574,8 +574,12 @@ public class SpiderHelper {
+             // (object or JSON string each); plural wins per key.
+             // Taking only the first dropped Cookie/Referer when a
+             // source split them across fields.
++            // tvbox-align-fix4: case-insensitive merge, order kept;
++            // HashMap putAll let Referer/referer both survive and
++            // the winner depended on iteration order.
+             java.util.Map<String, String> mergedHeaders =
+-                    new java.util.HashMap<String, String>();
++                    new java.util.TreeMap<String, String>(
++                            String.CASE_INSENSITIVE_ORDER);
+             String[] headerKeys = {"header", "Header", "headers"};
+             for (String hk : headerKeys) {
+                 JSONObject part = obj.optJSONObject(hk);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmOkHttpDataSource.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmOkHttpDataSource.java
+index 50f6aff..24c195c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmOkHttpDataSource.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmOkHttpDataSource.java
+@@ -10,27 +10,24 @@ import androidx.media3.datasource.HttpDataSource;
+ 
+ import java.io.IOException;
+ import java.io.InputStream;
++import java.net.InetAddress;
++import java.net.InetSocketAddress;
++import java.net.Proxy;
+ import java.util.Collections;
+-import java.util.Arrays;
+ import java.util.LinkedHashMap;
+ import java.util.List;
+ import java.util.Map;
+-import java.util.concurrent.TimeUnit;
+ 
++import com.github.catvod.net.OkHttp;
+ 
+-import com.github.catvod.net.SSLCompat;
+-
+-import okhttp3.ConnectionSpec;
+-import okhttp3.Dns;
+-import okhttp3.Interceptor;
+-import okhttp3.MediaType;
++import okhttp3.Call;
++import okhttp3.EventListener;
++import okhttp3.Handshake;
+ import okhttp3.OkHttpClient;
++import okhttp3.Protocol;
+ import okhttp3.Request;
+ import okhttp3.RequestBody;
+ import okhttp3.Response;
+-import okhttp3.ResponseBody;
+-import okio.BufferedSource;
+-import okio.Okio;
+ 
+ /**
+  * tvbox-align-fix1: TVBox/FongMi plays parse=0 streams through
+@@ -67,95 +64,49 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
+ 
+     private static volatile OkHttpClient client;
+ 
+-    // tvbox-align-fix2: ole returned 444 (nginx close) with fix1.
+-    // TVBox/catvod does NOT build a raw trust-all SSLContext: it
+-    // uses Spider.client() when the jar provides one, else its
+-    // own builder with SSLCompat (wraps platform factory, keeps
+-    // SNI/ALPN), Spider.safeDns(), connectionSpecs and the
+-    // deflate interceptor. A raw SSLContext factory loses the
+-    // platform TLS extensions some CDNs fingerprint on.
++    // tvbox-align-fix4: FongMi structure - playback client is
++    // OkHttp.player() (shared builder: OkDns hosts/DoH, trust-all
++    // TLS, manual redirect keeping headers, auth memory, deflate
++    // network interceptor; isolated dispatcher/pool). fix2
++    // reflected the host Spider stub (client()/safeDns() returned
++    // null), silently fell back to system DNS, and invented
++    // connectionSpecs + a truncating deflate interceptor. No
++    // protocol restriction: TVBox does not force http1.
+     private static OkHttpClient client() {
+         OkHttpClient c = client;
+         if (c != null) return c;
+         synchronized (WmOkHttpDataSource.class) {
+             if (client != null) return client;
+-            client = tvboxClient();
++            SpiderLog.log("tvbox-align-fix4 client=OkHttp.player dns="
++                    + OkHttp.dnsMode());
++            client = OkHttp.player().newBuilder()
++                    .eventListenerFactory(new EventListener.Factory() {
++                        @Override public EventListener create(Call call) {
++                            return new EventListener() {
++                                @Override public void connectEnd(Call call,
++                                        InetSocketAddress address, Proxy proxy,
++                                        Protocol protocol) {
++                                    InetAddress ip = address.getAddress();
++                                    SpiderLog.log("tvbox-align-fix4 connect host="
++                                            + call.request().url().host()
++                                            + " ip=" + (ip == null ? "?"
++                                                    : ip.getHostAddress())
++                                            + " proto=" + protocol);
++                                }
++                                @Override public void secureConnectEnd(Call call,
++                                        Handshake handshake) {
++                                    SpiderLog.log("tvbox-align-fix4 tls host="
++                                            + call.request().url().host()
++                                            + " version=" + handshake.tlsVersion());
++                                }
++                            };
++                        }
++                    })
++                    .build();
+             return client;
+         }
+     }
+ 
+-    private static OkHttpClient tvboxClient() {
+-        try {
+-            Class<?> spider = Class.forName(
+-                    "com.github.catvod.crawler.Spider");
+-            Object v = spider.getMethod("client").invoke(null);
+-            if (v instanceof OkHttpClient) {
+-                SpiderLog.log("tvbox-align-fix2 client=Spider.client");
+-                return (OkHttpClient) v;
+-            }
+-        } catch (Throwable ignored) {
+-        }
+-        Dns dns = Dns.SYSTEM;
+-        try {
+-            Class<?> spider = Class.forName(
+-                    "com.github.catvod.crawler.Spider");
+-            Object v = spider.getMethod("safeDns").invoke(null);
+-            if (v instanceof Dns) dns = (Dns) v;
+-        } catch (Throwable ignored) {
+-        }
+-        SpiderLog.log("tvbox-align-fix2 client=catvod-builder dns="
+-                + dns.getClass().getSimpleName());
+-        return new OkHttpClient.Builder()
+-                .connectionSpecs(Arrays.asList(
+-                        ConnectionSpec.RESTRICTED_TLS,
+-                        ConnectionSpec.COMPATIBLE_TLS,
+-                        ConnectionSpec.MODERN_TLS,
+-                        ConnectionSpec.CLEARTEXT))
+-                .addInterceptor(new Interceptor() {
+-                    @Override
+-                    public Response intercept(Chain chain)
+-                            throws IOException {
+-                        Response response = chain.proceed(chain.request());
+-                        String encoding = response.header("Content-Encoding");
+-                        if (response.body() == null || encoding == null
+-                                || !"deflate".equals(encoding)) {
+-                            return response;
+-                        }
+-                        final java.io.InputStream is =
+-                                new java.util.zip.InflaterInputStream(
+-                                        response.body().byteStream(),
+-                                        new java.util.zip.Inflater(true));
+-                        final ResponseBody body = response.body();
+-                        return response.newBuilder().body(new ResponseBody() {
+-                            @Override public MediaType contentType() {
+-                                return body.contentType();
+-                            }
+-                            @Override public long contentLength() {
+-                                return body.contentLength();
+-                            }
+-                            @Override public BufferedSource source() {
+-                                return Okio.buffer(Okio.source(is));
+-                            }
+-                        }).build();
+-                    }
+-                })
+-                .dns(dns)
+-                .connectTimeout(30, TimeUnit.SECONDS)
+-                .readTimeout(30, TimeUnit.SECONDS)
+-                .writeTimeout(30, TimeUnit.SECONDS)
+-                .followRedirects(true)
+-                .followSslRedirects(true)
+-                .retryOnConnectionFailure(true)
+-                .hostnameVerifier(new javax.net.ssl.HostnameVerifier() {
+-                    @Override public boolean verify(String hostname,
+-                            javax.net.ssl.SSLSession session) {
+-                        return true;
+-                    }
+-                })
+-                .sslSocketFactory(new SSLCompat(), SSLCompat.TM)
+-                .build();
+-    }
+-
+     private final Map<String, String> defaultRequestProperties;
+     private final Map<String, String> requestProperties =
+             new LinkedHashMap<String, String>();
+@@ -219,7 +170,6 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
+                 new LinkedHashMap<String, String>(defaultRequestProperties);
+         headers.putAll(requestProperties);
+         headers.putAll(dataSpec.httpRequestHeaders);
+-        boolean hasRange = false;
+         for (Map.Entry<String, String> e : headers.entrySet()) {
+             if (e.getKey() == null || e.getValue() == null) continue;
+             // OkHttp owns these; a spider-supplied copy (stale
+@@ -227,17 +177,25 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
+             if (e.getKey().equalsIgnoreCase("Host")
+                     || e.getKey().equalsIgnoreCase("Content-Length")
+                     || e.getKey().equalsIgnoreCase("Connection")
+-                    || e.getKey().equalsIgnoreCase("Accept-Encoding")) {
++                    || e.getKey().equalsIgnoreCase("Accept-Encoding")
++                    || e.getKey().equalsIgnoreCase("Range")) {
+                 continue;
+             }
+-            if (e.getKey().equalsIgnoreCase("Range")) hasRange = true;
+             try {
+                 builder.header(e.getKey(), e.getValue());
+             } catch (IllegalArgumentException ignored) {
++                SpiderLog.log("tvbox-align-fix4 header dropped key=" + e.getKey());
+             }
+         }
+-        if (!hasRange && (dataSpec.position != 0
+-                || dataSpec.length != C.LENGTH_UNSET)) {
++        // tvbox-align-fix4: media3 official OkHttpDataSource
++        // (what TVBox uses) sends identity unless FLAG_ALLOW_GZIP.
++        // fix1-3 stripped spider AE and let OkHttp add gzip, so
++        // segments declared gzip where TVBox never does.
++        if (!dataSpec.isFlagSet(DataSpec.FLAG_ALLOW_GZIP)) {
++            builder.header("Accept-Encoding", "identity");
++        }
++        // dataSpec Range always wins over any spider Range.
++        if (dataSpec.position != 0 || dataSpec.length != C.LENGTH_UNSET) {
+             String range = "bytes=" + dataSpec.position + "-";
+             if (dataSpec.length != C.LENGTH_UNSET) {
+                 range += (dataSpec.position + dataSpec.length - 1);
+@@ -255,16 +213,36 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
+                     e, dataSpec, HttpDataSourceException.TYPE_OPEN);
+         }
+         responseCode = response.code();
+-        SpiderLog.log("tvbox-align-fix2 resp code=" + responseCode
++        SpiderLog.log("tvbox-align-fix4 resp code=" + responseCode
+                 + " proto=" + response.protocol()
+                 + " host=" + response.request().url().host());
++        if (responseCode == 416 && dataSpec.position != 0) {
++            // media3 official: seek at/past end is EOF, not error.
++            closeQuietly();
++            opened = true;
++            transferStarted(dataSpec);
++            bytesToRead = 0;
++            return 0;
++        }
+         if (responseCode < 200 || responseCode > 299) {
+             Map<String, List<String>> headerFields =
+                     response.headers().toMultimap();
+             String message = response.message();
++            byte[] errorBody = new byte[0];
++            try {
++                if (response.body() != null) {
++                    errorBody = response.body().bytes();
++                    if (errorBody.length > 512) {
++                        byte[] cut = new byte[512];
++                        System.arraycopy(errorBody, 0, cut, 0, 512);
++                        errorBody = cut;
++                    }
++                }
++            } catch (Throwable ignored) {
++            }
+             closeQuietly();
+             throw new InvalidResponseCodeException(responseCode, message,
+-                    null, headerFields, dataSpec, new byte[0]);
++                    null, headerFields, dataSpec, errorBody);
+         }
+         if (response.body() == null) {
+             closeQuietly();
+diff --git a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/crawler/Spider.java b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/crawler/Spider.java
+index 1d43cad..9ba4639 100644
+--- a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/crawler/Spider.java
++++ b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/crawler/Spider.java
+@@ -61,11 +61,13 @@ public abstract class Spider {
+     public void destroy() {
+     }
+ 
++    // tvbox-align-fix4: were null stubs; TVBox delegates to the
++    // shared OkHttp singleton (DoH/hosts aware).
+     public static Dns safeDns() {
+-        return null;
++        return com.github.catvod.net.OkHttp.dns();
+     }
+ 
+     public static OkHttpClient client() {
+-        return null;
++        return com.github.catvod.net.OkHttp.client();
+     }
+ }
+diff --git a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java
+new file mode 100644
+index 0000000..49d9b06
+--- /dev/null
++++ b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java
+@@ -0,0 +1,125 @@
++package com.github.catvod.net;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++
++import java.net.InetAddress;
++import java.net.UnknownHostException;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.TimeUnit;
++
++import okhttp3.Dns;
++import okhttp3.OkHttpClient;
++import okhttp3.Request;
++import okhttp3.Response;
++
++/**
++ * tvbox-align-fix4: FongMi OkDns equivalent. Config hosts mapping
++ * first, then config DoH (JSON API form, no extra dependency),
++ * then system DNS. WebMonkey previously had no DNS layer at all:
++ * Spider.safeDns() was a stub returning null, so a TVBox config
++ * with doh/hosts silently did nothing and playback resolved via
++ * the system resolver to whatever CDN node it picked (ole 444).
++ */
++public class OkDns implements Dns {
++
++    private final Map<String, String> hosts = new ConcurrentHashMap<String, String>();
++    private final List<String> dohUrls = new ArrayList<String>();
++    private final Map<String, List<InetAddress>> cache = new ConcurrentHashMap<String, List<InetAddress>>();
++    private volatile OkHttpClient dohClient;
++
++    public synchronized void setHosts(List<String> list) {
++        hosts.clear();
++        if (list == null) return;
++        for (String item : list) {
++            if (item == null) continue;
++            int i = item.indexOf('=');
++            if (i <= 0) continue;
++            hosts.put(item.substring(0, i).trim().toLowerCase(), item.substring(i + 1).trim());
++        }
++        cache.clear();
++    }
++
++    public synchronized void setDoh(List<String> urls) {
++        dohUrls.clear();
++        if (urls != null) dohUrls.addAll(urls);
++        cache.clear();
++    }
++
++    public String mode() {
++        return "hosts=" + hosts.size() + " doh=" + dohUrls.size();
++    }
++
++    @Override
++    public List<InetAddress> lookup(String hostname) throws UnknownHostException {
++        String host = hostname.toLowerCase();
++        String mapped = hosts.get(host);
++        if (mapped == null) {
++            for (Map.Entry<String, String> e : hosts.entrySet()) {
++                String key = e.getKey();
++                if (key.startsWith("*.") && host.endsWith(key.substring(1))) mapped = e.getValue();
++            }
++        }
++        if (mapped != null) {
++            List<InetAddress> out = new ArrayList<InetAddress>();
++            out.add(InetAddress.getByName(mapped));
++            return out;
++        }
++        List<InetAddress> hit = cache.get(host);
++        if (hit != null) return hit;
++        List<String> urls;
++        synchronized (this) { urls = new ArrayList<String>(dohUrls); }
++        for (String doh : urls) {
++            try {
++                List<InetAddress> out = queryDoh(doh, host);
++                if (!out.isEmpty()) {
++                    cache.put(host, out);
++                    return out;
++                }
++            } catch (Throwable ignored) {
++            }
++        }
++        return Dns.SYSTEM.lookup(hostname);
++    }
++
++    private List<InetAddress> queryDoh(String doh, String host) throws Exception {
++        if (dohClient == null) {
++            dohClient = new OkHttpClient.Builder()
++                    .dns(Dns.SYSTEM)
++                    .connectTimeout(5, TimeUnit.SECONDS)
++                    .readTimeout(5, TimeUnit.SECONDS)
++                    .build();
++        }
++        List<InetAddress> out = new ArrayList<InetAddress>();
++        String[] types = {"A", "AAAA"};
++        for (String type : types) {
++            String sep = doh.contains("?") ? "&" : "?";
++            Request req = new Request.Builder()
++                    .url(doh + sep + "name=" + host + "&type=" + type)
++                    .header("Accept", "application/dns-json")
++                    .build();
++            Response resp = dohClient.newCall(req).execute();
++            try {
++                if (!resp.isSuccessful() || resp.body() == null) continue;
++                JSONObject json = new JSONObject(resp.body().string());
++                JSONArray answer = json.optJSONArray("Answer");
++                if (answer == null) continue;
++                for (int i = 0; i < answer.length(); i++) {
++                    JSONObject item = answer.optJSONObject(i);
++                    if (item == null) continue;
++                    int t = item.optInt("type");
++                    if (t != 1 && t != 28) continue;
++                    String data = item.optString("data", "");
++                    if (data.length() == 0) continue;
++                    try { out.add(InetAddress.getByName(data)); } catch (Throwable ignored) { }
++                }
++            } finally {
++                resp.close();
++            }
++        }
++        return out;
++    }
++}
+diff --git a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkHttp.java b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkHttp.java
+index 2e27843..4fa6135 100644
+--- a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkHttp.java
++++ b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkHttp.java
+@@ -1,18 +1,37 @@
+ package com.github.catvod.net;
+ 
+-import com.github.catvod.crawler.Spider;
+-
+ import java.io.IOException;
++import java.io.InputStream;
++import java.security.SecureRandom;
++import java.security.cert.X509Certificate;
++import java.util.ArrayList;
+ import java.util.List;
+ import java.util.Map;
+-import java.util.Objects;
++import java.util.concurrent.ConcurrentHashMap;
+ import java.util.concurrent.TimeUnit;
++import java.util.zip.Inflater;
++import java.util.zip.InflaterInputStream;
++
++import javax.net.ssl.HostnameVerifier;
++import javax.net.ssl.SSLContext;
++import javax.net.ssl.SSLSession;
++import javax.net.ssl.SSLSocketFactory;
++import javax.net.ssl.TrustManager;
++import javax.net.ssl.X509TrustManager;
+ 
++import okhttp3.ConnectionPool;
++import okhttp3.Dispatcher;
+ import okhttp3.Dns;
+ import okhttp3.Headers;
++import okhttp3.HttpUrl;
++import okhttp3.Interceptor;
++import okhttp3.MediaType;
+ import okhttp3.OkHttpClient;
+ import okhttp3.Request;
+ import okhttp3.Response;
++import okhttp3.ResponseBody;
++import okio.BufferedSource;
++import okio.Okio;
+ 
+ public class OkHttp {
+ 
+@@ -38,7 +57,7 @@ public class OkHttp {
+     }
+ 
+     public static Response newCall(String url, Map<String, String> header) throws IOException {
+-        return client().newCall(new Request.Builder().url(url).headers(Headers.of(header)).build()).execute();
++        return client().newCall(new Request.Builder().url(url).headers(Headers.of(header)).tag(NO_REDIRECT).build()).execute();
+     }
+ 
+     public static String string(String url) {
+@@ -70,7 +89,7 @@ public class OkHttp {
+     }
+ 
+     public static String getLocation(String url, Map<String, String> header) throws IOException {
+-        return getLocation(client().newBuilder().followRedirects(false).followSslRedirects(false).build().newCall(new Request.Builder().url(url).headers(Headers.of(header)).build()).execute().headers().toMultimap());
++        return getLocation(noRedirectClient().newCall(new Request.Builder().url(url).headers(Headers.of(header)).tag(NO_REDIRECT).build()).execute().headers().toMultimap());
+     }
+ 
+     public static String getLocation(Map<String, List<String>> headers) {
+@@ -80,28 +99,195 @@ public class OkHttp {
+         return null;
+     }
+ 
+-    private static OkHttpClient build() {
+-        if (get().client != null) return get().client;
+-        return get().client = getBuilder().build();
++    // tvbox-align-fix4: one base builder for spider + player,
++    // FongMi structure. Previously Spider.client()/safeDns()
++    // were host stubs returning null, playback built its own
++    // divergent client (connectionSpecs, broken deflate), and
++    // config doh/hosts/headers never applied.
++    private static final OkDns OK_DNS = new OkDns();
++    private static final Map<String, String> AUTH = new ConcurrentHashMap<String, String>();
++    private static final Map<String, Map<String, String>> HEADER_RULES =
++            new ConcurrentHashMap<String, Map<String, String>>();
++
++    public static Dns dns() {
++        return OK_DNS;
+     }
+ 
+-    private static OkHttpClient.Builder getBuilder() {
+-        return new OkHttpClient.Builder().dns(safeDns()).connectTimeout(30, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).hostnameVerifier((hostname, session) -> true).sslSocketFactory(new SSLCompat(), SSLCompat.TM);
++    public static String dnsMode() {
++        return OK_DNS.mode();
+     }
+ 
+-    private static OkHttpClient client() {
+-        try {
+-            return Objects.requireNonNull(Spider.client());
+-        } catch (Throwable e) {
+-            return build();
+-        }
++    public static synchronized void setConfig(List<String> doh, List<String> hosts,
++                                              Map<String, Map<String, String>> headerRules) {
++        OK_DNS.setDoh(doh);
++        OK_DNS.setHosts(hosts);
++        HEADER_RULES.clear();
++        if (headerRules != null) HEADER_RULES.putAll(headerRules);
++        get().client = null;
++    }
++
++    public static synchronized OkHttpClient client() {
++        if (get().client == null) get().client = getBuilder().build();
++        return get().client;
++    }
++
++    /** FongMi OkHttp.player(): same config, isolated dispatcher/pool. */
++    public static OkHttpClient player() {
++        return client().newBuilder()
++                .dispatcher(new Dispatcher())
++                .connectionPool(new ConnectionPool())
++                .build();
++    }
++
++    private static OkHttpClient noRedirectClient() {
++        // Tag is set on the request itself in getLocation; an
++        // interceptor added here would run after redirectInterceptor.
++        return client();
+     }
+ 
+-    private static Dns safeDns() {
++    private static final Object NO_REDIRECT = new Object();
++
++    private static OkHttpClient.Builder getBuilder() {
++        OkHttpClient.Builder b = new OkHttpClient.Builder()
++                .dns(OK_DNS)
++                .connectTimeout(30, TimeUnit.SECONDS)
++                .readTimeout(30, TimeUnit.SECONDS)
++                .writeTimeout(30, TimeUnit.SECONDS)
++                .followRedirects(false)
++                .followSslRedirects(true)
++                .retryOnConnectionFailure(true)
++                .hostnameVerifier(new HostnameVerifier() {
++                    @Override public boolean verify(String hostname, SSLSession session) {
++                        return true;
++                    }
++                })
++                .addInterceptor(authInterceptor())
++                .addInterceptor(redirectInterceptor())
++                .addNetworkInterceptor(responseInterceptor());
+         try {
+-            return Objects.requireNonNull(Spider.safeDns());
+-        } catch (Throwable e) {
+-            return Dns.SYSTEM;
++            final X509TrustManager trustAll = new X509TrustManager() {
++                @Override public void checkClientTrusted(X509Certificate[] chain, String authType) { }
++                @Override public void checkServerTrusted(X509Certificate[] chain, String authType) { }
++                @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
++            };
++            SSLContext ssl = SSLContext.getInstance("TLS");
++            ssl.init(null, new TrustManager[]{trustAll}, new SecureRandom());
++            SSLSocketFactory factory = ssl.getSocketFactory();
++            b.sslSocketFactory(factory, trustAll);
++        } catch (Throwable ignored) {
+         }
++        return b;
++    }
++
++    /** FongMi RequestInterceptor: remember ?auth= per host, re-apply. */
++    private static Interceptor authInterceptor() {
++        return new Interceptor() {
++            @Override public Response intercept(Chain chain) throws IOException {
++                Request request = chain.request();
++                String auth = request.url().queryParameter("auth");
++                if (auth != null) {
++                    AUTH.put(request.url().host(), auth);
++                } else {
++                    String saved = AUTH.get(request.url().host());
++                    if (saved != null) {
++                        request = request.newBuilder()
++                                .url(request.url().newBuilder()
++                                        .addQueryParameter("auth", saved).build())
++                                .build();
++                    }
++                }
++                return chain.proceed(request);
++            }
++        };
++    }
++
++    /** FongMi ProxyRedirectInterceptor: manual redirects, keep headers. */
++    private static Interceptor redirectInterceptor() {
++        return new Interceptor() {
++            @Override public Response intercept(Chain chain) throws IOException {
++                Request request = chain.request();
++                Response response = chain.proceed(request);
++                if (request.tag() == NO_REDIRECT) return response;
++                int hops = 0;
++                while (isRedirect(response.code()) && hops < 20) {
++                    String location = response.header("Location");
++                    if (location == null) break;
++                    HttpUrl url = request.url().resolve(location);
++                    if (url == null) break;
++                    response.close();
++                    Request.Builder next = request.newBuilder().url(url);
++                    if (!url.host().equals(request.url().host())) {
++                        next.removeHeader("Authorization");
++                    }
++                    int code = response.code();
++                    if (code == 303 || ((code == 301 || code == 302)
++                            && !"GET".equals(request.method())
++                            && !"HEAD".equals(request.method()))) {
++                        next.method("GET", null);
++                        next.removeHeader("Content-Length");
++                        next.removeHeader("Content-Type");
++                    }
++                    request = next.build();
++                    response = chain.proceed(request);
++                    hops++;
++                }
++                return response;
++            }
++        };
++    }
++
++    private static boolean isRedirect(int code) {
++        return code == 300 || code == 301 || code == 302
++                || code == 303 || code == 307 || code == 308;
++    }
++
++    /**
++     * FongMi ResponseInterceptor (network layer): config header
++     * rules override per host; deflate decode with zlib probe.
++     */
++    private static Interceptor responseInterceptor() {
++        return new Interceptor() {
++            @Override public Response intercept(Chain chain) throws IOException {
++                Request request = chain.request();
++                Map<String, String> rule = HEADER_RULES.get(request.url().host());
++                if (rule != null && !rule.isEmpty()) {
++                    Request.Builder b = request.newBuilder();
++                    for (Map.Entry<String, String> e : rule.entrySet()) {
++                        if (e.getKey() != null && e.getValue() != null) {
++                            b.header(e.getKey(), e.getValue());
++                        }
++                    }
++                    request = b.build();
++                }
++                Response response = chain.proceed(request);
++                String encoding = response.header("Content-Encoding");
++                if (response.body() == null || encoding == null
++                        || !"deflate".equalsIgnoreCase(encoding)) {
++                    return response;
++                }
++                final ResponseBody body = response.body();
++                BufferedSource source = body.source();
++                source.request(2);
++                byte[] head = source.buffer().clone().readByteArray(
++                        Math.min(2, source.buffer().size()));
++                boolean zlib = head.length == 2
++                        && (head[0] & 0x0f) == 8
++                        && (((head[0] & 0xff) << 8) + (head[1] & 0xff)) % 31 == 0;
++                final InputStream is = new InflaterInputStream(
++                        body.byteStream(), new Inflater(!zlib));
++                ResponseBody decoded = new ResponseBody() {
++                    @Override public MediaType contentType() { return body.contentType(); }
++                    @Override public long contentLength() { return -1; }
++                    @Override public BufferedSource source() {
++                        return Okio.buffer(Okio.source(is));
++                    }
++                };
++                return response.newBuilder()
++                        .removeHeader("Content-Encoding")
++                        .removeHeader("Content-Length")
++                        .body(decoded)
++                        .build();
++            }
++        };
+     }
+ }

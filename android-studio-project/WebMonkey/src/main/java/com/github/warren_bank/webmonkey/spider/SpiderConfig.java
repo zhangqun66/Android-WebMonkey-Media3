@@ -35,6 +35,12 @@ public class SpiderConfig {
 
     private String spider;
     private List<Site> sites;
+    // tvbox-align-fix4: TVBox config network layer. Previously
+    // Gson silently dropped doh/hosts/headers, so playback DNS
+    // and per-host header rules never matched TVBox.
+    private com.google.gson.JsonElement doh;
+    private com.google.gson.JsonElement hosts;
+    private com.google.gson.JsonElement headers;
 
     /** 配置文件所在的目录（loadFromFile 时记下，供 fix4 的 api 路径解析用；Gson 不碰它）。 */
     private transient File baseDir;
@@ -305,6 +311,54 @@ public class SpiderConfig {
         }
         config.sites = clean;
         return config;
+    }
+
+    /** doh/hosts/headers -> catvod OkHttp (FongMi VodConfig initList). */
+    private void applyNetworkConfig() {
+        try {
+            java.util.List<String> dohUrls = new ArrayList<String>();
+            if (doh != null && doh.isJsonArray()) {
+                for (com.google.gson.JsonElement e : doh.getAsJsonArray()) {
+                    if (e.isJsonObject() && e.getAsJsonObject().has("url")) {
+                        dohUrls.add(e.getAsJsonObject().get("url").getAsString());
+                    } else if (e.isJsonPrimitive()) {
+                        dohUrls.add(e.getAsString());
+                    }
+                }
+            }
+            java.util.List<String> hostList = new ArrayList<String>();
+            if (hosts != null && hosts.isJsonArray()) {
+                for (com.google.gson.JsonElement e : hosts.getAsJsonArray()) {
+                    if (e.isJsonPrimitive()) hostList.add(e.getAsString());
+                }
+            }
+            java.util.Map<String, java.util.Map<String, String>> rules =
+                    new java.util.HashMap<String, java.util.Map<String, String>>();
+            if (headers != null && headers.isJsonArray()) {
+                for (com.google.gson.JsonElement e : headers.getAsJsonArray()) {
+                    if (!e.isJsonObject()) continue;
+                    com.google.gson.JsonObject o = e.getAsJsonObject();
+                    if (!o.has("host") || !o.has("header")) continue;
+                    java.util.Map<String, String> map =
+                            new java.util.LinkedHashMap<String, String>();
+                    com.google.gson.JsonElement h = o.get("header");
+                    if (h.isJsonObject()) {
+                        for (java.util.Map.Entry<String, com.google.gson.JsonElement> en
+                                : h.getAsJsonObject().entrySet()) {
+                            map.put(en.getKey(), en.getValue().getAsString());
+                        }
+                    }
+                    if (!map.isEmpty()) {
+                        rules.put(o.get("host").getAsString().toLowerCase(), map);
+                    }
+                }
+            }
+            com.github.catvod.net.OkHttp.setConfig(dohUrls, hostList, rules);
+            SpiderLog.log("tvbox-align-fix4 config doh=" + dohUrls.size()
+                    + " hosts=" + hostList.size() + " headerRules=" + rules.size());
+        } catch (Throwable t) {
+            SpiderLog.log("tvbox-align-fix4 config network fail " + t);
+        }
     }
 
     /** jar 本地路径，例如 /storage/emulated/0/lz/sojar.jar */

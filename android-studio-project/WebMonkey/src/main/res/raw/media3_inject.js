@@ -426,8 +426,17 @@
       var source = metaVal('meta[property="og:site_name"]') || metaVal('meta[name="author"]');
       try {
         if (isTg && v && v.closest) {
-          var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole');
+          // tg-list-relay-fix1: og title/desc on TG are the generic
+          // site blurb, never the video intro; drop them so the
+          // message text (or nothing) is what shows.
+          if (/telegram/i.test(title)) title = '';
+          if (/cloud-based mobile/i.test(desc)) desc = '';
+          var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole, [class*="media-viewer"], [class*="MediaViewer"]');
           var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
+          if (!mt) {
+            var cap = document.querySelector('[class*="media-viewer"] [class*="caption"], [class*="MediaViewer"] [class*="caption"], .media-viewer-caption');
+            if (cap) mt = String(cap.innerText || cap.textContent || '').slice(0, 4000);
+          }
           if (mt && mt.length > desc.length) desc = mt;
           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
           if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);

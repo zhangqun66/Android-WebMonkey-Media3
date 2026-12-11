@@ -2355,6 +2355,28 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } catch (Exception ignored) {}
 
     CdrmMseStream.prepareIfCdrm(webViewGm, mediaUrl);
+    // tg-list-relay-fix1: notify only stored the raw TG blob/stream
+    // address; list play must register the page relay like the
+    // direct handoff does, else media3 fetches the service-worker
+    // URL itself and fails IO_NETWORK_CONNECTION_FAILED. Registering
+    // also flips TgStreamRelay.isActive() so onPause keeps the page
+    // (and its service worker) alive while media3 plays.
+    String playUrl = mediaUrl;
+    if (TgStreamRelay.isTelegramPage(pageUrl)
+            || mediaUrl.startsWith("blob:") || mediaUrl.contains("/stream/")) {
+      BrowserTab tgTab = currentTab();
+      android.webkit.WebView tgView = (tgTab != null && tgTab.webView != null)
+              ? tgTab.webView : webViewGm;
+      String relayUrl = TgStreamRelay.register(tgView, mediaUrl);
+      SpiderLog.log("tg-list-relay-fix1 list play relay="
+              + (relayUrl != null) + " blob=" + mediaUrl.startsWith("blob:"));
+      if (relayUrl == null) {
+        android.widget.Toast.makeText(this, R.string.menu_media3_play_failed,
+                android.widget.Toast.LENGTH_SHORT).show();
+        return;
+      }
+      playUrl = relayUrl;
+    }
     // sniff-main-fix2: list play carries saved intro meta
     BrowserTab cur = currentTab();
     String[] meta = Media3Sniffer.metaFor(cur == null ? null : cur.webView, mediaUrl);
@@ -2367,7 +2389,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     if (title == null || title.isEmpty()) {
       try { title = webViewGm.getTitle(); } catch (Exception ignored) {}
     }
-    boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie,
+    boolean started = Media3Launcher.launch(this, playUrl, pageUrl, ua, cookie,
             title, null, 0L, desc, source, durMs);
     if (!started) {
       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();

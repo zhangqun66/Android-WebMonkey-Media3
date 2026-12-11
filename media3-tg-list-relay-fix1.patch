@@ -1,0 +1,65 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index dbac66d..5b94b1e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2355,6 +2355,28 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } catch (Exception ignored) {}
+ 
+     CdrmMseStream.prepareIfCdrm(webViewGm, mediaUrl);
++    // tg-list-relay-fix1: notify only stored the raw TG blob/stream
++    // address; list play must register the page relay like the
++    // direct handoff does, else media3 fetches the service-worker
++    // URL itself and fails IO_NETWORK_CONNECTION_FAILED. Registering
++    // also flips TgStreamRelay.isActive() so onPause keeps the page
++    // (and its service worker) alive while media3 plays.
++    String playUrl = mediaUrl;
++    if (TgStreamRelay.isTelegramPage(pageUrl)
++            || mediaUrl.startsWith("blob:") || mediaUrl.contains("/stream/")) {
++      BrowserTab tgTab = currentTab();
++      android.webkit.WebView tgView = (tgTab != null && tgTab.webView != null)
++              ? tgTab.webView : webViewGm;
++      String relayUrl = TgStreamRelay.register(tgView, mediaUrl);
++      SpiderLog.log("tg-list-relay-fix1 list play relay="
++              + (relayUrl != null) + " blob=" + mediaUrl.startsWith("blob:"));
++      if (relayUrl == null) {
++        android.widget.Toast.makeText(this, R.string.menu_media3_play_failed,
++                android.widget.Toast.LENGTH_SHORT).show();
++        return;
++      }
++      playUrl = relayUrl;
++    }
+     // sniff-main-fix2: list play carries saved intro meta
+     BrowserTab cur = currentTab();
+     String[] meta = Media3Sniffer.metaFor(cur == null ? null : cur.webView, mediaUrl);
+@@ -2367,7 +2389,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     if (title == null || title.isEmpty()) {
+       try { title = webViewGm.getTitle(); } catch (Exception ignored) {}
+     }
+-    boolean started = Media3Launcher.launch(this, mediaUrl, pageUrl, ua, cookie,
++    boolean started = Media3Launcher.launch(this, playUrl, pageUrl, ua, cookie,
+             title, null, 0L, desc, source, durMs);
+     if (!started) {
+       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index eda97f6..47c60e7 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -426,8 +426,17 @@
+       var source = metaVal('meta[property="og:site_name"]') || metaVal('meta[name="author"]');
+       try {
+         if (isTg && v && v.closest) {
+-          var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole');
++          // tg-list-relay-fix1: og title/desc on TG are the generic
++          // site blurb, never the video intro; drop them so the
++          // message text (or nothing) is what shows.
++          if (/telegram/i.test(title)) title = '';
++          if (/cloud-based mobile/i.test(desc)) desc = '';
++          var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole, [class*="media-viewer"], [class*="MediaViewer"]');
+           var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
++          if (!mt) {
++            var cap = document.querySelector('[class*="media-viewer"] [class*="caption"], [class*="MediaViewer"] [class*="caption"], .media-viewer-caption');
++            if (cap) mt = String(cap.innerText || cap.textContent || '').slice(0, 4000);
++          }
+           if (mt && mt.length > desc.length) desc = mt;
+           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
+           if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);

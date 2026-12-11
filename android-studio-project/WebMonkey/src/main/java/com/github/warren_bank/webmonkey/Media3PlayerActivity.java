@@ -204,6 +204,10 @@ public class Media3PlayerActivity extends Activity {
   private Button btnBgPlay;   // 后台播放开关
   private Button btnPip;      // 小窗
   private Button btnSpeed;    // 倍速
+  private Button btnSettings; // 设置（对齐影视页）
+  private Button btnAspect;   // 比例
+  private Button btnInfo;     // 视频信息
+  private TextView infoLineView; // 分辨率/时长/引擎一行
   private float playbackSpeed = 1.0f;
   private boolean inPip = false;
 
@@ -474,6 +478,34 @@ public class Media3PlayerActivity extends Activity {
       }
     });
 
+    // sniff-player-ui-fix1：第二行对齐影视播放页（设置/比例/信息/画质）
+    LinearLayout btnRow2 = new LinearLayout(this);
+    btnRow2.setOrientation(LinearLayout.HORIZONTAL);
+    btnRow2.setPadding(16, 0, 16, 8);
+    infoArea.addView(btnRow2);
+    btnSettings = makeFeatureButton(btnRow2, "⚙ 设置");
+    btnSettings.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { showSettingsDialog(); }
+    });
+    btnAspect = makeFeatureButton(btnRow2, "比例：适应");
+    btnAspect.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { cycleResizeMode(); }
+    });
+    Button btnTracks = makeFeatureButton(btnRow2, "画质/音轨");
+    btnTracks.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { showTrackMenu(); }
+    });
+    btnInfo = makeFeatureButton(btnRow2, "视频信息");
+    btnInfo.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { showVideoInfoDialog(); }
+    });
+    infoLineView = new TextView(this);
+    infoLineView.setTextColor(0xFFBBBBBB);
+    infoLineView.setTextSize(13f);
+    infoLineView.setPadding(32, 4, 32, 12);
+    infoLineView.setText("Media3 · 等待起播");
+    infoArea.addView(infoLineView);
+
     // --- 详情（只在蜘蛛播放页有）：年份/地区/演员/导演 + 简介 ---
     if (fromSpider) {
       String meta = buildMetaLine();
@@ -735,6 +767,7 @@ public class Media3PlayerActivity extends Activity {
     } else {
       label = "适应";
     }
+    if (btnAspect != null) btnAspect.setText("比例：" + label);
     Toast.makeText(this, "画面：" + label, Toast.LENGTH_SHORT).show();
   }
 
@@ -790,6 +823,74 @@ public class Media3PlayerActivity extends Activity {
       playerView.setFullscreenButtonState(isFullscreen);
     } catch (Throwable ignored) {
     }
+  }
+
+
+  // sniff-player-ui-fix1：设置弹窗对齐影视页 ⚙（清晰度/倍速/比例/后台/小窗/信息/mpv）
+  private void showSettingsDialog() {
+    final String[] items = new String[] {
+      "清晰度 / 音轨 / 字幕", "倍速", "画面比例", "后台播放开关", "小窗", "视频信息", "用 mpv 播放"
+    };
+    new AlertDialog.Builder(this)
+      .setTitle("⚙ 设置")
+      .setItems(items, new android.content.DialogInterface.OnClickListener() {
+        @Override
+        public void onClick(android.content.DialogInterface dialog, int which) {
+          if (which == 0) showTrackMenu();
+          else if (which == 1) showSpeedDialog();
+          else if (which == 2) cycleResizeMode();
+          else if (which == 3) toggleBackgroundPlay();
+          else if (which == 4) enterPip();
+          else if (which == 5) showVideoInfoDialog();
+          else if (which == 6) switchToMpv();
+        }
+      })
+      .show();
+  }
+
+  private String fmtDuration(long ms) {
+    if (ms <= 0) return "—";
+    long sec = ms / 1000;
+    return String.format(java.util.Locale.US, "%d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60);
+  }
+
+  // sniff-player-ui-fix1：视频信息（引擎/分辨率/时长/进度/倍速/来源主机，不打签名地址）
+  private void showVideoInfoDialog() {
+    StringBuilder sb = new StringBuilder();
+    sb.append("播放器：Media3\n");
+    try {
+      if (player != null) {
+        int w = player.getVideoSize().width;
+        int h = player.getVideoSize().height;
+        sb.append("分辨率：").append(w > 0 ? (w + "x" + h) : "—").append("\n");
+        sb.append("时长：").append(fmtDuration(player.getDuration())).append("\n");
+        sb.append("进度：").append(fmtDuration(player.getCurrentPosition())).append("\n");
+        sb.append("状态：").append(player.isPlaying() ? "播放中" : "暂停/缓冲").append("\n");
+      }
+    } catch (Throwable ignored) {
+    }
+    sb.append("倍速：").append(playbackSpeed).append("x\n");
+    try {
+      String host = Uri.parse(mediaUrl).getHost();
+      sb.append("来源：").append(host == null ? "—" : host).append("\n");
+    } catch (Throwable ignored) {
+    }
+    sb.append("地址长度：").append(mediaUrl == null ? 0 : mediaUrl.length());
+    if (infoLineView != null) {
+      try {
+        int w = player == null ? 0 : player.getVideoSize().width;
+        int h = player == null ? 0 : player.getVideoSize().height;
+        infoLineView.setText("Media3 · " + (w > 0 ? (w + "x" + h) : "—")
+            + " · " + fmtDuration(player == null ? 0 : player.getDuration()));
+      } catch (Throwable ignored) {
+      }
+    }
+    SpiderLog.log("sniff-player-ui-fix1 info dialog");
+    new AlertDialog.Builder(this)
+      .setTitle("视频信息")
+      .setMessage(sb.toString())
+      .setPositiveButton("确定", null)
+      .show();
   }
 
   /** “画质”菜单：分辨率 / 声道 / 字幕，各开一个系统选轨对话框。 */

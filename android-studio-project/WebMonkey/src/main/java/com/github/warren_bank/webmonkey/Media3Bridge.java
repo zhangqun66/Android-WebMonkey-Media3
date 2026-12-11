@@ -1,6 +1,7 @@
 package com.github.warren_bank.webmonkey;
 
 import com.github.warren_bank.webmonkey.settings.SettingsUtils;
+import com.github.warren_bank.webmonkey.spider.SpiderLog;
 
 import android.app.Activity;
 import android.content.Intent;

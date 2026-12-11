@@ -1,0 +1,257 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 6d6f797..0ee7f67 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -134,6 +134,7 @@ public class Media3PlayerActivity extends Activity {
+   // (mid-GOP start, slow segments) -> retry once preferring software.
+   private boolean preferSoftwareDecoder = false;
+   private boolean decoderRetried = false;
++  private int tgRetryCount = 0; // tg-takeover-fix2
+   // sniff-live-mpvfallback: three-stage ladder for sniffed live HLS --
+   // software decoder (softfix default) -> hardware decoder -> mpv page.
+   // The soft decoder died with ERROR_CODE_UNSPECIFIED on CCTV live and
+@@ -1404,6 +1405,7 @@ public class Media3PlayerActivity extends Activity {
+       @Override
+       public void onRenderedFirstFrame() {
+         firstFrameRendered = true;
++        tgRetryCount = 0;
+         videoHandler.removeCallbacks(videoWatchdog);
+         videoWatchdogArmed = false;
+         try {
+@@ -1438,6 +1440,32 @@ public class Media3PlayerActivity extends Activity {
+       public void onPlayerError(PlaybackException error) {
+         wasPlayingBeforeError = player != null && player.getPlayWhenReady();
+         int errCode = error.errorCode;
++        // tg-takeover-fix2: relay first chunk not ready yet answers
++        // 503 -> BAD_HTTP_STATUS. That is transient while the TG
++        // service worker warms up; retry in place a few times
++        // instead of parking on the failure screen.
++        if (mediaUrl != null && mediaUrl.contains("do=tgstream")
++            && (errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
++                || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
++                || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
++                || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
++            && tgRetryCount < 5) {
++          tgRetryCount++;
++          SpiderLog.log("tg-takeover-fix2 player retry " + tgRetryCount
++                  + "/5 err=" + error.getErrorCodeName());
++          showStatus("正在接管视频，重试 " + tgRetryCount + "/5…");
++          videoHandler.postDelayed(new Runnable() {
++            @Override public void run() {
++              try {
++                if (player == null) return;
++                player.setMediaItem(buildMediaItem(), startPositionMs);
++                player.prepare();
++                player.play();
++              } catch (Throwable ignored) {}
++            }
++          }, 2000L);
++          return;
++        }
+         boolean decoderError =
+             errCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                 || errCode == PlaybackException.ERROR_CODE_DECODING_FAILED
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 77ba4d8..1386d21 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -139,6 +139,19 @@ public final class Media3Sniffer {
+     if (view == null || url == null || url.isEmpty()) return;
+     synchronized (states) {
+       State state = stateFor(view, true);
++      // tg-takeover-fix2: a stream candidate replaces any earlier
++      // blob candidate (blob relay fetch fails); a late blob must
++      // never overwrite a stream candidate already pinned.
++      boolean isStream = url.contains("/stream/");
++      if (url.startsWith("blob:") && state.candidateUrl != null
++              && state.candidateUrl.contains("/stream/")) return;
++      if (isStream) {
++        java.util.Iterator<String> it = state.list.iterator();
++        while (it.hasNext()) {
++          String u = it.next();
++          if (u.startsWith("blob:")) { it.remove(); state.meta.remove(u); }
++        }
++      }
+       state.candidateUrl = url;
+       String[] old = state.meta.get(url);
+       String keepPoster = (poster != null && !poster.isEmpty()) ? poster
+@@ -167,7 +180,12 @@ public final class Media3Sniffer {
+   public static void noteCandidate(WebView view, String url) {
+     if (view == null || url == null || url.isEmpty()) return;
+     if (url.startsWith("blob:") || url.contains("/stream/")) {
+-      synchronized (states) { noteList(stateFor(view, true), url); }
++      synchronized (states) {
++        State state = stateFor(view, true);
++        if (url.startsWith("blob:") && state.candidateUrl != null
++                && state.candidateUrl.contains("/stream/")) return;
++        noteList(state, url);
++      }
+       return;
+     }
+     note(view, url);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index 8197eba..cc500e3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -45,6 +45,8 @@ public final class TgStreamRelay {
+     long at;
+     long total = -1;
+     String mime = "";
++    int lastStatus;
++    String lastError = "";
+     // tg-stream-fix2: chunk cache. The MP4 extractor re-requests the
+     // head and the tail (moov at end of a 1.7GB file) several times
+     // before first frame; without cache every repeat re-fetched 1MB
+@@ -189,14 +191,14 @@ public final class TgStreamRelay {
+     long probeStart = suffix > 0 && s.total > 0
+             ? Math.max(0, s.total - suffix) : start;
+     long chunkStart = (probeStart / CHUNK) * CHUNK;
+-    byte[] chunk = fetchChunk(s, chunkStart);
++    byte[] chunk = fetchChunkRetry(s, chunkStart, 5);
+     if (chunk == null) return fail(503, "tg fetch fail");
+     if (suffix > 0 && s.total > 0) {
+       start = Math.max(0, s.total - suffix);
+       end = s.total - 1;
+       chunkStart = (start / CHUNK) * CHUNK;
+       if (chunkStart != (probeStart / CHUNK) * CHUNK) {
+-        chunk = fetchChunk(s, chunkStart);
++        chunk = fetchChunkRetry(s, chunkStart, 5);
+         if (chunk == null) return fail(503, "tg fetch fail");
+       }
+     }
+@@ -266,7 +268,7 @@ public final class TgStreamRelay {
+                 : chunkStart + CHUNK;
+         if (end >= 0 && next > end) return -1;
+         if (session.total > 0 && next >= session.total) return -1;
+-        byte[] fetched = fetchChunk(session, next);
++        byte[] fetched = fetchChunkRetry(session, next, 3);
+         if (fetched == null || fetched.length == 0) {
+           if (pos == 0 || (end >= 0 && pos <= end
+                   && session.total > 0 && pos < session.total)) {
+@@ -310,6 +312,48 @@ public final class TgStreamRelay {
+     });
+   }
+ 
++  // tg-takeover-fix2: early takeover can register before the
++  // service worker is ready to serve ranges (first fetch fails,
++  // serve answered 503, media3 BAD_HTTP_STATUS). Retry the
++  // foreground chunk with backoff and wake the page between
++  // tries instead of failing the whole play on first miss.
++  private static byte[] fetchChunkRetry(Session s, long chunkStart, int attempts) {
++    for (int i = 1; i <= attempts; i++) {
++      byte[] chunk = fetchChunk(s, chunkStart);
++      if (chunk != null) return chunk;
++      if (i >= attempts) break;
++      SpiderLog.log("tg-takeover-fix2 fetch retry start=" + chunkStart
++              + " attempt=" + i + "/" + attempts
++              + " status=" + s.lastStatus + " err=" + s.lastError
++              + " blob=" + s.url.startsWith("blob:"));
++      wakePage(s);
++      try { Thread.sleep(Math.min(4000L, 1200L * i)); }
++      catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
++    }
++    return null;
++  }
++
++  private static void wakePage(final Session s) {
++    try {
++      WebView page = s.pageRef.get();
++      if (page == null) return;
++      page.post(new Runnable() {
++        @Override public void run() {
++          try {
++            WebView p = s.pageRef.get();
++            if (p == null) return;
++            p.resumeTimers();
++            p.evaluateJavascript("(function(){try{var vs=document.querySelectorAll('video');"
++                + "for(var i=0;i<vs.length;i++){var v=vs[i];"
++                + "if(v.getBoundingClientRect&&v.getBoundingClientRect().width>=300){"
++                + "v.muted=true;var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}}"
++                + "}catch(e){}})();", null);
++          } catch (Throwable ignored) {}
++        }
++      });
++    } catch (Throwable ignored) {}
++  }
++
+   /** Cache-first chunk fetch; serialized per session (single-flight). */
+   private static byte[] fetchChunk(Session s, long chunkStart) {
+     synchronized (s.cache) {
+@@ -351,6 +395,8 @@ public final class TgStreamRelay {
+       PENDING.remove(Integer.valueOf(reqId));
+       if (!done || !pending.error.isEmpty() || pending.body == null
+               || (pending.status != 200 && pending.status != 206)) {
++        s.lastStatus = pending.status;
++        s.lastError = pending.error;
+         SpiderLog.log("tg-stream-fix2 fetch fail start=" + chunkStart
+                 + " status=" + pending.status + " err=" + pending.error);
+         return null;
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 944418c..3b3851b 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -61,7 +61,7 @@
+       // suffix; remember it, page fetch Range can read it.
+       if (isTg && u.indexOf('/stream/') >= 0) {
+         var _new = st.tgUrl !== u;
+-        st.tgUrl = u; st.tgUrlAt = now();
++        st.tgUrl = u; st.tgUrlAt = now(); st.tgBlobAt = 0; st.tgBlobUrl = '';
+         // tg-takeover-fix1: stream address appearing IS the sniff
+         // signal. Do not wait for the page video to buffer/metadata
+         // (web spinning = no notify). If the user just tapped a
+@@ -74,6 +74,31 @@
+       while (st.net.length > 16) st.net.shift();
+     }
+ 
++    // tg-takeover-fix2: early takeover grabbed the blob: src before
++    // the service-worker /stream/ address was seen; relay fetch of
++    // a MediaSource blob fails at start=0 (blob=true log, then
++    // BAD_HTTP_STATUS). Stream requests made by the <video>
++    // element itself bypass fetch/XHR hooks, so also scan
++    // performance resource entries for /stream/.
++    function scanPerfStream() {
++      if (!isTg) return;
++      try {
++        var es = performance.getEntriesByType('resource');
++        for (var i = es.length - 1; i >= 0; i--) {
++          var u = es[i] && es[i].name;
++          if (u && u.indexOf('/stream/') >= 0) { remember(u); return; }
++        }
++      } catch (e) {}
++    }
++    // tg-takeover-fix2: hold a blob-only candidate for up to 10s
++    // waiting for the stream address (1s poll retries); only fall
++    // back to blob if no stream ever appears.
++    function tgBlobWait(url) {
++      if (!isTg || !/^blob:/i.test(url || '') || st.tgUrl) return false;
++      if (st.tgBlobUrl !== url) { st.tgBlobUrl = url; st.tgBlobAt = now(); }
++      return (now() - st.tgBlobAt) < 10000;
++    }
++
+     try {
+       var _fetch = window.fetch;
+       if (_fetch) {
+@@ -571,6 +596,7 @@
+     function tgTakeover() {
+       try {
+         if (!isTg || !st.enabled) return false;
++        scanPerfStream();
+         var intent = st.tgIntent;
+         var viewer = document.querySelector('[class*="media-viewer"], [class*="MediaViewer"]');
+         if ((!intent || (now() - intent.at) > 120000) && !viewer) return false;
+@@ -583,6 +609,7 @@
+         }
+         var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
+         if (!url) return false;
++        if (tgBlobWait(url)) return false; // wait for /stream/
+         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+         if (d > 0 && d < 15) return false; // known short preview
+         var intro = v ? collectIntro(v) : { title: '', desc: '', source: '', poster: '' };
+@@ -640,6 +667,7 @@
+       if (!_main && !userWants() && !st.auto) return false;
+       var url = pick(v);
+       if (!url) return false;
++      if (tgBlobWait(url)) return false; // tg-takeover-fix2
+       if (!isTg && /^(blob|data|file|about):/i.test(url)) return false;
+       if (url === location.href) return false;
+ 

@@ -61,7 +61,7 @@
       // suffix; remember it, page fetch Range can read it.
       if (isTg && u.indexOf('/stream/') >= 0) {
         var _new = st.tgUrl !== u;
-        st.tgUrl = u; st.tgUrlAt = now();
+        st.tgUrl = u; st.tgUrlAt = now(); st.tgBlobAt = 0; st.tgBlobUrl = '';
         // tg-takeover-fix1: stream address appearing IS the sniff
         // signal. Do not wait for the page video to buffer/metadata
         // (web spinning = no notify). If the user just tapped a
@@ -72,6 +72,31 @@
       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
       while (st.net.length > 16) st.net.shift();
+    }
+
+    // tg-takeover-fix2: early takeover grabbed the blob: src before
+    // the service-worker /stream/ address was seen; relay fetch of
+    // a MediaSource blob fails at start=0 (blob=true log, then
+    // BAD_HTTP_STATUS). Stream requests made by the <video>
+    // element itself bypass fetch/XHR hooks, so also scan
+    // performance resource entries for /stream/.
+    function scanPerfStream() {
+      if (!isTg) return;
+      try {
+        var es = performance.getEntriesByType('resource');
+        for (var i = es.length - 1; i >= 0; i--) {
+          var u = es[i] && es[i].name;
+          if (u && u.indexOf('/stream/') >= 0) { remember(u); return; }
+        }
+      } catch (e) {}
+    }
+    // tg-takeover-fix2: hold a blob-only candidate for up to 10s
+    // waiting for the stream address (1s poll retries); only fall
+    // back to blob if no stream ever appears.
+    function tgBlobWait(url) {
+      if (!isTg || !/^blob:/i.test(url || '') || st.tgUrl) return false;
+      if (st.tgBlobUrl !== url) { st.tgBlobUrl = url; st.tgBlobAt = now(); }
+      return (now() - st.tgBlobAt) < 10000;
     }
 
     try {
@@ -571,6 +596,7 @@
     function tgTakeover() {
       try {
         if (!isTg || !st.enabled) return false;
+        scanPerfStream();
         var intent = st.tgIntent;
         var viewer = document.querySelector('[class*="media-viewer"], [class*="MediaViewer"]');
         if ((!intent || (now() - intent.at) > 120000) && !viewer) return false;
@@ -583,6 +609,7 @@
         }
         var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
         if (!url) return false;
+        if (tgBlobWait(url)) return false; // wait for /stream/
         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
         if (d > 0 && d < 15) return false; // known short preview
         var intro = v ? collectIntro(v) : { title: '', desc: '', source: '', poster: '' };
@@ -640,6 +667,7 @@
       if (!_main && !userWants() && !st.auto) return false;
       var url = pick(v);
       if (!url) return false;
+      if (tgBlobWait(url)) return false; // tg-takeover-fix2
       if (!isTg && /^(blob|data|file|about):/i.test(url)) return false;
       if (url === location.href) return false;
 

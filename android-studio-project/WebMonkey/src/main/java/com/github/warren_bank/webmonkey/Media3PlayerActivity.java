@@ -134,6 +134,7 @@ public class Media3PlayerActivity extends Activity {
   // (mid-GOP start, slow segments) -> retry once preferring software.
   private boolean preferSoftwareDecoder = false;
   private boolean decoderRetried = false;
+  private int tgRetryCount = 0; // tg-takeover-fix2
   // sniff-live-mpvfallback: three-stage ladder for sniffed live HLS --
   // software decoder (softfix default) -> hardware decoder -> mpv page.
   // The soft decoder died with ERROR_CODE_UNSPECIFIED on CCTV live and
@@ -1404,6 +1405,7 @@ public class Media3PlayerActivity extends Activity {
       @Override
       public void onRenderedFirstFrame() {
         firstFrameRendered = true;
+        tgRetryCount = 0;
         videoHandler.removeCallbacks(videoWatchdog);
         videoWatchdogArmed = false;
         try {
@@ -1438,6 +1440,32 @@ public class Media3PlayerActivity extends Activity {
       public void onPlayerError(PlaybackException error) {
         wasPlayingBeforeError = player != null && player.getPlayWhenReady();
         int errCode = error.errorCode;
+        // tg-takeover-fix2: relay first chunk not ready yet answers
+        // 503 -> BAD_HTTP_STATUS. That is transient while the TG
+        // service worker warms up; retry in place a few times
+        // instead of parking on the failure screen.
+        if (mediaUrl != null && mediaUrl.contains("do=tgstream")
+            && (errCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                || errCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                || errCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+            && tgRetryCount < 5) {
+          tgRetryCount++;
+          SpiderLog.log("tg-takeover-fix2 player retry " + tgRetryCount
+                  + "/5 err=" + error.getErrorCodeName());
+          showStatus("正在接管视频，重试 " + tgRetryCount + "/5…");
+          videoHandler.postDelayed(new Runnable() {
+            @Override public void run() {
+              try {
+                if (player == null) return;
+                player.setMediaItem(buildMediaItem(), startPositionMs);
+                player.prepare();
+                player.play();
+              } catch (Throwable ignored) {}
+            }
+          }, 2000L);
+          return;
+        }
         boolean decoderError =
             errCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                 || errCode == PlaybackException.ERROR_CODE_DECODING_FAILED

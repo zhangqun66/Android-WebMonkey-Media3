@@ -139,6 +139,19 @@ public final class Media3Sniffer {
     if (view == null || url == null || url.isEmpty()) return;
     synchronized (states) {
       State state = stateFor(view, true);
+      // tg-takeover-fix2: a stream candidate replaces any earlier
+      // blob candidate (blob relay fetch fails); a late blob must
+      // never overwrite a stream candidate already pinned.
+      boolean isStream = url.contains("/stream/");
+      if (url.startsWith("blob:") && state.candidateUrl != null
+              && state.candidateUrl.contains("/stream/")) return;
+      if (isStream) {
+        java.util.Iterator<String> it = state.list.iterator();
+        while (it.hasNext()) {
+          String u = it.next();
+          if (u.startsWith("blob:")) { it.remove(); state.meta.remove(u); }
+        }
+      }
       state.candidateUrl = url;
       String[] old = state.meta.get(url);
       String keepPoster = (poster != null && !poster.isEmpty()) ? poster
@@ -167,7 +180,12 @@ public final class Media3Sniffer {
   public static void noteCandidate(WebView view, String url) {
     if (view == null || url == null || url.isEmpty()) return;
     if (url.startsWith("blob:") || url.contains("/stream/")) {
-      synchronized (states) { noteList(stateFor(view, true), url); }
+      synchronized (states) {
+        State state = stateFor(view, true);
+        if (url.startsWith("blob:") && state.candidateUrl != null
+                && state.candidateUrl.contains("/stream/")) return;
+        noteList(state, url);
+      }
       return;
     }
     note(view, url);

@@ -45,6 +45,8 @@ public final class TgStreamRelay {
     long at;
     long total = -1;
     String mime = "";
+    int lastStatus;
+    String lastError = "";
     // tg-stream-fix2: chunk cache. The MP4 extractor re-requests the
     // head and the tail (moov at end of a 1.7GB file) several times
     // before first frame; without cache every repeat re-fetched 1MB
@@ -189,14 +191,14 @@ public final class TgStreamRelay {
     long probeStart = suffix > 0 && s.total > 0
             ? Math.max(0, s.total - suffix) : start;
     long chunkStart = (probeStart / CHUNK) * CHUNK;
-    byte[] chunk = fetchChunk(s, chunkStart);
+    byte[] chunk = fetchChunkRetry(s, chunkStart, 5);
     if (chunk == null) return fail(503, "tg fetch fail");
     if (suffix > 0 && s.total > 0) {
       start = Math.max(0, s.total - suffix);
       end = s.total - 1;
       chunkStart = (start / CHUNK) * CHUNK;
       if (chunkStart != (probeStart / CHUNK) * CHUNK) {
-        chunk = fetchChunk(s, chunkStart);
+        chunk = fetchChunkRetry(s, chunkStart, 5);
         if (chunk == null) return fail(503, "tg fetch fail");
       }
     }
@@ -266,7 +268,7 @@ public final class TgStreamRelay {
                 : chunkStart + CHUNK;
         if (end >= 0 && next > end) return -1;
         if (session.total > 0 && next >= session.total) return -1;
-        byte[] fetched = fetchChunk(session, next);
+        byte[] fetched = fetchChunkRetry(session, next, 3);
         if (fetched == null || fetched.length == 0) {
           if (pos == 0 || (end >= 0 && pos <= end
                   && session.total > 0 && pos < session.total)) {
@@ -310,6 +312,48 @@ public final class TgStreamRelay {
     });
   }
 
+  // tg-takeover-fix2: early takeover can register before the
+  // service worker is ready to serve ranges (first fetch fails,
+  // serve answered 503, media3 BAD_HTTP_STATUS). Retry the
+  // foreground chunk with backoff and wake the page between
+  // tries instead of failing the whole play on first miss.
+  private static byte[] fetchChunkRetry(Session s, long chunkStart, int attempts) {
+    for (int i = 1; i <= attempts; i++) {
+      byte[] chunk = fetchChunk(s, chunkStart);
+      if (chunk != null) return chunk;
+      if (i >= attempts) break;
+      SpiderLog.log("tg-takeover-fix2 fetch retry start=" + chunkStart
+              + " attempt=" + i + "/" + attempts
+              + " status=" + s.lastStatus + " err=" + s.lastError
+              + " blob=" + s.url.startsWith("blob:"));
+      wakePage(s);
+      try { Thread.sleep(Math.min(4000L, 1200L * i)); }
+      catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+    }
+    return null;
+  }
+
+  private static void wakePage(final Session s) {
+    try {
+      WebView page = s.pageRef.get();
+      if (page == null) return;
+      page.post(new Runnable() {
+        @Override public void run() {
+          try {
+            WebView p = s.pageRef.get();
+            if (p == null) return;
+            p.resumeTimers();
+            p.evaluateJavascript("(function(){try{var vs=document.querySelectorAll('video');"
+                + "for(var i=0;i<vs.length;i++){var v=vs[i];"
+                + "if(v.getBoundingClientRect&&v.getBoundingClientRect().width>=300){"
+                + "v.muted=true;var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}}"
+                + "}catch(e){}})();", null);
+          } catch (Throwable ignored) {}
+        }
+      });
+    } catch (Throwable ignored) {}
+  }
+
   /** Cache-first chunk fetch; serialized per session (single-flight). */
   private static byte[] fetchChunk(Session s, long chunkStart) {
     synchronized (s.cache) {
@@ -351,6 +395,8 @@ public final class TgStreamRelay {
       PENDING.remove(Integer.valueOf(reqId));
       if (!done || !pending.error.isEmpty() || pending.body == null
               || (pending.status != 200 && pending.status != 206)) {
+        s.lastStatus = pending.status;
+        s.lastError = pending.error;
         SpiderLog.log("tg-stream-fix2 fetch fail start=" + chunkStart
                 + " status=" + pending.status + " err=" + pending.error);
         return null;

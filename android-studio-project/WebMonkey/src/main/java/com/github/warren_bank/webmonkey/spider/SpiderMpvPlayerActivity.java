@@ -110,7 +110,6 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -1288,21 +1287,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                                         || (finalInfo.format != null
                                         && finalInfo.format.toLowerCase(Locale.US)
                                                 .contains("mpegurl"));
+                                // tvbox-align-fix1: TVBox/FongMi
+                                // plays parse=0 HLS direct via
+                                // OkHttpDataSource, no relay. The
+                                // relay retried the same signed
+                                // URL and burned it (ole EOF /
+                                // guazi 403). Direct + OkHttp
+                                // datasource below is the contract.
                                 if (finalInfo.parse == 0 && hlsLike
                                         && (low.startsWith("http://")
                                         || low.startsWith("https://"))
-                                        && !isLocalProxyUrl(playUrl)
-                                        && !relayBypass) {
-                                    String relay = SpiderProxyServer
-                                            .registerHlsRelay(playUrl, playHeaders);
-                                    if (relay != null) {
-                                        hlsRelayDirectUrl = playUrl;
-                                        SpiderLog.log("hls-relay-fix3 hls via relay flag=" + flag);
-                                        playUrl = relay;
-                                        currentPlayUrl = relay;
-                                    }
-                                } else if (relayBypass && hlsLike) {
-                                    SpiderLog.log("hls-relay-fix3 relay bypassed, direct play flag=" + flag);
+                                        && !isLocalProxyUrl(playUrl)) {
+                                    hlsRelayDirectUrl = playUrl;
+                                    SpiderLog.log("tvbox-align-fix1 parse0 hls direct okhttp flag=" + flag);
                                 }
                             } catch (Throwable ignored) {
                             }
@@ -1857,13 +1854,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
         }
         String ua = findHeader("User-Agent");
-        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                .setUserAgent(ua != null && ua.length() > 0 ? ua
-                        : "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000);
-        if (!headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
+        boolean uaFromSpider = ua != null && ua.length() > 0;
+        if (!uaFromSpider) {
+            // TVBox checkUa: only fill UA when spider gave none.
+            headers.put("User-Agent",
+                    "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36");
+        }
+        SpiderLog.log("tvbox-align-fix1 okhttp datasource headers="
+                + headers.size() + " ua=" + (uaFromSpider ? "spider" : "default"));
+        WmOkHttpDataSource.Factory httpFactory =
+                new WmOkHttpDataSource.Factory()
+                        .setDefaultRequestProperties(headers);
         return new DefaultDataSource.Factory(this, httpFactory);
     }
 
@@ -3113,6 +3114,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             // 全带上。fix1 兜底只设了 UA/Referer，ffmpeg dash 拉 B站分片
             // 没 Cookie 直接失败。mpv 列表选项用逗号分隔，值里的逗号/反斜杠
             // 按 mpv 规则转义。只打键名不打值。
+            if (playHeaders == null || playHeaders.isEmpty()) {
+                mpv.setOptionString("http-header-fields", "");
+            }
             if (playHeaders != null && !playHeaders.isEmpty()) {
                 StringBuilder fields = new StringBuilder();
                 StringBuilder keys = new StringBuilder();

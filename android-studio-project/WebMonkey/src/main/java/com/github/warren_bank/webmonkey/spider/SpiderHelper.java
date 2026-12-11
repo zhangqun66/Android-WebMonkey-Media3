@@ -570,20 +570,27 @@ public class SpiderHelper {
             // guazi-fix1: FongMi field is "header"; many py sources
             // emit "headers" (or capitalised). Accept all, object or
             // JSON string, merge plural over singular.
-            JSONObject headerObj = obj.optJSONObject("header");
-            if (headerObj == null) headerObj = obj.optJSONObject("headers");
-            if (headerObj == null) headerObj = obj.optJSONObject("Header");
-            if (headerObj == null) {
-                String headerStr = obj.optString("header", "");
-                if (headerStr.length() == 0) headerStr = obj.optString("headers", "");
-                if (headerStr != null && headerStr.length() > 0) {
-                    try {
-                        headerObj = new JSONObject(headerStr);
-                    } catch (Throwable ignored) {
+            // tvbox-align-fix1: merge header + headers + Header
+            // (object or JSON string each); plural wins per key.
+            // Taking only the first dropped Cookie/Referer when a
+            // source split them across fields.
+            java.util.Map<String, String> mergedHeaders =
+                    new java.util.HashMap<String, String>();
+            String[] headerKeys = {"header", "Header", "headers"};
+            for (String hk : headerKeys) {
+                JSONObject part = obj.optJSONObject(hk);
+                if (part == null) {
+                    String partStr = obj.optString(hk, "");
+                    if (partStr != null && partStr.length() > 0) {
+                        try {
+                            part = new JSONObject(partStr);
+                        } catch (Throwable ignored) {
+                        }
                     }
                 }
+                if (part != null) mergedHeaders.putAll(headersToMap(part));
             }
-            info.headers = headersToMap(headerObj);
+            info.headers = mergedHeaders;
             Object dm = obj.opt("danmaku");
             if (dm instanceof JSONArray && ((JSONArray) dm).length() > 0) {
                 JSONObject d0 = ((JSONArray) dm).optJSONObject(0);

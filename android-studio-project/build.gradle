@@ -32,10 +32,20 @@ allprojects {
   repositories {
     google()
     // 2026-12-05：同上，项目依赖也先走阿里云镜像，防 Maven Central 429。
-    maven { url 'https://maven.aliyun.com/repository/public' }
-    mavenCentral()
+    maven {
+      url 'https://maven.aliyun.com/repository/public'
+      content { excludeGroup 'com.github.k2-fsa.sherpa-onnx' }
+    }
+    mavenCentral {
+      content { excludeGroup 'com.github.k2-fsa.sherpa-onnx' }
+    }
     // 语音转文字：sherpa-onnx 只在 JitPack 上（com.github.k2-fsa.sherpa-onnx）。
-    maven { url 'https://jitpack.io' }
+    // 2026-12-12 连续 429：之前先问阿里云/Maven Central，Central 限流
+    // 把解析拖死。只让 JitPack 回答这个 group，其他仓库直接跳过。
+    maven {
+      url 'https://jitpack.io'
+      content { includeGroup 'com.github.k2-fsa.sherpa-onnx' }
+    }
     // 第 7 期 fix2：同上，删掉 jcenter()（Gradle 9 已删此方法）。
   }
 }

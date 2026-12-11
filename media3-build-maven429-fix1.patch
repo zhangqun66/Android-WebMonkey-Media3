@@ -1,0 +1,63 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index a69ca9e..b7eeba6 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -23,6 +23,15 @@ jobs:
+         with:
+           python-version: '3.10'
+ 
++      - name: Cache Gradle dependencies
++        uses: actions/cache@v4
++        with:
++          path: |
++            ~/.gradle/caches
++            ~/.gradle/wrapper
++          key: gradle-${{ runner.os }}-${{ hashFiles('android-studio-project/**/*.gradle', 'android-studio-project/gradle/wrapper/gradle-wrapper.properties') }}
++          restore-keys: gradle-${{ runner.os }}-
++
+       - name: Grant execute permission for gradlew
+         run: chmod +x gradlew
+         working-directory: android-studio-project
+@@ -34,7 +43,13 @@ jobs:
+       # 界面字符串；选 withAdBlock 是带广告拦截的那个（noAdBlock 是
+       # 不带拦截、网页里有广告的那个，别弄反）。
+       - name: Build debug APK
+-        run: ./gradlew assembleWithAllLanguageTranslationsWithAdBlockDebug --no-daemon
++        run: |
++          for i in 1 2 3; do
++            ./gradlew assembleWithAllLanguageTranslationsWithAdBlockDebug --no-daemon && break
++            if [ "$i" = 3 ]; then exit 1; fi
++            echo "build attempt $i failed, retry after 60s"
++            sleep 60
++          done
+         working-directory: android-studio-project
+ 
+       - uses: actions/upload-artifact@v4
+diff --git a/android-studio-project/build.gradle b/android-studio-project/build.gradle
+index fcf949a..f53de49 100644
+--- a/android-studio-project/build.gradle
++++ b/android-studio-project/build.gradle
+@@ -32,10 +32,20 @@ allprojects {
+   repositories {
+     google()
+     // 2026-12-05：同上，项目依赖也先走阿里云镜像，防 Maven Central 429。
+-    maven { url 'https://maven.aliyun.com/repository/public' }
+-    mavenCentral()
++    maven {
++      url 'https://maven.aliyun.com/repository/public'
++      content { excludeGroup 'com.github.k2-fsa.sherpa-onnx' }
++    }
++    mavenCentral {
++      content { excludeGroup 'com.github.k2-fsa.sherpa-onnx' }
++    }
+     // 语音转文字：sherpa-onnx 只在 JitPack 上（com.github.k2-fsa.sherpa-onnx）。
+-    maven { url 'https://jitpack.io' }
++    // 2026-12-12 连续 429：之前先问阿里云/Maven Central，Central 限流
++    // 把解析拖死。只让 JitPack 回答这个 group，其他仓库直接跳过。
++    maven {
++      url 'https://jitpack.io'
++      content { includeGroup 'com.github.k2-fsa.sherpa-onnx' }
++    }
+     // 第 7 期 fix2：同上，删掉 jcenter()（Gradle 9 已删此方法）。
+   }
+ }

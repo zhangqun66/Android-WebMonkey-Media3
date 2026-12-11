@@ -23,6 +23,15 @@ jobs:
         with:
           python-version: '3.10'
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android-studio-project/**/*.gradle', 'android-studio-project/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
         working-directory: android-studio-project
@@ -34,7 +43,13 @@ jobs:
       # 界面字符串；选 withAdBlock 是带广告拦截的那个（noAdBlock 是
       # 不带拦截、网页里有广告的那个，别弄反）。
       - name: Build debug APK
-        run: ./gradlew assembleWithAllLanguageTranslationsWithAdBlockDebug --no-daemon
+        run: |
+          for i in 1 2 3; do
+            ./gradlew assembleWithAllLanguageTranslationsWithAdBlockDebug --no-daemon && break
+            if [ "$i" = 3 ]; then exit 1; fi
+            echo "build attempt $i failed, retry after 60s"
+            sleep 60
+          done
         working-directory: android-studio-project
 
       - uses: actions/upload-artifact@v4

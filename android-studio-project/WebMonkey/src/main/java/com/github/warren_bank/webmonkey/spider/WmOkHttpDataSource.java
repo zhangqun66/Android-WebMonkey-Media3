@@ -17,11 +17,14 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.github.catvod.net.OkDns;
 import com.github.catvod.net.OkHttp;
 
 import okhttp3.Call;
+import okhttp3.ConnectionPool;
 import okhttp3.EventListener;
 import okhttp3.Handshake;
 import okhttp3.OkHttpClient;
@@ -106,6 +109,40 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
                     .build();
             return client;
         }
+    }
+
+    // tvbox-align-fix7: ole play.xluuss.com answers 444 on h2
+    // (OkHttp 3.12 h2 fingerprint) while another ole node serves
+    // playlist over http/1.1 and segments over h2 fine. Not a
+    // global http1 force (TVBox does not): only a host that
+    // 444s on h2 (or EOFs) is retried once over HTTP/1.1 with
+    // the same request, then remembered so its playlist and
+    // segments go http1 directly instead of burning a 444
+    // round per request.
+    private static final Set<String> HTTP1_HOSTS =
+            Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private static volatile OkHttpClient http1Client;
+
+    private static OkHttpClient http1Client() {
+        OkHttpClient c = http1Client;
+        if (c != null) return c;
+        synchronized (WmOkHttpDataSource.class) {
+            if (http1Client != null) return http1Client;
+            http1Client = client().newBuilder()
+                    .protocols(Collections.singletonList(Protocol.HTTP_1_1))
+                    .connectionPool(new ConnectionPool())
+                    .build();
+            return http1Client;
+        }
+    }
+
+    private static boolean isEofLike(IOException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof java.io.EOFException) return true;
+            String m = t.getMessage();
+            if (m != null && m.contains("unexpected end of stream")) return true;
+        }
+        return false;
     }
 
     private final Map<String, String> defaultRequestProperties;
@@ -206,15 +243,48 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
         if (dataSpec.httpBody != null) {
             builder.post(RequestBody.create(null, dataSpec.httpBody));
         }
+        Request request = builder.build();
+        String reqHost = request.url().host();
+        boolean http1 = HTTP1_HOSTS.contains(reqHost);
         try {
-            response = client().newCall(builder.build()).execute();
+            response = (http1 ? http1Client() : client())
+                    .newCall(request).execute();
         } catch (IOException e) {
+            if (!http1 && isEofLike(e)) {
+                HTTP1_HOSTS.add(reqHost);
+                SpiderLog.log("tvbox-align-fix7 host=" + reqHost
+                        + " eof, retry http1");
+                try {
+                    response = http1Client().newCall(request).execute();
+                } catch (IOException e2) {
+                    closeQuietly();
+                    throw HttpDataSourceException.createForIOException(
+                            e2, dataSpec, HttpDataSourceException.TYPE_OPEN);
+                }
+            } else {
+                closeQuietly();
+                throw HttpDataSourceException.createForIOException(
+                        e, dataSpec, HttpDataSourceException.TYPE_OPEN);
+            }
+        }
+        if (response.code() == 444
+                && response.protocol() == Protocol.HTTP_2 && !http1) {
+            String finalHost = response.request().url().host();
+            HTTP1_HOSTS.add(finalHost);
+            HTTP1_HOSTS.add(reqHost);
+            SpiderLog.log("tvbox-align-fix7 host=" + finalHost
+                    + " 444 on h2, retry http1");
             closeQuietly();
-            throw HttpDataSourceException.createForIOException(
-                    e, dataSpec, HttpDataSourceException.TYPE_OPEN);
+            try {
+                response = http1Client().newCall(request).execute();
+            } catch (IOException e) {
+                closeQuietly();
+                throw HttpDataSourceException.createForIOException(
+                        e, dataSpec, HttpDataSourceException.TYPE_OPEN);
+            }
         }
         responseCode = response.code();
-        SpiderLog.log("tvbox-align-fix6 resp code=" + responseCode
+        SpiderLog.log("tvbox-align-fix7 resp code=" + responseCode
                 + " proto=" + response.protocol()
                 + " host=" + response.request().url().host()
                 + " dnsDiag=" + OkDns.lastDiag);

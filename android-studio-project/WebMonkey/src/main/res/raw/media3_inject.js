@@ -321,6 +321,43 @@
       return (now() - st.gestureAt) < 3000;
     }
 
+    // sniff-intro-fix1: page meta / TG message text for intro area
+    function metaVal(sel) {
+      try { var m = document.querySelector(sel); return m ? (m.getAttribute('content') || '').trim() : ''; } catch (e) { return ''; }
+    }
+    function cleanText(t, cap) {
+      return String(t || '').replace(/\s+/g, ' ').trim().slice(0, cap || 800);
+    }
+    function collectIntro(v) {
+      var title = metaVal('meta[property="og:title"]') || metaVal('meta[name="twitter:title"]');
+      var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
+        || metaVal('meta[name="twitter:description"]');
+      var source = metaVal('meta[property="og:site_name"]') || metaVal('meta[name="author"]');
+      try {
+        if (isTg && v && v.closest) {
+          var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole');
+          var mt = msg ? cleanText(msg.innerText || msg.textContent, 800) : '';
+          if (mt && mt.length > desc.length) desc = mt;
+          var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
+          if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);
+          if (!title || /telegram/i.test(title)) title = source || title;
+        }
+      } catch (e) {}
+      if (!desc) {
+        try {
+          var ps = document.querySelectorAll('article p, main p, .description, [class*="desc"]');
+          for (var i = 0; i < ps.length && desc.length < 200; i++) {
+            var pt = cleanText(ps[i].innerText || ps[i].textContent, 400);
+            if (pt.length > 20) desc = desc ? desc + ' ' + pt : pt;
+          }
+        } catch (e) {}
+      }
+      if (!title) {
+        try { var h1 = document.querySelector('h1'); if (h1) title = cleanText(h1.innerText, 120); } catch (e) {}
+      }
+      return { title: cleanText(title, 160), desc: cleanText(desc, 800), source: cleanText(source, 80) };
+    }
+
     function handoff(v) {
       // sniff-cdrm-js-fix3: cctv/cntv 不拦 play()，原始网页播放
       // 照常；原生转发只从嗅探列表/菜单手动触发，失败回网页。
@@ -339,12 +376,17 @@
       if (n >= 2) return false;
       st.tries[url] = n + 1;
 
+      var intro = collectIntro(v);
       var payload = {
         url: url,
         page: location.href,
         ua: navigator.userAgent,
         cookie: (document.cookie || '').substring(0, 4096),
-        title: document.title || '',
+        title: intro.title || document.title || '',
+        desc: intro.desc,
+        source: intro.source,
+        vw: v.videoWidth || 0,
+        vh: v.videoHeight || 0,
         pos: Math.max(0, Math.round((v.currentTime || 0) * 1000)),
         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
         poster: isHttp(v.poster) ? v.poster : '',

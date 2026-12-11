@@ -88,6 +88,8 @@ public class Media3PlayerActivity extends Activity {
   public static final String EXTRA_SUBTITLE       = "media3.subtitle";
   public static final String EXTRA_POSITION       = "media3.position";
   public static final String EXTRA_DURATION       = "media3.duration";
+  public static final String EXTRA_DESC           = "media3.desc";
+  public static final String EXTRA_SOURCE         = "media3.source";
 
   // 蜘蛛播放页交过来时带的集信息（和 SpiderMpvPlayerActivity 收的 key 同名），
   // 用来在“用 mpv 播放”时原样交回去。不是从蜘蛛来的就没有这些 extra。
@@ -505,6 +507,48 @@ public class Media3PlayerActivity extends Activity {
     infoLineView.setPadding(32, 4, 32, 12);
     infoLineView.setText("Media3 · 等待起播");
     infoArea.addView(infoLineView);
+
+    // sniff-intro-fix1: 介绍区（嗅探页也有）：来源 + 简介，点简介展开
+    if (!fromSpider) {
+      String srcName = getIntent().getStringExtra(EXTRA_SOURCE);
+      String ref = getIntent().getStringExtra(EXTRA_REFERER);
+      String host = "";
+      try { host = Uri.parse(ref == null || ref.isEmpty() ? mediaUrl : ref).getHost(); } catch (Throwable ignored) {}
+      StringBuilder srcLine = new StringBuilder("来源：");
+      if (srcName != null && !srcName.trim().isEmpty()) srcLine.append(srcName.trim());
+      if (host != null && !host.isEmpty()) {
+        if (srcLine.length() > 3) srcLine.append(" · ");
+        srcLine.append(host);
+      }
+      long durMs = getIntent().getLongExtra(EXTRA_DURATION, 0L);
+      if (durMs > 0) srcLine.append(" · 时长 ").append(fmtDuration(durMs));
+      TextView srcView = new TextView(this);
+      srcView.setText(srcLine.toString());
+      srcView.setTextColor(0xFFBBBBBB);
+      srcView.setTextSize(13f);
+      srcView.setPadding(32, 8, 32, 4);
+      infoArea.addView(srcView);
+      String introDesc = getIntent().getStringExtra(EXTRA_DESC);
+      if (introDesc != null && !introDesc.trim().isEmpty()) {
+        final TextView introView = new TextView(this);
+        introView.setText(introDesc.trim());
+        introView.setTextColor(0xFF999999);
+        introView.setTextSize(13f);
+        introView.setMaxLines(4);
+        introView.setEllipsize(TextUtils.TruncateAt.END);
+        introView.setPadding(32, 4, 32, 12);
+        introView.setOnClickListener(new View.OnClickListener() {
+          @Override public void onClick(View v) {
+            boolean folded = introView.getMaxLines() == 4;
+            introView.setMaxLines(folded ? Integer.MAX_VALUE : 4);
+            introView.setEllipsize(folded ? null : TextUtils.TruncateAt.END);
+          }
+        });
+        infoArea.addView(introView);
+      }
+      SpiderLog.log("sniff-intro-fix1 intro source=" + (srcName == null ? 0 : srcName.length())
+          + " descLen=" + (introDesc == null ? 0 : introDesc.length()));
+    }
 
     // --- 详情（只在蜘蛛播放页有）：年份/地区/演员/导演 + 简介 ---
     if (fromSpider) {

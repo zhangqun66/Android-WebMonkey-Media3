@@ -60,6 +60,9 @@ public final class Media3Bridge {
     final String cookie;
     final String title;
     final String poster;
+    final String desc;
+    final String source;
+    final long duration;
     final long position;
 
     try {
@@ -76,6 +79,9 @@ public final class Media3Bridge {
       String jsCookie = o.optString("cookie", "");
       title = o.optString("title", "");
       poster = o.optString("poster", "");
+      desc = o.optString("desc", "");
+      source = o.optString("source", "");
+      duration = o.optLong("dur", 0L);
       position = o.optLong("pos", 0L);
 
       if (uaValue.isEmpty() && webView != null) {
@@ -98,7 +104,7 @@ public final class Media3Bridge {
       activity.runOnUiThread(new Runnable() {
         @Override
         public void run() {
-          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position);
+          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration);
           if (!started) {
             Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
           }
@@ -114,7 +120,7 @@ public final class Media3Bridge {
     activity.runOnUiThread(new Runnable() {
       @Override
       public void run() {
-        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position);
+        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration);
         if (!started) {
           Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
         }

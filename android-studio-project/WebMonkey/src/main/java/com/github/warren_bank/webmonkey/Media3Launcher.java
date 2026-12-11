@@ -21,6 +21,14 @@ public final class Media3Launcher {
   public static boolean launch(Activity activity, String mediaUrl, String pageUrl,
                                String ua, String cookie, String title,
                                String poster, long positionMs) {
+    return launch(activity, mediaUrl, pageUrl, ua, cookie, title, poster, positionMs, null, null, 0L);
+  }
+
+  // sniff-intro-fix1: title/desc/source/duration for intro area
+  public static boolean launch(Activity activity, String mediaUrl, String pageUrl,
+                               String ua, String cookie, String title,
+                               String poster, long positionMs,
+                               String desc, String source, long durationMs) {
     if (activity == null) return false;
 
     String url = (mediaUrl == null) ? "" : mediaUrl.trim();
@@ -36,6 +44,9 @@ public final class Media3Launcher {
       intent.putExtra(Media3PlayerActivity.EXTRA_TITLE, title);
       intent.putExtra(Media3PlayerActivity.EXTRA_POSTER, poster);
       intent.putExtra(Media3PlayerActivity.EXTRA_POSITION, positionMs);
+      intent.putExtra(Media3PlayerActivity.EXTRA_DESC, desc);
+      intent.putExtra(Media3PlayerActivity.EXTRA_SOURCE, source);
+      intent.putExtra(Media3PlayerActivity.EXTRA_DURATION, durationMs);
       activity.startActivity(intent);
       return true;
     } catch (Exception e) {

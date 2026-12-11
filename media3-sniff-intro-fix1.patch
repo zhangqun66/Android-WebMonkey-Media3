@@ -1,0 +1,200 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index 4286c97..2c44d73 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -60,6 +60,9 @@ public final class Media3Bridge {
+     final String cookie;
+     final String title;
+     final String poster;
++    final String desc;
++    final String source;
++    final long duration;
+     final long position;
+ 
+     try {
+@@ -76,6 +79,9 @@ public final class Media3Bridge {
+       String jsCookie = o.optString("cookie", "");
+       title = o.optString("title", "");
+       poster = o.optString("poster", "");
++      desc = o.optString("desc", "");
++      source = o.optString("source", "");
++      duration = o.optLong("dur", 0L);
+       position = o.optLong("pos", 0L);
+ 
+       if (uaValue.isEmpty() && webView != null) {
+@@ -98,7 +104,7 @@ public final class Media3Bridge {
+       activity.runOnUiThread(new Runnable() {
+         @Override
+         public void run() {
+-          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position);
++          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration);
+           if (!started) {
+             Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
+           }
+@@ -114,7 +120,7 @@ public final class Media3Bridge {
+     activity.runOnUiThread(new Runnable() {
+       @Override
+       public void run() {
+-        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position);
++        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration);
+         if (!started) {
+           Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
+         }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+index 2244775..5d886be 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+@@ -21,6 +21,14 @@ public final class Media3Launcher {
+   public static boolean launch(Activity activity, String mediaUrl, String pageUrl,
+                                String ua, String cookie, String title,
+                                String poster, long positionMs) {
++    return launch(activity, mediaUrl, pageUrl, ua, cookie, title, poster, positionMs, null, null, 0L);
++  }
++
++  // sniff-intro-fix1: title/desc/source/duration for intro area
++  public static boolean launch(Activity activity, String mediaUrl, String pageUrl,
++                               String ua, String cookie, String title,
++                               String poster, long positionMs,
++                               String desc, String source, long durationMs) {
+     if (activity == null) return false;
+ 
+     String url = (mediaUrl == null) ? "" : mediaUrl.trim();
+@@ -36,6 +44,9 @@ public final class Media3Launcher {
+       intent.putExtra(Media3PlayerActivity.EXTRA_TITLE, title);
+       intent.putExtra(Media3PlayerActivity.EXTRA_POSTER, poster);
+       intent.putExtra(Media3PlayerActivity.EXTRA_POSITION, positionMs);
++      intent.putExtra(Media3PlayerActivity.EXTRA_DESC, desc);
++      intent.putExtra(Media3PlayerActivity.EXTRA_SOURCE, source);
++      intent.putExtra(Media3PlayerActivity.EXTRA_DURATION, durationMs);
+       activity.startActivity(intent);
+       return true;
+     } catch (Exception e) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 41e68cb..b13821c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -88,6 +88,8 @@ public class Media3PlayerActivity extends Activity {
+   public static final String EXTRA_SUBTITLE       = "media3.subtitle";
+   public static final String EXTRA_POSITION       = "media3.position";
+   public static final String EXTRA_DURATION       = "media3.duration";
++  public static final String EXTRA_DESC           = "media3.desc";
++  public static final String EXTRA_SOURCE         = "media3.source";
+ 
+   // 蜘蛛播放页交过来时带的集信息（和 SpiderMpvPlayerActivity 收的 key 同名），
+   // 用来在“用 mpv 播放”时原样交回去。不是从蜘蛛来的就没有这些 extra。
+@@ -506,6 +508,48 @@ public class Media3PlayerActivity extends Activity {
+     infoLineView.setText("Media3 · 等待起播");
+     infoArea.addView(infoLineView);
+ 
++    // sniff-intro-fix1: 介绍区（嗅探页也有）：来源 + 简介，点简介展开
++    if (!fromSpider) {
++      String srcName = getIntent().getStringExtra(EXTRA_SOURCE);
++      String ref = getIntent().getStringExtra(EXTRA_REFERER);
++      String host = "";
++      try { host = Uri.parse(ref == null || ref.isEmpty() ? mediaUrl : ref).getHost(); } catch (Throwable ignored) {}
++      StringBuilder srcLine = new StringBuilder("来源：");
++      if (srcName != null && !srcName.trim().isEmpty()) srcLine.append(srcName.trim());
++      if (host != null && !host.isEmpty()) {
++        if (srcLine.length() > 3) srcLine.append(" · ");
++        srcLine.append(host);
++      }
++      long durMs = getIntent().getLongExtra(EXTRA_DURATION, 0L);
++      if (durMs > 0) srcLine.append(" · 时长 ").append(fmtDuration(durMs));
++      TextView srcView = new TextView(this);
++      srcView.setText(srcLine.toString());
++      srcView.setTextColor(0xFFBBBBBB);
++      srcView.setTextSize(13f);
++      srcView.setPadding(32, 8, 32, 4);
++      infoArea.addView(srcView);
++      String introDesc = getIntent().getStringExtra(EXTRA_DESC);
++      if (introDesc != null && !introDesc.trim().isEmpty()) {
++        final TextView introView = new TextView(this);
++        introView.setText(introDesc.trim());
++        introView.setTextColor(0xFF999999);
++        introView.setTextSize(13f);
++        introView.setMaxLines(4);
++        introView.setEllipsize(TextUtils.TruncateAt.END);
++        introView.setPadding(32, 4, 32, 12);
++        introView.setOnClickListener(new View.OnClickListener() {
++          @Override public void onClick(View v) {
++            boolean folded = introView.getMaxLines() == 4;
++            introView.setMaxLines(folded ? Integer.MAX_VALUE : 4);
++            introView.setEllipsize(folded ? null : TextUtils.TruncateAt.END);
++          }
++        });
++        infoArea.addView(introView);
++      }
++      SpiderLog.log("sniff-intro-fix1 intro source=" + (srcName == null ? 0 : srcName.length())
++          + " descLen=" + (introDesc == null ? 0 : introDesc.length()));
++    }
++
+     // --- 详情（只在蜘蛛播放页有）：年份/地区/演员/导演 + 简介 ---
+     if (fromSpider) {
+       String meta = buildMetaLine();
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 5158cad..c41571f 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -321,6 +321,43 @@
+       return (now() - st.gestureAt) < 3000;
+     }
+ 
++    // sniff-intro-fix1: page meta / TG message text for intro area
++    function metaVal(sel) {
++      try { var m = document.querySelector(sel); return m ? (m.getAttribute('content') || '').trim() : ''; } catch (e) { return ''; }
++    }
++    function cleanText(t, cap) {
++      return String(t || '').replace(/\s+/g, ' ').trim().slice(0, cap || 800);
++    }
++    function collectIntro(v) {
++      var title = metaVal('meta[property="og:title"]') || metaVal('meta[name="twitter:title"]');
++      var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
++        || metaVal('meta[name="twitter:description"]');
++      var source = metaVal('meta[property="og:site_name"]') || metaVal('meta[name="author"]');
++      try {
++        if (isTg && v && v.closest) {
++          var msg = v.closest('[data-mid], .bubble, .Message, .message, .media-viewer-whole');
++          var mt = msg ? cleanText(msg.innerText || msg.textContent, 800) : '';
++          if (mt && mt.length > desc.length) desc = mt;
++          var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
++          if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);
++          if (!title || /telegram/i.test(title)) title = source || title;
++        }
++      } catch (e) {}
++      if (!desc) {
++        try {
++          var ps = document.querySelectorAll('article p, main p, .description, [class*="desc"]');
++          for (var i = 0; i < ps.length && desc.length < 200; i++) {
++            var pt = cleanText(ps[i].innerText || ps[i].textContent, 400);
++            if (pt.length > 20) desc = desc ? desc + ' ' + pt : pt;
++          }
++        } catch (e) {}
++      }
++      if (!title) {
++        try { var h1 = document.querySelector('h1'); if (h1) title = cleanText(h1.innerText, 120); } catch (e) {}
++      }
++      return { title: cleanText(title, 160), desc: cleanText(desc, 800), source: cleanText(source, 80) };
++    }
++
+     function handoff(v) {
+       // sniff-cdrm-js-fix3: cctv/cntv 不拦 play()，原始网页播放
+       // 照常；原生转发只从嗅探列表/菜单手动触发，失败回网页。
+@@ -339,12 +376,17 @@
+       if (n >= 2) return false;
+       st.tries[url] = n + 1;
+ 
++      var intro = collectIntro(v);
+       var payload = {
+         url: url,
+         page: location.href,
+         ua: navigator.userAgent,
+         cookie: (document.cookie || '').substring(0, 4096),
+-        title: document.title || '',
++        title: intro.title || document.title || '',
++        desc: intro.desc,
++        source: intro.source,
++        vw: v.videoWidth || 0,
++        vh: v.videoHeight || 0,
+         pos: Math.max(0, Math.round((v.currentTime || 0) * 1000)),
+         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
+         poster: isHttp(v.poster) ? v.poster : '',

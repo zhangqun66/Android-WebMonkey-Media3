@@ -55,6 +55,14 @@
     var isTg = /(^|\.)telegram\.org$/i.test(location.hostname || '');
     var RE_AD = /(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$)/i;
     function isAdUrl(u) { return RE_AD.test(String(u || '')); }
+    // tg-dedup-fix1: same docId = same TG video, variants differ
+    // only in size/quality; do not re-notify each variant.
+    function tgDocId(u) {
+      try {
+        var m = decodeURIComponent(String(u || '')).match(/"docid"\s*:\s*"?(\d+)/i);
+        return m ? m[1] : '';
+      } catch (e) { return ''; }
+    }
     function remember(u) {
       // tg-takeover-fix3: WebK getFileURL returns RELATIVE
       // 'stream/<encoded>' / 'hls/<encoded>' (no leading slash,
@@ -70,6 +78,10 @@
       // tg-stream-fix1: TG service-worker stream URL has no media
       // suffix; remember it, page fetch Range can read it.
       if (isTg && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) {
+        var _doc = tgDocId(u);
+        if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
+          st.tgUrlAt = now(); return;
+        }
         var _new = st.tgUrl !== u;
         st.tgUrl = u; st.tgUrlAt = now(); st.tgBlobAt = 0; st.tgBlobUrl = '';
         // tg-takeover-fix1: stream address appearing IS the sniff

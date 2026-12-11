@@ -1,0 +1,75 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 00e35ba..96fcbf6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -76,8 +76,31 @@ public final class Media3Sniffer {
+     }
+   }
+ 
++  // tg-dedup-fix1: TG hls_stream/stream variants of one video
++  // differ only in size/quality fields inside the encoded JSON;
++  // same docId = same video. List showed 4 copies of one episode.
++  private static String tgDocId(String url) {
++    if (url == null || !url.contains("stream/")) return null;
++    try {
++      String d = java.net.URLDecoder.decode(url, "UTF-8");
++      java.util.regex.Matcher m = java.util.regex.Pattern
++              .compile("(?i)\"docid\"\\s*:\\s*\"?([0-9]+)").matcher(d);
++      return m.find() ? m.group(1) : null;
++    } catch (Exception e) { return null; }
++  }
++
++  private static String sameDocUrl(State state, String url) {
++    String doc = tgDocId(url);
++    if (doc == null) return null;
++    for (String u : state.list) {
++      if (!u.equals(url) && doc.equals(tgDocId(u))) return u;
++    }
++    return null;
++  }
++
+   /** 记一条媒体地址进本标签列表（去重、最新在前、超 20 条丢最旧的）。 */
+   private static void noteList(State state, String url) {
++    if (sameDocUrl(state, url) != null) return;
+     state.list.remove(url);
+     // sniff-main-fix2: main candidate stays at head, network
+     // variants queue behind it instead of pushing it down
+@@ -152,6 +175,8 @@ public final class Media3Sniffer {
+           if (u.startsWith("blob:")) { it.remove(); state.meta.remove(u); }
+         }
+       }
++      String sameDoc = sameDocUrl(state, url);
++      if (sameDoc != null) url = sameDoc;
+       state.candidateUrl = url;
+       String[] old = state.meta.get(url);
+       String keepPoster = (poster != null && !poster.isEmpty()) ? poster
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index a61fa3b..715df5c 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -55,6 +55,14 @@
+     var isTg = /(^|\.)telegram\.org$/i.test(location.hostname || '');
+     var RE_AD = /(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice)([./_-]|$)/i;
+     function isAdUrl(u) { return RE_AD.test(String(u || '')); }
++    // tg-dedup-fix1: same docId = same TG video, variants differ
++    // only in size/quality; do not re-notify each variant.
++    function tgDocId(u) {
++      try {
++        var m = decodeURIComponent(String(u || '')).match(/"docid"\s*:\s*"?(\d+)/i);
++        return m ? m[1] : '';
++      } catch (e) { return ''; }
++    }
+     function remember(u) {
+       // tg-takeover-fix3: WebK getFileURL returns RELATIVE
+       // 'stream/<encoded>' / 'hls/<encoded>' (no leading slash,
+@@ -70,6 +78,10 @@
+       // tg-stream-fix1: TG service-worker stream URL has no media
+       // suffix; remember it, page fetch Range can read it.
+       if (isTg && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) {
++        var _doc = tgDocId(u);
++        if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
++          st.tgUrlAt = now(); return;
++        }
+         var _new = st.tgUrl !== u;
+         st.tgUrl = u; st.tgUrlAt = now(); st.tgBlobAt = 0; st.tgBlobUrl = '';
+         // tg-takeover-fix1: stream address appearing IS the sniff

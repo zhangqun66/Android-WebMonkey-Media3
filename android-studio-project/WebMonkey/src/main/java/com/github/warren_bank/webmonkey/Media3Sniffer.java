@@ -76,8 +76,31 @@ public final class Media3Sniffer {
     }
   }
 
+  // tg-dedup-fix1: TG hls_stream/stream variants of one video
+  // differ only in size/quality fields inside the encoded JSON;
+  // same docId = same video. List showed 4 copies of one episode.
+  private static String tgDocId(String url) {
+    if (url == null || !url.contains("stream/")) return null;
+    try {
+      String d = java.net.URLDecoder.decode(url, "UTF-8");
+      java.util.regex.Matcher m = java.util.regex.Pattern
+              .compile("(?i)\"docid\"\\s*:\\s*\"?([0-9]+)").matcher(d);
+      return m.find() ? m.group(1) : null;
+    } catch (Exception e) { return null; }
+  }
+
+  private static String sameDocUrl(State state, String url) {
+    String doc = tgDocId(url);
+    if (doc == null) return null;
+    for (String u : state.list) {
+      if (!u.equals(url) && doc.equals(tgDocId(u))) return u;
+    }
+    return null;
+  }
+
   /** 记一条媒体地址进本标签列表（去重、最新在前、超 20 条丢最旧的）。 */
   private static void noteList(State state, String url) {
+    if (sameDocUrl(state, url) != null) return;
     state.list.remove(url);
     // sniff-main-fix2: main candidate stays at head, network
     // variants queue behind it instead of pushing it down
@@ -152,6 +175,8 @@ public final class Media3Sniffer {
           if (u.startsWith("blob:")) { it.remove(); state.meta.remove(u); }
         }
       }
+      String sameDoc = sameDocUrl(state, url);
+      if (sameDoc != null) url = sameDoc;
       state.candidateUrl = url;
       String[] old = state.meta.get(url);
       String keepPoster = (poster != null && !poster.isEmpty()) ? poster

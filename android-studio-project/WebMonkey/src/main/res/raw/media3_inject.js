@@ -111,6 +111,17 @@
             // only a duration (rawLen=6 log); caption below the grid
             // is in albumRaw. Parse that for title/desc, else intent
             // desc stays empty and player shows 暂无简介.
+            // sniff-album-intro-fix6: parseCatalog turns that bare
+            // duration into a non-empty desc ("48:38"), which then
+            // blocked the album caption merge below (own desc
+            // non-empty + no title match) even though fix5 log
+            // hit1 cap1683 had the full 名称/演员 caption. A bare
+            // duration/glyph is not an intro: clear it so the
+            // same-meta album caption fills title/desc. Real own
+            // intro text is untouched (anti-串 guard unchanged).
+            if (/^\d{1,2}:\d{2}(:\d{2})?$/.test((cat.desc || '').trim())
+                || stripViewerText(cat.desc || '').length < 10)
+              cat.desc = '';
             if (_album && _album.raw
                 && stripViewerText(_album.raw).length
                      > stripViewerText(raw).length) {
@@ -1012,6 +1023,45 @@
               if (_intro2.poster && !pend.payload.poster)
                 pend.payload.poster = _intro2.poster;
             }
+            // sniff-album-intro-fix6: intent already captured the
+            // album caption (fix5 log hit1 cap1683 名称/演员) but
+            // payload still launched descLen=1 titleLen=1: the
+            // frozen payload / collectIntro path never received
+            // it. Transfer only: same fresh intent (seq match or
+            // pending epSwitch) + title guard, parse its
+            // albumRaw/desc into payload when longer. Identity,
+            // episodes, launch timing untouched.
+            try {
+              var _it6 = st.tgIntent;
+              var _same6 = !!(_it6 && (now() - _it6.at) < 120000
+                && ((pend.seq && (_it6.seq || 0) === pend.seq)
+                    || (st.epSwitch
+                        && (now() - st.epSwitch.at) < 120000)));
+              var _cap6 = _same6
+                ? (_it6.albumRaw || _it6.desc || '') : '';
+              if (_cap6 && stripViewerText(_cap6).length >= 30
+                  && introTextMatchesTitle(_cap6,
+                       pend.payload.title || '')) {
+                var _cat6 = parseCatalog(_cap6, '', _cap6);
+                if ((_cat6.desc || '').length
+                      > (pend.payload.desc || '').length)
+                  pend.payload.desc = _cat6.desc;
+                if (_cat6.title
+                    && (stripViewerText(pend.payload.title || '')
+                          .length < 2
+                        || introTitlesMatch(_cat6.title,
+                             pend.payload.title)))
+                  pend.payload.title = _cat6.title;
+                // placeholder episodes carry the same intro
+                if (_intro2) {
+                  if ((pend.payload.desc || '').length
+                        > (_intro2.desc || '').length)
+                    _intro2.desc = pend.payload.desc;
+                  if (pend.payload.title)
+                    _intro2.title = pend.payload.title;
+                }
+              }
+            } catch (e) {}
             var _eps2 = collectEps(pend.payload.url, _intro2 || {
               title: pend.payload.title, desc: pend.payload.desc,
               source: pend.payload.source });
@@ -1023,10 +1073,15 @@
               ? String(st.tgIntent.albumMids[st.tgCurOrd] || '')
               : (pend.payload.curMid || '');
             if (api.sniffDiag) api.sniffDiag(
-              'sniff-meta-intro-fix1 direct refresh descLen='
+              'sniff-album-intro-fix6 direct refresh descLen='
               + (pend.payload.desc || '').length
+              + ' title=[' + (pend.payload.title || '') + ']'
+              + ' descHead=['
+              + String(pend.payload.desc || '')
+                  .replace(/\s+/g, ' ').slice(0, 80) + ']'
               + ' eps=' + (pend.payload.eps || []).length
-              + ' sniff-album-fix5 ' + (st._epsDiag || ''));
+              + ' sniff-meta-intro-fix1 sniff-album-fix5 '
+              + (st._epsDiag || ''));
           } catch (e) {}
           try {
             if (api.sniffDiag) api.sniffDiag(

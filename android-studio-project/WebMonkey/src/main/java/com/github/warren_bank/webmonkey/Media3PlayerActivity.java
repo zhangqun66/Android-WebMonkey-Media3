@@ -205,8 +205,9 @@ public class Media3PlayerActivity extends Activity {
   private LinearLayout infoArea;
   private ScrollView infoScroll;
   private TextView titleView;
-  private Button btnPip;      // 小窗（播放器内图标，对齐影视页）
-  private Button btnSettings; // ⚙ 设置（播放器内图标，其余功能都在弹窗里）
+  private TextView btnPip;      // ❐ 小窗（并进现有控制条，对齐影视页）
+  private TextView btnSettings; // ⚙ 设置（并进现有控制条，其余功能都在弹窗里）
+  private TextView btnAspect;   // 比例快捷图标（同影视页控制条末尾）
   private TextView infoLineView; // 分辨率/时长/引擎一行
   private float playbackSpeed = 1.0f;
   private boolean inPip = false;
@@ -377,18 +378,13 @@ public class Media3PlayerActivity extends Activity {
       }
     });
 
-    // sniff-player-align-fix1: like spider player, only icon buttons
-    // inside the player (settings top-left, pip top-right); quality,
-    // speed, aspect, background, info and mpv live in settings dialog.
-    btnSettings = makeOverlayIcon("⚙", Gravity.TOP | Gravity.START);
-    btnSettings.setOnClickListener(new View.OnClickListener() {
-      @Override public void onClick(View v) { showSettingsDialog(); }
-    });
-    btnPip = makeOverlayIcon("❐", Gravity.TOP | Gravity.END);
-    btnPip.setOnClickListener(new View.OnClickListener() {
-      @Override public void onClick(View v) { enterPip(); }
-    });
-    SpiderLog.log("sniff-player-align-fix1 overlay settings+pip, rest in settings");
+    // sniff-player-align-fix2: merge shortcut icons into the existing
+    // PlayerView controller bottom bar (same row/order/style as spider
+    // player: ... [⚙][fullscreen][❐][aspect]), visible in window mode
+    // too, not a separate top overlay only seen in fullscreen. Rest
+    // (quality/speed/background/info/mpv) stays in settings dialog.
+    addControllerIcons();
+    playerView.showController();
 
     // --- 下：信息区（标题 + 功能按钮行）---
     infoArea = new LinearLayout(this);
@@ -589,24 +585,71 @@ public class Media3PlayerActivity extends Activity {
 
   }
 
-  /** 播放器内图标按钮（对齐影视页控制条图标，无按钮框文字行）。 */
-  private Button makeOverlayIcon(String text, int gravity) {
-    Button b = new Button(this);
-    b.setText(text);
-    b.setTextSize(18f);
-    b.setTextColor(Color.WHITE);
-    b.setBackgroundColor(0x66000000);
-    b.setPadding(dp(12), dp(4), dp(12), dp(4));
-    b.setMinWidth(0);
-    b.setMinimumWidth(0);
-    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-      ViewGroup.LayoutParams.WRAP_CONTENT,
-      ViewGroup.LayoutParams.WRAP_CONTENT, gravity);
-    lp.topMargin = dp(8);
-    lp.leftMargin = dp(8);
-    lp.rightMargin = dp(8);
-    videoContainer.addView(b, lp);
-    return b;
+  /** 控制条快捷图标样式：同影视页 makeIcon（透明底、白字、无按钮框）。 */
+  private TextView makeControllerIcon(String text) {
+    TextView tv = new TextView(this);
+    tv.setText(text);
+    tv.setTextSize(20f);
+    tv.setTextColor(Color.WHITE);
+    tv.setBackgroundColor(0x00000000);
+    tv.setGravity(Gravity.CENTER);
+    tv.setMinWidth(dp(36));
+    tv.setPadding(dp(8), dp(4), dp(8), dp(4));
+    return tv;
+  }
+
+  private String aspectLabel() {
+    return resizeMode == RESIZE_FILL ? "铺满"
+        : resizeMode == RESIZE_ZOOM ? "裁剪" : "适应";
+  }
+
+  /** 把 ⚙/❐/比例并进 PlayerView 现有底部控制条（全屏按钮两侧）。 */
+  private void addControllerIcons() {
+    btnSettings = makeControllerIcon("⚙");
+    btnSettings.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { showSettingsDialog(); }
+    });
+    btnPip = makeControllerIcon("❐");
+    btnPip.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { enterPip(); }
+    });
+    btnAspect = makeControllerIcon(aspectLabel());
+    btnAspect.setTextSize(13f);
+    btnAspect.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { cycleResizeMode(); }
+    });
+    try {
+      int barId = getResources().getIdentifier(
+          "exo_bottom_bar", "id", getPackageName());
+      int fsId = getResources().getIdentifier(
+          "exo_fullscreen", "id", getPackageName());
+      View barView = barId > 0 ? playerView.findViewById(barId) : null;
+      if (barView instanceof LinearLayout) {
+        LinearLayout bar = (LinearLayout) barView;
+        int fsIndex = bar.getChildCount();
+        for (int i = 0; i < bar.getChildCount(); i++) {
+          if (bar.getChildAt(i).getId() == fsId) { fsIndex = i; break; }
+        }
+        bar.addView(btnSettings, fsIndex);
+        bar.addView(btnPip, fsIndex + 2);
+        bar.addView(btnAspect, fsIndex + 3);
+        SpiderLog.log("sniff-player-align-fix2 icons merged into controller bar");
+        return;
+      }
+    } catch (Throwable e) {
+      SpiderLog.log("sniff-player-align-fix2 controller merge fail err=" + e);
+    }
+    // Fallback only if controller layout changes: bottom overlay row.
+    LinearLayout row = new LinearLayout(this);
+    row.setOrientation(LinearLayout.HORIZONTAL);
+    row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+    row.addView(btnSettings);
+    row.addView(btnPip);
+    row.addView(btnAspect);
+    videoContainer.addView(row, new FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+    SpiderLog.log("sniff-player-align-fix2 icons fallback overlay row");
   }
 
   /** 默认窗口高度：16:9。拿到视频真实尺寸后按比例重算（updateVideoWindowHeight）。 */
@@ -697,6 +740,7 @@ public class Media3PlayerActivity extends Activity {
       if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
       if (btnSettings != null) btnSettings.setVisibility(View.GONE);
       if (btnPip != null) btnPip.setVisibility(View.GONE);
+      if (btnAspect != null) btnAspect.setVisibility(View.GONE);
       if (videoContainer != null) {
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
         lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -708,6 +752,7 @@ public class Media3PlayerActivity extends Activity {
       // 出小窗：按钮回来；全屏就保持全屏，窗口就恢复窗口高度和信息区。
       if (btnSettings != null) btnSettings.setVisibility(View.VISIBLE);
       if (btnPip != null) btnPip.setVisibility(View.VISIBLE);
+      if (btnAspect != null) btnAspect.setVisibility(View.VISIBLE);
       if (isFullscreen) {
         if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
         if (videoContainer != null) {
@@ -772,6 +817,7 @@ public class Media3PlayerActivity extends Activity {
     } else {
       label = "适应";
     }
+    if (btnAspect != null) btnAspect.setText(aspectLabel());
     Toast.makeText(this, "画面：" + label, Toast.LENGTH_SHORT).show();
   }
 
@@ -812,6 +858,7 @@ public class Media3PlayerActivity extends Activity {
       }
       resizeMode = RESIZE_FILL;
       playerView.setResizeMode(RESIZE_FILL);
+      if (btnAspect != null) btnAspect.setText(aspectLabel());
       applyImmersiveMode();
       Toast.makeText(this, "全屏", Toast.LENGTH_SHORT).show();
     } else {
@@ -819,6 +866,7 @@ public class Media3PlayerActivity extends Activity {
       updateVideoWindowHeight();
       resizeMode = RESIZE_FIT;
       playerView.setResizeMode(RESIZE_FIT);
+      if (btnAspect != null) btnAspect.setText(aspectLabel());
       setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
       exitImmersiveMode();
       Toast.makeText(this, "原始比例", Toast.LENGTH_SHORT).show();

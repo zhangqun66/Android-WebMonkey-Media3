@@ -482,7 +482,11 @@
         // Coalesce rapid taps, give the page a moment to start
         // downloading, and mute instead of pausing so the SW
         // keeps fetching. One launch per burst, latest tap wins.
-        if (st.directLastAt && (t - st.directLastAt) < 20000) return false;
+        // sniff-direct-fix3: no global cooldown here. It blocked
+        // the second tapped video (notify dedupe then suppresses
+        // re-notify for 120s, so direct never recovered). The
+        // 2.5s pending timer already coalesces rapid taps and
+        // the per-url check above stops relaunching the same one.
         st.directPending = { payload: payload, v: v };
         if (st.directTimer) return true;
         st.directTimer = setTimeout(function () {

@@ -48,6 +48,17 @@ public final class Media3Bridge {
     }
   }
 
+  // sniff-direct-fix1: live-read so toggling the menu switch takes
+  // effect on the already-injected page without a reload.
+  @JavascriptInterface
+  public boolean directPlay() {
+    try {
+      return SettingsUtils.isSniffDirectPlay(activity);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   /**
    * @return "ok" when the player activity was started, otherwise a short reason.
    */

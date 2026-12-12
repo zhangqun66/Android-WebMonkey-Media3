@@ -236,6 +236,8 @@
   <!-- Media3 player menu -->
   <string name="menu_media3_play">Play with Media3</string>
   <string name="menu_media3_sniff_list">嗅探到的视频</string>
+  <string translatable="false" name="pref_sniff_direct_key">pref_sniff_direct_play</string>
+  <string name="menu_sniff_direct">点视频直达嗅探播放</string>
   <string name="menu_media3_play_nothing">No video address found on this page</string>
   <string name="menu_media3_play_failed">Cannot start the Media3 player</string>
 

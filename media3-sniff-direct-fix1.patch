@@ -1,0 +1,190 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index d0edb37..6164724 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1355,6 +1355,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_media3_sniff_list) {
+       showSniffList();
+       return true;
++    } else if (item.getItemId() == R.id.menu_sniff_direct) {
++      toggleSniffDirectPlay();
++      return true;
+     } else if (item.getItemId() == R.id.menu_settings) {
+       Intent in = new Intent(BrowserActivity_Base.this, SettingsActivity.class);
+       startActivity(in);
+@@ -1582,6 +1585,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+               sniffItem.setTitle(getString(R.string.menu_media3_sniff_list) + " (" + sniffCount + ")");
+             }
+             SpiderLog.log("sniff-entry-fix1 menu top sniff count=" + sniffCount);
++            MenuItem directItem = popup.getMenu().findItem(R.id.menu_sniff_direct);
++            if (directItem != null) {
++              directItem.setChecked(SettingsUtils.isSniffDirectPlay(BrowserActivity_Base.this));
++            }
+           } catch (Throwable ignored) {}
+           // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
+           try {
+@@ -1923,6 +1930,22 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    * UA 选择上面的一层——开着用桌面 UA + 宽视口，关掉恢复设置页选
+    * 的 UA（不冲掉）。切换后刷新当前页看排版变化，重启应用保持。
+    */
++  // sniff-direct-fix1: 点视频直达嗅探播放开关。注入脚本每次接管
++  // 都现读桥 directPlay(),切换不用刷新页面;关掉回到提示+列表。
++  private void toggleSniffDirectPlay() {
++    try {
++      boolean direct = !SettingsUtils.isSniffDirectPlay(this);
++      SettingsUtils.setSniffDirectPlay(this, direct);
++      SpiderLog.log("sniff-direct-fix1 direct play " + (direct ? "on" : "off"));
++      Toast.makeText(this, direct
++              ? "已开：点页面视频直接进嗅探播放"
++              : "已关：嗅探只提示，点列表播放",
++              Toast.LENGTH_SHORT).show();
++    } catch (Throwable e) {
++      Toast.makeText(this, "直达嗅探播放切换失败", Toast.LENGTH_SHORT).show();
++    }
++  }
++
+   private void toggleDesktopMode() {
+     try {
+       boolean desktop = !SettingsUtils.isDesktopMode(this);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index 05b1eb0..a5f7f84 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -48,6 +48,17 @@ public final class Media3Bridge {
+     }
+   }
+ 
++  // sniff-direct-fix1: live-read so toggling the menu switch takes
++  // effect on the already-injected page without a reload.
++  @JavascriptInterface
++  public boolean directPlay() {
++    try {
++      return SettingsUtils.isSniffDirectPlay(activity);
++    } catch (Exception e) {
++      return false;
++    }
++  }
++
+   /**
+    * @return "ok" when the player activity was started, otherwise a short reason.
+    */
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+index ff97c75..96b0f41 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+@@ -308,6 +308,24 @@ public class SettingsUtils {
+     return prefs.getBoolean(pref_key, val_default);
+   }
+ 
++  // sniff-direct-fix1: 点页面视频直达嗅探 media3 播放界面开关
++  // (浏览器菜单一级勾选)。默认关 = 现在的提示+嗅探列表手动点播;
++  // 开 = 点击的视频一嗅到就直接进嗅探播放界面。独立偏好,不动
++  // media3 enabled/autoplay 两项原有语义。
++  public static boolean isSniffDirectPlay(Context context) {
++    String pref_key = context.getString(R.string.pref_sniff_direct_key);
++
++    return getPrefs(context).getBoolean(pref_key, false);
++  }
++
++  public static void setSniffDirectPlay(Context context, boolean enabled) {
++    SharedPreferences.Editor editor = getPrefsEditor(context);
++    String pref_key = context.getString(R.string.pref_sniff_direct_key);
++
++    editor.putBoolean(pref_key, enabled);
++    editor.commit();
++  }
++
+   // --------------------
+ 
+   // 桌面版一键开关（浏览器 ⋮ 菜单）：独立布尔偏好，是盖在设置页 UA
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 2eeedb8..e7e116f 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -9,6 +9,11 @@
+     <item
+         android:id="@+id/menu_media3_play"
+         android:title="@string/menu_media3_play" />
++    <!-- sniff-direct-fix1: 开=点页面视频直接进嗅探 media3 界面 -->
++    <item
++        android:id="@+id/menu_sniff_direct"
++        android:title="@string/menu_sniff_direct"
++        android:checkable="true" />
+     <item
+         android:id="@+id/menu_new_tab"
+         android:title="@string/menu_new_tab" />
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 92b1e25..73852f2 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -463,6 +463,27 @@
+       return '';
+     }
+ 
++    // sniff-direct-fix1: menu switch, live-read via bridge so
++    // toggling needs no page reload. On = tapped video goes
++    // straight to the sniff media3 player; off = hint + list.
++    function directOn() {
++      try { return !!(api.directPlay && api.directPlay()); }
++      catch (e) { return false; }
++    }
++    function maybeDirect(payload, v) {
++      try {
++        if (!directOn() || !payload || !payload.url) return false;
++        st.directLaunched = st.directLaunched || {};
++        var t = now(), prev = st.directLaunched[payload.url];
++        if (prev && (t - prev) < 120000) return false;
++        var r = api.play ? api.play(JSON.stringify(payload)) : '';
++        if (r !== 'ok') return false;
++        st.directLaunched[payload.url] = t;
++        try { if (v && v.pause) v.pause(); } catch (e) {}
++        return true;
++      } catch (e) { return false; }
++    }
++
+     function userWants() {
+       try {
+         if (navigator.userActivation && navigator.userActivation.isActive) return true;
+@@ -819,7 +840,13 @@
+         st.notified[url] = { t: t, dur: payload.dur, descLen: (payload.desc || '').length };
+         var r = '';
+         try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
+-        if (r === 'ok') { st.last = url; st.lastTs = t; return true; }
++        if (r === 'ok') {
++          st.last = url; st.lastTs = t;
++          // sniff-direct-fix1: first sniff of the tapped TG video
++          // goes straight to the player; updates never relaunch.
++          if (!prevN) maybeDirect(payload, v);
++          return true;
++        }
+         return false;
+       } catch (e) { return false; }
+     }
+@@ -897,7 +924,13 @@
+       // sniff list manually to play in media3.
+       var r = '';
+       try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
+-      if (r === 'ok') { st.last = url; st.lastTs = t; }
++      if (r === 'ok') {
++        st.last = url; st.lastTs = t;
++        // sniff-direct-fix1: only a video the user just tapped
++        // (fresh gesture) launches directly; autoplay/poll
++        // discoveries stay hint-only even with the switch on.
++        if (!prevN && userWants()) return maybeDirect(payload, v);
++      }
+       return false;
+     }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index fc1e20e..a817f09 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -236,6 +236,8 @@
+   <!-- Media3 player menu -->
+   <string name="menu_media3_play">Play with Media3</string>
+   <string name="menu_media3_sniff_list">嗅探到的视频</string>
++  <string translatable="false" name="pref_sniff_direct_key">pref_sniff_direct_play</string>
++  <string name="menu_sniff_direct">点视频直达嗅探播放</string>
+   <string name="menu_media3_play_nothing">No video address found on this page</string>
+   <string name="menu_media3_play_failed">Cannot start the Media3 player</string>
+ 

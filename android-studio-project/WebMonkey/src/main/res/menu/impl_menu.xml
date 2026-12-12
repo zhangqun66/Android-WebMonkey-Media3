@@ -9,6 +9,11 @@
     <item
         android:id="@+id/menu_media3_play"
         android:title="@string/menu_media3_play" />
+    <!-- sniff-direct-fix1: 开=点页面视频直接进嗅探 media3 界面 -->
+    <item
+        android:id="@+id/menu_sniff_direct"
+        android:title="@string/menu_sniff_direct"
+        android:checkable="true" />
     <item
         android:id="@+id/menu_new_tab"
         android:title="@string/menu_new_tab" />

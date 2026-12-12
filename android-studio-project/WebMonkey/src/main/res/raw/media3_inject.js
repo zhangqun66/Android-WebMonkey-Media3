@@ -463,6 +463,27 @@
       return '';
     }
 
+    // sniff-direct-fix1: menu switch, live-read via bridge so
+    // toggling needs no page reload. On = tapped video goes
+    // straight to the sniff media3 player; off = hint + list.
+    function directOn() {
+      try { return !!(api.directPlay && api.directPlay()); }
+      catch (e) { return false; }
+    }
+    function maybeDirect(payload, v) {
+      try {
+        if (!directOn() || !payload || !payload.url) return false;
+        st.directLaunched = st.directLaunched || {};
+        var t = now(), prev = st.directLaunched[payload.url];
+        if (prev && (t - prev) < 120000) return false;
+        var r = api.play ? api.play(JSON.stringify(payload)) : '';
+        if (r !== 'ok') return false;
+        st.directLaunched[payload.url] = t;
+        try { if (v && v.pause) v.pause(); } catch (e) {}
+        return true;
+      } catch (e) { return false; }
+    }
+
     function userWants() {
       try {
         if (navigator.userActivation && navigator.userActivation.isActive) return true;
@@ -819,7 +840,13 @@
         st.notified[url] = { t: t, dur: payload.dur, descLen: (payload.desc || '').length };
         var r = '';
         try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
-        if (r === 'ok') { st.last = url; st.lastTs = t; return true; }
+        if (r === 'ok') {
+          st.last = url; st.lastTs = t;
+          // sniff-direct-fix1: first sniff of the tapped TG video
+          // goes straight to the player; updates never relaunch.
+          if (!prevN) maybeDirect(payload, v);
+          return true;
+        }
         return false;
       } catch (e) { return false; }
     }
@@ -897,7 +924,13 @@
       // sniff list manually to play in media3.
       var r = '';
       try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
-      if (r === 'ok') { st.last = url; st.lastTs = t; }
+      if (r === 'ok') {
+        st.last = url; st.lastTs = t;
+        // sniff-direct-fix1: only a video the user just tapped
+        // (fresh gesture) launches directly; autoplay/poll
+        // discoveries stay hint-only even with the switch on.
+        if (!prevN && userWants()) return maybeDirect(payload, v);
+      }
       return false;
     }
 

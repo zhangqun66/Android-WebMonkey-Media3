@@ -1355,6 +1355,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_media3_sniff_list) {
       showSniffList();
       return true;
+    } else if (item.getItemId() == R.id.menu_sniff_direct) {
+      toggleSniffDirectPlay();
+      return true;
     } else if (item.getItemId() == R.id.menu_settings) {
       Intent in = new Intent(BrowserActivity_Base.this, SettingsActivity.class);
       startActivity(in);
@@ -1582,6 +1585,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
               sniffItem.setTitle(getString(R.string.menu_media3_sniff_list) + " (" + sniffCount + ")");
             }
             SpiderLog.log("sniff-entry-fix1 menu top sniff count=" + sniffCount);
+            MenuItem directItem = popup.getMenu().findItem(R.id.menu_sniff_direct);
+            if (directItem != null) {
+              directItem.setChecked(SettingsUtils.isSniffDirectPlay(BrowserActivity_Base.this));
+            }
           } catch (Throwable ignored) {}
           // 旧英文 Browse/List Scripts 入口藏起来，插件管理走中文「插件」。
           try {
@@ -1923,6 +1930,22 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
    * UA 选择上面的一层——开着用桌面 UA + 宽视口，关掉恢复设置页选
    * 的 UA（不冲掉）。切换后刷新当前页看排版变化，重启应用保持。
    */
+  // sniff-direct-fix1: 点视频直达嗅探播放开关。注入脚本每次接管
+  // 都现读桥 directPlay(),切换不用刷新页面;关掉回到提示+列表。
+  private void toggleSniffDirectPlay() {
+    try {
+      boolean direct = !SettingsUtils.isSniffDirectPlay(this);
+      SettingsUtils.setSniffDirectPlay(this, direct);
+      SpiderLog.log("sniff-direct-fix1 direct play " + (direct ? "on" : "off"));
+      Toast.makeText(this, direct
+              ? "已开：点页面视频直接进嗅探播放"
+              : "已关：嗅探只提示，点列表播放",
+              Toast.LENGTH_SHORT).show();
+    } catch (Throwable e) {
+      Toast.makeText(this, "直达嗅探播放切换失败", Toast.LENGTH_SHORT).show();
+    }
+  }
+
   private void toggleDesktopMode() {
     try {
       boolean desktop = !SettingsUtils.isDesktopMode(this);

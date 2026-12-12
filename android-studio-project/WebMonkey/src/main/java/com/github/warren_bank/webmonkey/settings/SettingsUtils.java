@@ -308,6 +308,24 @@ public class SettingsUtils {
     return prefs.getBoolean(pref_key, val_default);
   }
 
+  // sniff-direct-fix1: 点页面视频直达嗅探 media3 播放界面开关
+  // (浏览器菜单一级勾选)。默认关 = 现在的提示+嗅探列表手动点播;
+  // 开 = 点击的视频一嗅到就直接进嗅探播放界面。独立偏好,不动
+  // media3 enabled/autoplay 两项原有语义。
+  public static boolean isSniffDirectPlay(Context context) {
+    String pref_key = context.getString(R.string.pref_sniff_direct_key);
+
+    return getPrefs(context).getBoolean(pref_key, false);
+  }
+
+  public static void setSniffDirectPlay(Context context, boolean enabled) {
+    SharedPreferences.Editor editor = getPrefsEditor(context);
+    String pref_key = context.getString(R.string.pref_sniff_direct_key);
+
+    editor.putBoolean(pref_key, enabled);
+    editor.commit();
+  }
+
   // --------------------
 
   // 桌面版一键开关（浏览器 ⋮ 菜单）：独立布尔偏好，是盖在设置页 UA

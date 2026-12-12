@@ -35,8 +35,8 @@ public final class Media3Launcher {
 
   // sniff-eps-display-fix1: eps rows [url,title,desc,source,durMs,
   // poster] are a read-only snapshot of the sniff list at launch;
-  // the player only displays them as a 分集 row. Every existing extra stays exactly as before (SINGLE_TOP
-  // added by sniff-album-fix11,
+  // the player only displays them as a 分集 row. Launch flags and
+  // every existing extra stay exactly as before (no SINGLE_TOP,
   // no merge, no rotation change).
   public static boolean launch(Activity activity, String mediaUrl, String pageUrl,
                                String ua, String cookie, String title,
@@ -51,14 +51,6 @@ public final class Media3Launcher {
 
     try {
       Intent intent = new Intent(activity, Media3PlayerActivity.class);
-      // sniff-album-fix11: one player interface only. Direct
-      // launch, list play and placeholder sim-click sniff can
-      // all launch for consecutive videos; without SINGLE_TOP
-      // each stacked a new player Activity (two interfaces,
-      // back revealed the old one). Reuse the top player and
-      // let onNewIntent replace the video in place. Sniff
-      // candidate/notify/relay logic untouched.
-      intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
       intent.putExtra(Media3PlayerActivity.EXTRA_URL, url);
       intent.putExtra(Media3PlayerActivity.EXTRA_REFERER, pageUrl);
       intent.putExtra(Media3PlayerActivity.EXTRA_USER_AGENT, ua);

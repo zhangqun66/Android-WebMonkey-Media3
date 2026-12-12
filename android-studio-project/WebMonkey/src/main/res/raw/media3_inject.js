@@ -42,12 +42,6 @@
             // sniff-tags-fix1: raw is THIS tapped message only;
             // keep it so tags/intro never come from another message.
             var _mid = msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '';
-            // sniff-album-fix9: our own simulated tile click (to
-            // make the web page load the already-sniffed video)
-            // must not reset intent or exclude its docId. Sniff
-            // candidate/notify logic itself is unchanged.
-            if (st.simClickAt && (now() - st.simClickAt) < 3000
-                && _mid && _mid === st.simClickMid) return;
             var _prev = st.tgIntent;
             // sniff-album-fix1: album caption lives in the tapped
             // bubble below the grid; tapping play inside the media
@@ -613,45 +607,9 @@
               }
             } catch (e) {}
           }
-          if (!ready) {
-            st.directTries = (st.directTries || 0) + 1;
-            // sniff-album-fix9: log 18:35 notify durMs=0, page
-            // video never ready, direct launched at the cap
-            // anyway and relay fetch start=0 aborted: the web
-            // page had only preloaded the address, never loaded
-            // the video, so the SW served nothing. Simulate a
-            // click on the current album tile so the web page
-            // loads it, then the existing sniff/direct path
-            // launches once ready. Candidate/notify untouched.
-            if (st.directTries === 3 && !pend.simClicked) {
-              try {
-                var _it9 = st.tgIntent || {};
-                var _mid9 = (_it9.albumMids && pend.payload.curOrd >= 0)
-                  ? _it9.albumMids[pend.payload.curOrd] : '';
-                if (!_mid9) _mid9 = _it9.mid || '';
-                var _el9 = _mid9 ? document.querySelector(
-                  '[data-mid="' + _mid9 + '"]') : null;
-                if (_el9) {
-                  pend.simClicked = true;
-                  st.simClickMid = _mid9; st.simClickAt = now();
-                  var _t9 = _el9.querySelector('video,img,canvas') || _el9;
-                  try { _t9.scrollIntoView({block:'center'}); } catch (e) {}
-                  ['pointerdown','mousedown','mouseup','click']
-                    .forEach(function (n) { try {
-                      _t9.dispatchEvent(new MouseEvent(n,
-                        {bubbles:true, cancelable:true}));
-                    } catch (e) {} });
-                  try { _t9.click(); } catch (e) {}
-                  if (api.sniffDiag) api.sniffDiag(
-                    'sniff-album-fix9 sim click tile tries='
-                    + st.directTries);
-                }
-              } catch (e) {}
-            }
-            if (st.directTries < (pend.simClicked ? 35 : 15)) {
-              st.directTimer = setTimeout(directTick, 1000);
-              return;
-            }
+          if (!ready && (st.directTries = (st.directTries || 0) + 1) < 15) {
+            st.directTimer = setTimeout(directTick, 1000);
+            return;
           }
           st.directPending = null;
           // sniff-intro-eps-fix3: payload was frozen at first

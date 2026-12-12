@@ -1,0 +1,286 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index ddd2440..d57b22a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -126,7 +126,7 @@ public final class Media3Bridge {
+     // arrive as placeholder rows (url empty, tile mid set). Merge
+     // them by grid index so 分集 shows the whole album; tapping
+     // one clicks that tile in the page to load its address.
+-    mergePlaceholders(eps, epsJson, url, curOrd);
++    mergePlaceholders(eps, epsJson);
+     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
+     // sniff-intro-eps-fix3: direct payload may carry empty desc
+     // while sniff meta/eps row already has the caption; never
+@@ -253,77 +253,51 @@ public final class Media3Bridge {
+     } catch (Exception e) { return "bad-payload"; }
+   }
+ 
+-  // sniff-album-fix10: one meta, one 分集 set. Display rebuild
+-  // only: episodes are exactly the slots named by THIS launch
+-  // payload (real sibling rows + placeholder tile rows) plus
+-  // the current row. Rows sniffed from earlier metas never
+-  // enter the display, so 分集 cannot accumulate across metas
+-  // or clicks. The sniff list itself is not deleted or
+-  // changed; candidate/notify/direct/relay logic untouched.
+-  // Tapping a placeholder still simulates the tile click in
+-  // the page, then the existing sniff path plays it.
++  // sniff-album-fix6: insert placeholder album rows (no address
++  // yet) into the snapshot in grid order. Display rows only:
++  // sniff list/candidate/notify logic untouched.
+   private void mergePlaceholders(java.util.ArrayList<String[]> eps,
+-                                 String epsJson, String currentUrl,
+-                                 int curOrd) {
++                                 String epsJson) {
+     try {
+-      if (eps == null) return;
+-      JSONArray arr = (epsJson == null || epsJson.isEmpty())
+-              ? new JSONArray() : new JSONArray(epsJson);
+-      java.util.TreeMap<Integer, String[]> byOrd =
+-              new java.util.TreeMap<Integer, String[]>();
++      if (eps == null || epsJson == null || epsJson.isEmpty()) return;
++      JSONArray arr = new JSONArray(epsJson);
++      int merged = 0;
+       for (int i = 0; i < arr.length() && i < 11; i++) {
+         JSONObject e = arr.optJSONObject(i);
+         if (e == null) continue;
+-        int ord = e.optInt("ord", -1);
+-        if (ord < 0) continue;
+         String u = e.optString("url", "");
+         String mid = e.optString("mid", "");
+-        if (u.isEmpty() && mid.isEmpty()) continue;
+-        if (u.startsWith("blob:")) continue;
+-        String[] row = new String[]{u, e.optString("title", ""),
++        int ord = e.optInt("ord", -1);
++        if (!u.isEmpty() || mid.isEmpty() || ord < 0) continue;
++        boolean dup = false;
++        for (String[] r : eps) {
++          if (r.length > 7 && mid.equals(r[7])) { dup = true; break; }
++          try {
++            if (r.length > 6 && Integer.parseInt(r[6]) == ord) {
++              dup = true; break;
++            }
++          } catch (Exception ignored) {}
++        }
++        if (dup) continue;
++        String[] row = new String[]{"", e.optString("title", ""),
+                 e.optString("desc", ""), e.optString("source", ""),
+                 String.valueOf(e.optLong("dur", 0L)),
+                 e.optString("poster", ""), String.valueOf(ord), mid};
+-        String[] old = byOrd.get(Integer.valueOf(ord));
+-        // one row per slot: a real address wins over a
+-        // placeholder for the same slot in this payload.
+-        if (old == null
+-                || ((old[0] == null || old[0].isEmpty())
+-                    && !u.isEmpty())) {
+-          byOrd.put(Integer.valueOf(ord), row);
+-        }
+-      }
+-      // current row from the snapshot (display text already
+-      // filled from this payload); synthesize a bare row when
+-      // the candidate is not in the sniff list yet.
+-      String[] cur = null;
+-      for (String[] r : eps) {
+-        if (currentUrl != null && currentUrl.equals(r[0])) {
+-          cur = r.clone();
+-          break;
+-        }
+-      }
+-      if (cur == null && currentUrl != null && !currentUrl.isEmpty()) {
+-        cur = new String[]{currentUrl, "", "", "", "0", "",
+-                String.valueOf(curOrd), ""};
+-      }
+-      int before = eps.size();
+-      eps.clear();
+-      if (byOrd.isEmpty()) {
+-        // not an album meta: only the clicked video itself,
+-        // never earlier metas' rows.
+-        if (cur != null) eps.add(cur);
+-      } else {
+-        if (cur != null) {
+-          int key = curOrd >= 0 ? curOrd : -1;
+-          cur[6] = String.valueOf(key);
+-          byOrd.put(Integer.valueOf(key), cur);
++        int at = eps.size();
++        for (int j = 0; j < eps.size(); j++) {
++          int ro = -1;
++          try {
++            if (eps.get(j).length > 6) ro = Integer.parseInt(eps.get(j)[6]);
++          } catch (Exception ignored) {}
++          if (ro > ord) { at = j; break; }
++          if (ro < 0 && j > 0) { at = j; break; }
+         }
+-        eps.addAll(byOrd.values());
++        eps.add(at, row);
++        merged++;
+       }
+-      SpiderLog.log("sniff-album-fix10 eps meta-only album="
+-              + eps.size() + " dropped=" + (before - eps.size())
+-              + " curOrd=" + curOrd);
++      if (merged > 0) SpiderLog.log(
++              "sniff-album-fix6 placeholders merged=" + merged
++              + " eps=" + eps.size());
+     } catch (Exception ignored) {}
+   }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+index 4981859..70102cb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+@@ -35,8 +35,8 @@ public final class Media3Launcher {
+ 
+   // sniff-eps-display-fix1: eps rows [url,title,desc,source,durMs,
+   // poster] are a read-only snapshot of the sniff list at launch;
+-  // the player only displays them as a 分集 row. Every existing extra stays exactly as before (SINGLE_TOP
+-  // added by sniff-album-fix11,
++  // the player only displays them as a 分集 row. Launch flags and
++  // every existing extra stay exactly as before (no SINGLE_TOP,
+   // no merge, no rotation change).
+   public static boolean launch(Activity activity, String mediaUrl, String pageUrl,
+                                String ua, String cookie, String title,
+@@ -51,14 +51,6 @@ public final class Media3Launcher {
+ 
+     try {
+       Intent intent = new Intent(activity, Media3PlayerActivity.class);
+-      // sniff-album-fix11: one player interface only. Direct
+-      // launch, list play and placeholder sim-click sniff can
+-      // all launch for consecutive videos; without SINGLE_TOP
+-      // each stacked a new player Activity (two interfaces,
+-      // back revealed the old one). Reuse the top player and
+-      // let onNewIntent replace the video in place. Sniff
+-      // candidate/notify/relay logic untouched.
+-      intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+       intent.putExtra(Media3PlayerActivity.EXTRA_URL, url);
+       intent.putExtra(Media3PlayerActivity.EXTRA_REFERER, pageUrl);
+       intent.putExtra(Media3PlayerActivity.EXTRA_USER_AGENT, ua);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 6669e04..b3e7a44 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -312,61 +312,6 @@ public class Media3PlayerActivity extends Activity {
+     }
+   }
+ 
+-  // sniff-album-fix11: consecutive sniff launches (direct +
+-  // list play, or placeholder sim-click then direct) used to
+-  // stack a second player interface on the first. Launcher now
+-  // sends SINGLE_TOP, so a new sniffed video arrives here and
+-  // replaces the current one in the same interface, reusing
+-  // the same reset + buildUi + initPlayer path as onCreate.
+-  // Same URL again = duplicate launch, keep playing, do not
+-  // restart. Sniff candidate/notify/relay logic untouched.
+-  @Override
+-  protected void onNewIntent(Intent intent) {
+-    super.onNewIntent(intent);
+-    if (intent == null) return;
+-    String url = intent.getStringExtra(EXTRA_URL);
+-    if (url == null || url.trim().isEmpty()) return;
+-    url = url.trim();
+-    if (!fromSpider && url.equals(mediaUrl)) {
+-      SpiderLog.log("sniff-album-fix11 duplicate launch ignored same url");
+-      return;
+-    }
+-    setIntent(intent);
+-    mediaUrl = url;
+-    mimeType = normalizeMimeType(intent.getStringExtra(EXTRA_MIME));
+-    fromSpider = false;
+-    sniffEps = parseSniffEps(intent);
+-    sniffEpIndex = intent.getIntExtra(EXTRA_EP_INDEX, -1);
+-    if (sniffEpIndex < -1 || sniffEpIndex >= sniffEps.size()) sniffEpIndex = -1;
+-    decoderRetried = false;
+-    hardwareFallback = false;
+-    preferSoftwareDecoder = false;
+-    mpvFallbackDone = false;
+-    firstFrameRendered = false;
+-    tgRetryCount = 0;
+-    cdrmWebOnly = false;
+-    if (isCdrmUrl(mediaUrl)) {
+-      cdrmWebOnly = true;
+-      SpiderLog.log("sniff-cdrm-webonly2 cdrm hls web only, back to page");
+-      Toast.makeText(this, "央视加密流，只能在网页里播放",
+-          Toast.LENGTH_LONG).show();
+-      finish();
+-      return;
+-    }
+-    releasePlayer();
+-    startPositionMs = Math.max(0L, intent.getLongExtra(EXTRA_POSITION, 0L));
+-    if (isFullscreen) setFullscreen(false);
+-    buildUi();
+-    SpiderLog.log("sniff-album-fix11 replace in place eps="
+-            + sniffEps.size() + " index=" + sniffEpIndex);
+-    if (isHlsUrl(mediaUrl)) {
+-      SpiderLog.log("sniff-hls-directmpv sniffed hls direct to mpv");
+-      switchToMpvFallback("sniffed hls direct");
+-    } else {
+-      initPlayer();
+-    }
+-  }
+-
+   private void applyImmersiveMode() {
+     getWindow().setFlags(
+       WindowManager.LayoutParams.FLAG_FULLSCREEN,
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 2d613c2..6171a74 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -42,12 +42,6 @@
+             // sniff-tags-fix1: raw is THIS tapped message only;
+             // keep it so tags/intro never come from another message.
+             var _mid = msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '';
+-            // sniff-album-fix9: our own simulated tile click (to
+-            // make the web page load the already-sniffed video)
+-            // must not reset intent or exclude its docId. Sniff
+-            // candidate/notify logic itself is unchanged.
+-            if (st.simClickAt && (now() - st.simClickAt) < 3000
+-                && _mid && _mid === st.simClickMid) return;
+             var _prev = st.tgIntent;
+             // sniff-album-fix1: album caption lives in the tapped
+             // bubble below the grid; tapping play inside the media
+@@ -613,45 +607,9 @@
+               }
+             } catch (e) {}
+           }
+-          if (!ready) {
+-            st.directTries = (st.directTries || 0) + 1;
+-            // sniff-album-fix9: log 18:35 notify durMs=0, page
+-            // video never ready, direct launched at the cap
+-            // anyway and relay fetch start=0 aborted: the web
+-            // page had only preloaded the address, never loaded
+-            // the video, so the SW served nothing. Simulate a
+-            // click on the current album tile so the web page
+-            // loads it, then the existing sniff/direct path
+-            // launches once ready. Candidate/notify untouched.
+-            if (st.directTries === 3 && !pend.simClicked) {
+-              try {
+-                var _it9 = st.tgIntent || {};
+-                var _mid9 = (_it9.albumMids && pend.payload.curOrd >= 0)
+-                  ? _it9.albumMids[pend.payload.curOrd] : '';
+-                if (!_mid9) _mid9 = _it9.mid || '';
+-                var _el9 = _mid9 ? document.querySelector(
+-                  '[data-mid="' + _mid9 + '"]') : null;
+-                if (_el9) {
+-                  pend.simClicked = true;
+-                  st.simClickMid = _mid9; st.simClickAt = now();
+-                  var _t9 = _el9.querySelector('video,img,canvas') || _el9;
+-                  try { _t9.scrollIntoView({block:'center'}); } catch (e) {}
+-                  ['pointerdown','mousedown','mouseup','click']
+-                    .forEach(function (n) { try {
+-                      _t9.dispatchEvent(new MouseEvent(n,
+-                        {bubbles:true, cancelable:true}));
+-                    } catch (e) {} });
+-                  try { _t9.click(); } catch (e) {}
+-                  if (api.sniffDiag) api.sniffDiag(
+-                    'sniff-album-fix9 sim click tile tries='
+-                    + st.directTries);
+-                }
+-              } catch (e) {}
+-            }
+-            if (st.directTries < (pend.simClicked ? 35 : 15)) {
+-              st.directTimer = setTimeout(directTick, 1000);
+-              return;
+-            }
++          if (!ready && (st.directTries = (st.directTries || 0) + 1) < 15) {
++            st.directTimer = setTimeout(directTick, 1000);
++            return;
+           }
+           st.directPending = null;
+           // sniff-intro-eps-fix3: payload was frozen at first

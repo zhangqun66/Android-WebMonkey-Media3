@@ -126,7 +126,7 @@ public final class Media3Bridge {
     // arrive as placeholder rows (url empty, tile mid set). Merge
     // them by grid index so 分集 shows the whole album; tapping
     // one clicks that tile in the page to load its address.
-    mergePlaceholders(eps, epsJson, url, curOrd);
+    mergePlaceholders(eps, epsJson);
     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
     // sniff-intro-eps-fix3: direct payload may carry empty desc
     // while sniff meta/eps row already has the caption; never
@@ -253,77 +253,51 @@ public final class Media3Bridge {
     } catch (Exception e) { return "bad-payload"; }
   }
 
-  // sniff-album-fix10: one meta, one 分集 set. Display rebuild
-  // only: episodes are exactly the slots named by THIS launch
-  // payload (real sibling rows + placeholder tile rows) plus
-  // the current row. Rows sniffed from earlier metas never
-  // enter the display, so 分集 cannot accumulate across metas
-  // or clicks. The sniff list itself is not deleted or
-  // changed; candidate/notify/direct/relay logic untouched.
-  // Tapping a placeholder still simulates the tile click in
-  // the page, then the existing sniff path plays it.
+  // sniff-album-fix6: insert placeholder album rows (no address
+  // yet) into the snapshot in grid order. Display rows only:
+  // sniff list/candidate/notify logic untouched.
   private void mergePlaceholders(java.util.ArrayList<String[]> eps,
-                                 String epsJson, String currentUrl,
-                                 int curOrd) {
+                                 String epsJson) {
     try {
-      if (eps == null) return;
-      JSONArray arr = (epsJson == null || epsJson.isEmpty())
-              ? new JSONArray() : new JSONArray(epsJson);
-      java.util.TreeMap<Integer, String[]> byOrd =
-              new java.util.TreeMap<Integer, String[]>();
+      if (eps == null || epsJson == null || epsJson.isEmpty()) return;
+      JSONArray arr = new JSONArray(epsJson);
+      int merged = 0;
       for (int i = 0; i < arr.length() && i < 11; i++) {
         JSONObject e = arr.optJSONObject(i);
         if (e == null) continue;
-        int ord = e.optInt("ord", -1);
-        if (ord < 0) continue;
         String u = e.optString("url", "");
         String mid = e.optString("mid", "");
-        if (u.isEmpty() && mid.isEmpty()) continue;
-        if (u.startsWith("blob:")) continue;
-        String[] row = new String[]{u, e.optString("title", ""),
+        int ord = e.optInt("ord", -1);
+        if (!u.isEmpty() || mid.isEmpty() || ord < 0) continue;
+        boolean dup = false;
+        for (String[] r : eps) {
+          if (r.length > 7 && mid.equals(r[7])) { dup = true; break; }
+          try {
+            if (r.length > 6 && Integer.parseInt(r[6]) == ord) {
+              dup = true; break;
+            }
+          } catch (Exception ignored) {}
+        }
+        if (dup) continue;
+        String[] row = new String[]{"", e.optString("title", ""),
                 e.optString("desc", ""), e.optString("source", ""),
                 String.valueOf(e.optLong("dur", 0L)),
                 e.optString("poster", ""), String.valueOf(ord), mid};
-        String[] old = byOrd.get(Integer.valueOf(ord));
-        // one row per slot: a real address wins over a
-        // placeholder for the same slot in this payload.
-        if (old == null
-                || ((old[0] == null || old[0].isEmpty())
-                    && !u.isEmpty())) {
-          byOrd.put(Integer.valueOf(ord), row);
+        int at = eps.size();
+        for (int j = 0; j < eps.size(); j++) {
+          int ro = -1;
+          try {
+            if (eps.get(j).length > 6) ro = Integer.parseInt(eps.get(j)[6]);
+          } catch (Exception ignored) {}
+          if (ro > ord) { at = j; break; }
+          if (ro < 0 && j > 0) { at = j; break; }
         }
+        eps.add(at, row);
+        merged++;
       }
-      // current row from the snapshot (display text already
-      // filled from this payload); synthesize a bare row when
-      // the candidate is not in the sniff list yet.
-      String[] cur = null;
-      for (String[] r : eps) {
-        if (currentUrl != null && currentUrl.equals(r[0])) {
-          cur = r.clone();
-          break;
-        }
-      }
-      if (cur == null && currentUrl != null && !currentUrl.isEmpty()) {
-        cur = new String[]{currentUrl, "", "", "", "0", "",
-                String.valueOf(curOrd), ""};
-      }
-      int before = eps.size();
-      eps.clear();
-      if (byOrd.isEmpty()) {
-        // not an album meta: only the clicked video itself,
-        // never earlier metas' rows.
-        if (cur != null) eps.add(cur);
-      } else {
-        if (cur != null) {
-          int key = curOrd >= 0 ? curOrd : -1;
-          cur[6] = String.valueOf(key);
-          byOrd.put(Integer.valueOf(key), cur);
-        }
-        eps.addAll(byOrd.values());
-      }
-      SpiderLog.log("sniff-album-fix10 eps meta-only album="
-              + eps.size() + " dropped=" + (before - eps.size())
-              + " curOrd=" + curOrd);
+      if (merged > 0) SpiderLog.log(
+              "sniff-album-fix6 placeholders merged=" + merged
+              + " eps=" + eps.size());
     } catch (Exception ignored) {}
   }
 

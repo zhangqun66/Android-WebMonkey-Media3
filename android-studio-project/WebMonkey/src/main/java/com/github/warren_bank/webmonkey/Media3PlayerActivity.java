@@ -312,61 +312,6 @@ public class Media3PlayerActivity extends Activity {
     }
   }
 
-  // sniff-album-fix11: consecutive sniff launches (direct +
-  // list play, or placeholder sim-click then direct) used to
-  // stack a second player interface on the first. Launcher now
-  // sends SINGLE_TOP, so a new sniffed video arrives here and
-  // replaces the current one in the same interface, reusing
-  // the same reset + buildUi + initPlayer path as onCreate.
-  // Same URL again = duplicate launch, keep playing, do not
-  // restart. Sniff candidate/notify/relay logic untouched.
-  @Override
-  protected void onNewIntent(Intent intent) {
-    super.onNewIntent(intent);
-    if (intent == null) return;
-    String url = intent.getStringExtra(EXTRA_URL);
-    if (url == null || url.trim().isEmpty()) return;
-    url = url.trim();
-    if (!fromSpider && url.equals(mediaUrl)) {
-      SpiderLog.log("sniff-album-fix11 duplicate launch ignored same url");
-      return;
-    }
-    setIntent(intent);
-    mediaUrl = url;
-    mimeType = normalizeMimeType(intent.getStringExtra(EXTRA_MIME));
-    fromSpider = false;
-    sniffEps = parseSniffEps(intent);
-    sniffEpIndex = intent.getIntExtra(EXTRA_EP_INDEX, -1);
-    if (sniffEpIndex < -1 || sniffEpIndex >= sniffEps.size()) sniffEpIndex = -1;
-    decoderRetried = false;
-    hardwareFallback = false;
-    preferSoftwareDecoder = false;
-    mpvFallbackDone = false;
-    firstFrameRendered = false;
-    tgRetryCount = 0;
-    cdrmWebOnly = false;
-    if (isCdrmUrl(mediaUrl)) {
-      cdrmWebOnly = true;
-      SpiderLog.log("sniff-cdrm-webonly2 cdrm hls web only, back to page");
-      Toast.makeText(this, "央视加密流，只能在网页里播放",
-          Toast.LENGTH_LONG).show();
-      finish();
-      return;
-    }
-    releasePlayer();
-    startPositionMs = Math.max(0L, intent.getLongExtra(EXTRA_POSITION, 0L));
-    if (isFullscreen) setFullscreen(false);
-    buildUi();
-    SpiderLog.log("sniff-album-fix11 replace in place eps="
-            + sniffEps.size() + " index=" + sniffEpIndex);
-    if (isHlsUrl(mediaUrl)) {
-      SpiderLog.log("sniff-hls-directmpv sniffed hls direct to mpv");
-      switchToMpvFallback("sniffed hls direct");
-    } else {
-      initPlayer();
-    }
-  }
-
   private void applyImmersiveMode() {
     getWindow().setFlags(
       WindowManager.LayoutParams.FLAG_FULLSCREEN,

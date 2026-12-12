@@ -239,6 +239,10 @@ public class Media3PlayerActivity extends Activity {
   private boolean sniffAutoNextDone = false;
   private TextView sniffIntroView;
   private LinearLayout sniffEpsRowView;
+  // sniff-eps-sort-fix1: 分集顺序/逆序 display + auto-next
+  // direction, persisted across launches.
+  private boolean sniffEpsReverse = false;
+  private Button sniffEpsSortBtn;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -502,47 +506,55 @@ public class Media3PlayerActivity extends Activity {
     // above intro. Display + tap-to-switch only; nothing here
     // feeds back into sniffing, direct launch or the relay.
     if (!fromSpider && sniffEps != null && sniffEps.size() > 1) {
+      sniffEpsReverse = getSharedPreferences("media3_sniff",
+              android.content.Context.MODE_PRIVATE)
+          .getBoolean("eps_reverse", false);
       LinearLayout epsHeadRow = new LinearLayout(this);
       epsHeadRow.setOrientation(LinearLayout.VERTICAL);
       epsHeadRow.setPadding(dp(16), dp(10), dp(16), dp(4));
+      LinearLayout epsTitleRow = new LinearLayout(this);
+      epsTitleRow.setOrientation(LinearLayout.HORIZONTAL);
+      epsTitleRow.setGravity(Gravity.CENTER_VERTICAL);
       TextView epsHead = new TextView(this);
       epsHead.setText("分集 (" + sniffEps.size() + ")");
       epsHead.setTextColor(Color.WHITE);
       epsHead.setTextSize(15f);
       epsHead.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-      epsHead.setPadding(0, 0, 0, dp(8));
-      epsHeadRow.addView(epsHead);
+      epsTitleRow.addView(epsHead, new LinearLayout.LayoutParams(
+          0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+      // sniff-eps-sort-fix1: 顺序/逆序 toggle. Only display
+      // order and auto-next direction change; episode identity
+      // (real index/tile mid) never moves, current stays blue.
+      sniffEpsSortBtn = new Button(this);
+      sniffEpsSortBtn.setText(sniffEpsReverse ? "逆序" : "顺序");
+      sniffEpsSortBtn.setTextSize(13f);
+      sniffEpsSortBtn.setAllCaps(false);
+      sniffEpsSortBtn.setMinWidth(dp(64));
+      sniffEpsSortBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+      sniffEpsSortBtn.setBackgroundColor(0xFF222222);
+      sniffEpsSortBtn.setTextColor(Color.WHITE);
+      sniffEpsSortBtn.setOnClickListener(new View.OnClickListener() {
+        @Override public void onClick(View v) {
+          sniffEpsReverse = !sniffEpsReverse;
+          getSharedPreferences("media3_sniff",
+                  android.content.Context.MODE_PRIVATE)
+              .edit().putBoolean("eps_reverse", sniffEpsReverse)
+              .apply();
+          sniffEpsSortBtn.setText(sniffEpsReverse ? "逆序" : "顺序");
+          SpiderLog.log("sniff-eps-sort-fix1 reverse="
+                  + sniffEpsReverse + " index=" + sniffEpIndex);
+          renderSniffEpsRow();
+        }
+      });
+      epsTitleRow.addView(sniffEpsSortBtn);
+      epsTitleRow.setPadding(0, 0, 0, dp(8));
+      epsHeadRow.addView(epsTitleRow);
       HorizontalScrollView epsScrollView = new HorizontalScrollView(this);
       epsScrollView.setHorizontalScrollBarEnabled(false);
       LinearLayout row = new LinearLayout(this);
       row.setOrientation(LinearLayout.HORIZONTAL);
       sniffEpsRowView = row;
-      for (int i = 0; i < sniffEps.size(); i++) {
-        final int idx = i;
-        String name = sniffEps.get(i)[1];
-        if (name == null || name.trim().isEmpty()) name = "视频" + (i + 1);
-        name = name.trim();
-        if (name.length() > 14) name = name.substring(0, 14) + "…";
-        Button b = new Button(this);
-        b.setText((i + 1) + ". " + name);
-        b.setTextSize(13f);
-        b.setAllCaps(false);
-        b.setMinWidth(dp(56));
-        b.setPadding(dp(10), dp(6), dp(10), dp(6));
-        b.setMaxLines(1);
-        b.setEllipsize(TextUtils.TruncateAt.END);
-        b.setBackgroundColor(idx == sniffEpIndex ? 0xFF2E6BFF : 0xFF222222);
-        b.setTextColor(Color.WHITE);
-        b.setTag(Integer.valueOf(idx));
-        b.setOnClickListener(new View.OnClickListener() {
-          @Override public void onClick(View v) { playSniffEpisode(idx); }
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (i > 0) lp.leftMargin = dp(8);
-        row.addView(b, lp);
-      }
+      renderSniffEpsRow();
       epsScrollView.addView(row, new ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
         ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1306,6 +1318,45 @@ public class Media3PlayerActivity extends Activity {
     return out;
   }
 
+  // sniff-eps-sort-fix1: render 分集 buttons in 顺序 or 逆序.
+  // Buttons carry the real episode index, so tap identity and
+  // current-episode blue follow the real episode either way.
+  private void renderSniffEpsRow() {
+    if (sniffEpsRowView == null || sniffEps == null) return;
+    sniffEpsRowView.removeAllViews();
+    for (int pos = 0; pos < sniffEps.size(); pos++) {
+      final int idx = sniffEpsReverse
+          ? sniffEps.size() - 1 - pos : pos;
+      String name = sniffEps.get(idx)[1];
+      if (name == null || name.trim().isEmpty())
+        name = "视频" + (idx + 1);
+      name = name.trim();
+      if (name.length() > 14) name = name.substring(0, 14) + "…";
+      Button b = new Button(this);
+      b.setText((idx + 1) + ". " + name);
+      b.setTextSize(13f);
+      b.setAllCaps(false);
+      b.setMinWidth(dp(56));
+      b.setPadding(dp(10), dp(6), dp(10), dp(6));
+      b.setMaxLines(1);
+      b.setEllipsize(TextUtils.TruncateAt.END);
+      b.setBackgroundColor(idx == sniffEpIndex
+          ? 0xFF2E6BFF : 0xFF222222);
+      b.setTextColor(Color.WHITE);
+      b.setTag(Integer.valueOf(idx));
+      b.setOnClickListener(new View.OnClickListener() {
+        @Override public void onClick(View v) {
+          playSniffEpisode(idx);
+        }
+      });
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT);
+      if (pos > 0) lp.leftMargin = dp(8);
+      sniffEpsRowView.addView(b, lp);
+    }
+  }
+
   // sniff-eps-display-fix1 + sniff-eps-simclick-fix1: tap a 分集
   // row with a tile mid simulate-clicks that tile in the page
   // and closes this window; sniff wakes a fresh player. Rows
@@ -1396,12 +1447,7 @@ public class Media3PlayerActivity extends Activity {
     getIntent().putExtra(EXTRA_DESC, row[2]);
     getIntent().putExtra(EXTRA_SOURCE, row[3]);
     getIntent().putExtra(EXTRA_POSTER, row[5]);
-    if (sniffEpsRowView != null) {
-      for (int i = 0; i < sniffEpsRowView.getChildCount(); i++) {
-        sniffEpsRowView.getChildAt(i).setBackgroundColor(
-            i == sniffEpIndex ? 0xFF2E6BFF : 0xFF222222);
-      }
-    }
+    renderSniffEpsRow();
     SpiderLog.log("sniff-eps-display-fix1 switch index=" + index
             + " episodes=" + sniffEps.size());
     releasePlayer();
@@ -1570,14 +1616,19 @@ public class Media3PlayerActivity extends Activity {
         // sniff-eps-flow-fix1: auto-next follows the same user
         // flow as tapping 分集: sim-click next tile, sniff it,
         // wake media3. No next episode = stop. Once only.
+        // sniff-eps-sort-fix1: auto-next follows sort direction
+        // (逆序 = previous real index), same sim-click flow.
+        int sniffNext = sniffEpsReverse
+            ? sniffEpIndex - 1 : sniffEpIndex + 1;
         if (state == Player.STATE_ENDED && !fromSpider
             && sniffEps != null && sniffEpIndex >= 0
-            && sniffEpIndex + 1 < sniffEps.size()
+            && sniffNext >= 0 && sniffNext < sniffEps.size()
             && !sniffAutoNextDone) {
           sniffAutoNextDone = true;
           SpiderLog.log("sniff-eps-flow-fix1 auto next index="
-                  + (sniffEpIndex + 1));
-          playSniffEpisode(sniffEpIndex + 1);
+                  + sniffNext + " sniff-eps-sort-fix1 reverse="
+                  + sniffEpsReverse);
+          playSniffEpisode(sniffNext);
           return;
         }
         if (state == Player.STATE_READY) {

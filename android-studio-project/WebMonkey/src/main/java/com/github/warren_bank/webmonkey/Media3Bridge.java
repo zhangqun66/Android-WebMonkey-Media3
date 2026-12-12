@@ -206,9 +206,33 @@ public final class Media3Bridge {
       if ((playTitle == null || playTitle.isEmpty())
           && row.length > 1 && row[1] != null) playTitle = row[1];
     }
+    // sniff-meta-intro-fix1: one meta = one intro. eps here is
+    // only the current meta's set, so the longest row desc is
+    // this meta's caption; use it when the payload/current row
+    // lost it on an episode switch, and stamp it on every row
+    // so first play and every switch show the same intro.
+    if (eps.size() > 1) {
+      for (String[] row : eps) {
+        if (row.length > 2 && row[2] != null
+            && (playDesc == null
+                || row[2].length() > playDesc.length()))
+          playDesc = row[2];
+      }
+      if (playDesc != null && !playDesc.isEmpty()) {
+        for (int i = 0; i < eps.size(); i++) {
+          String[] row = eps.get(i);
+          if (row.length > 2
+              && (row[2] == null || row[2].isEmpty())) {
+            String[] grown = java.util.Arrays.copyOf(row, row.length);
+            grown[2] = playDesc;
+            eps.set(i, grown);
+          }
+        }
+      }
+    }
     final String launchTitle = playTitle;
     final String launchDesc = playDesc;
-    SpiderLog.log("sniff-intro-eps-fix3 play descLen="
+    SpiderLog.log("sniff-meta-intro-fix1 play descLen="
             + (launchDesc == null ? 0 : launchDesc.length())
             + " eps=" + eps.size() + " index=" + epIndex);
 

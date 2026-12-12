@@ -1,0 +1,365 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index cabdf0b..c5476b6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -206,9 +206,33 @@ public final class Media3Bridge {
+       if ((playTitle == null || playTitle.isEmpty())
+           && row.length > 1 && row[1] != null) playTitle = row[1];
+     }
++    // sniff-meta-intro-fix1: one meta = one intro. eps here is
++    // only the current meta's set, so the longest row desc is
++    // this meta's caption; use it when the payload/current row
++    // lost it on an episode switch, and stamp it on every row
++    // so first play and every switch show the same intro.
++    if (eps.size() > 1) {
++      for (String[] row : eps) {
++        if (row.length > 2 && row[2] != null
++            && (playDesc == null
++                || row[2].length() > playDesc.length()))
++          playDesc = row[2];
++      }
++      if (playDesc != null && !playDesc.isEmpty()) {
++        for (int i = 0; i < eps.size(); i++) {
++          String[] row = eps.get(i);
++          if (row.length > 2
++              && (row[2] == null || row[2].isEmpty())) {
++            String[] grown = java.util.Arrays.copyOf(row, row.length);
++            grown[2] = playDesc;
++            eps.set(i, grown);
++          }
++        }
++      }
++    }
+     final String launchTitle = playTitle;
+     final String launchDesc = playDesc;
+-    SpiderLog.log("sniff-intro-eps-fix3 play descLen="
++    SpiderLog.log("sniff-meta-intro-fix1 play descLen="
+             + (launchDesc == null ? 0 : launchDesc.length())
+             + " eps=" + eps.size() + " index=" + epIndex);
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index fc778c9..6345c57 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -239,6 +239,10 @@ public class Media3PlayerActivity extends Activity {
+   private boolean sniffAutoNextDone = false;
+   private TextView sniffIntroView;
+   private LinearLayout sniffEpsRowView;
++  // sniff-eps-sort-fix1: 分集顺序/逆序 display + auto-next
++  // direction, persisted across launches.
++  private boolean sniffEpsReverse = false;
++  private Button sniffEpsSortBtn;
+ 
+   @Override
+   protected void onCreate(Bundle savedInstanceState) {
+@@ -502,47 +506,55 @@ public class Media3PlayerActivity extends Activity {
+     // above intro. Display + tap-to-switch only; nothing here
+     // feeds back into sniffing, direct launch or the relay.
+     if (!fromSpider && sniffEps != null && sniffEps.size() > 1) {
++      sniffEpsReverse = getSharedPreferences("media3_sniff",
++              android.content.Context.MODE_PRIVATE)
++          .getBoolean("eps_reverse", false);
+       LinearLayout epsHeadRow = new LinearLayout(this);
+       epsHeadRow.setOrientation(LinearLayout.VERTICAL);
+       epsHeadRow.setPadding(dp(16), dp(10), dp(16), dp(4));
++      LinearLayout epsTitleRow = new LinearLayout(this);
++      epsTitleRow.setOrientation(LinearLayout.HORIZONTAL);
++      epsTitleRow.setGravity(Gravity.CENTER_VERTICAL);
+       TextView epsHead = new TextView(this);
+       epsHead.setText("分集 (" + sniffEps.size() + ")");
+       epsHead.setTextColor(Color.WHITE);
+       epsHead.setTextSize(15f);
+       epsHead.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+-      epsHead.setPadding(0, 0, 0, dp(8));
+-      epsHeadRow.addView(epsHead);
++      epsTitleRow.addView(epsHead, new LinearLayout.LayoutParams(
++          0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
++      // sniff-eps-sort-fix1: 顺序/逆序 toggle. Only display
++      // order and auto-next direction change; episode identity
++      // (real index/tile mid) never moves, current stays blue.
++      sniffEpsSortBtn = new Button(this);
++      sniffEpsSortBtn.setText(sniffEpsReverse ? "逆序" : "顺序");
++      sniffEpsSortBtn.setTextSize(13f);
++      sniffEpsSortBtn.setAllCaps(false);
++      sniffEpsSortBtn.setMinWidth(dp(64));
++      sniffEpsSortBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
++      sniffEpsSortBtn.setBackgroundColor(0xFF222222);
++      sniffEpsSortBtn.setTextColor(Color.WHITE);
++      sniffEpsSortBtn.setOnClickListener(new View.OnClickListener() {
++        @Override public void onClick(View v) {
++          sniffEpsReverse = !sniffEpsReverse;
++          getSharedPreferences("media3_sniff",
++                  android.content.Context.MODE_PRIVATE)
++              .edit().putBoolean("eps_reverse", sniffEpsReverse)
++              .apply();
++          sniffEpsSortBtn.setText(sniffEpsReverse ? "逆序" : "顺序");
++          SpiderLog.log("sniff-eps-sort-fix1 reverse="
++                  + sniffEpsReverse + " index=" + sniffEpIndex);
++          renderSniffEpsRow();
++        }
++      });
++      epsTitleRow.addView(sniffEpsSortBtn);
++      epsTitleRow.setPadding(0, 0, 0, dp(8));
++      epsHeadRow.addView(epsTitleRow);
+       HorizontalScrollView epsScrollView = new HorizontalScrollView(this);
+       epsScrollView.setHorizontalScrollBarEnabled(false);
+       LinearLayout row = new LinearLayout(this);
+       row.setOrientation(LinearLayout.HORIZONTAL);
+       sniffEpsRowView = row;
+-      for (int i = 0; i < sniffEps.size(); i++) {
+-        final int idx = i;
+-        String name = sniffEps.get(i)[1];
+-        if (name == null || name.trim().isEmpty()) name = "视频" + (i + 1);
+-        name = name.trim();
+-        if (name.length() > 14) name = name.substring(0, 14) + "…";
+-        Button b = new Button(this);
+-        b.setText((i + 1) + ". " + name);
+-        b.setTextSize(13f);
+-        b.setAllCaps(false);
+-        b.setMinWidth(dp(56));
+-        b.setPadding(dp(10), dp(6), dp(10), dp(6));
+-        b.setMaxLines(1);
+-        b.setEllipsize(TextUtils.TruncateAt.END);
+-        b.setBackgroundColor(idx == sniffEpIndex ? 0xFF2E6BFF : 0xFF222222);
+-        b.setTextColor(Color.WHITE);
+-        b.setTag(Integer.valueOf(idx));
+-        b.setOnClickListener(new View.OnClickListener() {
+-          @Override public void onClick(View v) { playSniffEpisode(idx); }
+-        });
+-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+-          ViewGroup.LayoutParams.WRAP_CONTENT,
+-          ViewGroup.LayoutParams.WRAP_CONTENT);
+-        if (i > 0) lp.leftMargin = dp(8);
+-        row.addView(b, lp);
+-      }
++      renderSniffEpsRow();
+       epsScrollView.addView(row, new ViewGroup.LayoutParams(
+         ViewGroup.LayoutParams.WRAP_CONTENT,
+         ViewGroup.LayoutParams.WRAP_CONTENT));
+@@ -1306,6 +1318,45 @@ public class Media3PlayerActivity extends Activity {
+     return out;
+   }
+ 
++  // sniff-eps-sort-fix1: render 分集 buttons in 顺序 or 逆序.
++  // Buttons carry the real episode index, so tap identity and
++  // current-episode blue follow the real episode either way.
++  private void renderSniffEpsRow() {
++    if (sniffEpsRowView == null || sniffEps == null) return;
++    sniffEpsRowView.removeAllViews();
++    for (int pos = 0; pos < sniffEps.size(); pos++) {
++      final int idx = sniffEpsReverse
++          ? sniffEps.size() - 1 - pos : pos;
++      String name = sniffEps.get(idx)[1];
++      if (name == null || name.trim().isEmpty())
++        name = "视频" + (idx + 1);
++      name = name.trim();
++      if (name.length() > 14) name = name.substring(0, 14) + "…";
++      Button b = new Button(this);
++      b.setText((idx + 1) + ". " + name);
++      b.setTextSize(13f);
++      b.setAllCaps(false);
++      b.setMinWidth(dp(56));
++      b.setPadding(dp(10), dp(6), dp(10), dp(6));
++      b.setMaxLines(1);
++      b.setEllipsize(TextUtils.TruncateAt.END);
++      b.setBackgroundColor(idx == sniffEpIndex
++          ? 0xFF2E6BFF : 0xFF222222);
++      b.setTextColor(Color.WHITE);
++      b.setTag(Integer.valueOf(idx));
++      b.setOnClickListener(new View.OnClickListener() {
++        @Override public void onClick(View v) {
++          playSniffEpisode(idx);
++        }
++      });
++      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++        ViewGroup.LayoutParams.WRAP_CONTENT,
++        ViewGroup.LayoutParams.WRAP_CONTENT);
++      if (pos > 0) lp.leftMargin = dp(8);
++      sniffEpsRowView.addView(b, lp);
++    }
++  }
++
+   // sniff-eps-display-fix1 + sniff-eps-simclick-fix1: tap a 分集
+   // row with a tile mid simulate-clicks that tile in the page
+   // and closes this window; sniff wakes a fresh player. Rows
+@@ -1396,12 +1447,7 @@ public class Media3PlayerActivity extends Activity {
+     getIntent().putExtra(EXTRA_DESC, row[2]);
+     getIntent().putExtra(EXTRA_SOURCE, row[3]);
+     getIntent().putExtra(EXTRA_POSTER, row[5]);
+-    if (sniffEpsRowView != null) {
+-      for (int i = 0; i < sniffEpsRowView.getChildCount(); i++) {
+-        sniffEpsRowView.getChildAt(i).setBackgroundColor(
+-            i == sniffEpIndex ? 0xFF2E6BFF : 0xFF222222);
+-      }
+-    }
++    renderSniffEpsRow();
+     SpiderLog.log("sniff-eps-display-fix1 switch index=" + index
+             + " episodes=" + sniffEps.size());
+     releasePlayer();
+@@ -1570,14 +1616,19 @@ public class Media3PlayerActivity extends Activity {
+         // sniff-eps-flow-fix1: auto-next follows the same user
+         // flow as tapping 分集: sim-click next tile, sniff it,
+         // wake media3. No next episode = stop. Once only.
++        // sniff-eps-sort-fix1: auto-next follows sort direction
++        // (逆序 = previous real index), same sim-click flow.
++        int sniffNext = sniffEpsReverse
++            ? sniffEpIndex - 1 : sniffEpIndex + 1;
+         if (state == Player.STATE_ENDED && !fromSpider
+             && sniffEps != null && sniffEpIndex >= 0
+-            && sniffEpIndex + 1 < sniffEps.size()
++            && sniffNext >= 0 && sniffNext < sniffEps.size()
+             && !sniffAutoNextDone) {
+           sniffAutoNextDone = true;
+           SpiderLog.log("sniff-eps-flow-fix1 auto next index="
+-                  + (sniffEpIndex + 1));
+-          playSniffEpisode(sniffEpIndex + 1);
++                  + sniffNext + " sniff-eps-sort-fix1 reverse="
++                  + sniffEpsReverse);
++          playSniffEpisode(sniffNext);
+           return;
+         }
+         if (state == Player.STATE_READY) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index 132d8c5..7d37024 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -144,6 +144,17 @@ public final class TgStreamRelay {
+         // so start=0 aborted at 12s (log 15:23:00 register ->
+         // 15:23:12 abort) and the retry hit a quiet SW.
+         if (fetchChunk(warm, 0L, false) == null) return;
++        // sniff-viewer-close-fix1: head chunk served = SW is
++        // supplying ranges through page fetch, which does not
++        // need the media viewer or its <video> element (relay
++        // fetch is an independent page fetch to the SW stream
++        // URL). Now close the viewer back to the channel list
++        // and pause/mute page videos, so web and media3 never
++        // double-play and returning to the page shows the list,
++        // not the player. Closing earlier could starve the SW
++        // before it started serving; closing the page itself
++        // would break relay, so only the viewer is closed.
++        closeViewer(warm);
+         if (warm.total > CHUNK) {
+           long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
+           if (tail > 0L) fetchChunk(warm, tail, true);
+@@ -465,6 +476,47 @@ public final class TgStreamRelay {
+     return null;
+   }
+ 
++  // sniff-viewer-close-fix1: close TG media viewer back to the
++  // channel list after takeover is serving. Pause+mute first
++  // (no double playback), then Escape + a labelled close
++  // control if present. Page/SW stay alive for relay fetch.
++  private static void closeViewer(final Session s) {
++    try {
++      WebView page = s.pageRef.get();
++      if (page == null) return;
++      page.post(new Runnable() {
++        @Override public void run() {
++          try {
++            WebView p = s.pageRef.get();
++            if (p == null) return;
++            p.evaluateJavascript(
++              "(function(){try{var vs=document.querySelectorAll('video');"
++              + "for(var i=0;i<vs.length;i++){try{vs[i].muted=true;"
++              + "vs[i].pause();}catch(e){}}"
++              + "var vw=document.querySelector("
++              + "'[class*=\"media-viewer\"],[class*=\"MediaViewer\"]');"
++              + "if(!vw)return 'no-viewer';"
++              + "var btn=vw.querySelector("
++              + "'[aria-label*=\"close\" i],[title*=\"close\" i],"
++              + "[class*=\"close\" i]');"
++              + "if(btn){try{btn.click();}catch(e){}}"
++              + "['keydown','keyup'].forEach(function(n){try{"
++              + "document.dispatchEvent(new KeyboardEvent(n,"
++              + "{key:'Escape',code:'Escape',keyCode:27,"
++              + "bubbles:true,cancelable:true}));}catch(e){}});"
++              + "return 'closed';}catch(e){return 'err';}})();",
++              new android.webkit.ValueCallback<String>() {
++                @Override public void onReceiveValue(String v) {
++                  SpiderLog.log("sniff-viewer-close-fix1 viewer "
++                          + v);
++                }
++              });
++          } catch (Throwable ignored) {}
++        }
++      });
++    } catch (Throwable ignored) {}
++  }
++
+   private static void wakePage(final Session s) {
+     try {
+       WebView page = s.pageRef.get();
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 9b4e4a7..5d86cb3 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -105,6 +105,43 @@
+               if ((_acat.desc || '').length > (cat.desc || '').length)
+                 cat = _acat;
+             }
++            // sniff-meta-intro-fix1: one meta = one intro. A
++            // sim-clicked tile bubble carries only a duration
++            // (rawLen=0/7), so the new intent used to overwrite
++            // the caption and every switched episode launched
++            // descLen=0. If this tap is a tile of the previous
++            // intent's meta (or of the pending epSwitch meta),
++            // inherit that meta's desc/albumRaw/title. A tap on
++            // a different meta inherits nothing.
++            try {
++              var _swMids = (st.epSwitch
++                && (now() - st.epSwitch.at) < 120000
++                && st.epSwitch.mids) ? st.epSwitch.mids : null;
++              var _sameMeta = !!(_mid && ((_prev && _prev.albumMids
++                    && _prev.albumMids.indexOf(String(_mid)) >= 0)
++                  || (_swMids && _swMids.indexOf(String(_mid)) >= 0)));
++              if (_sameMeta && !(cat.desc || '')) {
++                var _mi = st._metaIntro;
++                if (_prev && _prev.desc) {
++                  cat.desc = _prev.desc;
++                  if (!cat.title) cat.title = _prev.title || '';
++                  if (_album && !_album.raw && _prev.albumRaw)
++                    _album.raw = _prev.albumRaw;
++                } else if (_mi && _mi.desc && _swMids
++                    && _mi.key === _swMids.join(',')) {
++                  cat.desc = _mi.desc;
++                  if (!cat.title) cat.title = _mi.title || '';
++                  if (_album && !_album.raw && _mi.albumRaw)
++                    _album.raw = _mi.albumRaw;
++                }
++              }
++              if (_album && _album.mids && _album.mids.length >= 2
++                  && (cat.desc || '')) {
++                st._metaIntro = { key: _album.mids.join(','),
++                  desc: cat.desc, title: cat.title || '',
++                  albumRaw: _album.raw || '' };
++              }
++            } catch (e) {}
+             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
+                             raw: raw, mid: _mid,
+                             albumRaw: _album ? (_album.raw || '') : '',
+@@ -745,7 +782,7 @@
+               ? String(st.tgIntent.albumMids[st.tgCurOrd] || '')
+               : (pend.payload.curMid || '');
+             if (api.sniffDiag) api.sniffDiag(
+-              'sniff-intro-eps-fix3 direct refresh descLen='
++              'sniff-meta-intro-fix1 direct refresh descLen='
+               + (pend.payload.desc || '').length
+               + ' eps=' + (pend.payload.eps || []).length
+               + ' sniff-album-fix5 ' + (st._epsDiag || ''));
+@@ -1447,6 +1484,16 @@
+           // fallback -- it picks the highest-scored caption in
+           // the page, which is routinely a different video.
+           // Short/absent own caption = empty intro, not borrowed.
++          // sniff-meta-intro-fix1: same-meta intro carried on
++          // the intent (inherited across episode sim-clicks)
++          // fills in when this tile/viewer text is only a
++          // duration. intentDocOk keeps another meta's intro out.
++          if (stripViewerText(mt).length < 30 && st.tgIntent
++              && st.tgIntent.desc && intentDocOk(urlHint)
++              && stripViewerText(st.tgIntent.desc).length
++                   > stripViewerText(mt).length) {
++            mt = st.tgIntent.desc; curText = mt;
++          }
+           if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
+           st._curTagText = curText;
+           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');

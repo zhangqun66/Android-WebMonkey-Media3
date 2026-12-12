@@ -144,6 +144,17 @@ public final class TgStreamRelay {
         // so start=0 aborted at 12s (log 15:23:00 register ->
         // 15:23:12 abort) and the retry hit a quiet SW.
         if (fetchChunk(warm, 0L, false) == null) return;
+        // sniff-viewer-close-fix1: head chunk served = SW is
+        // supplying ranges through page fetch, which does not
+        // need the media viewer or its <video> element (relay
+        // fetch is an independent page fetch to the SW stream
+        // URL). Now close the viewer back to the channel list
+        // and pause/mute page videos, so web and media3 never
+        // double-play and returning to the page shows the list,
+        // not the player. Closing earlier could starve the SW
+        // before it started serving; closing the page itself
+        // would break relay, so only the viewer is closed.
+        closeViewer(warm);
         if (warm.total > CHUNK) {
           long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
           if (tail > 0L) fetchChunk(warm, tail, true);
@@ -463,6 +474,47 @@ public final class TgStreamRelay {
       catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
     }
     return null;
+  }
+
+  // sniff-viewer-close-fix1: close TG media viewer back to the
+  // channel list after takeover is serving. Pause+mute first
+  // (no double playback), then Escape + a labelled close
+  // control if present. Page/SW stay alive for relay fetch.
+  private static void closeViewer(final Session s) {
+    try {
+      WebView page = s.pageRef.get();
+      if (page == null) return;
+      page.post(new Runnable() {
+        @Override public void run() {
+          try {
+            WebView p = s.pageRef.get();
+            if (p == null) return;
+            p.evaluateJavascript(
+              "(function(){try{var vs=document.querySelectorAll('video');"
+              + "for(var i=0;i<vs.length;i++){try{vs[i].muted=true;"
+              + "vs[i].pause();}catch(e){}}"
+              + "var vw=document.querySelector("
+              + "'[class*=\"media-viewer\"],[class*=\"MediaViewer\"]');"
+              + "if(!vw)return 'no-viewer';"
+              + "var btn=vw.querySelector("
+              + "'[aria-label*=\"close\" i],[title*=\"close\" i],"
+              + "[class*=\"close\" i]');"
+              + "if(btn){try{btn.click();}catch(e){}}"
+              + "['keydown','keyup'].forEach(function(n){try{"
+              + "document.dispatchEvent(new KeyboardEvent(n,"
+              + "{key:'Escape',code:'Escape',keyCode:27,"
+              + "bubbles:true,cancelable:true}));}catch(e){}});"
+              + "return 'closed';}catch(e){return 'err';}})();",
+              new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String v) {
+                  SpiderLog.log("sniff-viewer-close-fix1 viewer "
+                          + v);
+                }
+              });
+          } catch (Throwable ignored) {}
+        }
+      });
+    } catch (Throwable ignored) {}
   }
 
   private static void wakePage(final Session s) {

@@ -105,6 +105,43 @@
               if ((_acat.desc || '').length > (cat.desc || '').length)
                 cat = _acat;
             }
+            // sniff-meta-intro-fix1: one meta = one intro. A
+            // sim-clicked tile bubble carries only a duration
+            // (rawLen=0/7), so the new intent used to overwrite
+            // the caption and every switched episode launched
+            // descLen=0. If this tap is a tile of the previous
+            // intent's meta (or of the pending epSwitch meta),
+            // inherit that meta's desc/albumRaw/title. A tap on
+            // a different meta inherits nothing.
+            try {
+              var _swMids = (st.epSwitch
+                && (now() - st.epSwitch.at) < 120000
+                && st.epSwitch.mids) ? st.epSwitch.mids : null;
+              var _sameMeta = !!(_mid && ((_prev && _prev.albumMids
+                    && _prev.albumMids.indexOf(String(_mid)) >= 0)
+                  || (_swMids && _swMids.indexOf(String(_mid)) >= 0)));
+              if (_sameMeta && !(cat.desc || '')) {
+                var _mi = st._metaIntro;
+                if (_prev && _prev.desc) {
+                  cat.desc = _prev.desc;
+                  if (!cat.title) cat.title = _prev.title || '';
+                  if (_album && !_album.raw && _prev.albumRaw)
+                    _album.raw = _prev.albumRaw;
+                } else if (_mi && _mi.desc && _swMids
+                    && _mi.key === _swMids.join(',')) {
+                  cat.desc = _mi.desc;
+                  if (!cat.title) cat.title = _mi.title || '';
+                  if (_album && !_album.raw && _mi.albumRaw)
+                    _album.raw = _mi.albumRaw;
+                }
+              }
+              if (_album && _album.mids && _album.mids.length >= 2
+                  && (cat.desc || '')) {
+                st._metaIntro = { key: _album.mids.join(','),
+                  desc: cat.desc, title: cat.title || '',
+                  albumRaw: _album.raw || '' };
+              }
+            } catch (e) {}
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
                             raw: raw, mid: _mid,
                             albumRaw: _album ? (_album.raw || '') : '',
@@ -745,7 +782,7 @@
               ? String(st.tgIntent.albumMids[st.tgCurOrd] || '')
               : (pend.payload.curMid || '');
             if (api.sniffDiag) api.sniffDiag(
-              'sniff-intro-eps-fix3 direct refresh descLen='
+              'sniff-meta-intro-fix1 direct refresh descLen='
               + (pend.payload.desc || '').length
               + ' eps=' + (pend.payload.eps || []).length
               + ' sniff-album-fix5 ' + (st._epsDiag || ''));
@@ -1447,6 +1484,16 @@
           // fallback -- it picks the highest-scored caption in
           // the page, which is routinely a different video.
           // Short/absent own caption = empty intro, not borrowed.
+          // sniff-meta-intro-fix1: same-meta intro carried on
+          // the intent (inherited across episode sim-clicks)
+          // fills in when this tile/viewer text is only a
+          // duration. intentDocOk keeps another meta's intro out.
+          if (stripViewerText(mt).length < 30 && st.tgIntent
+              && st.tgIntent.desc && intentDocOk(urlHint)
+              && stripViewerText(st.tgIntent.desc).length
+                   > stripViewerText(mt).length) {
+            mt = st.tgIntent.desc; curText = mt;
+          }
           if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
           st._curTagText = curText;
           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');

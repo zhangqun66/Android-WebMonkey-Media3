@@ -1,0 +1,64 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 0def28f..1e2efe1 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -165,16 +165,43 @@
+     // segment is the whole-file Range URL relay can play.
+     function tgResolveHls(u) {
+       try {
+-        if (!u || st.tgHlsBusy === u) return;
+-        st.tgHlsBusy = u;
++        if (!u) return;
++        // sniff-clicked-fix4: log showed hls=true perfStream=0
++        // and no notify: playlist fetch hangs while web spins,
++        // tgHlsBusy stayed set forever and every retry returned
++        // early; failures were swallowed silently. Time out,
++        // clear busy, diag status/len/matches, allow retry.
++        if (st.tgHlsBusy === u && now() - (st.tgHlsBusyAt || 0) < 4000) return;
++        st.tgHlsBusy = u; st.tgHlsBusyAt = now();
+         var f = window.__wmOrigFetch || window.fetch;
+-        f(u, { credentials: 'include' }).then(function (r) { return r.text(); }).then(function (txt) {
+-          st.tgHlsBusy = '';
+-          var m = String(txt || '').match(/[^\s"']*(?:hls_stream|stream)\/[^\s"']+/g) || [];
++        var done = false;
++        var timer = setTimeout(function () {
++          if (done) return; done = true; st.tgHlsBusy = '';
++          try { if (api.sniffDiag) api.sniffDiag('sniff-clicked-fix4 hls resolve timeout'); } catch (e) {}
++        }, 4000);
++        f(u, { credentials: 'include' }).then(function (r) {
++          return r.text().then(function (txt) { return { status: r.status, txt: txt }; });
++        }).then(function (res) {
++          if (done) return; done = true; clearTimeout(timer); st.tgHlsBusy = '';
++          var txt = String(res.txt || '');
++          var m = txt.match(/[^\s"']*(?:hls_stream|stream)\/[^\s"']+/g) || [];
++          var q = txt.match(/[^\s"']*hls_quality_file\/[^\s"']+/g) || [];
++          try { if (api.sniffDiag) api.sniffDiag('sniff-clicked-fix4 hls resolve status=' + res.status + ' len=' + txt.length + ' seg=' + m.length + ' variant=' + q.length); } catch (e) {}
+           for (var i = 0; i < m.length; i++) { if (remember(m[i])) return; }
+-          var q = String(txt || '').match(/[^\s"']*hls_quality_file\/[^\s"']+/g) || [];
+           for (var j = 0; j < q.length; j++) tgResolveHls(new URL(q[j], location.href).href);
+-        }).catch(function () { st.tgHlsBusy = ''; });
++          // Fallback: any non-comment playlist line may be the
++          // segment/variant address in a form regex missed.
++          if (!m.length && !q.length) {
++            var lines = txt.split(/\r?\n/);
++            for (var k = 0; k < lines.length; k++) {
++              var line = lines[k].trim();
++              if (line && line.charAt(0) !== '#') { if (remember(line)) return; tgResolveHls(new URL(line, location.href).href); }
++            }
++          }
++        }).catch(function (err) {
++          if (done) return; done = true; clearTimeout(timer); st.tgHlsBusy = '';
++          try { if (api.sniffDiag) api.sniffDiag('sniff-clicked-fix4 hls resolve fail err=' + String(err && err.message || err).slice(0, 60)); } catch (e) {}
++        });
+       } catch (e) { st.tgHlsBusy = ''; }
+     }
+     // tg-takeover-fix2: hold a blob-only candidate for up to 10s
+@@ -736,7 +763,7 @@
+               if (pr && pr.catch) pr.catch(function () {});
+             }
+           } catch (e) {}
+-          if (st.tgHlsUrl) tgResolveHls(st.tgHlsUrl);
++          if (st.tgHlsUrl) { tgResolveHls(st.tgHlsUrl); try { setTimeout(function () { if (!st.tgUrl) tgResolveHls(st.tgHlsUrl); }, 4500); } catch (e) {} }
+           if (!st.tgDiagAt || st.tgDiagAt < intent.at) {
+             st.tgDiagAt = now();
+             var _vc = 0, _pc = 0;

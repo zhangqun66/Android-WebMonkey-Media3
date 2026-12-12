@@ -1,0 +1,200 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 13fb34d..0b11473 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -196,6 +196,7 @@
+                             albumMids: _album ? (_album.mids || []) : [],
+                             albumDurs: _album ? (_album.durs || []) : [],
+                             albumPhotos: _album ? (_album.photos || 0) : 0,
++                            albumIntroDiag: _album ? (_album.diag || '') : '',
+                             poster: collectPoster(null, msg)
+                               || (_prev && !msg ? (_prev.poster || '') : '') };
+             // sniff-newclick-fix2: performance resource buffer
+@@ -221,7 +222,7 @@
+               }
+             } catch (e) {}
+             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
+-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 sniff-intro-identity-fix1 capLen=' + (st.tgIntent.albumRaw || '').length + ' sniff-tap-identity-fix1 seq=' + st.tgIntent.seq + ' midVal=' + (st.tgIntent.mid || '') + ' durMs=' + (st.tgIntent.durMs || 0) + ' titleLen=' + (st.tgIntent.title || '').length); } catch (e) {}
++            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 sniff-intro-identity-fix1 capLen=' + (st.tgIntent.albumRaw || '').length + ' sniff-tap-identity-fix1 seq=' + st.tgIntent.seq + ' midVal=' + (st.tgIntent.mid || '') + ' durMs=' + (st.tgIntent.durMs || 0) + ' titleLen=' + (st.tgIntent.title || '').length + ' sniff-album-intro-fix3 ' + (st.tgIntent.albumIntroDiag || 'noDiag')); } catch (e) {}
+             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+           } catch (e) {}
+         };
+@@ -1650,46 +1651,143 @@
+           .split('\n').filter(function (l) {
+             return !/^\s*\d{1,2}:\d{2}(:\d{2})?\s*$/.test(l);
+           }).join('\n').slice(0, 4000);
++        var _introDiag = 'raw' + raw.length + 'f'
++          + captionFieldCount(raw);
+         if (!captionStrong(raw)) {
+-          // sniff-album-intro-fix1: caption (名称/演员) sits
+-          // in the album bubble OUTSIDE the grid; root stopped
+-          // at the grid (durations only, descLen=0 log) and
+-          // the caption is not a separate [data-mid] neighbour.
+-          // Climb ancestors while the video tile count is
+-          // unchanged: same tiles = same meta, caption text
+-          // found there belongs to this album. Tile count
+-          // growing means another post entered: stop, no串.
++          // sniff-album-intro-fix3: fix2 still descLen=1.
++          // The ancestor climb breaks on the FIRST guard
++          // (tile count change or mid bound) before ever
++          // reaching the bubble holding the caption, and
++          // no log said which guard stopped it. Record
++          // every level (textLen/fields/tiles/mids/stop
++          // reason, never caption text), keep climbing
++          // past a failed level, and accept a level only
++          // when tiles unchanged + mids bounded (same
++          // meta proof as before).
+           try {
+             var _ap = root;
+-            for (var _ai = 0; _ai < 5 && _ap; _ai++) {
++            for (var _ai = 0; _ai < 8 && _ap; _ai++) {
+               _ap = _ap.parentElement;
+-              if (!_ap || !_ap.querySelectorAll) break;
+-              if (albumTiles(_ap).length !== tiles.length) break;
+-              // sniff-album-intro-fix2: caption full text
+-              // (名称/演员名单/类型/年份/剧情) exceeds 2500
+-              // chars, so the old length break abandoned the
+-              // climb before captionStrong ever ran (album=2
+-              // eps=2 but descLen=1 log). Length is not an
+-              // identity guard; tile count unchanged plus a
+-              // bounded [data-mid] count is. A chat column
+-              // holding other posts has far more mids.
+-              var _amids = _ap.querySelectorAll
+-                ? _ap.querySelectorAll('[data-mid]').length : 0;
+-              if (_amids > tiles.length + (tiles.photos || 0) + 3)
+-                break;
++              if (!_ap || !_ap.querySelectorAll) {
++                _introDiag += ' L' + _ai + ':noParent'; break;
++              }
++              var _atiles = albumTiles(_ap).length;
++              var _amids = _ap.querySelectorAll('[data-mid]').length;
+               var _atx = String(_ap.innerText
+                 || _ap.textContent || '').slice(0, 6000);
++              var _af = captionFieldCount(_atx);
++              _introDiag += ' L' + _ai + ':t' + _atiles
++                + 'm' + _amids + 'x' + _atx.length + 'f' + _af;
++              if (_atiles !== tiles.length) {
++                _introDiag += 'stopTiles'; continue;
++              }
++              if (_amids > tiles.length + (tiles.photos || 0) + 3) {
++                _introDiag += 'stopMids'; continue;
++              }
+               if (captionStrong(_atx)) {
+-                // Take the caption segment from its title
+-                // field on, never preceding chat text.
+                 var _ci = _atx.search(
+                   /(?:片名|名称|剧名|标题)\s*[:：]/);
+                 raw = (_ci > 0 ? _atx.slice(_ci) : _atx)
+                   .slice(0, 4000);
++                _introDiag += 'hitClimb';
+                 break;
+               }
+             }
+-          } catch (e) {}
++          } catch (e) { _introDiag += ' climbErr'; }
++        }
++        if (!captionStrong(raw)) {
++          // sniff-album-intro-fix3: same-bubble caption is
++          // the text block directly BELOW the album grid
++          // in the same column (screenshot: grid, then
++          // 名称/演员/类型/剧情 in the white bubble).
++          // Geometry is the same-meta proof when DOM
++          // ancestry guards stop the climb: caption top
++          // just under grid bottom, x-overlapping the
++          // grid; another post's caption sits far away.
++          // Mid consecutiveness checked when available.
++          try {
++            var _bb = null;
++            for (var _bi = 0; _bi < tiles.length; _bi++) {
++              var _br = tiles[_bi].getBoundingClientRect
++                ? tiles[_bi].getBoundingClientRect() : null;
++              if (!_br || !_br.width) continue;
++              if (!_bb) _bb = { left: _br.left, right: _br.right,
++                                bottom: _br.bottom };
++              else {
++                _bb.left = Math.min(_bb.left, _br.left);
++                _bb.right = Math.max(_bb.right, _br.right);
++                _bb.bottom = Math.max(_bb.bottom, _br.bottom);
++              }
++            }
++            var _best = null, _bestDy = 1e9, _cand = 0;
++            if (_bb && document.createTreeWalker) {
++              var _tw = document.createTreeWalker(
++                document.body, NodeFilter.SHOW_TEXT);
++              var _tn;
++              while ((_tn = _tw.nextNode())) {
++                if (!/(?:片名|名称|剧名|标题)\s*[:：]/
++                      .test(_tn.nodeValue || '')) continue;
++                _cand++;
++                var _ce = _tn.parentElement;
++                for (var _cu = 0; _cu < 4 && _ce; _cu++) {
++                  var _ctx = String(_ce.innerText
++                    || _ce.textContent || '').slice(0, 6000);
++                  if (captionStrong(_ctx)) {
++                    // Title text node position, not the whole
++                    // bubble (which also holds the grid above).
++                    var _cr = null;
++                    try {
++                      var _rg = document.createRange();
++                      _rg.selectNodeContents(_tn);
++                      _cr = _rg.getBoundingClientRect();
++                    } catch (e) {}
++                    if (!_cr || !_cr.width)
++                      _cr = _ce.getBoundingClientRect
++                        ? _ce.getBoundingClientRect() : null;
++                    if (_cr && _cr.width >= 30) {
++                      var _dy = _cr.top - _bb.bottom;
++                      var _ov = Math.min(_cr.right, _bb.right)
++                        - Math.max(_cr.left, _bb.left);
++                      var _midOk2 = true;
++                      try {
++                        var _cm = _ce.closest
++                          ? _ce.closest('[data-mid]') : null;
++                        var _cmv = parseInt(_cm && _cm.getAttribute
++                          ? (_cm.getAttribute('data-mid') || '')
++                          : '', 10);
++                        if (isFinite(_cmv) && mids.length) {
++                          _midOk2 = false;
++                          for (var _mi2 = 0; _mi2 < mids.length; _mi2++) {
++                            var _mv = parseInt(mids[_mi2], 10);
++                            if (isFinite(_mv)
++                                && Math.abs(_cmv - _mv) <= 8)
++                              _midOk2 = true;
++                          }
++                        }
++                      } catch (e) {}
++                      _introDiag += ' cand dy' + Math.round(_dy)
++                        + 'ov' + Math.round(_ov)
++                        + 'mid' + (_midOk2 ? 1 : 0);
++                      if (_dy > -40 && _dy < 200
++                          && _ov > Math.min(_cr.width,
++                              _bb.right - _bb.left) * 0.5
++                          && _midOk2 && _dy < _bestDy) {
++                        _bestDy = _dy;
++                        var _ci2 = _ctx.search(
++                          /(?:片名|名称|剧名|标题)\s*[:：]/);
++                        _best = (_ci2 > 0 ? _ctx.slice(_ci2) : _ctx)
++                          .slice(0, 4000);
++                      }
++                    }
++                    break;
++                  }
++                  _ce = _ce.parentElement;
++                }
++              }
++            }
++            _introDiag += ' candN' + _cand;
++            if (_best) { raw = _best; _introDiag += ' hitBelow'; }
++          } catch (e) { _introDiag += ' belowErr'; }
+         }
+         if (!captionStrong(raw)
+             && !/《[^》]{2,60}》/.test(raw)) {
+@@ -1697,7 +1795,7 @@
+           if (cap2) raw = (raw + '\n' + cap2).slice(0, 4000);
+         }
+         return { raw: raw, count: tiles.length, tap: tap, eps: eps, mids: mids, durs: durs,
+-                 photos: tiles.photos || 0 };
++                 photos: tiles.photos || 0, diag: _introDiag };
+       } catch (e) { return null; }
+     }
+     // sniff-album-fix1: 分集 rows for this album only: DOM album

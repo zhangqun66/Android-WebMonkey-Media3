@@ -177,7 +177,7 @@
               }
             } catch (e) {}
             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0)); } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 capLen=' + (st.tgIntent.albumRaw || '').length); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
         };
@@ -1063,6 +1063,24 @@
       } catch (e) {}
       return out;
     }
+    // sniff-single-intro-fix1: a single-video meta can be
+    // poster photo + video bubble (duration only, rawLen=9
+    // log) + a neighbouring caption bubble carrying
+    // 片名/导演/主演/类型/制片国家 with no 《》 title, so the
+    // old 《》-only neighbour test rejected it and the player
+    // launched descLen=1. Count distinct strong film fields;
+    // a neighbouring caption needs at least three of them.
+    function captionFieldCount(t) {
+      var labels = [/片名|剧名|标题\s*[:：]/, /导演\s*[:：]/,
+        /主演|演员\s*[:：]/, /类型\s*[:：]/,
+        /制片国家|国家\/地区|地区\s*[:：]/,
+        /简介|剧情简介|剧情介绍|内容简介\s*[:：]/,
+        /年份|年代\s*[:：]/, /语言\s*[:：]/];
+      var n = 0;
+      for (var i = 0; i < labels.length; i++)
+        if (labels[i].test(t)) n++;
+      return n;
+    }
     function albumCaptionNear(msgEl) {
       try {
         var all = document.querySelectorAll('[data-mid]');
@@ -1083,6 +1101,26 @@
               && /《[^》]{2,60}》/.test(nt)
               && /(简介|类型|主演|状态|第\s*\d+\s*[-~到至]?\s*\d*\s*集)/.test(nt))
             return nt;
+          // sniff-single-intro-fix1: field-style caption in an
+          // adjacent bubble of the SAME meta (poster + video +
+          // caption). Guards against borrowing another meta's
+          // intro: neighbour within 3 bubbles, message ids
+          // near-consecutive when numeric, at least three
+          // strong film fields, and the neighbour carries no
+          // video tile of its own (a neighbour with its own
+          // video is another meta; a poster photo is fine and
+          // still never becomes an episode).
+          if (stripViewerText(nt).length >= 40
+              && captionFieldCount(nt) >= 3) {
+            var _ownMid = parseInt(msgEl && msgEl.getAttribute
+              ? (msgEl.getAttribute('data-mid') || '') : '', 10);
+            var _nbMid = parseInt(nb.getAttribute
+              ? (nb.getAttribute('data-mid') || '') : '', 10);
+            var _midOk = !(isFinite(_ownMid) && isFinite(_nbMid))
+              || Math.abs(_nbMid - _ownMid) <= 4;
+            if (_midOk && albumTiles(nb).length === 0)
+              return nt;
+          }
         }
       } catch (e) {}
       return '';
@@ -1522,6 +1560,27 @@
               && stripViewerText(st.tgIntent.albumRaw).length
                    > stripViewerText(mt).length) {
             mt = st.tgIntent.albumRaw; curText = mt;
+          }
+          // sniff-single-intro-fix1: single video whose caption
+          // is the neighbouring bubble (poster + video +
+          // 片名/导演/主演说明) and was not captured at tap time.
+          // Re-read only the bubbles adjacent to the tapped
+          // message id; albumCaptionNear's field/mid/no-video
+          // guards keep another meta's intro out. Title then
+          // comes from 片名 via parseCatalog below.
+          if (stripViewerText(mt).length < 30 && st.tgIntent
+              && st.tgIntent.mid && intentDocOk(urlHint)) {
+            try {
+              var _own = document.querySelector(
+                '[data-mid="' + st.tgIntent.mid + '"]');
+              var _cap = _own ? albumCaptionNear(_own) : '';
+              if (_cap && stripViewerText(_cap).length
+                  > stripViewerText(mt).length) {
+                mt = _cap; curText = _cap;
+                if (!st.tgIntent.albumRaw)
+                  st.tgIntent.albumRaw = _cap;
+              }
+            } catch (e) {}
           }
           // sniff-gear-fix1: viewer caption belongs to the video
           // the page is playing now; it wins over a tapped/old

@@ -1056,7 +1056,28 @@
           if (isTg && u.indexOf('/stream/') < 0
               && u.indexOf('/hls_stream/') < 0) return;
           seen[u] = 1; if (doc) seen[doc] = 1;
-          out.push({ url: u, title: (intro && intro.title) || '',
+          // sniff-eps-simclick-fix1: every album row carries its
+          // tile mid, so tapping 分集 can close the player and
+          // simulate-click that tile; sniff then wakes media3.
+          // Only when tile mids are distinct (grouped tiles
+          // sharing one bubble mid cannot be clicked apart).
+          var _rowMid = '';
+          try {
+            if (albumOk && it && it.albumMids
+                && typeof ord === 'number' && ord >= 0
+                && ord < it.albumCount) {
+              var _cand = String(it.albumMids[ord] || '');
+              var _dupMid = false;
+              for (var _q = 0; _q < it.albumCount; _q++) {
+                if (_q !== ord
+                    && String(it.albumMids[_q] || '') === _cand)
+                  _dupMid = true;
+              }
+              if (_cand && !_dupMid) _rowMid = _cand;
+            }
+          } catch (e) {}
+          out.push({ url: u, mid: _rowMid,
+                     title: (intro && intro.title) || '',
                      desc: (intro && intro.desc) || '',
                      source: (intro && intro.source) || '',
                      dur: dur || 0, poster: poster || '',

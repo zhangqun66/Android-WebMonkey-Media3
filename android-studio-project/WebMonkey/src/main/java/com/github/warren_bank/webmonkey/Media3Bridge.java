@@ -292,6 +292,28 @@ public final class Media3Bridge {
         String u = e.optString("url", "");
         String mid = e.optString("mid", "");
         int ord = e.optInt("ord", -1);
+        // sniff-eps-simclick-fix1: real-address album rows also
+        // carry their tile mid now; stamp it onto the matching
+        // snapshot row so tapping that 分集 can close the player
+        // and simulate-click the tile. Display row only.
+        if (!u.isEmpty() && !mid.isEmpty()) {
+          for (int j = 0; j < eps.size(); j++) {
+            String[] r = eps.get(j);
+            if (r.length > 0 && u.equals(r[0])) {
+              if (r.length > 7) {
+                if (r[7] == null || r[7].isEmpty()) r[7] = mid;
+              } else {
+                String[] grown = new String[8];
+                System.arraycopy(r, 0, grown, 0, r.length);
+                for (int k = r.length; k < 8; k++) grown[k] = "";
+                grown[7] = mid;
+                eps.set(j, grown);
+              }
+              break;
+            }
+          }
+          continue;
+        }
         if (!u.isEmpty() || mid.isEmpty() || ord < 0) continue;
         boolean dup = false;
         for (String[] r : eps) {

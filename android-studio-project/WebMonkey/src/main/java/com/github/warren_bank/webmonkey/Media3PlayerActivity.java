@@ -1305,27 +1305,44 @@ public class Media3PlayerActivity extends Activity {
     return out;
   }
 
-  // sniff-eps-display-fix1: tap a 分集 row switches in this player
-  // through the same release/init path existing retries use. No
-  // auto-next, no merge: rows never change after launch.
+  // sniff-eps-display-fix1 + sniff-eps-simclick-fix1: tap a 分集
+  // row with a tile mid simulate-clicks that tile in the page
+  // and closes this window; sniff wakes a fresh player. Rows
+  // without a tile mid (non-album) keep the in-place switch.
   private void playSniffEpisode(int index) {
     if (fromSpider || sniffEps == null) return;
     if (index < 0 || index >= sniffEps.size() || index == sniffEpIndex) return;
     String[] row = sniffEps.get(index);
     String raw = row[0];
-    // sniff-album-fix6: placeholder row: click that album tile in
-    // the page; TG loads its stream, sniff + direct launch opens
-    // that episode. Current playback keeps running meanwhile.
-    if (raw == null || raw.isEmpty()) {
-      String mid = row.length > 6 ? row[6] : "";
-      if (mid != null && !mid.isEmpty()
-              && TgStreamRelay.clickAlbumMid(mid)) {
+    // sniff-eps-simclick-fix1: tapping 分集 follows the page
+    // flow: simulate-click that video's tile in the page, close
+    // this player window, and let sniff + direct launch wake a
+    // fresh media3 player for the clicked video. Applies to
+    // placeholder rows and real-address album rows alike (both
+    // carry the tile mid now). Sniff logic itself untouched.
+    // Click first, finish shortly after, so the page registers
+    // the tap intent before this window goes away. If the page
+    // is gone, keep this window and current playback.
+    String tileMid = row.length > 6 ? row[6] : "";
+    if (tileMid != null && !tileMid.isEmpty()) {
+      if (TgStreamRelay.clickAlbumMid(tileMid)) {
         Toast.makeText(this, "正在加载这一集…", Toast.LENGTH_SHORT).show();
-        SpiderLog.log("sniff-album-fix6 placeholder tap index=" + index);
+        SpiderLog.log("sniff-eps-simclick-fix1 tap index=" + index
+                + " sim click tile, close player");
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+          @Override public void run() {
+            if (!isFinishing()) finish();
+          }
+        }, 600L);
       } else {
         Toast.makeText(this, "换集失败：网页已关闭，回网页重新点播",
                 Toast.LENGTH_LONG).show();
       }
+      return;
+    }
+    if (raw == null || raw.isEmpty()) {
+      Toast.makeText(this, "换集失败：网页已关闭，回网页重新点播",
+              Toast.LENGTH_LONG).show();
       return;
     }
     if (isCdrmUrl(raw)) {

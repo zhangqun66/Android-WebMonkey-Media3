@@ -79,7 +79,7 @@ public final class Media3Sniffer {
   // tg-dedup-fix1: TG hls_stream/stream variants of one video
   // differ only in size/quality fields inside the encoded JSON;
   // same docId = same video. List showed 4 copies of one episode.
-  static String tgDocId(String url) { // sniff-intro-doc-fix1: shared with bridge dedupe
+  private static String tgDocId(String url) {
     if (url == null || !url.contains("stream/")) return null;
     try {
       String d = java.net.URLDecoder.decode(url, "UTF-8");
@@ -146,16 +146,6 @@ public final class Media3Sniffer {
       State state = stateFor(view, false);
       if (state == null || url == null) return null;
       String[] m = state.meta.get(url);
-      if (m == null) {
-        // sniff-intro-doc-fix1: list url may be a quality variant;
-        // intro follows its own docId, never the pinned candidate.
-        String doc = tgDocId(url);
-        if (doc != null) {
-          for (java.util.Map.Entry<String, String[]> e : state.meta.entrySet()) {
-            if (doc.equals(tgDocId(e.getKey()))) { m = e.getValue(); break; }
-          }
-        }
-      }
       return (m == null) ? null : m.clone();
     }
   }
@@ -193,9 +183,7 @@ public final class Media3Sniffer {
               : (old != null && old.length > 4 ? old[4] : "");
       String keepDesc = (desc != null && desc.length() >= 10) ? desc
               : (old != null && old.length > 1 ? old[1] : (desc == null ? "" : desc));
-      String keepTitle = (title != null && !title.isEmpty()) ? title
-              : (old != null && old.length > 0 ? old[0] : "");
-      state.meta.put(url, new String[]{keepTitle,
+      state.meta.put(url, new String[]{title == null ? "" : title,
               keepDesc, source == null ? "" : source,
               String.valueOf(durMs), keepPoster});
     }

@@ -1,0 +1,145 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index 889fc2f..cb0e83f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -152,29 +152,24 @@ public final class Media3Bridge {
+         return "short";
+       }
+       long nowMs = System.currentTimeMillis();
+-      // sniff-intro-doc-fix1: dedupe/update key is docId, so a
+-      // quality variant refreshes its own intro and a different
+-      // video is never treated as an update of the previous one.
+-      String doc = Media3Sniffer.tgDocId(url);
+-      String key = (doc != null) ? "doc:" + doc : url;
+       // tg-early-fix1: early hint (dur/desc not ready) then an
+       // update with real duration/description must refresh meta,
+       // not be dropped as dup; only toast/log the first one.
+       int descLen = o.optString("desc", "").length();
+-      boolean update = key.equals(lastNotifyKey)
++      boolean update = url.equals(lastNotifyKey)
+               && (nowMs - lastNotifyKeyTs) < 120000L
+               && ((lastNotifyDur == 0L && dur > 0L)
+                   || descLen > lastNotifyDescLen + 20);
+-      if (key.equals(lastNotifyKey) && !update
++      if (url.equals(lastNotifyKey) && !update
+               && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
+-      lastNotifyKey = key;
++      lastNotifyKey = url;
+       lastNotifyKeyTs = nowMs;
+       lastNotifyDescLen = descLen;
+       lastNotifyDur = dur;
+       if (update) {
+         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
+                 o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
+-        SpiderLog.log("sniff-intro-doc-fix1 notify update durMs=" + dur
++        SpiderLog.log("sniff-rollback-fix1 notify update durMs=" + dur
+                 + " descLen=" + descLen);
+         return "ok";
+       }
+@@ -190,7 +185,7 @@ public final class Media3Bridge {
+         });
+       }
+       SpiderLog.log((o.optInt("early", 0) == 1
+-              ? "sniff-intro-doc-fix1 notify early score=" : "sniff-intro-doc-fix1 notify score=")
++              ? "sniff-rollback-fix1 notify early score=" : "sniff-rollback-fix1 notify score=")
+               + o.optInt("score", 0) + " durMs=" + dur);
+       return "ok";
+     } catch (Exception e) { return "bad-payload"; }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 4b43593..96fcbf6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -79,7 +79,7 @@ public final class Media3Sniffer {
+   // tg-dedup-fix1: TG hls_stream/stream variants of one video
+   // differ only in size/quality fields inside the encoded JSON;
+   // same docId = same video. List showed 4 copies of one episode.
+-  static String tgDocId(String url) { // sniff-intro-doc-fix1: shared with bridge dedupe
++  private static String tgDocId(String url) {
+     if (url == null || !url.contains("stream/")) return null;
+     try {
+       String d = java.net.URLDecoder.decode(url, "UTF-8");
+@@ -146,16 +146,6 @@ public final class Media3Sniffer {
+       State state = stateFor(view, false);
+       if (state == null || url == null) return null;
+       String[] m = state.meta.get(url);
+-      if (m == null) {
+-        // sniff-intro-doc-fix1: list url may be a quality variant;
+-        // intro follows its own docId, never the pinned candidate.
+-        String doc = tgDocId(url);
+-        if (doc != null) {
+-          for (java.util.Map.Entry<String, String[]> e : state.meta.entrySet()) {
+-            if (doc.equals(tgDocId(e.getKey()))) { m = e.getValue(); break; }
+-          }
+-        }
+-      }
+       return (m == null) ? null : m.clone();
+     }
+   }
+@@ -193,9 +183,7 @@ public final class Media3Sniffer {
+               : (old != null && old.length > 4 ? old[4] : "");
+       String keepDesc = (desc != null && desc.length() >= 10) ? desc
+               : (old != null && old.length > 1 ? old[1] : (desc == null ? "" : desc));
+-      String keepTitle = (title != null && !title.isEmpty()) ? title
+-              : (old != null && old.length > 0 ? old[0] : "");
+-      state.meta.put(url, new String[]{keepTitle,
++      state.meta.put(url, new String[]{title == null ? "" : title,
+               keepDesc, source == null ? "" : source,
+               String.valueOf(durMs), keepPoster});
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index acebec2..201dcd7 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -530,14 +530,6 @@
+         .replace(/[\uE000-\uF8FF\uFFFD]/g, ' ')
+         .replace(/\s+/g, ' ').trim();
+     }
+-    // sniff-intro-doc-fix1: intro must follow the playing docId.
+-    function tgDocId(u) {
+-      try {
+-        var d = decodeURIComponent(String(u || ''));
+-        var m = d.match(/"docid"\s*:\s*"?([0-9]+)/i);
+-        return m ? m[1] : '';
+-      } catch (e) { return ''; }
+-    }
+     function tgMessageText(v) {
+       // The clicked message caption is NOT inside the media viewer;
+       // search the chat DOM for the best message body instead.
+@@ -598,15 +590,11 @@
+           // a different video's caption, so its text may fill the
+           // intro but must never supply tags.
+           var curText = stripViewerText(mt).length >= 10 ? mt : '';
+-          var curDoc = tgDocId(st.tgUrl || '');
+-          if (!curText && st.tgIntent && (now() - st.tgIntent.at) < 120000 && st.tgIntent.raw
+-              && (!st.tgIntent.docId || !curDoc || st.tgIntent.docId === curDoc)) {
++          if (!curText && st.tgIntent && (now() - st.tgIntent.at) < 120000 && st.tgIntent.raw) {
+             curText = st.tgIntent.raw;
+             if (stripViewerText(mt).length < 30) mt = curText;
+           }
+-          // sniff-intro-doc-fix1: no whole-chat search; that picked
+-          // another video's caption (descLen=557 reused x3). Empty
+-          // intro beats a wrong intro.
++          if (stripViewerText(mt).length < 30) { mt = tgMessageText(v); }
+           if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
+           st._curTagText = curText;
+           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
+@@ -614,7 +602,7 @@
+           if (!title || /telegram/i.test(title)) title = source || title;
+         }
+       } catch (e) {}
+-      if (!desc && !isTg) { // sniff-intro-doc-fix1: TG never borrow page text
++      if (!desc) {
+         try {
+           var ps = document.querySelectorAll('article p, main p, .description, [class*="desc"]');
+           for (var i = 0; i < ps.length && desc.length < 200; i++) {
+@@ -679,9 +667,7 @@
+         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+         if (d > 0 && d < 15) return false; // known short preview
+         var intro = v ? collectIntro(v) : { title: '', desc: '', source: '', poster: '' };
+-        var urlDoc = tgDocId(url);
+-        if (intent && (!intent.docId || !urlDoc || intent.docId === urlDoc)) {
+-          if (urlDoc && !intent.docId) intent.docId = urlDoc;
++        if (intent) {
+           if (!intro.title && intent.title) intro.title = intent.title;
+           if ((intro.desc || '').length < (intent.desc || '').length) intro.desc = intent.desc;
+           if (!intro.poster && intent.poster) intro.poster = intent.poster;

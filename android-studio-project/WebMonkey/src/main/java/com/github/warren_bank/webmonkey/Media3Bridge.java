@@ -152,29 +152,24 @@ public final class Media3Bridge {
         return "short";
       }
       long nowMs = System.currentTimeMillis();
-      // sniff-intro-doc-fix1: dedupe/update key is docId, so a
-      // quality variant refreshes its own intro and a different
-      // video is never treated as an update of the previous one.
-      String doc = Media3Sniffer.tgDocId(url);
-      String key = (doc != null) ? "doc:" + doc : url;
       // tg-early-fix1: early hint (dur/desc not ready) then an
       // update with real duration/description must refresh meta,
       // not be dropped as dup; only toast/log the first one.
       int descLen = o.optString("desc", "").length();
-      boolean update = key.equals(lastNotifyKey)
+      boolean update = url.equals(lastNotifyKey)
               && (nowMs - lastNotifyKeyTs) < 120000L
               && ((lastNotifyDur == 0L && dur > 0L)
                   || descLen > lastNotifyDescLen + 20);
-      if (key.equals(lastNotifyKey) && !update
+      if (url.equals(lastNotifyKey) && !update
               && (nowMs - lastNotifyKeyTs) < 120000L) return "dup";
-      lastNotifyKey = key;
+      lastNotifyKey = url;
       lastNotifyKeyTs = nowMs;
       lastNotifyDescLen = descLen;
       lastNotifyDur = dur;
       if (update) {
         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
                 o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
-        SpiderLog.log("sniff-intro-doc-fix1 notify update durMs=" + dur
+        SpiderLog.log("sniff-rollback-fix1 notify update durMs=" + dur
                 + " descLen=" + descLen);
         return "ok";
       }
@@ -190,7 +185,7 @@ public final class Media3Bridge {
         });
       }
       SpiderLog.log((o.optInt("early", 0) == 1
-              ? "sniff-intro-doc-fix1 notify early score=" : "sniff-intro-doc-fix1 notify score=")
+              ? "sniff-rollback-fix1 notify early score=" : "sniff-rollback-fix1 notify score=")
               + o.optInt("score", 0) + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }

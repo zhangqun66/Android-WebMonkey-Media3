@@ -1,0 +1,374 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index 61f15cc..d57b22a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -122,6 +122,11 @@ public final class Media3Bridge {
+     // the player 分集 row display; notify/sniff logic untouched.
+     final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
+             webView, url, title, desc, source, duration, poster);
++    // sniff-album-fix6: album siblings with no stream address yet
++    // arrive as placeholder rows (url empty, tile mid set). Merge
++    // them by grid index so 分集 shows the whole album; tapping
++    // one clicks that tile in the page to load its address.
++    mergePlaceholders(eps, epsJson);
+     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
+     // sniff-intro-eps-fix3: direct payload may carry empty desc
+     // while sniff meta/eps row already has the caption; never
+@@ -248,6 +253,54 @@ public final class Media3Bridge {
+     } catch (Exception e) { return "bad-payload"; }
+   }
+ 
++  // sniff-album-fix6: insert placeholder album rows (no address
++  // yet) into the snapshot in grid order. Display rows only:
++  // sniff list/candidate/notify logic untouched.
++  private void mergePlaceholders(java.util.ArrayList<String[]> eps,
++                                 String epsJson) {
++    try {
++      if (eps == null || epsJson == null || epsJson.isEmpty()) return;
++      JSONArray arr = new JSONArray(epsJson);
++      int merged = 0;
++      for (int i = 0; i < arr.length() && i < 11; i++) {
++        JSONObject e = arr.optJSONObject(i);
++        if (e == null) continue;
++        String u = e.optString("url", "");
++        String mid = e.optString("mid", "");
++        int ord = e.optInt("ord", -1);
++        if (!u.isEmpty() || mid.isEmpty() || ord < 0) continue;
++        boolean dup = false;
++        for (String[] r : eps) {
++          if (r.length > 7 && mid.equals(r[7])) { dup = true; break; }
++          try {
++            if (r.length > 6 && Integer.parseInt(r[6]) == ord) {
++              dup = true; break;
++            }
++          } catch (Exception ignored) {}
++        }
++        if (dup) continue;
++        String[] row = new String[]{"", e.optString("title", ""),
++                e.optString("desc", ""), e.optString("source", ""),
++                String.valueOf(e.optLong("dur", 0L)),
++                e.optString("poster", ""), String.valueOf(ord), mid};
++        int at = eps.size();
++        for (int j = 0; j < eps.size(); j++) {
++          int ro = -1;
++          try {
++            if (eps.get(j).length > 6) ro = Integer.parseInt(eps.get(j)[6]);
++          } catch (Exception ignored) {}
++          if (ro > ord) { at = j; break; }
++          if (ro < 0 && j > 0) { at = j; break; }
++        }
++        eps.add(at, row);
++        merged++;
++      }
++      if (merged > 0) SpiderLog.log(
++              "sniff-album-fix6 placeholders merged=" + merged
++              + " eps=" + eps.size());
++    } catch (Exception ignored) {}
++  }
++
+   // sniff-album-fix1: append album sibling episodes carried in
+   // the payload; sniff candidate/notify/direct logic untouched.
+   private void noteEps(String epsJson) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+index edbc888..70102cb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+@@ -67,6 +67,7 @@ public final class Media3Launcher {
+         java.util.ArrayList<String> descs = new java.util.ArrayList<String>();
+         java.util.ArrayList<String> sources = new java.util.ArrayList<String>();
+         java.util.ArrayList<String> posters = new java.util.ArrayList<String>();
++        java.util.ArrayList<String> mids = new java.util.ArrayList<String>();
+         long[] durs = new long[eps.size()];
+         for (int i = 0; i < eps.size(); i++) {
+           String[] r = eps.get(i);
+@@ -77,12 +78,14 @@ public final class Media3Launcher {
+           try { durs[i] = Long.parseLong(r.length > 4 ? r[4] : "0"); }
+           catch (Exception ignored) { durs[i] = 0L; }
+           posters.add(r.length > 5 ? r[5] : "");
++          mids.add(r.length > 7 && r[7] != null ? r[7] : "");
+         }
+         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_URLS, urls);
+         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_TITLES, titles);
+         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_DESCS, descs);
+         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_SOURCES, sources);
+         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_POSTERS, posters);
++        intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_MIDS, mids);
+         intent.putExtra(Media3PlayerActivity.EXTRA_EP_DURS, durs);
+         intent.putExtra(Media3PlayerActivity.EXTRA_EP_INDEX, epIndex);
+       }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index ad44442..b3e7a44 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -100,6 +100,8 @@ public class Media3PlayerActivity extends Activity {
+   public static final String EXTRA_EP_POSTERS     = "media3.ep_posters";
+   public static final String EXTRA_EP_DURS        = "media3.ep_durs";
+   public static final String EXTRA_EP_INDEX       = "media3.ep_index";
++  // sniff-album-fix6: tile message id for placeholder album rows
++  public static final String EXTRA_EP_MIDS        = "media3.ep_mids";
+ 
+   // 蜘蛛播放页交过来时带的集信息（和 SpiderMpvPlayerActivity 收的 key 同名），
+   // 用来在“用 mpv 播放”时原样交回去。不是从蜘蛛来的就没有这些 extra。
+@@ -1281,16 +1283,23 @@ public class Media3PlayerActivity extends Activity {
+       ArrayList<String> descs = in.getStringArrayListExtra(EXTRA_EP_DESCS);
+       ArrayList<String> sources = in.getStringArrayListExtra(EXTRA_EP_SOURCES);
+       ArrayList<String> posters = in.getStringArrayListExtra(EXTRA_EP_POSTERS);
++      ArrayList<String> mids = in.getStringArrayListExtra(EXTRA_EP_MIDS);
+       long[] durs = in.getLongArrayExtra(EXTRA_EP_DURS);
+       for (int i = 0; i < urls.size(); i++) {
+         String u = urls.get(i);
+-        if (u == null || u.isEmpty()) continue;
++        String mid = mids != null && i < mids.size() && mids.get(i) != null
++                ? mids.get(i) : "";
++        // sniff-album-fix6: placeholder album row has no address
++        // yet, only its tile mid; keep it for 分集 display.
++        if ((u == null || u.isEmpty()) && mid.isEmpty()) continue;
++        if (u == null) u = "";
+         out.add(new String[]{u,
+             titles != null && i < titles.size() && titles.get(i) != null ? titles.get(i) : "",
+             descs != null && i < descs.size() && descs.get(i) != null ? descs.get(i) : "",
+             sources != null && i < sources.size() && sources.get(i) != null ? sources.get(i) : "",
+             String.valueOf(durs != null && i < durs.length ? durs[i] : 0L),
+-            posters != null && i < posters.size() && posters.get(i) != null ? posters.get(i) : ""});
++            posters != null && i < posters.size() && posters.get(i) != null ? posters.get(i) : "",
++            mid});
+       }
+     } catch (Throwable ignored) {}
+     return out;
+@@ -1304,7 +1313,21 @@ public class Media3PlayerActivity extends Activity {
+     if (index < 0 || index >= sniffEps.size() || index == sniffEpIndex) return;
+     String[] row = sniffEps.get(index);
+     String raw = row[0];
+-    if (raw == null || raw.isEmpty()) return;
++    // sniff-album-fix6: placeholder row: click that album tile in
++    // the page; TG loads its stream, sniff + direct launch opens
++    // that episode. Current playback keeps running meanwhile.
++    if (raw == null || raw.isEmpty()) {
++      String mid = row.length > 6 ? row[6] : "";
++      if (mid != null && !mid.isEmpty()
++              && TgStreamRelay.clickAlbumMid(mid)) {
++        Toast.makeText(this, "正在加载这一集…", Toast.LENGTH_SHORT).show();
++        SpiderLog.log("sniff-album-fix6 placeholder tap index=" + index);
++      } else {
++        Toast.makeText(this, "换集失败：网页已关闭，回网页重新点播",
++                Toast.LENGTH_LONG).show();
++      }
++      return;
++    }
+     if (isCdrmUrl(raw)) {
+       Toast.makeText(this, "央视加密流，只能在网页里播放", Toast.LENGTH_LONG).show();
+       return;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 13c0229..2904b32 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -308,7 +308,10 @@ public final class Media3Sniffer {
+           m != null && m.length > 1 ? m[1] : "",
+           m != null && m.length > 2 ? m[2] : "",
+           m != null && m.length > 3 ? m[3] : "0",
+-          m != null && m.length > 4 ? m[4] : ""};
++          m != null && m.length > 4 ? m[4] : "",
++          // sniff-album-fix6: row[6]=album grid index, row[7]=tile
++          // mid (placeholder rows only); older consumers ignore.
++          m != null && m.length > 5 && m[5] != null ? m[5] : "-1", ""};
+       if (u.equals(currentUrl)) {
+         if (title != null && !title.isEmpty()) row[1] = title;
+         if (desc != null && !desc.isEmpty()) row[2] = desc;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index 94e6e25..a836d9f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -176,6 +176,39 @@ public final class TgStreamRelay {
+     return null;
+   }
+ 
++  // sniff-album-fix6: placeholder 分集 row tap. The sibling tile
++  // has no stream address until TG loads it, so click that tile
++  // in the page (same WebView the relay already holds); the
++  // existing intent/sniff/direct path then opens that episode.
++  // Mid is digits-only, checked before it enters the JS string.
++  public static boolean clickAlbumMid(final String mid) {
++    if (mid == null || !mid.matches("[0-9]+")) return false;
++    for (Session s : SESSIONS.values()) {
++      final WebView page = s.pageRef == null ? null : s.pageRef.get();
++      if (page == null) continue;
++      page.post(new Runnable() {
++        @Override public void run() {
++          try {
++            page.evaluateJavascript(
++              "(function(){try{var el=document.querySelector("
++              + "'[data-mid=\"" + mid + "\"]');if(!el)return;"
++              + "var t=el.querySelector('video,img,canvas')||el;"
++              + "t.scrollIntoView({block:'center'});"
++              + "['pointerdown','mousedown','mouseup','click']"
++              + ".forEach(function(n){try{t.dispatchEvent("
++              + "new MouseEvent(n,{bubbles:true,cancelable:true}));"
++              + "}catch(e){}});"
++              + "try{t.click();}catch(e){}}catch(e){}})();", null);
++          } catch (Throwable ignored) {}
++        }
++      });
++      SpiderLog.log("sniff-album-fix6 click album tile mid=" + mid);
++      return true;
++    }
++    SpiderLog.log("sniff-album-fix6 click fail no active page");
++    return false;
++  }
++
+   public static boolean isActive() {
+     long now = System.currentTimeMillis();
+     for (Session s : SESSIONS.values()) {
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index c2d161d..6171a74 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -57,7 +57,9 @@
+               : ((_prev && (now() - _prev.at) < 120000)
+                   ? { raw: _prev.albumRaw || '', count: _prev.albumCount || 0,
+                       tap: (typeof _prev.albumTap === 'number' ? _prev.albumTap : -1),
+-                      eps: _prev.albumEps || [] } : null);
++                      eps: _prev.albumEps || [],
++                      mids: _prev.albumMids || [],
++                      durs: _prev.albumDurs || [] } : null);
+             // sniff-newclick-fix1: tapping a DIFFERENT message must
+             // replace the candidate. Old tgUrl stayed pinned, the
+             // takeover re-notified the old video (deduped), and
+@@ -80,6 +82,17 @@
+             var _different = !_prev || (!!msg && !_same);
+             if (_different && st.tgUrl) {
+               st.tgExcludeDoc = tgDocId(st.tgUrl) || '';
++              // sniff-album-fix6: tapping a different album tile
++              // (incl. player 分集 placeholder click) must allow
++              // direct-launching the previous video again later;
++              // per-url 120s dedupe otherwise blocks switching back.
++              try {
++                if (st.directLaunched && st.tgExcludeDoc) {
++                  for (var _dk in st.directLaunched)
++                    if (tgDocId(_dk) === st.tgExcludeDoc)
++                      delete st.directLaunched[_dk];
++                }
++              } catch (e) {}
+               st.tgUrl = ''; st.tgUrlAt = 0;
+               st.tgBlobUrl = ''; st.tgBlobAt = 0;
+             } else if (!_different && _same) {
+@@ -102,6 +115,8 @@
+                             albumCount: _album ? (_album.count || 0) : 0,
+                             albumTap: _album && typeof _album.tap === 'number' ? _album.tap : -1,
+                             albumEps: _album ? (_album.eps || []) : [],
++                            albumMids: _album ? (_album.mids || []) : [],
++                            albumDurs: _album ? (_album.durs || []) : [],
+                             poster: collectPoster(null, msg)
+                               || (_prev && !msg ? (_prev.poster || '') : '') };
+             // sniff-newclick-fix2: performance resource buffer
+@@ -921,6 +936,39 @@
+           return null;
+         }
+         var eps = [], tap = -1;
++        // sniff-album-fix6: sibling tiles are thumbnails with no
++        // stream address anywhere in the DOM and the viewer does
++        // not preload them (reg=0 log), so 分集 can never be
++        // filled from addresses alone. Remember each tile's own
++        // message id + duration in grid order: the player shows
++        // placeholder 分集 rows and tapping one clicks that tile
++        // in the page, which makes TG load its stream address.
++        var mids = [], durs = [];
++        for (var t2 = 0; t2 < tiles.length; t2++) {
++          var _tm = '';
++          try {
++            var _te = tiles[t2].closest
++              ? tiles[t2].closest('[data-mid]') : null;
++            _tm = _te && _te.getAttribute
++              ? (_te.getAttribute('data-mid') || '') : '';
++          } catch (e) {}
++          mids.push(_tm);
++          var _td = 0;
++          try {
++            var _tt = String((tiles[t2].closest
++                && tiles[t2].closest('[data-mid]')
++                ? tiles[t2].closest('[data-mid]').innerText : '')
++              || tiles[t2].innerText || '');
++            var _dm = _tt.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
++            if (_dm) _td = ((parseInt(_dm[1], 10) * 60
++              + parseInt(_dm[2], 10)) * ( _dm[3] ? 60 : 1)
++              + (_dm[3] ? parseInt(_dm[3], 10) : 0)) * 1000;
++            if (_dm && _dm[3]) _td = (parseInt(_dm[1], 10) * 3600
++              + parseInt(_dm[2], 10) * 60
++              + parseInt(_dm[3], 10)) * 1000;
++          } catch (e) {}
++          durs.push(_td);
++        }
+         if (ev && typeof ev.clientX === 'number') {
+           for (var q = 0; q < tiles.length; q++) {
+             var r = tiles[q].getBoundingClientRect
+@@ -931,6 +979,14 @@
+             }
+           }
+         }
++        // sniff-album-fix6: synthetic tile click (player 分集
++        // placeholder) has no coordinates; the tapped message id
++        // itself identifies the grid position.
++        if (tap < 0 && msgEl && msgEl.getAttribute) {
++          var _msgMid = msgEl.getAttribute('data-mid') || '';
++          for (var q3 = 0; q3 < mids.length; q3++)
++            if (_msgMid && mids[q3] === _msgMid) { tap = q3; break; }
++        }
+         for (var k = 0; k < tiles.length; k++) {
+           var v = tiles[k];
+           if (!v) continue;
+@@ -979,7 +1035,7 @@
+           var cap2 = albumCaptionNear(msgEl);
+           if (cap2) raw = (raw + '\n' + cap2).slice(0, 4000);
+         }
+-        return { raw: raw, count: tiles.length, tap: tap, eps: eps };
++        return { raw: raw, count: tiles.length, tap: tap, eps: eps, mids: mids, durs: durs };
+       } catch (e) { return null; }
+     }
+     // sniff-album-fix1: 分集 rows for this album only: DOM album
+@@ -1019,6 +1075,10 @@
+             if (fresh && fresh.eps) freshEps = fresh.eps;
+             if (fresh && fresh.count > (it.albumCount || 0))
+               it.albumCount = fresh.count;
++            if (fresh && fresh.mids && fresh.mids.length)
++              it.albumMids = fresh.mids;
++            if (fresh && fresh.durs && fresh.durs.length)
++              it.albumDurs = fresh.durs;
+           }
+         } catch (e) {}
+         // sniff-album-fix2: current video's album position. The
+@@ -1114,6 +1174,36 @@
+             add(reg[n].url, 0, '', slots.length ? slots.shift() : -1);
+           }
+         }
++        // sniff-album-fix6: slots still without an address become
++        // placeholder rows carrying the tile message id, but only
++        // when every tile has its own distinct mid (grouped tiles
++        // sharing one bubble mid cannot be clicked apart).
++        var _ph = 0;
++        try {
++          if (it && it.albumCount >= 2 && it.albumMids
++              && it.albumMids.length >= it.albumCount) {
++            var _seenMid = {}, _distinct = true;
++            for (var q2 = 0; q2 < it.albumCount; q2++) {
++              var _mm = it.albumMids[q2];
++              if (!_mm || _seenMid[_mm]) { _distinct = false; break; }
++              _seenMid[_mm] = 1;
++            }
++            if (_distinct) {
++              for (var s3 = 0; s3 < it.albumCount; s3++) {
++                if (knownOrd[s3] || s3 === st.tgCurOrd) continue;
++                out.push({ url: '', mid: it.albumMids[s3],
++                  title: (intro && intro.title) || '',
++                  desc: (intro && intro.desc) || '',
++                  source: (intro && intro.source) || '',
++                  dur: (it.albumDurs && it.albumDurs[s3]) || 0,
++                  poster: '', ord: s3 });
++                _ph++;
++              }
++            }
++          }
++        } catch (e) {}
++        st._epsDiag = (st._epsDiag || ('album='
++          + ((it && it.albumCount) || 0) + ' reg=0')) + ' ph=' + _ph;
+         out.sort(function (a, b) {
+           var x = a.ord < 0 ? 99 : a.ord, y = b.ord < 0 ? 99 : b.ord;
+           return x - y;

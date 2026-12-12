@@ -176,6 +176,39 @@ public final class TgStreamRelay {
     return null;
   }
 
+  // sniff-album-fix6: placeholder 分集 row tap. The sibling tile
+  // has no stream address until TG loads it, so click that tile
+  // in the page (same WebView the relay already holds); the
+  // existing intent/sniff/direct path then opens that episode.
+  // Mid is digits-only, checked before it enters the JS string.
+  public static boolean clickAlbumMid(final String mid) {
+    if (mid == null || !mid.matches("[0-9]+")) return false;
+    for (Session s : SESSIONS.values()) {
+      final WebView page = s.pageRef == null ? null : s.pageRef.get();
+      if (page == null) continue;
+      page.post(new Runnable() {
+        @Override public void run() {
+          try {
+            page.evaluateJavascript(
+              "(function(){try{var el=document.querySelector("
+              + "'[data-mid=\"" + mid + "\"]');if(!el)return;"
+              + "var t=el.querySelector('video,img,canvas')||el;"
+              + "t.scrollIntoView({block:'center'});"
+              + "['pointerdown','mousedown','mouseup','click']"
+              + ".forEach(function(n){try{t.dispatchEvent("
+              + "new MouseEvent(n,{bubbles:true,cancelable:true}));"
+              + "}catch(e){}});"
+              + "try{t.click();}catch(e){}}catch(e){}})();", null);
+          } catch (Throwable ignored) {}
+        }
+      });
+      SpiderLog.log("sniff-album-fix6 click album tile mid=" + mid);
+      return true;
+    }
+    SpiderLog.log("sniff-album-fix6 click fail no active page");
+    return false;
+  }
+
   public static boolean isActive() {
     long now = System.currentTimeMillis();
     for (Session s : SESSIONS.values()) {

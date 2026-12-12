@@ -100,6 +100,8 @@ public class Media3PlayerActivity extends Activity {
   public static final String EXTRA_EP_POSTERS     = "media3.ep_posters";
   public static final String EXTRA_EP_DURS        = "media3.ep_durs";
   public static final String EXTRA_EP_INDEX       = "media3.ep_index";
+  // sniff-album-fix6: tile message id for placeholder album rows
+  public static final String EXTRA_EP_MIDS        = "media3.ep_mids";
 
   // 蜘蛛播放页交过来时带的集信息（和 SpiderMpvPlayerActivity 收的 key 同名），
   // 用来在“用 mpv 播放”时原样交回去。不是从蜘蛛来的就没有这些 extra。
@@ -1281,16 +1283,23 @@ public class Media3PlayerActivity extends Activity {
       ArrayList<String> descs = in.getStringArrayListExtra(EXTRA_EP_DESCS);
       ArrayList<String> sources = in.getStringArrayListExtra(EXTRA_EP_SOURCES);
       ArrayList<String> posters = in.getStringArrayListExtra(EXTRA_EP_POSTERS);
+      ArrayList<String> mids = in.getStringArrayListExtra(EXTRA_EP_MIDS);
       long[] durs = in.getLongArrayExtra(EXTRA_EP_DURS);
       for (int i = 0; i < urls.size(); i++) {
         String u = urls.get(i);
-        if (u == null || u.isEmpty()) continue;
+        String mid = mids != null && i < mids.size() && mids.get(i) != null
+                ? mids.get(i) : "";
+        // sniff-album-fix6: placeholder album row has no address
+        // yet, only its tile mid; keep it for 分集 display.
+        if ((u == null || u.isEmpty()) && mid.isEmpty()) continue;
+        if (u == null) u = "";
         out.add(new String[]{u,
             titles != null && i < titles.size() && titles.get(i) != null ? titles.get(i) : "",
             descs != null && i < descs.size() && descs.get(i) != null ? descs.get(i) : "",
             sources != null && i < sources.size() && sources.get(i) != null ? sources.get(i) : "",
             String.valueOf(durs != null && i < durs.length ? durs[i] : 0L),
-            posters != null && i < posters.size() && posters.get(i) != null ? posters.get(i) : ""});
+            posters != null && i < posters.size() && posters.get(i) != null ? posters.get(i) : "",
+            mid});
       }
     } catch (Throwable ignored) {}
     return out;
@@ -1304,7 +1313,21 @@ public class Media3PlayerActivity extends Activity {
     if (index < 0 || index >= sniffEps.size() || index == sniffEpIndex) return;
     String[] row = sniffEps.get(index);
     String raw = row[0];
-    if (raw == null || raw.isEmpty()) return;
+    // sniff-album-fix6: placeholder row: click that album tile in
+    // the page; TG loads its stream, sniff + direct launch opens
+    // that episode. Current playback keeps running meanwhile.
+    if (raw == null || raw.isEmpty()) {
+      String mid = row.length > 6 ? row[6] : "";
+      if (mid != null && !mid.isEmpty()
+              && TgStreamRelay.clickAlbumMid(mid)) {
+        Toast.makeText(this, "正在加载这一集…", Toast.LENGTH_SHORT).show();
+        SpiderLog.log("sniff-album-fix6 placeholder tap index=" + index);
+      } else {
+        Toast.makeText(this, "换集失败：网页已关闭，回网页重新点播",
+                Toast.LENGTH_LONG).show();
+      }
+      return;
+    }
     if (isCdrmUrl(raw)) {
       Toast.makeText(this, "央视加密流，只能在网页里播放", Toast.LENGTH_LONG).show();
       return;

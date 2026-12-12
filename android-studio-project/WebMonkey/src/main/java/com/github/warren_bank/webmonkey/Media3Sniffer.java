@@ -308,7 +308,10 @@ public final class Media3Sniffer {
           m != null && m.length > 1 ? m[1] : "",
           m != null && m.length > 2 ? m[2] : "",
           m != null && m.length > 3 ? m[3] : "0",
-          m != null && m.length > 4 ? m[4] : ""};
+          m != null && m.length > 4 ? m[4] : "",
+          // sniff-album-fix6: row[6]=album grid index, row[7]=tile
+          // mid (placeholder rows only); older consumers ignore.
+          m != null && m.length > 5 && m[5] != null ? m[5] : "-1", ""};
       if (u.equals(currentUrl)) {
         if (title != null && !title.isEmpty()) row[1] = title;
         if (desc != null && !desc.isEmpty()) row[2] = desc;

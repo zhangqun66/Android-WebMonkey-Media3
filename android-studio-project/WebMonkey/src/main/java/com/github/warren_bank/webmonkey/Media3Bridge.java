@@ -122,6 +122,11 @@ public final class Media3Bridge {
     // the player 分集 row display; notify/sniff logic untouched.
     final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
             webView, url, title, desc, source, duration, poster);
+    // sniff-album-fix6: album siblings with no stream address yet
+    // arrive as placeholder rows (url empty, tile mid set). Merge
+    // them by grid index so 分集 shows the whole album; tapping
+    // one clicks that tile in the page to load its address.
+    mergePlaceholders(eps, epsJson);
     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
     // sniff-intro-eps-fix3: direct payload may carry empty desc
     // while sniff meta/eps row already has the caption; never
@@ -246,6 +251,54 @@ public final class Media3Bridge {
               + o.optInt("score", 0) + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }
+  }
+
+  // sniff-album-fix6: insert placeholder album rows (no address
+  // yet) into the snapshot in grid order. Display rows only:
+  // sniff list/candidate/notify logic untouched.
+  private void mergePlaceholders(java.util.ArrayList<String[]> eps,
+                                 String epsJson) {
+    try {
+      if (eps == null || epsJson == null || epsJson.isEmpty()) return;
+      JSONArray arr = new JSONArray(epsJson);
+      int merged = 0;
+      for (int i = 0; i < arr.length() && i < 11; i++) {
+        JSONObject e = arr.optJSONObject(i);
+        if (e == null) continue;
+        String u = e.optString("url", "");
+        String mid = e.optString("mid", "");
+        int ord = e.optInt("ord", -1);
+        if (!u.isEmpty() || mid.isEmpty() || ord < 0) continue;
+        boolean dup = false;
+        for (String[] r : eps) {
+          if (r.length > 7 && mid.equals(r[7])) { dup = true; break; }
+          try {
+            if (r.length > 6 && Integer.parseInt(r[6]) == ord) {
+              dup = true; break;
+            }
+          } catch (Exception ignored) {}
+        }
+        if (dup) continue;
+        String[] row = new String[]{"", e.optString("title", ""),
+                e.optString("desc", ""), e.optString("source", ""),
+                String.valueOf(e.optLong("dur", 0L)),
+                e.optString("poster", ""), String.valueOf(ord), mid};
+        int at = eps.size();
+        for (int j = 0; j < eps.size(); j++) {
+          int ro = -1;
+          try {
+            if (eps.get(j).length > 6) ro = Integer.parseInt(eps.get(j)[6]);
+          } catch (Exception ignored) {}
+          if (ro > ord) { at = j; break; }
+          if (ro < 0 && j > 0) { at = j; break; }
+        }
+        eps.add(at, row);
+        merged++;
+      }
+      if (merged > 0) SpiderLog.log(
+              "sniff-album-fix6 placeholders merged=" + merged
+              + " eps=" + eps.size());
+    } catch (Exception ignored) {}
   }
 
   // sniff-album-fix1: append album sibling episodes carried in

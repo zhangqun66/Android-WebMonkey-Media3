@@ -57,7 +57,9 @@
               : ((_prev && (now() - _prev.at) < 120000)
                   ? { raw: _prev.albumRaw || '', count: _prev.albumCount || 0,
                       tap: (typeof _prev.albumTap === 'number' ? _prev.albumTap : -1),
-                      eps: _prev.albumEps || [] } : null);
+                      eps: _prev.albumEps || [],
+                      mids: _prev.albumMids || [],
+                      durs: _prev.albumDurs || [] } : null);
             // sniff-newclick-fix1: tapping a DIFFERENT message must
             // replace the candidate. Old tgUrl stayed pinned, the
             // takeover re-notified the old video (deduped), and
@@ -80,6 +82,17 @@
             var _different = !_prev || (!!msg && !_same);
             if (_different && st.tgUrl) {
               st.tgExcludeDoc = tgDocId(st.tgUrl) || '';
+              // sniff-album-fix6: tapping a different album tile
+              // (incl. player 分集 placeholder click) must allow
+              // direct-launching the previous video again later;
+              // per-url 120s dedupe otherwise blocks switching back.
+              try {
+                if (st.directLaunched && st.tgExcludeDoc) {
+                  for (var _dk in st.directLaunched)
+                    if (tgDocId(_dk) === st.tgExcludeDoc)
+                      delete st.directLaunched[_dk];
+                }
+              } catch (e) {}
               st.tgUrl = ''; st.tgUrlAt = 0;
               st.tgBlobUrl = ''; st.tgBlobAt = 0;
             } else if (!_different && _same) {
@@ -102,6 +115,8 @@
                             albumCount: _album ? (_album.count || 0) : 0,
                             albumTap: _album && typeof _album.tap === 'number' ? _album.tap : -1,
                             albumEps: _album ? (_album.eps || []) : [],
+                            albumMids: _album ? (_album.mids || []) : [],
+                            albumDurs: _album ? (_album.durs || []) : [],
                             poster: collectPoster(null, msg)
                               || (_prev && !msg ? (_prev.poster || '') : '') };
             // sniff-newclick-fix2: performance resource buffer
@@ -921,6 +936,39 @@
           return null;
         }
         var eps = [], tap = -1;
+        // sniff-album-fix6: sibling tiles are thumbnails with no
+        // stream address anywhere in the DOM and the viewer does
+        // not preload them (reg=0 log), so 分集 can never be
+        // filled from addresses alone. Remember each tile's own
+        // message id + duration in grid order: the player shows
+        // placeholder 分集 rows and tapping one clicks that tile
+        // in the page, which makes TG load its stream address.
+        var mids = [], durs = [];
+        for (var t2 = 0; t2 < tiles.length; t2++) {
+          var _tm = '';
+          try {
+            var _te = tiles[t2].closest
+              ? tiles[t2].closest('[data-mid]') : null;
+            _tm = _te && _te.getAttribute
+              ? (_te.getAttribute('data-mid') || '') : '';
+          } catch (e) {}
+          mids.push(_tm);
+          var _td = 0;
+          try {
+            var _tt = String((tiles[t2].closest
+                && tiles[t2].closest('[data-mid]')
+                ? tiles[t2].closest('[data-mid]').innerText : '')
+              || tiles[t2].innerText || '');
+            var _dm = _tt.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+            if (_dm) _td = ((parseInt(_dm[1], 10) * 60
+              + parseInt(_dm[2], 10)) * ( _dm[3] ? 60 : 1)
+              + (_dm[3] ? parseInt(_dm[3], 10) : 0)) * 1000;
+            if (_dm && _dm[3]) _td = (parseInt(_dm[1], 10) * 3600
+              + parseInt(_dm[2], 10) * 60
+              + parseInt(_dm[3], 10)) * 1000;
+          } catch (e) {}
+          durs.push(_td);
+        }
         if (ev && typeof ev.clientX === 'number') {
           for (var q = 0; q < tiles.length; q++) {
             var r = tiles[q].getBoundingClientRect
@@ -930,6 +978,14 @@
               tap = q; break;
             }
           }
+        }
+        // sniff-album-fix6: synthetic tile click (player 分集
+        // placeholder) has no coordinates; the tapped message id
+        // itself identifies the grid position.
+        if (tap < 0 && msgEl && msgEl.getAttribute) {
+          var _msgMid = msgEl.getAttribute('data-mid') || '';
+          for (var q3 = 0; q3 < mids.length; q3++)
+            if (_msgMid && mids[q3] === _msgMid) { tap = q3; break; }
         }
         for (var k = 0; k < tiles.length; k++) {
           var v = tiles[k];
@@ -979,7 +1035,7 @@
           var cap2 = albumCaptionNear(msgEl);
           if (cap2) raw = (raw + '\n' + cap2).slice(0, 4000);
         }
-        return { raw: raw, count: tiles.length, tap: tap, eps: eps };
+        return { raw: raw, count: tiles.length, tap: tap, eps: eps, mids: mids, durs: durs };
       } catch (e) { return null; }
     }
     // sniff-album-fix1: 分集 rows for this album only: DOM album
@@ -1019,6 +1075,10 @@
             if (fresh && fresh.eps) freshEps = fresh.eps;
             if (fresh && fresh.count > (it.albumCount || 0))
               it.albumCount = fresh.count;
+            if (fresh && fresh.mids && fresh.mids.length)
+              it.albumMids = fresh.mids;
+            if (fresh && fresh.durs && fresh.durs.length)
+              it.albumDurs = fresh.durs;
           }
         } catch (e) {}
         // sniff-album-fix2: current video's album position. The
@@ -1114,6 +1174,36 @@
             add(reg[n].url, 0, '', slots.length ? slots.shift() : -1);
           }
         }
+        // sniff-album-fix6: slots still without an address become
+        // placeholder rows carrying the tile message id, but only
+        // when every tile has its own distinct mid (grouped tiles
+        // sharing one bubble mid cannot be clicked apart).
+        var _ph = 0;
+        try {
+          if (it && it.albumCount >= 2 && it.albumMids
+              && it.albumMids.length >= it.albumCount) {
+            var _seenMid = {}, _distinct = true;
+            for (var q2 = 0; q2 < it.albumCount; q2++) {
+              var _mm = it.albumMids[q2];
+              if (!_mm || _seenMid[_mm]) { _distinct = false; break; }
+              _seenMid[_mm] = 1;
+            }
+            if (_distinct) {
+              for (var s3 = 0; s3 < it.albumCount; s3++) {
+                if (knownOrd[s3] || s3 === st.tgCurOrd) continue;
+                out.push({ url: '', mid: it.albumMids[s3],
+                  title: (intro && intro.title) || '',
+                  desc: (intro && intro.desc) || '',
+                  source: (intro && intro.source) || '',
+                  dur: (it.albumDurs && it.albumDurs[s3]) || 0,
+                  poster: '', ord: s3 });
+                _ph++;
+              }
+            }
+          }
+        } catch (e) {}
+        st._epsDiag = (st._epsDiag || ('album='
+          + ((it && it.albumCount) || 0) + ' reg=0')) + ' ph=' + _ph;
         out.sort(function (a, b) {
           var x = a.ord < 0 ? 99 : a.ord, y = b.ord < 0 ? 99 : b.ord;
           return x - y;

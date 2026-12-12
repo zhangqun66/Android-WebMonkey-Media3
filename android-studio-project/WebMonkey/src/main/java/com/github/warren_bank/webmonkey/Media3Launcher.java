@@ -67,6 +67,7 @@ public final class Media3Launcher {
         java.util.ArrayList<String> descs = new java.util.ArrayList<String>();
         java.util.ArrayList<String> sources = new java.util.ArrayList<String>();
         java.util.ArrayList<String> posters = new java.util.ArrayList<String>();
+        java.util.ArrayList<String> mids = new java.util.ArrayList<String>();
         long[] durs = new long[eps.size()];
         for (int i = 0; i < eps.size(); i++) {
           String[] r = eps.get(i);
@@ -77,12 +78,14 @@ public final class Media3Launcher {
           try { durs[i] = Long.parseLong(r.length > 4 ? r[4] : "0"); }
           catch (Exception ignored) { durs[i] = 0L; }
           posters.add(r.length > 5 ? r[5] : "");
+          mids.add(r.length > 7 && r[7] != null ? r[7] : "");
         }
         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_URLS, urls);
         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_TITLES, titles);
         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_DESCS, descs);
         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_SOURCES, sources);
         intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_POSTERS, posters);
+        intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_MIDS, mids);
         intent.putExtra(Media3PlayerActivity.EXTRA_EP_DURS, durs);
         intent.putExtra(Media3PlayerActivity.EXTRA_EP_INDEX, epIndex);
       }

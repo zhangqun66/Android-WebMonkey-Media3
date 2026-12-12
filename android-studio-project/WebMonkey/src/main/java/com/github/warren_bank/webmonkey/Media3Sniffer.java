@@ -2,6 +2,8 @@ package com.github.warren_bank.webmonkey;
 
 import android.webkit.WebView;
 
+import com.github.warren_bank.webmonkey.spider.SpiderLog;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.WeakHashMap;
@@ -183,9 +185,11 @@ public final class Media3Sniffer {
               : (old != null && old.length > 4 ? old[4] : "");
       String keepDesc = (desc != null && desc.length() >= 10) ? desc
               : (old != null && old.length > 1 ? old[1] : (desc == null ? "" : desc));
+      String keepOrd = (old != null && old.length > 5 && old[5] != null)
+              ? old[5] : "-1";
       state.meta.put(url, new String[]{title == null ? "" : title,
               keepDesc, source == null ? "" : source,
-              String.valueOf(durMs), keepPoster});
+              String.valueOf(durMs), keepPoster, keepOrd});
     }
     noteCandidate(view, url);
   }
@@ -227,7 +231,7 @@ public final class Media3Sniffer {
   // already stored are never changed; same docId is one video.
   public static void noteEpisode(WebView view, String url, String title,
                                  String desc, String source, long durMs,
-                                 String poster) {
+                                 String poster, int ord) {
     if (view == null || url == null || url.isEmpty()
             || url.startsWith("blob:")) return;
     synchronized (states) {
@@ -247,13 +251,42 @@ public final class Media3Sniffer {
       if (old == null) {
         state.meta.put(key, new String[]{title == null ? "" : title,
                 desc == null ? "" : desc, source == null ? "" : source,
-                String.valueOf(durMs), poster == null ? "" : poster});
-      } else if ((old.length <= 1 || old[1] == null || old[1].isEmpty())
-              && desc != null && !desc.isEmpty()) {
-        String[] filled = old.clone();
-        if (filled.length > 1) filled[1] = desc;
-        state.meta.put(key, filled);
+                String.valueOf(durMs), poster == null ? "" : poster,
+                String.valueOf(ord)});
+      } else {
+        String[] filled = old.length > 5 ? old.clone()
+                : java.util.Arrays.copyOf(old, 6);
+        boolean changed = false;
+        if ((filled[1] == null || filled[1].isEmpty())
+                && desc != null && !desc.isEmpty()) {
+          filled[1] = desc; changed = true;
+        }
+        // sniff-album-fix2: grid index is the episode order
+        if (ord >= 0 && !String.valueOf(ord).equals(filled[5])) {
+          filled[5] = String.valueOf(ord); changed = true;
+        }
+        if (changed) state.meta.put(key, filled);
       }
+    }
+  }
+
+  // sniff-album-fix2: record the current video's album grid
+  // index (meta[5]) so the 分集 row can place it between its
+  // album siblings instead of always first (candidate head).
+  public static void noteEpisodeOrd(WebView view, String url, int ord) {
+    if (view == null || url == null || url.isEmpty() || ord < 0) return;
+    synchronized (states) {
+      State state = stateFor(view, false);
+      if (state == null) return;
+      String sameDoc = sameDocUrl(state, url);
+      String key = (sameDoc != null) ? sameDoc : url;
+      if (!state.list.contains(key)) return;
+      String[] old = state.meta.get(key);
+      String[] filled = (old == null) ? new String[]{"", "", "", "0", "", "-1"}
+              : (old.length > 5 ? old.clone()
+                  : java.util.Arrays.copyOf(old, 6));
+      filled[5] = String.valueOf(ord);
+      state.meta.put(key, filled);
     }
   }
 
@@ -267,6 +300,7 @@ public final class Media3Sniffer {
       String currentUrl, String title, String desc, String source,
       long durMs, String poster) {
     ArrayList<String[]> out = new ArrayList<String[]>();
+    ArrayList<Integer> ords = new ArrayList<Integer>();
     for (String u : list(view)) {
       String[] m = metaFor(view, u);
       String[] row = new String[]{u,
@@ -283,6 +317,48 @@ public final class Media3Sniffer {
         if (poster != null && !poster.isEmpty()) row[5] = poster;
       }
       out.add(row);
+      int ord = -1;
+      try {
+        if (m != null && m.length > 5 && m[5] != null)
+          ord = Integer.parseInt(m[5]);
+      } catch (Exception ignored) {}
+      ords.add(Integer.valueOf(ord));
+    }
+    // sniff-album-fix2: album rows (grid index known) display
+    // first, in grid order; every other row keeps its relative
+    // order after them. Display only: the sniff list itself,
+    // candidate and notify/direct logic are untouched. Without
+    // album rows the snapshot is exactly as before.
+    int albumRows = 0;
+    for (Integer o : ords) if (o.intValue() >= 0) albumRows++;
+    if (albumRows >= 2) {
+      ArrayList<String[]> album = new ArrayList<String[]>();
+      ArrayList<Integer> albumOrds = new ArrayList<Integer>();
+      ArrayList<String[]> rest = new ArrayList<String[]>();
+      for (int i = 0; i < out.size(); i++) {
+        if (ords.get(i).intValue() >= 0) {
+          album.add(out.get(i)); albumOrds.add(ords.get(i));
+        } else {
+          rest.add(out.get(i));
+        }
+      }
+      // stable insertion sort by grid index (album <= 12 rows)
+      for (int i = 1; i < album.size(); i++) {
+        String[] row = album.get(i);
+        int ord = albumOrds.get(i).intValue();
+        int j = i - 1;
+        while (j >= 0 && albumOrds.get(j).intValue() > ord) {
+          album.set(j + 1, album.get(j));
+          albumOrds.set(j + 1, albumOrds.get(j));
+          j--;
+        }
+        album.set(j + 1, row);
+        albumOrds.set(j + 1, Integer.valueOf(ord));
+      }
+      out = album;
+      out.addAll(rest);
+      SpiderLog.log("sniff-album-fix2 episodes ordered album="
+              + albumRows + " total=" + out.size());
     }
     return out;
   }

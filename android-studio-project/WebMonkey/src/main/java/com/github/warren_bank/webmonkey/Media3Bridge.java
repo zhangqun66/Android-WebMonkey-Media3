@@ -78,6 +78,7 @@ public final class Media3Bridge {
     final long duration;
     final long position;
     final String epsJson;
+    final int curOrd;
 
     try {
       JSONObject o = new JSONObject(json == null ? "{}" : json);
@@ -99,6 +100,7 @@ public final class Media3Bridge {
       position = o.optLong("pos", 0L);
       epsJson = o.optJSONArray("eps") == null ? ""
               : o.optJSONArray("eps").toString();
+      curOrd = o.optInt("curOrd", -1);
 
       if (uaValue.isEmpty() && webView != null) {
         try {
@@ -115,11 +117,29 @@ public final class Media3Bridge {
     // sniff-album-fix1: album sibling rows only append to the
     // sniff list (no candidate change), then snapshot as before.
     noteEps(epsJson);
+    Media3Sniffer.noteEpisodeOrd(webView, url, curOrd);
     // sniff-eps-display-fix1: snapshot the sniff list as-is for
     // the player 分集 row display; notify/sniff logic untouched.
     final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
             webView, url, title, desc, source, duration, poster);
     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
+    // sniff-intro-eps-fix3: direct payload may carry empty desc
+    // while sniff meta/eps row already has the caption; never
+    // launch the player with 暂无简介 when meta knows it.
+    String playTitle = title;
+    String playDesc = desc;
+    if (epIndex >= 0 && epIndex < eps.size()) {
+      String[] row = eps.get(epIndex);
+      if ((playDesc == null || playDesc.isEmpty())
+          && row.length > 2 && row[2] != null) playDesc = row[2];
+      if ((playTitle == null || playTitle.isEmpty())
+          && row.length > 1 && row[1] != null) playTitle = row[1];
+    }
+    final String launchTitle = playTitle;
+    final String launchDesc = playDesc;
+    SpiderLog.log("sniff-intro-eps-fix3 play descLen="
+            + (launchDesc == null ? 0 : launchDesc.length())
+            + " eps=" + eps.size() + " index=" + epIndex);
 
     // tg-stream-fix1: TG src is blob:/service-worker only the page
     // can read; relay Range fetches through the local proxy.
@@ -129,7 +149,7 @@ public final class Media3Bridge {
       activity.runOnUiThread(new Runnable() {
         @Override
         public void run() {
-          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
+          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, launchTitle, poster, position, launchDesc, source, duration, eps, epIndex);
           if (!started) {
             Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
           }
@@ -145,7 +165,7 @@ public final class Media3Bridge {
     activity.runOnUiThread(new Runnable() {
       @Override
       public void run() {
-        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
+        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, launchTitle, poster, position, launchDesc, source, duration, eps, epIndex);
         if (!started) {
           Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
         }
@@ -202,6 +222,7 @@ public final class Media3Bridge {
       lastNotifyDur = dur;
       noteEps(o.optJSONArray("eps") == null ? ""
               : o.optJSONArray("eps").toString());
+      Media3Sniffer.noteEpisodeOrd(webView, url, o.optInt("curOrd", -1));
       if (update) {
         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
                 o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
@@ -242,7 +263,7 @@ public final class Media3Bridge {
         Media3Sniffer.noteEpisode(webView, u,
                 e.optString("title", ""), e.optString("desc", ""),
                 e.optString("source", ""), e.optLong("dur", 0L),
-                e.optString("poster", ""));
+                e.optString("poster", ""), e.optInt("ord", -1));
         noted++;
       }
       if (noted > 0) SpiderLog.log("sniff-album-fix1 eps noted=" + noted);

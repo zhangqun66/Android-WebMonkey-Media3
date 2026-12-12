@@ -557,6 +557,14 @@ public class Media3PlayerActivity extends Activity {
       introHead.setPadding(dp(16), dp(14), dp(16), dp(6));
       infoArea.addView(introHead);
       String introDesc = getIntent().getStringExtra(EXTRA_DESC);
+      // sniff-intro-eps-fix3: empty EXTRA_DESC but current 分集 row
+      // carries the caption; show that instead of 暂无简介.
+      if ((introDesc == null || introDesc.trim().isEmpty())
+          && sniffEps != null && sniffEpIndex >= 0
+          && sniffEpIndex < sniffEps.size()
+          && sniffEps.get(sniffEpIndex).length > 2) {
+        introDesc = sniffEps.get(sniffEpIndex)[2];
+      }
       final TextView introView = new TextView(this);
       sniffIntroView = introView;
       introView.setText(introDesc != null && !introDesc.trim().isEmpty()
@@ -586,7 +594,9 @@ public class Media3PlayerActivity extends Activity {
       infoArea.addView(introView);
       String srcName = getIntent().getStringExtra(EXTRA_SOURCE);
       SpiderLog.log("sniff-detail-ui-fix1 intro source=" + (srcName == null ? 0 : srcName.length())
-          + " descLen=" + (introDesc == null ? 0 : introDesc.length()));
+          + " descLen=" + (introDesc == null ? 0 : introDesc.length())
+          + " sniff-intro-eps-fix3 eps="
+          + (sniffEps == null ? 0 : sniffEps.size()));
     }
 
     // --- 详情（只在蜘蛛播放页有）：年份/地区/演员/导演 + 简介 ---

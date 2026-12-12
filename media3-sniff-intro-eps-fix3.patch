@@ -1,0 +1,576 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index 28fac62..61f15cc 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -78,6 +78,7 @@ public final class Media3Bridge {
+     final long duration;
+     final long position;
+     final String epsJson;
++    final int curOrd;
+ 
+     try {
+       JSONObject o = new JSONObject(json == null ? "{}" : json);
+@@ -99,6 +100,7 @@ public final class Media3Bridge {
+       position = o.optLong("pos", 0L);
+       epsJson = o.optJSONArray("eps") == null ? ""
+               : o.optJSONArray("eps").toString();
++      curOrd = o.optInt("curOrd", -1);
+ 
+       if (uaValue.isEmpty() && webView != null) {
+         try {
+@@ -115,11 +117,29 @@ public final class Media3Bridge {
+     // sniff-album-fix1: album sibling rows only append to the
+     // sniff list (no candidate change), then snapshot as before.
+     noteEps(epsJson);
++    Media3Sniffer.noteEpisodeOrd(webView, url, curOrd);
+     // sniff-eps-display-fix1: snapshot the sniff list as-is for
+     // the player 分集 row display; notify/sniff logic untouched.
+     final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
+             webView, url, title, desc, source, duration, poster);
+     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
++    // sniff-intro-eps-fix3: direct payload may carry empty desc
++    // while sniff meta/eps row already has the caption; never
++    // launch the player with 暂无简介 when meta knows it.
++    String playTitle = title;
++    String playDesc = desc;
++    if (epIndex >= 0 && epIndex < eps.size()) {
++      String[] row = eps.get(epIndex);
++      if ((playDesc == null || playDesc.isEmpty())
++          && row.length > 2 && row[2] != null) playDesc = row[2];
++      if ((playTitle == null || playTitle.isEmpty())
++          && row.length > 1 && row[1] != null) playTitle = row[1];
++    }
++    final String launchTitle = playTitle;
++    final String launchDesc = playDesc;
++    SpiderLog.log("sniff-intro-eps-fix3 play descLen="
++            + (launchDesc == null ? 0 : launchDesc.length())
++            + " eps=" + eps.size() + " index=" + epIndex);
+ 
+     // tg-stream-fix1: TG src is blob:/service-worker only the page
+     // can read; relay Range fetches through the local proxy.
+@@ -129,7 +149,7 @@ public final class Media3Bridge {
+       activity.runOnUiThread(new Runnable() {
+         @Override
+         public void run() {
+-          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
++          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, launchTitle, poster, position, launchDesc, source, duration, eps, epIndex);
+           if (!started) {
+             Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
+           }
+@@ -145,7 +165,7 @@ public final class Media3Bridge {
+     activity.runOnUiThread(new Runnable() {
+       @Override
+       public void run() {
+-        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
++        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, launchTitle, poster, position, launchDesc, source, duration, eps, epIndex);
+         if (!started) {
+           Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
+         }
+@@ -202,6 +222,7 @@ public final class Media3Bridge {
+       lastNotifyDur = dur;
+       noteEps(o.optJSONArray("eps") == null ? ""
+               : o.optJSONArray("eps").toString());
++      Media3Sniffer.noteEpisodeOrd(webView, url, o.optInt("curOrd", -1));
+       if (update) {
+         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
+                 o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
+@@ -242,7 +263,7 @@ public final class Media3Bridge {
+         Media3Sniffer.noteEpisode(webView, u,
+                 e.optString("title", ""), e.optString("desc", ""),
+                 e.optString("source", ""), e.optLong("dur", 0L),
+-                e.optString("poster", ""));
++                e.optString("poster", ""), e.optInt("ord", -1));
+         noted++;
+       }
+       if (noted > 0) SpiderLog.log("sniff-album-fix1 eps noted=" + noted);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 89482a0..ad44442 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -557,6 +557,14 @@ public class Media3PlayerActivity extends Activity {
+       introHead.setPadding(dp(16), dp(14), dp(16), dp(6));
+       infoArea.addView(introHead);
+       String introDesc = getIntent().getStringExtra(EXTRA_DESC);
++      // sniff-intro-eps-fix3: empty EXTRA_DESC but current 分集 row
++      // carries the caption; show that instead of 暂无简介.
++      if ((introDesc == null || introDesc.trim().isEmpty())
++          && sniffEps != null && sniffEpIndex >= 0
++          && sniffEpIndex < sniffEps.size()
++          && sniffEps.get(sniffEpIndex).length > 2) {
++        introDesc = sniffEps.get(sniffEpIndex)[2];
++      }
+       final TextView introView = new TextView(this);
+       sniffIntroView = introView;
+       introView.setText(introDesc != null && !introDesc.trim().isEmpty()
+@@ -586,7 +594,9 @@ public class Media3PlayerActivity extends Activity {
+       infoArea.addView(introView);
+       String srcName = getIntent().getStringExtra(EXTRA_SOURCE);
+       SpiderLog.log("sniff-detail-ui-fix1 intro source=" + (srcName == null ? 0 : srcName.length())
+-          + " descLen=" + (introDesc == null ? 0 : introDesc.length()));
++          + " descLen=" + (introDesc == null ? 0 : introDesc.length())
++          + " sniff-intro-eps-fix3 eps="
++          + (sniffEps == null ? 0 : sniffEps.size()));
+     }
+ 
+     // --- 详情（只在蜘蛛播放页有）：年份/地区/演员/导演 + 简介 ---
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index e995b16..13c0229 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -2,6 +2,8 @@ package com.github.warren_bank.webmonkey;
+ 
+ import android.webkit.WebView;
+ 
++import com.github.warren_bank.webmonkey.spider.SpiderLog;
++
+ import java.util.ArrayList;
+ import java.util.HashMap;
+ import java.util.WeakHashMap;
+@@ -183,9 +185,11 @@ public final class Media3Sniffer {
+               : (old != null && old.length > 4 ? old[4] : "");
+       String keepDesc = (desc != null && desc.length() >= 10) ? desc
+               : (old != null && old.length > 1 ? old[1] : (desc == null ? "" : desc));
++      String keepOrd = (old != null && old.length > 5 && old[5] != null)
++              ? old[5] : "-1";
+       state.meta.put(url, new String[]{title == null ? "" : title,
+               keepDesc, source == null ? "" : source,
+-              String.valueOf(durMs), keepPoster});
++              String.valueOf(durMs), keepPoster, keepOrd});
+     }
+     noteCandidate(view, url);
+   }
+@@ -227,7 +231,7 @@ public final class Media3Sniffer {
+   // already stored are never changed; same docId is one video.
+   public static void noteEpisode(WebView view, String url, String title,
+                                  String desc, String source, long durMs,
+-                                 String poster) {
++                                 String poster, int ord) {
+     if (view == null || url == null || url.isEmpty()
+             || url.startsWith("blob:")) return;
+     synchronized (states) {
+@@ -247,16 +251,45 @@ public final class Media3Sniffer {
+       if (old == null) {
+         state.meta.put(key, new String[]{title == null ? "" : title,
+                 desc == null ? "" : desc, source == null ? "" : source,
+-                String.valueOf(durMs), poster == null ? "" : poster});
+-      } else if ((old.length <= 1 || old[1] == null || old[1].isEmpty())
+-              && desc != null && !desc.isEmpty()) {
+-        String[] filled = old.clone();
+-        if (filled.length > 1) filled[1] = desc;
+-        state.meta.put(key, filled);
++                String.valueOf(durMs), poster == null ? "" : poster,
++                String.valueOf(ord)});
++      } else {
++        String[] filled = old.length > 5 ? old.clone()
++                : java.util.Arrays.copyOf(old, 6);
++        boolean changed = false;
++        if ((filled[1] == null || filled[1].isEmpty())
++                && desc != null && !desc.isEmpty()) {
++          filled[1] = desc; changed = true;
++        }
++        // sniff-album-fix2: grid index is the episode order
++        if (ord >= 0 && !String.valueOf(ord).equals(filled[5])) {
++          filled[5] = String.valueOf(ord); changed = true;
++        }
++        if (changed) state.meta.put(key, filled);
+       }
+     }
+   }
+ 
++  // sniff-album-fix2: record the current video's album grid
++  // index (meta[5]) so the 分集 row can place it between its
++  // album siblings instead of always first (candidate head).
++  public static void noteEpisodeOrd(WebView view, String url, int ord) {
++    if (view == null || url == null || url.isEmpty() || ord < 0) return;
++    synchronized (states) {
++      State state = stateFor(view, false);
++      if (state == null) return;
++      String sameDoc = sameDocUrl(state, url);
++      String key = (sameDoc != null) ? sameDoc : url;
++      if (!state.list.contains(key)) return;
++      String[] old = state.meta.get(key);
++      String[] filled = (old == null) ? new String[]{"", "", "", "0", "", "-1"}
++              : (old.length > 5 ? old.clone()
++                  : java.util.Arrays.copyOf(old, 6));
++      filled[5] = String.valueOf(ord);
++      state.meta.put(key, filled);
++    }
++  }
++
+   // sniff-eps-display-fix1: read-only snapshot of the sniff list
+   // exactly as it stands, for the player 分集 row display only.
+   // No add/remove/prune/filter here: what the sniff list shows is
+@@ -267,6 +300,7 @@ public final class Media3Sniffer {
+       String currentUrl, String title, String desc, String source,
+       long durMs, String poster) {
+     ArrayList<String[]> out = new ArrayList<String[]>();
++    ArrayList<Integer> ords = new ArrayList<Integer>();
+     for (String u : list(view)) {
+       String[] m = metaFor(view, u);
+       String[] row = new String[]{u,
+@@ -283,6 +317,48 @@ public final class Media3Sniffer {
+         if (poster != null && !poster.isEmpty()) row[5] = poster;
+       }
+       out.add(row);
++      int ord = -1;
++      try {
++        if (m != null && m.length > 5 && m[5] != null)
++          ord = Integer.parseInt(m[5]);
++      } catch (Exception ignored) {}
++      ords.add(Integer.valueOf(ord));
++    }
++    // sniff-album-fix2: album rows (grid index known) display
++    // first, in grid order; every other row keeps its relative
++    // order after them. Display only: the sniff list itself,
++    // candidate and notify/direct logic are untouched. Without
++    // album rows the snapshot is exactly as before.
++    int albumRows = 0;
++    for (Integer o : ords) if (o.intValue() >= 0) albumRows++;
++    if (albumRows >= 2) {
++      ArrayList<String[]> album = new ArrayList<String[]>();
++      ArrayList<Integer> albumOrds = new ArrayList<Integer>();
++      ArrayList<String[]> rest = new ArrayList<String[]>();
++      for (int i = 0; i < out.size(); i++) {
++        if (ords.get(i).intValue() >= 0) {
++          album.add(out.get(i)); albumOrds.add(ords.get(i));
++        } else {
++          rest.add(out.get(i));
++        }
++      }
++      // stable insertion sort by grid index (album <= 12 rows)
++      for (int i = 1; i < album.size(); i++) {
++        String[] row = album.get(i);
++        int ord = albumOrds.get(i).intValue();
++        int j = i - 1;
++        while (j >= 0 && albumOrds.get(j).intValue() > ord) {
++          album.set(j + 1, album.get(j));
++          albumOrds.set(j + 1, albumOrds.get(j));
++          j--;
++        }
++        album.set(j + 1, row);
++        albumOrds.set(j + 1, Integer.valueOf(ord));
++      }
++      out = album;
++      out.addAll(rest);
++      SpiderLog.log("sniff-album-fix2 episodes ordered album="
++              + albumRows + " total=" + out.size());
+     }
+     return out;
+   }
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 932c2f3..2ee18b2 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -53,9 +53,10 @@
+               raw = _prev.raw; _mid = _prev.mid || '';
+               cat = parseCatalog(raw, '', raw);
+             }
+-            var _album = msg ? albumContext(msg)
++            var _album = msg ? albumContext(msg, ev)
+               : ((_prev && (now() - _prev.at) < 120000)
+                   ? { raw: _prev.albumRaw || '', count: _prev.albumCount || 0,
++                      tap: (typeof _prev.albumTap === 'number' ? _prev.albumTap : -1),
+                       eps: _prev.albumEps || [] } : null);
+             // sniff-newclick-fix1: tapping a DIFFERENT message must
+             // replace the candidate. Old tgUrl stayed pinned, the
+@@ -84,10 +85,22 @@
+             } else if (!_different && _same) {
+               st.tgExcludeDoc = '';
+             }
++            // sniff-intro-eps-fix3: bare album video bubble text is
++            // only a duration (rawLen=6 log); caption below the grid
++            // is in albumRaw. Parse that for title/desc, else intent
++            // desc stays empty and player shows 暂无简介.
++            if (_album && _album.raw
++                && stripViewerText(_album.raw).length
++                     > stripViewerText(raw).length) {
++              var _acat = parseCatalog(_album.raw, '', _album.raw);
++              if ((_acat.desc || '').length > (cat.desc || '').length)
++                cat = _acat;
++            }
+             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
+                             raw: raw, mid: _mid,
+                             albumRaw: _album ? (_album.raw || '') : '',
+                             albumCount: _album ? (_album.count || 0) : 0,
++                            albumTap: _album && typeof _album.tap === 'number' ? _album.tap : -1,
+                             albumEps: _album ? (_album.eps || []) : [],
+                             poster: collectPoster(null, msg)
+                               || (_prev && !msg ? (_prev.poster || '') : '') };
+@@ -514,6 +527,18 @@
+     function maybeDirect(payload, v) {
+       try {
+         if (!directOn() || !payload || !payload.url) return false;
++        // sniff-intro-eps-fix3: improved notify for the pending
++        // direct video must update the frozen first payload.
++        if (st.directPending && st.directPending.payload
++            && st.directPending.payload.url === payload.url) {
++          var _pp = st.directPending.payload;
++          if ((payload.desc || '').length > (_pp.desc || '').length)
++            _pp.desc = payload.desc;
++          if ((payload.eps || []).length > (_pp.eps || []).length)
++            _pp.eps = payload.eps;
++          if (payload.title) _pp.title = payload.title;
++          return true;
++        }
+         st.directLaunched = st.directLaunched || {};
+         var t = now(), prev = st.directLaunched[payload.url];
+         if (prev && (t - prev) < 120000) return false;
+@@ -572,6 +597,34 @@
+             return;
+           }
+           st.directPending = null;
++          // sniff-intro-eps-fix3: payload was frozen at first
++          // notify (descLen=0, eps empty); by launch the caption
++          // and album siblings exist. Refresh display fields only,
++          // launch timing/relay unchanged.
++          try {
++            scanPerfStream();
++            var _intro2 = pend.v
++              ? collectIntro(pend.v, pend.payload.url) : null;
++            if (_intro2) {
++              if ((_intro2.desc || '').length
++                    > (pend.payload.desc || '').length)
++                pend.payload.desc = _intro2.desc;
++              if (_intro2.title) pend.payload.title = _intro2.title;
++              if (_intro2.source) pend.payload.source = _intro2.source;
++              if (_intro2.poster && !pend.payload.poster)
++                pend.payload.poster = _intro2.poster;
++            }
++            var _eps2 = collectEps(pend.payload.url, _intro2 || {
++              title: pend.payload.title, desc: pend.payload.desc,
++              source: pend.payload.source });
++            if (_eps2.length > (pend.payload.eps || []).length)
++              pend.payload.eps = _eps2;
++            pend.payload.curOrd = st.tgCurOrd;
++            if (api.sniffDiag) api.sniffDiag(
++              'sniff-intro-eps-fix3 direct refresh descLen='
++              + (pend.payload.desc || '').length
++              + ' eps=' + (pend.payload.eps || []).length);
++          } catch (e) {}
+           var r = '';
+           try { r = api.play ? api.play(JSON.stringify(pend.payload)) : ''; } catch (e) {}
+           if (r !== 'ok') return;
+@@ -767,18 +820,62 @@
+     // caption text below the grid (screenshot: 3 videos + 综合简介
+     // under them). Capture that bubble's text and any sibling
+     // video addresses already in the DOM; nothing else changes.
+-    function albumContext(msgEl) {
++    function albumContext(msgEl, ev) {
+       try {
+         var root = null, el = msgEl;
+-        for (var i = 0; i < 5 && el; i++) {
++        for (var i = 0; i < 8 && el; i++) {
+           var vs = el.querySelectorAll ? el.querySelectorAll('video') : [];
++          // sniff-intro-eps-fix3: WebK album wrapper class is not
++          // reliably album/grouped; a small ancestor holding 2-12
++          // videos and little text is the album bubble, the chat
++          // list ancestor holds far more videos/text and is rejected.
++          var _txt = String(el.innerText || el.textContent || '');
+           if (vs.length >= 2 && vs.length <= 12
+               && (i === 0 || /album|grouped|media-group/i.test(
+-                    String(el.className || '')))) { root = el; break; }
++                    String(el.className || ''))
++                  || _txt.length < 2500)) { root = el; break; }
+           el = el.parentElement;
+         }
+-        if (!root) return null;
+-        var vids = root.querySelectorAll('video'), eps = [];
++        if (!root) {
++          // sniff-intro-eps-fix3: caption is often the NEXT message
++          // below the album grid (screenshot), not inside the tapped
++          // video bubble. Only an adjacent no-video message with
++          // strong catalog markers counts; no whole-chat search.
++          try {
++            var all = document.querySelectorAll('[data-mid]');
++            var idx = -1;
++            for (var a = 0; a < all.length; a++)
++              if (all[a] === msgEl
++                  || (all[a].contains && msgEl && all[a].contains(msgEl))) { idx = a; break; }
++            var offs = [1, -1, 2, -2];
++            for (var o = 0; o < offs.length && idx >= 0; o++) {
++              var nb = all[idx + offs[o]];
++              if (!nb || (nb.querySelector && nb.querySelector('video'))) continue;
++              var nt = String(nb.innerText || nb.textContent || '').slice(0, 4000);
++              if (stripViewerText(nt).length >= 40
++                  && /《[^》]{2,60}》/.test(nt)
++                  && /(简介|类型|主演|状态|第\s*\d+\s*[-~到至]?\s*\d*\s*集)/.test(nt))
++                return { raw: nt, count: 0, tap: -1, eps: [] };
++            }
++          } catch (e) {}
++          return null;
++        }
++        var vids = root.querySelectorAll('video'), eps = [], tap = -1;
++        // sniff-album-fix2: grid order is the episode order. The
++        // tapped item is the grid cell under the tap point; each
++        // sibling carries its grid index so Java can sort 分集 by
++        // album position instead of sniff-list insertion order
++        // (current pinned at head, siblings appended at tail).
++        if (ev && typeof ev.clientX === 'number') {
++          for (var q = 0; q < vids.length; q++) {
++            var r = vids[q].getBoundingClientRect
++              ? vids[q].getBoundingClientRect() : null;
++            if (r && ev.clientX >= r.left && ev.clientX <= r.right
++                && ev.clientY >= r.top && ev.clientY <= r.bottom) {
++              tap = q; break;
++            }
++          }
++        }
+         for (var k = 0; k < vids.length; k++) {
+           var src = vids[k].currentSrc || vids[k].src || '';
+           try { if (src) src = new URL(src, location.href).href; } catch (e) {}
+@@ -788,12 +885,12 @@
+               && !RE_FILE.test(src) && !RE_MANIFEST.test(src)) continue;
+           var d = (isFinite(vids[k].duration) && vids[k].duration > 0)
+             ? Math.round(vids[k].duration * 1000) : 0;
+-          eps.push({ url: src, dur: d,
++          eps.push({ url: src, dur: d, ord: k,
+                      poster: isHttp(vids[k].poster) ? vids[k].poster : '' });
+         }
+         return { raw: String(root.innerText || root.textContent || '')
+                    .slice(0, 4000),
+-                 count: vids.length, eps: eps };
++                 count: vids.length, tap: tap, eps: eps };
+       } catch (e) { return null; }
+     }
+     // sniff-album-fix1: 分集 rows for this album only: DOM album
+@@ -806,7 +903,7 @@
+         var curDoc = tgDocId(curUrl);
+         if (curDoc) seen[curDoc] = 1;
+         if (curUrl) seen[curUrl] = 1;
+-        var add = function (u, dur, poster) {
++        var add = function (u, dur, poster, ord) {
+           try { if (u) u = new URL(u, location.href).href; } catch (e) {}
+           if (!u || seen[u] || /^blob:/i.test(u)) return;
+           var doc = tgDocId(u);
+@@ -817,21 +914,91 @@
+           out.push({ url: u, title: (intro && intro.title) || '',
+                      desc: (intro && intro.desc) || '',
+                      source: (intro && intro.source) || '',
+-                     dur: dur || 0, poster: poster || '' });
++                     dur: dur || 0, poster: poster || '',
++                     ord: (typeof ord === 'number' ? ord : -1) });
+         };
+         var it = st.tgIntent;
++        // sniff-intro-eps-fix3: re-read the tapped album bubble at
++        // payload/launch time; sibling grid videos may only have
++        // stream src after the tap opened the viewer.
++        var freshEps = [];
++        try {
++          if (it && it.mid) {
++            var sameEl = document.querySelector(
++              '[data-mid="' + it.mid + '"]');
++            var fresh = sameEl ? albumContext(sameEl) : null;
++            if (fresh && fresh.eps) freshEps = fresh.eps;
++            if (fresh && fresh.count > (it.albumCount || 0))
++              it.albumCount = fresh.count;
++          }
++        } catch (e) {}
++        // sniff-album-fix2: current video's album position. The
++        // tapped grid index, unless the current docId is itself a
++        // DOM album item (viewer swiped to another album video).
++        st.tgCurOrd = -1;
++        if (it && it.albumCount > 0) {
++          st.tgCurOrd = (typeof it.albumTap === 'number')
++            ? it.albumTap : -1;
++          if (it.albumEps) {
++            for (var m = 0; m < it.albumEps.length; m++) {
++              if (curDoc && tgDocId(it.albumEps[m].url) === curDoc
++                  && typeof it.albumEps[m].ord === 'number')
++                st.tgCurOrd = it.albumEps[m].ord;
++            }
++          }
++        }
++        var knownOrd = {};
++        if (st.tgCurOrd >= 0) knownOrd[st.tgCurOrd] = 1;
++        for (var f = 0; f < freshEps.length; f++) {
++          var fo = (typeof freshEps[f].ord === 'number')
++            ? freshEps[f].ord : -1;
++          if (fo >= 0) knownOrd[fo] = 1;
++          add(freshEps[f].url, freshEps[f].dur,
++              freshEps[f].poster, fo);
++        }
+         if (it && it.albumEps) {
+-          for (var i = 0; i < it.albumEps.length; i++)
++          for (var i = 0; i < it.albumEps.length; i++) {
++            var ao = (typeof it.albumEps[i].ord === 'number')
++              ? it.albumEps[i].ord : -1;
++            if (ao >= 0) knownOrd[ao] = 1;
+             add(it.albumEps[i].url, it.albumEps[i].dur,
+-                it.albumEps[i].poster);
++                it.albumEps[i].poster, ao);
++          }
+         }
+         if (it && st.tgStreams) {
++          // Registry streams (viewer preload) have no grid index:
++          // take them first-seen first and give them the album
++          // slots still unclaimed, in that order. Never more
++          // siblings than the album actually has.
++          var reg = [];
+           var keys = Object.keys(st.tgStreams);
++          // sniff-intro-eps-fix3: album siblings are often preloaded
++          // BEFORE the tap, so since-tap-only registry missed them
++          // (eps=1 log). Album only: look back 10min, newest first,
++          // capped below to albumCount-1 slots; non-album unchanged.
++          var _win = (it.albumCount >= 2) ? 600000 : 2000;
+           for (var k = 0; k < keys.length; k++) {
+             var e = st.tgStreams[keys[k]];
+-            if (e && e.at >= it.at - 2000) add(e.url, 0, '');
++            if (e && e.at >= it.at - _win) reg.push(e);
++          }
++          reg.sort(function (a, b) { return b.at - a.at; });
++          var slots = [];
++          if (it.albumCount > 0) {
++            for (var s2 = 0; s2 < it.albumCount; s2++)
++              if (!knownOrd[s2]) slots.push(s2);
++          }
++          if (it.albumCount >= 2 && reg.length > slots.length)
++            reg = reg.slice(0, slots.length);
++          reg.sort(function (a, b) { return a.at - b.at; });
++          for (var n = 0; n < reg.length; n++) {
++            if (it.albumCount > 0 && !slots.length) break;
++            add(reg[n].url, 0, '', slots.length ? slots.shift() : -1);
+           }
+         }
++        out.sort(function (a, b) {
++          var x = a.ord < 0 ? 99 : a.ord, y = b.ord < 0 ? 99 : b.ord;
++          return x - y;
++        });
+       } catch (e) {}
+       return out.slice(0, 11);
+     }
+@@ -1016,7 +1183,7 @@
+           vh: v ? (v.videoHeight || 0) : 0,
+           pos: 0, dur: d ? Math.round(d * 1000) : 0,
+           poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160,
+-          eps: collectEps(url, intro)
++          eps: collectEps(url, intro), curOrd: st.tgCurOrd
+         };
+         st.notified = st.notified || {};
+         var t = now(), prevN = st.notified[url];
+@@ -1030,7 +1197,7 @@
+           st.last = url; st.lastTs = t;
+           // sniff-direct-fix1: first sniff of the tapped TG video
+           // goes straight to the player; updates never relaunch.
+-          if (!prevN) maybeDirect(payload, v);
++          if (!prevN || improved) maybeDirect(payload, v);
+           return true;
+         }
+         return false;
+@@ -1092,7 +1259,7 @@
+         poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
+         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
+         tg: isTg ? 1 : 0,
+-        eps: collectEps(url, intro)
++        eps: collectEps(url, intro), curOrd: st.tgCurOrd
+       };
+ 
+       payload.score = Math.round(mainScore(v));
+@@ -1116,7 +1283,7 @@
+         // sniff-direct-fix1: only a video the user just tapped
+         // (fresh gesture) launches directly; autoplay/poll
+         // discoveries stay hint-only even with the switch on.
+-        if (!prevN && userWants()) return maybeDirect(payload, v);
++        if ((!prevN && userWants()) || improved) return maybeDirect(payload, v);
+       }
+       return false;
+     }

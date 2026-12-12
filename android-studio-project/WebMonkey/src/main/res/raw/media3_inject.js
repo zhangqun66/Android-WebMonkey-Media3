@@ -53,9 +53,10 @@
               raw = _prev.raw; _mid = _prev.mid || '';
               cat = parseCatalog(raw, '', raw);
             }
-            var _album = msg ? albumContext(msg)
+            var _album = msg ? albumContext(msg, ev)
               : ((_prev && (now() - _prev.at) < 120000)
                   ? { raw: _prev.albumRaw || '', count: _prev.albumCount || 0,
+                      tap: (typeof _prev.albumTap === 'number' ? _prev.albumTap : -1),
                       eps: _prev.albumEps || [] } : null);
             // sniff-newclick-fix1: tapping a DIFFERENT message must
             // replace the candidate. Old tgUrl stayed pinned, the
@@ -84,10 +85,22 @@
             } else if (!_different && _same) {
               st.tgExcludeDoc = '';
             }
+            // sniff-intro-eps-fix3: bare album video bubble text is
+            // only a duration (rawLen=6 log); caption below the grid
+            // is in albumRaw. Parse that for title/desc, else intent
+            // desc stays empty and player shows 暂无简介.
+            if (_album && _album.raw
+                && stripViewerText(_album.raw).length
+                     > stripViewerText(raw).length) {
+              var _acat = parseCatalog(_album.raw, '', _album.raw);
+              if ((_acat.desc || '').length > (cat.desc || '').length)
+                cat = _acat;
+            }
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
                             raw: raw, mid: _mid,
                             albumRaw: _album ? (_album.raw || '') : '',
                             albumCount: _album ? (_album.count || 0) : 0,
+                            albumTap: _album && typeof _album.tap === 'number' ? _album.tap : -1,
                             albumEps: _album ? (_album.eps || []) : [],
                             poster: collectPoster(null, msg)
                               || (_prev && !msg ? (_prev.poster || '') : '') };
@@ -514,6 +527,18 @@
     function maybeDirect(payload, v) {
       try {
         if (!directOn() || !payload || !payload.url) return false;
+        // sniff-intro-eps-fix3: improved notify for the pending
+        // direct video must update the frozen first payload.
+        if (st.directPending && st.directPending.payload
+            && st.directPending.payload.url === payload.url) {
+          var _pp = st.directPending.payload;
+          if ((payload.desc || '').length > (_pp.desc || '').length)
+            _pp.desc = payload.desc;
+          if ((payload.eps || []).length > (_pp.eps || []).length)
+            _pp.eps = payload.eps;
+          if (payload.title) _pp.title = payload.title;
+          return true;
+        }
         st.directLaunched = st.directLaunched || {};
         var t = now(), prev = st.directLaunched[payload.url];
         if (prev && (t - prev) < 120000) return false;
@@ -572,6 +597,34 @@
             return;
           }
           st.directPending = null;
+          // sniff-intro-eps-fix3: payload was frozen at first
+          // notify (descLen=0, eps empty); by launch the caption
+          // and album siblings exist. Refresh display fields only,
+          // launch timing/relay unchanged.
+          try {
+            scanPerfStream();
+            var _intro2 = pend.v
+              ? collectIntro(pend.v, pend.payload.url) : null;
+            if (_intro2) {
+              if ((_intro2.desc || '').length
+                    > (pend.payload.desc || '').length)
+                pend.payload.desc = _intro2.desc;
+              if (_intro2.title) pend.payload.title = _intro2.title;
+              if (_intro2.source) pend.payload.source = _intro2.source;
+              if (_intro2.poster && !pend.payload.poster)
+                pend.payload.poster = _intro2.poster;
+            }
+            var _eps2 = collectEps(pend.payload.url, _intro2 || {
+              title: pend.payload.title, desc: pend.payload.desc,
+              source: pend.payload.source });
+            if (_eps2.length > (pend.payload.eps || []).length)
+              pend.payload.eps = _eps2;
+            pend.payload.curOrd = st.tgCurOrd;
+            if (api.sniffDiag) api.sniffDiag(
+              'sniff-intro-eps-fix3 direct refresh descLen='
+              + (pend.payload.desc || '').length
+              + ' eps=' + (pend.payload.eps || []).length);
+          } catch (e) {}
           var r = '';
           try { r = api.play ? api.play(JSON.stringify(pend.payload)) : ''; } catch (e) {}
           if (r !== 'ok') return;
@@ -767,18 +820,62 @@
     // caption text below the grid (screenshot: 3 videos + 综合简介
     // under them). Capture that bubble's text and any sibling
     // video addresses already in the DOM; nothing else changes.
-    function albumContext(msgEl) {
+    function albumContext(msgEl, ev) {
       try {
         var root = null, el = msgEl;
-        for (var i = 0; i < 5 && el; i++) {
+        for (var i = 0; i < 8 && el; i++) {
           var vs = el.querySelectorAll ? el.querySelectorAll('video') : [];
+          // sniff-intro-eps-fix3: WebK album wrapper class is not
+          // reliably album/grouped; a small ancestor holding 2-12
+          // videos and little text is the album bubble, the chat
+          // list ancestor holds far more videos/text and is rejected.
+          var _txt = String(el.innerText || el.textContent || '');
           if (vs.length >= 2 && vs.length <= 12
               && (i === 0 || /album|grouped|media-group/i.test(
-                    String(el.className || '')))) { root = el; break; }
+                    String(el.className || ''))
+                  || _txt.length < 2500)) { root = el; break; }
           el = el.parentElement;
         }
-        if (!root) return null;
-        var vids = root.querySelectorAll('video'), eps = [];
+        if (!root) {
+          // sniff-intro-eps-fix3: caption is often the NEXT message
+          // below the album grid (screenshot), not inside the tapped
+          // video bubble. Only an adjacent no-video message with
+          // strong catalog markers counts; no whole-chat search.
+          try {
+            var all = document.querySelectorAll('[data-mid]');
+            var idx = -1;
+            for (var a = 0; a < all.length; a++)
+              if (all[a] === msgEl
+                  || (all[a].contains && msgEl && all[a].contains(msgEl))) { idx = a; break; }
+            var offs = [1, -1, 2, -2];
+            for (var o = 0; o < offs.length && idx >= 0; o++) {
+              var nb = all[idx + offs[o]];
+              if (!nb || (nb.querySelector && nb.querySelector('video'))) continue;
+              var nt = String(nb.innerText || nb.textContent || '').slice(0, 4000);
+              if (stripViewerText(nt).length >= 40
+                  && /《[^》]{2,60}》/.test(nt)
+                  && /(简介|类型|主演|状态|第\s*\d+\s*[-~到至]?\s*\d*\s*集)/.test(nt))
+                return { raw: nt, count: 0, tap: -1, eps: [] };
+            }
+          } catch (e) {}
+          return null;
+        }
+        var vids = root.querySelectorAll('video'), eps = [], tap = -1;
+        // sniff-album-fix2: grid order is the episode order. The
+        // tapped item is the grid cell under the tap point; each
+        // sibling carries its grid index so Java can sort 分集 by
+        // album position instead of sniff-list insertion order
+        // (current pinned at head, siblings appended at tail).
+        if (ev && typeof ev.clientX === 'number') {
+          for (var q = 0; q < vids.length; q++) {
+            var r = vids[q].getBoundingClientRect
+              ? vids[q].getBoundingClientRect() : null;
+            if (r && ev.clientX >= r.left && ev.clientX <= r.right
+                && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+              tap = q; break;
+            }
+          }
+        }
         for (var k = 0; k < vids.length; k++) {
           var src = vids[k].currentSrc || vids[k].src || '';
           try { if (src) src = new URL(src, location.href).href; } catch (e) {}
@@ -788,12 +885,12 @@
               && !RE_FILE.test(src) && !RE_MANIFEST.test(src)) continue;
           var d = (isFinite(vids[k].duration) && vids[k].duration > 0)
             ? Math.round(vids[k].duration * 1000) : 0;
-          eps.push({ url: src, dur: d,
+          eps.push({ url: src, dur: d, ord: k,
                      poster: isHttp(vids[k].poster) ? vids[k].poster : '' });
         }
         return { raw: String(root.innerText || root.textContent || '')
                    .slice(0, 4000),
-                 count: vids.length, eps: eps };
+                 count: vids.length, tap: tap, eps: eps };
       } catch (e) { return null; }
     }
     // sniff-album-fix1: 分集 rows for this album only: DOM album
@@ -806,7 +903,7 @@
         var curDoc = tgDocId(curUrl);
         if (curDoc) seen[curDoc] = 1;
         if (curUrl) seen[curUrl] = 1;
-        var add = function (u, dur, poster) {
+        var add = function (u, dur, poster, ord) {
           try { if (u) u = new URL(u, location.href).href; } catch (e) {}
           if (!u || seen[u] || /^blob:/i.test(u)) return;
           var doc = tgDocId(u);
@@ -817,21 +914,91 @@
           out.push({ url: u, title: (intro && intro.title) || '',
                      desc: (intro && intro.desc) || '',
                      source: (intro && intro.source) || '',
-                     dur: dur || 0, poster: poster || '' });
+                     dur: dur || 0, poster: poster || '',
+                     ord: (typeof ord === 'number' ? ord : -1) });
         };
         var it = st.tgIntent;
-        if (it && it.albumEps) {
-          for (var i = 0; i < it.albumEps.length; i++)
-            add(it.albumEps[i].url, it.albumEps[i].dur,
-                it.albumEps[i].poster);
-        }
-        if (it && st.tgStreams) {
-          var keys = Object.keys(st.tgStreams);
-          for (var k = 0; k < keys.length; k++) {
-            var e = st.tgStreams[keys[k]];
-            if (e && e.at >= it.at - 2000) add(e.url, 0, '');
+        // sniff-intro-eps-fix3: re-read the tapped album bubble at
+        // payload/launch time; sibling grid videos may only have
+        // stream src after the tap opened the viewer.
+        var freshEps = [];
+        try {
+          if (it && it.mid) {
+            var sameEl = document.querySelector(
+              '[data-mid="' + it.mid + '"]');
+            var fresh = sameEl ? albumContext(sameEl) : null;
+            if (fresh && fresh.eps) freshEps = fresh.eps;
+            if (fresh && fresh.count > (it.albumCount || 0))
+              it.albumCount = fresh.count;
+          }
+        } catch (e) {}
+        // sniff-album-fix2: current video's album position. The
+        // tapped grid index, unless the current docId is itself a
+        // DOM album item (viewer swiped to another album video).
+        st.tgCurOrd = -1;
+        if (it && it.albumCount > 0) {
+          st.tgCurOrd = (typeof it.albumTap === 'number')
+            ? it.albumTap : -1;
+          if (it.albumEps) {
+            for (var m = 0; m < it.albumEps.length; m++) {
+              if (curDoc && tgDocId(it.albumEps[m].url) === curDoc
+                  && typeof it.albumEps[m].ord === 'number')
+                st.tgCurOrd = it.albumEps[m].ord;
+            }
           }
         }
+        var knownOrd = {};
+        if (st.tgCurOrd >= 0) knownOrd[st.tgCurOrd] = 1;
+        for (var f = 0; f < freshEps.length; f++) {
+          var fo = (typeof freshEps[f].ord === 'number')
+            ? freshEps[f].ord : -1;
+          if (fo >= 0) knownOrd[fo] = 1;
+          add(freshEps[f].url, freshEps[f].dur,
+              freshEps[f].poster, fo);
+        }
+        if (it && it.albumEps) {
+          for (var i = 0; i < it.albumEps.length; i++) {
+            var ao = (typeof it.albumEps[i].ord === 'number')
+              ? it.albumEps[i].ord : -1;
+            if (ao >= 0) knownOrd[ao] = 1;
+            add(it.albumEps[i].url, it.albumEps[i].dur,
+                it.albumEps[i].poster, ao);
+          }
+        }
+        if (it && st.tgStreams) {
+          // Registry streams (viewer preload) have no grid index:
+          // take them first-seen first and give them the album
+          // slots still unclaimed, in that order. Never more
+          // siblings than the album actually has.
+          var reg = [];
+          var keys = Object.keys(st.tgStreams);
+          // sniff-intro-eps-fix3: album siblings are often preloaded
+          // BEFORE the tap, so since-tap-only registry missed them
+          // (eps=1 log). Album only: look back 10min, newest first,
+          // capped below to albumCount-1 slots; non-album unchanged.
+          var _win = (it.albumCount >= 2) ? 600000 : 2000;
+          for (var k = 0; k < keys.length; k++) {
+            var e = st.tgStreams[keys[k]];
+            if (e && e.at >= it.at - _win) reg.push(e);
+          }
+          reg.sort(function (a, b) { return b.at - a.at; });
+          var slots = [];
+          if (it.albumCount > 0) {
+            for (var s2 = 0; s2 < it.albumCount; s2++)
+              if (!knownOrd[s2]) slots.push(s2);
+          }
+          if (it.albumCount >= 2 && reg.length > slots.length)
+            reg = reg.slice(0, slots.length);
+          reg.sort(function (a, b) { return a.at - b.at; });
+          for (var n = 0; n < reg.length; n++) {
+            if (it.albumCount > 0 && !slots.length) break;
+            add(reg[n].url, 0, '', slots.length ? slots.shift() : -1);
+          }
+        }
+        out.sort(function (a, b) {
+          var x = a.ord < 0 ? 99 : a.ord, y = b.ord < 0 ? 99 : b.ord;
+          return x - y;
+        });
       } catch (e) {}
       return out.slice(0, 11);
     }
@@ -1016,7 +1183,7 @@
           vh: v ? (v.videoHeight || 0) : 0,
           pos: 0, dur: d ? Math.round(d * 1000) : 0,
           poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160,
-          eps: collectEps(url, intro)
+          eps: collectEps(url, intro), curOrd: st.tgCurOrd
         };
         st.notified = st.notified || {};
         var t = now(), prevN = st.notified[url];
@@ -1030,7 +1197,7 @@
           st.last = url; st.lastTs = t;
           // sniff-direct-fix1: first sniff of the tapped TG video
           // goes straight to the player; updates never relaunch.
-          if (!prevN) maybeDirect(payload, v);
+          if (!prevN || improved) maybeDirect(payload, v);
           return true;
         }
         return false;
@@ -1092,7 +1259,7 @@
         poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
         tg: isTg ? 1 : 0,
-        eps: collectEps(url, intro)
+        eps: collectEps(url, intro), curOrd: st.tgCurOrd
       };
 
       payload.score = Math.round(mainScore(v));
@@ -1116,7 +1283,7 @@
         // sniff-direct-fix1: only a video the user just tapped
         // (fresh gesture) launches directly; autoplay/poll
         // discoveries stay hint-only even with the switch on.
-        if (!prevN && userWants()) return maybeDirect(payload, v);
+        if ((!prevN && userWants()) || improved) return maybeDirect(payload, v);
       }
       return false;
     }

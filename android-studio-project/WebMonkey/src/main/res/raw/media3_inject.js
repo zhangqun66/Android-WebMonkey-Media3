@@ -27,7 +27,10 @@
     // while the web viewer is still spinning with no metadata.
     if (/(^|\.)telegram\.org$/i.test(location.hostname || '')) {
       try {
-        window.addEventListener('click', function (ev) {
+        // sniff-clicked-fix2: WebK may handle the tap on
+        // pointerdown and suppress click; intent must register
+        // on pointerdown too, else clicked+spinning = no sniff.
+        var _intentHandler = function (ev) {
           try {
             var t = ev.target;
             if (!t || !t.closest) return;
@@ -49,11 +52,16 @@
             var cat = raw ? parseCatalog(raw, '', raw) : { title: '', desc: '' };
             // sniff-tags-fix1: raw is THIS tapped message only;
             // keep it so tags/intro never come from another message.
+            var _prev = st.tgIntent;
+            if (_prev && (now() - _prev.at) < 2000 && _prev.raw === raw) return;
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
                             raw: raw, poster: collectPoster(null, msg) || '' };
+            try { if (api.sniffDiag) api.sniffDiag('intent titleLen=' + (cat.title || '').length + ' rawLen=' + raw.length + ' hasStream=' + !!st.tgUrl); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
-        }, true);
+        };
+        window.addEventListener('pointerdown', _intentHandler, true);
+        window.addEventListener('click', _intentHandler, true);
       } catch (e) {}
     }
 
@@ -96,9 +104,13 @@
         // First stream seen after the tap is the clicked one;
         // a different docId arriving while that intent is fresh
         // is preload/next-episode, do not steal the candidate.
+        // sniff-clicked-fix2: a preload stream seen just BEFORE
+        // the tap must not block the clicked video's stream.
+        // Only a stream claimed AFTER the tap locks the candidate;
+        // anything seen before the tap is replaceable.
         if (_doc && st.tgUrl && st.tgIntent
             && (now() - st.tgIntent.at) < 120000
-            && st.tgUrlAt >= st.tgIntent.at - 2000
+            && st.tgUrlAt > st.tgIntent.at
             && tgDocId(st.tgUrl) && tgDocId(st.tgUrl) !== _doc) return;
         var _new = st.tgUrl !== u;
         st.tgUrl = u; st.tgUrlAt = now(); st.tgBlobAt = 0; st.tgBlobUrl = '';
@@ -107,7 +119,7 @@
         // (web spinning = no notify). If the user just tapped a
         // message or the viewer is open, hint right now.
         if (_new) { try { setTimeout(function () { tgTakeover(); }, 0); } catch (e) {} }
-        return;
+        return true;
       }
       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
@@ -124,9 +136,15 @@
       if (!isTg) return;
       try {
         var es = performance.getEntriesByType('resource');
+        // sniff-clicked-fix2: latest entry may be a preload of
+        // another video; walk post-tap entries newest-first and
+        // keep trying until one is actually claimed.
         for (var i = es.length - 1; i >= 0; i--) {
           var u = es[i] && es[i].name;
-          if (u && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) { remember(u); return; }
+          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) continue;
+          if (st.tgIntent && performance.timeOrigin
+              && (performance.timeOrigin + (es[i].startTime || 0)) < st.tgIntent.at - 2000) continue;
+          if (remember(u)) return;
         }
       } catch (e) {}
     }
@@ -673,8 +691,16 @@
           if (area > bestArea) { bestArea = area; v = vs[i]; }
         }
         var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
-        if (!url) return false;
-        if (tgBlobWait(url)) return false; // wait for /stream/
+        // sniff-clicked-fix2: clicked but web still spinning and
+        // no stream address yet: log once per tap so the next
+        // spider-debug shows intent-without-stream vs no intent.
+        if (!url || tgBlobWait(url)) {
+          if (!st.tgDiagAt || st.tgDiagAt < intent.at) {
+            st.tgDiagAt = now();
+            try { if (api.sniffDiag) api.sniffDiag('waiting-stream blob=' + /^blob:/i.test(url || '') + ' viewer=' + !!viewer); } catch (e) {}
+          }
+          return false;
+        }
         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
         if (d > 0 && d < 15) return false; // known short preview
         var intro = v ? collectIntro(v) : { title: '', desc: '', source: '', poster: '' };

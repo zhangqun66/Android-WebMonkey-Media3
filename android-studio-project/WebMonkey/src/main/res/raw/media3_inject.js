@@ -27,7 +27,7 @@
     // while the web viewer is still spinning with no metadata.
     if (/(^|\.)telegram\.org$/i.test(location.hostname || '')) {
       try {
-        window.addEventListener('click', function (ev) {
+        var _intentHandler = function (ev) {
           try {
             var t = ev.target;
             if (!t || !t.closest) return;
@@ -50,21 +50,41 @@
             // still-downloading segments, so the new clicked video
             // was never sniffed. Drop the old stream address and
             // exclude its docId until the new stream appears.
-            var _different = !_prev || ((_mid && _prev.mid && _mid !== _prev.mid)
-              || (raw && _prev.raw && raw !== _prev.raw));
+            // sniff-newclick-fix2: pointerdown fires before click for
+            // the same tap; do not let the second event reset intent
+            // and clear the exclusion of the previous video.
+            var _same = !!(_prev && ((_mid && _prev.mid && _mid === _prev.mid)
+              || (raw && _prev.raw && raw === _prev.raw)));
+            if (_same && (now() - _prev.at) < 2000) return;
+            // Only a positively-same message (or a tap inside the
+            // viewer) keeps the old candidate. A chat tap whose
+            // mid/raw could not be compared is a NEW video: fix1
+            // treated it as same, old tgUrl stayed and its segments
+            // kept refreshing tgUrlAt, so takeover re-notified the
+            // old video (deduped) and the new one never appeared.
+            var _different = !_prev || (!!msg && !_same);
             if (_different && st.tgUrl) {
               st.tgExcludeDoc = tgDocId(st.tgUrl) || '';
               st.tgUrl = ''; st.tgUrlAt = 0;
               st.tgBlobUrl = ''; st.tgBlobAt = 0;
-            } else if (!_different) {
+            } else if (!_different && _same) {
               st.tgExcludeDoc = '';
             }
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
                             raw: raw, mid: _mid,
                             poster: collectPoster(null, msg) || '' };
+            // sniff-newclick-fix2: performance resource buffer
+            // (default 150) fills during the first video; entries
+            // for the second clicked video are then never recorded
+            // and scanPerfStream only ever sees the old stream.
+            // Clear it on a new tap so the new stream is recorded.
+            if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
+            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
-        }, true);
+        };
+        window.addEventListener('pointerdown', _intentHandler, true);
+        window.addEventListener('click', _intentHandler, true);
       } catch (e) {}
     }
 
@@ -131,6 +151,7 @@
     // performance resource entries for /stream/.
     function scanPerfStream() {
       if (!isTg) return;
+      try { performance.setResourceTimingBufferSize(1000); } catch (e) {}
       try {
         var es = performance.getEntriesByType('resource');
         // sniff-newclick-fix1: newest entry is often a segment of
@@ -145,8 +166,11 @@
           if (_fresh && st.tgExcludeDoc && tgDocId(u) === st.tgExcludeDoc) continue;
           if (_fresh && es[i].startTime && performance.timeOrigin
               && (performance.timeOrigin + es[i].startTime) < st.tgIntent.at - 2000) continue;
-          remember(u); return;
+          remember(u); break;
         }
+        // sniff-newclick-fix2: keep room for the next video's
+        // stream entries; a full buffer silently drops them.
+        if (es.length > 120) { try { performance.clearResourceTimings(); } catch (e) {} }
       } catch (e) {}
     }
     // tg-takeover-fix2: hold a blob-only candidate for up to 10s
@@ -745,7 +769,15 @@
           if (area > bestArea) { bestArea = area; v = vs[i]; }
         }
         var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
-        if (!url) return false;
+        if (!url || (st.tgExcludeDoc && tgDocId(url) === st.tgExcludeDoc
+            && intent && (now() - intent.at) < 120000)) {
+          if (intent && (now() - intent.at) < 120000
+              && (now() - (st._diagAt || 0)) > 5000) {
+            st._diagAt = now();
+            try { if (api.sniffDiag) api.sniffDiag('waiting url=' + !!url + ' excl=' + !!st.tgExcludeDoc + ' viewer=' + !!viewer); } catch (e) {}
+          }
+          return false;
+        }
         // sniff-newclick-fix1: fresh tap, stream address predates
         // it = previous video; wait for the new stream instead of
         // re-notifying the old candidate.

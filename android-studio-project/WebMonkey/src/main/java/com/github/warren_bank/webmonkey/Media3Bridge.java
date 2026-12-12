@@ -139,6 +139,16 @@ public final class Media3Bridge {
 
   /** sniff-main-fix1: hint only, never auto-launch media3. */
   @JavascriptInterface
+  // sniff-newclick-fix2: JS sniff diagnostics into spider-debug
+  @JavascriptInterface
+  public void sniffDiag(String msg) {
+    try {
+      String m = msg == null ? "" : msg;
+      if (m.length() > 160) m = m.substring(0, 160);
+      SpiderLog.log("sniff-newclick-fix2 diag " + m);
+    } catch (Throwable ignored) {}
+  }
+
   public String notify(String json) {
     try {
       JSONObject o = new JSONObject(json == null ? "{}" : json);

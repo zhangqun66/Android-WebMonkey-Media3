@@ -1,0 +1,483 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
+index 2cb1d07..0bd5755 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
+@@ -49,6 +49,17 @@ public final class DlnaCast {
+         void onCastingStopped(long positionMs);
+     }
+ 
++    // dlna-cast-next-fix1: episode hooks supplied by the player
++    // page. TV finished -> playNextForCast() runs the page's own
++    // existing next-episode flow (影视 playNext / 嗅探 sim-click
++    // next tile); when the new episode url is ready the page
++    // calls pushNext() to send it to the same TV, no re-pick.
++    public interface Hooks {
++        boolean hasNext();
++        void playNextForCast();
++        String label();
++    }
++
+     public static final class Device {
+         public String name = "";
+         public String location = "";
+@@ -59,6 +70,9 @@ public final class DlnaCast {
+ 
+     private static Device castingDevice = null;
+     private static String castingTitle = "";
++    private static String castingUrl = "";
++    private static int monitorGen = 0;
++    private static boolean handoverExpected = false;
+ 
+     public static boolean isCasting() {
+         return castingDevice != null;
+@@ -71,7 +85,7 @@ public final class DlnaCast {
+     /** 点投屏按钮入口：未投屏发现设备列表，投屏中出控制弹窗。 */
+     public static void showCast(final Activity act, final TextView btn,
+                                 final String url, final String title,
+-                                final Listener listener) {
++                                final Listener listener, final Hooks hooks) {
+         if (act == null) return;
+         if (castingDevice != null) {
+             showControl(act, btn, listener);
+@@ -120,7 +134,7 @@ public final class DlnaCast {
+                                 .setTitle("选择投屏设备")
+                                 .setItems(labels, new DialogInterface.OnClickListener() {
+                                     @Override public void onClick(DialogInterface dialog, int which) {
+-                                        push(act, btn, devices.get(which), url, title, listener);
++                                        push(act, btn, devices.get(which), url, title, listener, hooks);
+                                     }
+                                 })
+                                 .setNegativeButton("取消", null)
+@@ -133,7 +147,8 @@ public final class DlnaCast {
+ 
+     private static void push(final Activity act, final TextView btn,
+                              final Device device, final String url,
+-                             final String title, final Listener listener) {
++                             final String title, final Listener listener,
++                             final Hooks hooks) {
+         final String castUrl = rewriteLocalUrl(url.trim());
+         final long posMs = listener != null ? listener.currentPositionMs() : 0L;
+         SpiderLog.log("dlna-cast-fix1 push device=[" + device.name + "] ip=" + device.host
+@@ -152,7 +167,9 @@ public final class DlnaCast {
+                         if (success) {
+                             castingDevice = device;
+                             castingTitle = title == null ? "" : title;
++                            castingUrl = castUrl;
+                             updateButton(btn);
++                            startMonitor(act, btn, listener, hooks);
+                             if (listener != null) listener.onCastingStarted();
+                             SpiderLog.log("dlna-cast-fix1 casting started device=["
+                                     + device.name + "] ip=" + device.host);
+@@ -235,6 +252,8 @@ public final class DlnaCast {
+                     @Override public void run() {
+                         castingDevice = null;
+                         castingTitle = "";
++                        castingUrl = "";
++                        monitorGen++;
+                         updateButton(btn);
+                         if (listener != null) listener.onCastingStopped(pos);
+                         Toast.makeText(act, "已停止投屏，回手机播", Toast.LENGTH_SHORT).show();
+@@ -248,11 +267,185 @@ public final class DlnaCast {
+                 + (stopPosMs >= 0 ? " stopPosMs=" + stopPosMs : ""));
+     }
+ 
+-    /** 页面销毁时静默停止投屏，不回手机播。 */
++    /** dlna-cast-next-fix1: 嗅探切集关旧窗唤新窗前调用，投屏
++     *  设备保留交接给新窗，新窗 pushNext 推新集到同一电视。 */
++    public static void expectHandover() {
++        if (castingDevice != null) {
++            handoverExpected = true;
++            SpiderLog.log("dlna-cast-next-fix1 handover expected device=["
++                    + castingDevice.name + "] title=[" + castingTitle + "]");
++        }
++    }
++
++    public static boolean isCastingUrl(String url) {
++        return castingDevice != null && url != null
++                && castingUrl.equals(rewriteLocalUrl(url.trim()));
++    }
++
++    /**
++     * dlna-cast-next-fix1: 新集地址就绪后推到同一台电视，不用
++     * 重选设备。代理链接同样改写局域网 IP 透传。成功暂停手机
++     * （onCastingStarted），失败手机照常播不丢进度，投屏状态
++     * 保留可重试。返回是否已发起推送。
++     */
++    public static boolean pushNext(final Activity act, final TextView btn,
++                                   final String url, final String title,
++                                   final String label,
++                                   final Listener listener,
++                                   final Hooks hooks) {
++        final Device device = castingDevice;
++        if (device == null || act == null) return false;
++        if (url == null || url.trim().length() == 0
++                || url.startsWith("data:") || url.startsWith("blob:")) {
++            SpiderLog.log("dlna-cast-next-fix1 pushNext unsupported label=["
++                    + label + "] urlHead="
++                    + (url == null ? "" : url.substring(0,
++                            Math.min(12, url.length()))));
++            return false;
++        }
++        final String castUrl = rewriteLocalUrl(url.trim());
++        if (castUrl.equals(castingUrl)) {
++            SpiderLog.log("dlna-cast-next-fix1 pushNext same url skip label=["
++                    + label + "] url=" + hostPath(castUrl));
++            return false;
++        }
++        SpiderLog.log("dlna-cast-next-fix1 pushNext device=[" + device.name
++                + "] ip=" + device.host + " label=[" + label
++                + "] title=[" + (title == null ? "" : title)
++                + "] url=" + hostPath(castUrl));
++        Toast.makeText(act, "投屏下一集：" + label, Toast.LENGTH_SHORT).show();
++        new Thread(new Runnable() {
++            @Override public void run() {
++                boolean ok = setUri(device, castUrl, title);
++                if (ok) ok = soap(device.avTransportUrl, "AVTransport", "Play",
++                        "<InstanceID>0</InstanceID><Speed>1</Speed>") != null;
++                final boolean success = ok;
++                act.runOnUiThread(new Runnable() {
++                    @Override public void run() {
++                        if (success) {
++                            castingTitle = title == null ? "" : title;
++                            castingUrl = castUrl;
++                            handoverExpected = false;
++                            updateButton(btn);
++                            if (listener != null) listener.onCastingStarted();
++                            startMonitor(act, btn, listener, hooks);
++                            SpiderLog.log("dlna-cast-next-fix1 pushNext ok label=["
++                                    + label + "] device=[" + device.name + "]");
++                        } else {
++                            SpiderLog.log("dlna-cast-next-fix1 pushNext fail label=["
++                                    + label + "] device=[" + device.name
++                                    + "] url=" + hostPath(castUrl)
++                                    + " phone keeps playing");
++                            Toast.makeText(act, "投屏下一集失败，手机继续播",
++                                    Toast.LENGTH_LONG).show();
++                            if (listener != null) listener.onCastingStopped(-1L);
++                        }
++                    }
++                });
++            }
++        }, "dlna-push-next").start();
++        return true;
++    }
++
++    /**
++     * dlna-cast-next-fix1: 轮询电视状态。见过 PLAYING 后变
++     * STOPPED/NO_MEDIA_PRESENT 且进度接近时长 = 播完：有下一
++     * 集走播放页自己的切集流程，最后一集停投屏回手机提示。
++     * 日志写电视状态/进度/时长内容证据，状态变化才打。
++     */
++    private static void startMonitor(final Activity act, final TextView btn,
++                                     final Listener listener,
++                                     final Hooks hooks) {
++        final Device device = castingDevice;
++        if (device == null || hooks == null) return;
++        final int gen = ++monitorGen;
++        new Thread(new Runnable() {
++            @Override public void run() {
++                boolean seenPlaying = false;
++                long maxPos = 0L;
++                long duration = -1L;
++                String lastState = "";
++                while (gen == monitorGen && castingDevice == device) {
++                    try { Thread.sleep(3000L); } catch (Throwable ignored) {}
++                    if (gen != monitorGen || castingDevice != device) return;
++                    String resp = soap(device.avTransportUrl, "AVTransport",
++                            "GetTransportInfo", "<InstanceID>0</InstanceID>");
++                    String state = resp == null ? "" : tagValue(resp,
++                            "CurrentTransportState");
++                    if (state == null) state = "";
++                    long[] posDur = positionAndDuration(device);
++                    if (posDur[0] > maxPos) maxPos = posDur[0];
++                    if (posDur[1] > 0) duration = posDur[1];
++                    if (!state.equals(lastState)) {
++                        SpiderLog.log("dlna-cast-next-fix1 tv state=" + state
++                                + " posMs=" + posDur[0] + " durMs=" + duration
++                                + " label=[" + hooks.label() + "] device=["
++                                + device.name + "]");
++                        lastState = state;
++                    }
++                    if ("PLAYING".equals(state)) seenPlaying = true;
++                    boolean stopped = "STOPPED".equals(state)
++                            || "NO_MEDIA_PRESENT".equals(state);
++                    boolean nearEnd = duration <= 0
++                            || maxPos >= duration - 20000L;
++                    if (seenPlaying && stopped && maxPos > 10000L && nearEnd) {
++                        SpiderLog.log("dlna-cast-next-fix1 tv finished state="
++                                + state + " maxPosMs=" + maxPos
++                                + " durMs=" + duration + " label=["
++                                + hooks.label() + "] hasNext=" + hooks.hasNext());
++                        act.runOnUiThread(new Runnable() {
++                            @Override public void run() {
++                                if (gen != monitorGen
++                                        || castingDevice != device) return;
++                                if (hooks.hasNext()) {
++                                    Toast.makeText(act, "电视播完，自动投下一集",
++                                            Toast.LENGTH_SHORT).show();
++                                    hooks.playNextForCast();
++                                } else {
++                                    castingDevice = null;
++                                    castingTitle = "";
++                                    castingUrl = "";
++                                    monitorGen++;
++                                    updateButton(btn);
++                                    Toast.makeText(act,
++                                            "最后一集已在电视播完，已停止投屏",
++                                            Toast.LENGTH_LONG).show();
++                                    SpiderLog.log("dlna-cast-next-fix1 last ep"
++                                            + " cast stopped back to phone");
++                                }
++                            }
++                        });
++                        return;
++                    }
++                }
++            }
++        }, "dlna-monitor").start();
++    }
++
++    private static long[] positionAndDuration(Device device) {
++        long[] out = new long[]{-1L, -1L};
++        String resp = soap(device.avTransportUrl, "AVTransport",
++                "GetPositionInfo", "<InstanceID>0</InstanceID>");
++        if (resp == null) return out;
++        out[0] = parseTime(tagValue(resp, "RelTime"));
++        out[1] = parseTime(tagValue(resp, "TrackDuration"));
++        return out;
++    }
++
++    /** 页面销毁时静默停止投屏，不回手机播。交接中保留设备。 */
+     public static void stopQuietly() {
++        if (handoverExpected && castingDevice != null) {
++            handoverExpected = false;
++            monitorGen++;
++            SpiderLog.log("dlna-cast-next-fix1 stopQuietly handover keep device=["
++                    + castingDevice.name + "]");
++            return;
++        }
+         final Device device = castingDevice;
+         castingDevice = null;
+         castingTitle = "";
++        castingUrl = "";
++        monitorGen++;
+         if (device == null) return;
+         new Thread(new Runnable() {
+             @Override public void run() {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 74b09d3..6562f29 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -248,6 +248,7 @@ public class Media3PlayerActivity extends Activity {
+   private ArrayList<String[]> sniffEps;
+   private int sniffEpIndex = -1;
+   private boolean sniffAutoNextDone = false;
++  private boolean pauseForCast = false; // dlna-cast-next-fix1
+   private TextView sniffIntroView;
+   private LinearLayout sniffEpsRowView;
+   // sniff-eps-sort-fix1: 分集顺序/逆序 display + auto-next
+@@ -699,6 +700,17 @@ public class Media3PlayerActivity extends Activity {
+ 
+     setContentView(root);
+ 
++    // dlna-cast-next-fix1: fresh window woken by sniff after a
++    // cast episode switch (auto or manual sim-click): push this
++    // episode to the same TV without re-picking the device.
++    if (DlnaCast.isCasting() && !DlnaCast.isCastingUrl(mediaUrl)) {
++      String castTitle = getIntent().getStringExtra(EXTRA_TITLE);
++      SpiderLog.log("dlna-cast-next-fix1 handover arrival epIndex="
++              + sniffEpIndex + " title=[" + castTitle + "]");
++      DlnaCast.pushNext(this, btnCast, mediaUrl, castTitle,
++              castHooks().label(), castListener(), castHooks());
++    }
++
+     gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+       @Override
+       public boolean onDoubleTap(MotionEvent e) {
+@@ -753,9 +765,8 @@ public class Media3PlayerActivity extends Activity {
+   // dlna-cast-fix1: 投屏入口。当前地址（含 127.0.0.1 本地代理/TG
+   // relay）由 DlnaCast 改写局域网 IP 透传；投屏中手机暂停，停止
+   // 投屏按电视进度回手机续播。不动嗅探/分集/简介逻辑。
+-  private void showCastDialog() {
+-    String title = getIntent().getStringExtra(EXTRA_TITLE);
+-    DlnaCast.showCast(this, btnCast, mediaUrl, title, new DlnaCast.Listener() {
++  private DlnaCast.Listener castListener() {
++    return new DlnaCast.Listener() {
+       @Override public long currentPositionMs() {
+         try {
+           return player != null ? Math.max(0L, player.getCurrentPosition()) : 0L;
+@@ -764,23 +775,56 @@ public class Media3PlayerActivity extends Activity {
+         }
+       }
+       @Override public void onCastingStarted() {
++        pauseForCast = true;
+         try {
+           if (player != null) player.pause();
+         } catch (Throwable ignored) {}
+-        SpiderLog.log("dlna-cast-fix1 sniff player paused for cast url="
++        SpiderLog.log("dlna-cast-next-fix1 sniff player paused for cast epIndex="
++                + sniffEpIndex + " urlHead="
+                 + (mediaUrl == null ? "" : mediaUrl.substring(0,
+                         Math.min(60, mediaUrl.length()))));
+       }
+       @Override public void onCastingStopped(long positionMs) {
++        pauseForCast = false;
+         try {
+           if (player != null) {
+             if (positionMs > 0) player.seekTo(positionMs);
+             player.play();
+           }
+         } catch (Throwable ignored) {}
+-        SpiderLog.log("dlna-cast-fix1 sniff player resume posMs=" + positionMs);
++        SpiderLog.log("dlna-cast-next-fix1 sniff player resume posMs=" + positionMs);
+       }
+-    });
++    };
++  }
++
++  // dlna-cast-next-fix1: TV finished -> existing sniff auto-next
++  // flow (sim-click next tile, sniff wakes fresh player, that
++  // window pushNext to same TV). Manual tap same path.
++  private DlnaCast.Hooks castHooks() {
++    return new DlnaCast.Hooks() {
++      @Override public boolean hasNext() {
++        int next = sniffEpsReverse ? sniffEpIndex - 1 : sniffEpIndex + 1;
++        return !fromSpider && sniffEps != null && sniffEpIndex >= 0
++                && next >= 0 && next < sniffEps.size();
++      }
++      @Override public void playNextForCast() {
++        int next = sniffEpsReverse ? sniffEpIndex - 1 : sniffEpIndex + 1;
++        SpiderLog.log("dlna-cast-next-fix1 cast auto next from=" + sniffEpIndex
++                + " to=" + next + " reverse=" + sniffEpsReverse);
++        sniffAutoNextDone = false;
++        playSniffEpisode(next);
++      }
++      @Override public String label() {
++        String t = getIntent().getStringExtra(EXTRA_TITLE);
++        return "第" + (sniffEpIndex + 1) + "集 " + (t == null ? "" : t);
++      }
++    };
++  }
++
++  private void showCastDialog() {
++    String title = getIntent().getStringExtra(EXTRA_TITLE);
++    DlnaCast.showCast(this, btnCast, mediaUrl, title,
++            castListener(), castHooks());
+   }
+ 
+   /** 把 ⚙/❐/比例并进 PlayerView 现有底部控制条（全屏按钮两侧）。 */
+@@ -1458,6 +1502,8 @@ public class Media3PlayerActivity extends Activity {
+         }
+       }
+       if (TgStreamRelay.clickAlbumMid(tileMid, midsCsv.toString())) {
++        // dlna-cast-next-fix1: casting survives window swap.
++        if (DlnaCast.isCasting()) DlnaCast.expectHandover();
+         Toast.makeText(this, "正在加载这一集…", Toast.LENGTH_SHORT).show();
+         SpiderLog.log("sniff-eps-simclick-fix1 tap index=" + index
+                 + " sim click tile, close player");
+@@ -1501,6 +1547,16 @@ public class Media3PlayerActivity extends Activity {
+     }
+     sniffEpIndex = index;
+     mediaUrl = playUrl;
++    // dlna-cast-next-fix1: manual switch while casting pushes
++    // the new episode to the same TV; phone playback below is
++    // untouched, push success pauses it, failure keeps playing.
++    if (DlnaCast.isCasting()) {
++      String castTitle = row[1] != null && !row[1].trim().isEmpty()
++              ? row[1].trim() : "视频" + (index + 1);
++      DlnaCast.pushNext(this, btnCast, playUrl, castTitle,
++              "第" + (index + 1) + "集 " + castTitle,
++              castListener(), castHooks());
++    }
+     mimeType = null;
+     decoderRetried = false;
+     hardwareFallback = false;
+@@ -2144,6 +2200,9 @@ public class Media3PlayerActivity extends Activity {
+     } else {
+       initPlayer();
+     }
++    if (pauseForCast && player != null) {
++      try { player.pause(); } catch (Throwable ignored) {}
++    }
+   }
+ 
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index f289e4b..cfd4dbb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -2739,6 +2739,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 || isManifestUrl(url) || isLocalProxyUrl(url)
+                 || isDirectMediaExtension(url)) {
+             currentPlayUrl = url;
++            // dlna-cast-next-fix1: episode switch (auto/manual)
++            // while casting: push new url to same TV, proxy
++            // rewritten to LAN IP inside DlnaCast. Phone flow
++            // below untouched; success pauses phone, failure
++            // keeps phone playing. Same-url retries deduped.
++            if (DlnaCast.isCasting()) {
++                DlnaCast.pushNext(this, btnCast, url, title,
++                        castHooks().label(), castListener(), castHooks());
++            }
+             // fix58：这集头部已缓存好就播本地中继地址（先吃本地头部立刻起播，
+             // 剩下的字节中继从源地址边下边吐）；没缓存好就直接走源地址。
+             // currentPlayUrl 保持源地址不变（重试嗅探和歌词文件名都用它）。
+@@ -3295,9 +3304,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     // dlna-cast-fix1: 影视投屏入口。当前播放地址（含 127.0.0.1
+     // 本地代理）由 DlnaCast 改写局域网 IP 透传给电视；投屏中
+     // 手机暂停，停止投屏按电视进度回手机续播。
+-    private void showCastDialog() {
+-        DlnaCast.showCast(this, btnCast, currentPlayUrl, title,
+-                new DlnaCast.Listener() {
++    private DlnaCast.Listener castListener() {
++        return new DlnaCast.Listener() {
+             @Override public long currentPositionMs() {
+                 return sttCurrentPosMs();
+             }
+@@ -3311,7 +3319,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     }
+                     updatePlayBtn();
+                 } catch (Throwable ignored) {}
+-                SpiderLog.log("dlna-cast-fix1 spider player paused for cast");
++                SpiderLog.log("dlna-cast-next-fix1 spider player paused for cast"
++                        + " epIndex=" + epIndex + " ep=[" + epName + "]");
+             }
+             @Override public void onCastingStopped(long positionMs) {
+                 try {
+@@ -3328,9 +3337,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     }
+                     updatePlayBtn();
+                 } catch (Throwable ignored) {}
+-                SpiderLog.log("dlna-cast-fix1 spider player resume posMs=" + positionMs);
++                SpiderLog.log("dlna-cast-next-fix1 spider player resume posMs="
++                        + positionMs);
+             }
+-        });
++        };
++    }
++
++    // dlna-cast-next-fix1: TV finished -> existing playNext()
++    // (same line, next episode, fresh resolve); when the new
++    // url reaches playCandidateUrl it is pushed to the same TV.
++    private DlnaCast.Hooks castHooks() {
++        return new DlnaCast.Hooks() {
++            @Override public boolean hasNext() {
++                return eps != null && epIndex + 1 < eps.size();
++            }
++            @Override public void playNextForCast() {
++                SpiderLog.log("dlna-cast-next-fix1 cast auto next from="
++                        + epIndex + " ep=[" + epName + "]");
++                playNext();
++            }
++            @Override public String label() {
++                return "第" + (epIndex + 1) + "集 " + epName;
++            }
++        };
++    }
++
++    private void showCastDialog() {
++        DlnaCast.showCast(this, btnCast, currentPlayUrl, title,
++                castListener(), castHooks());
+     }
+ 
+     /** 点播放/暂停按钮切换播放状态，按钮文字跟着变。 */

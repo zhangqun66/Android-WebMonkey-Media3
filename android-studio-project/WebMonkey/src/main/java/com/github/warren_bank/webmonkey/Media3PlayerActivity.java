@@ -248,6 +248,7 @@ public class Media3PlayerActivity extends Activity {
   private ArrayList<String[]> sniffEps;
   private int sniffEpIndex = -1;
   private boolean sniffAutoNextDone = false;
+  private boolean pauseForCast = false; // dlna-cast-next-fix1
   private TextView sniffIntroView;
   private LinearLayout sniffEpsRowView;
   // sniff-eps-sort-fix1: 分集顺序/逆序 display + auto-next
@@ -699,6 +700,17 @@ public class Media3PlayerActivity extends Activity {
 
     setContentView(root);
 
+    // dlna-cast-next-fix1: fresh window woken by sniff after a
+    // cast episode switch (auto or manual sim-click): push this
+    // episode to the same TV without re-picking the device.
+    if (DlnaCast.isCasting() && !DlnaCast.isCastingUrl(mediaUrl)) {
+      String castTitle = getIntent().getStringExtra(EXTRA_TITLE);
+      SpiderLog.log("dlna-cast-next-fix1 handover arrival epIndex="
+              + sniffEpIndex + " title=[" + castTitle + "]");
+      DlnaCast.pushNext(this, btnCast, mediaUrl, castTitle,
+              castHooks().label(), castListener(), castHooks());
+    }
+
     gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
       @Override
       public boolean onDoubleTap(MotionEvent e) {
@@ -753,9 +765,8 @@ public class Media3PlayerActivity extends Activity {
   // dlna-cast-fix1: 投屏入口。当前地址（含 127.0.0.1 本地代理/TG
   // relay）由 DlnaCast 改写局域网 IP 透传；投屏中手机暂停，停止
   // 投屏按电视进度回手机续播。不动嗅探/分集/简介逻辑。
-  private void showCastDialog() {
-    String title = getIntent().getStringExtra(EXTRA_TITLE);
-    DlnaCast.showCast(this, btnCast, mediaUrl, title, new DlnaCast.Listener() {
+  private DlnaCast.Listener castListener() {
+    return new DlnaCast.Listener() {
       @Override public long currentPositionMs() {
         try {
           return player != null ? Math.max(0L, player.getCurrentPosition()) : 0L;
@@ -764,23 +775,56 @@ public class Media3PlayerActivity extends Activity {
         }
       }
       @Override public void onCastingStarted() {
+        pauseForCast = true;
         try {
           if (player != null) player.pause();
         } catch (Throwable ignored) {}
-        SpiderLog.log("dlna-cast-fix1 sniff player paused for cast url="
+        SpiderLog.log("dlna-cast-next-fix1 sniff player paused for cast epIndex="
+                + sniffEpIndex + " urlHead="
                 + (mediaUrl == null ? "" : mediaUrl.substring(0,
                         Math.min(60, mediaUrl.length()))));
       }
       @Override public void onCastingStopped(long positionMs) {
+        pauseForCast = false;
         try {
           if (player != null) {
             if (positionMs > 0) player.seekTo(positionMs);
             player.play();
           }
         } catch (Throwable ignored) {}
-        SpiderLog.log("dlna-cast-fix1 sniff player resume posMs=" + positionMs);
+        SpiderLog.log("dlna-cast-next-fix1 sniff player resume posMs=" + positionMs);
       }
-    });
+    };
+  }
+
+  // dlna-cast-next-fix1: TV finished -> existing sniff auto-next
+  // flow (sim-click next tile, sniff wakes fresh player, that
+  // window pushNext to same TV). Manual tap same path.
+  private DlnaCast.Hooks castHooks() {
+    return new DlnaCast.Hooks() {
+      @Override public boolean hasNext() {
+        int next = sniffEpsReverse ? sniffEpIndex - 1 : sniffEpIndex + 1;
+        return !fromSpider && sniffEps != null && sniffEpIndex >= 0
+                && next >= 0 && next < sniffEps.size();
+      }
+      @Override public void playNextForCast() {
+        int next = sniffEpsReverse ? sniffEpIndex - 1 : sniffEpIndex + 1;
+        SpiderLog.log("dlna-cast-next-fix1 cast auto next from=" + sniffEpIndex
+                + " to=" + next + " reverse=" + sniffEpsReverse);
+        sniffAutoNextDone = false;
+        playSniffEpisode(next);
+      }
+      @Override public String label() {
+        String t = getIntent().getStringExtra(EXTRA_TITLE);
+        return "第" + (sniffEpIndex + 1) + "集 " + (t == null ? "" : t);
+      }
+    };
+  }
+
+  private void showCastDialog() {
+    String title = getIntent().getStringExtra(EXTRA_TITLE);
+    DlnaCast.showCast(this, btnCast, mediaUrl, title,
+            castListener(), castHooks());
   }
 
   /** 把 ⚙/❐/比例并进 PlayerView 现有底部控制条（全屏按钮两侧）。 */
@@ -1458,6 +1502,8 @@ public class Media3PlayerActivity extends Activity {
         }
       }
       if (TgStreamRelay.clickAlbumMid(tileMid, midsCsv.toString())) {
+        // dlna-cast-next-fix1: casting survives window swap.
+        if (DlnaCast.isCasting()) DlnaCast.expectHandover();
         Toast.makeText(this, "正在加载这一集…", Toast.LENGTH_SHORT).show();
         SpiderLog.log("sniff-eps-simclick-fix1 tap index=" + index
                 + " sim click tile, close player");
@@ -1501,6 +1547,16 @@ public class Media3PlayerActivity extends Activity {
     }
     sniffEpIndex = index;
     mediaUrl = playUrl;
+    // dlna-cast-next-fix1: manual switch while casting pushes
+    // the new episode to the same TV; phone playback below is
+    // untouched, push success pauses it, failure keeps playing.
+    if (DlnaCast.isCasting()) {
+      String castTitle = row[1] != null && !row[1].trim().isEmpty()
+              ? row[1].trim() : "视频" + (index + 1);
+      DlnaCast.pushNext(this, btnCast, playUrl, castTitle,
+              "第" + (index + 1) + "集 " + castTitle,
+              castListener(), castHooks());
+    }
     mimeType = null;
     decoderRetried = false;
     hardwareFallback = false;
@@ -2143,6 +2199,9 @@ public class Media3PlayerActivity extends Activity {
       playerView.setPlayer(player);
     } else {
       initPlayer();
+    }
+    if (pauseForCast && player != null) {
+      try { player.pause(); } catch (Throwable ignored) {}
     }
   }
 

@@ -2739,6 +2739,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 || isManifestUrl(url) || isLocalProxyUrl(url)
                 || isDirectMediaExtension(url)) {
             currentPlayUrl = url;
+            // dlna-cast-next-fix1: episode switch (auto/manual)
+            // while casting: push new url to same TV, proxy
+            // rewritten to LAN IP inside DlnaCast. Phone flow
+            // below untouched; success pauses phone, failure
+            // keeps phone playing. Same-url retries deduped.
+            if (DlnaCast.isCasting()) {
+                DlnaCast.pushNext(this, btnCast, url, title,
+                        castHooks().label(), castListener(), castHooks());
+            }
             // fix58：这集头部已缓存好就播本地中继地址（先吃本地头部立刻起播，
             // 剩下的字节中继从源地址边下边吐）；没缓存好就直接走源地址。
             // currentPlayUrl 保持源地址不变（重试嗅探和歌词文件名都用它）。
@@ -3295,9 +3304,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // dlna-cast-fix1: 影视投屏入口。当前播放地址（含 127.0.0.1
     // 本地代理）由 DlnaCast 改写局域网 IP 透传给电视；投屏中
     // 手机暂停，停止投屏按电视进度回手机续播。
-    private void showCastDialog() {
-        DlnaCast.showCast(this, btnCast, currentPlayUrl, title,
-                new DlnaCast.Listener() {
+    private DlnaCast.Listener castListener() {
+        return new DlnaCast.Listener() {
             @Override public long currentPositionMs() {
                 return sttCurrentPosMs();
             }
@@ -3311,7 +3319,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     }
                     updatePlayBtn();
                 } catch (Throwable ignored) {}
-                SpiderLog.log("dlna-cast-fix1 spider player paused for cast");
+                SpiderLog.log("dlna-cast-next-fix1 spider player paused for cast"
+                        + " epIndex=" + epIndex + " ep=[" + epName + "]");
             }
             @Override public void onCastingStopped(long positionMs) {
                 try {
@@ -3328,9 +3337,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     }
                     updatePlayBtn();
                 } catch (Throwable ignored) {}
-                SpiderLog.log("dlna-cast-fix1 spider player resume posMs=" + positionMs);
+                SpiderLog.log("dlna-cast-next-fix1 spider player resume posMs="
+                        + positionMs);
             }
-        });
+        };
+    }
+
+    // dlna-cast-next-fix1: TV finished -> existing playNext()
+    // (same line, next episode, fresh resolve); when the new
+    // url reaches playCandidateUrl it is pushed to the same TV.
+    private DlnaCast.Hooks castHooks() {
+        return new DlnaCast.Hooks() {
+            @Override public boolean hasNext() {
+                return eps != null && epIndex + 1 < eps.size();
+            }
+            @Override public void playNextForCast() {
+                SpiderLog.log("dlna-cast-next-fix1 cast auto next from="
+                        + epIndex + " ep=[" + epName + "]");
+                playNext();
+            }
+            @Override public String label() {
+                return "第" + (epIndex + 1) + "集 " + epName;
+            }
+        };
+    }
+
+    private void showCastDialog() {
+        DlnaCast.showCast(this, btnCast, currentPlayUrl, title,
+                castListener(), castHooks());
     }
 
     /** 点播放/暂停按钮切换播放状态，按钮文字跟着变。 */

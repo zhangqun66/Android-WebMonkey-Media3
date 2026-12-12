@@ -54,6 +54,9 @@ public final class TgStreamRelay {
     // before first frame; without cache every repeat re-fetched 1MB
     // through the page bridge and playback never started.
     boolean prefetchRunning;
+    long prefetchTarget;
+    boolean keepaliveRunning;
+    volatile boolean stopped;
     final LinkedHashMap<Long, byte[]> cache =
             new LinkedHashMap<Long, byte[]>(16, 0.75f, true);
   }
@@ -116,7 +119,9 @@ public final class TgStreamRelay {
       if (url.equals(old.url) && old.pageRef.get() != null) {
         old.pageRef = new WeakReference<WebView>(page);
         old.at = System.currentTimeMillis();
+        old.stopped = false;
         ACTIVE_ID = old.id;
+        startKeepalive(old);
         SpiderLog.log("sniff-yunshui-fix1 reuse session cached="
                 + old.cache.size() + " total=" + old.total);
         return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id="
@@ -132,6 +137,7 @@ public final class TgStreamRelay {
     if (SESSIONS.size() > 8) SESSIONS.clear();
     SESSIONS.put(id, s);
     ACTIVE_ID = id;
+    startKeepalive(s);
     // tg-early-fix1: warm head (ftyp) and tail (moov) chunks now,
     // while the player activity opens, instead of making the
     // extractor wait on two cold bridge fetches (spinning start).
@@ -278,6 +284,7 @@ public final class TgStreamRelay {
   // clickAlbumMid, cdrm back-to-page needs the web player alive.
   public static void closeViewerOnExit() {
     for (Session s : SESSIONS.values()) {
+      s.stopped = true; // sniff-relay-keepalive-fix1: exit ends keepalive
       final WebView page = s.pageRef == null ? null : s.pageRef.get();
       if (page == null) continue;
       page.post(new Runnable() {
@@ -496,20 +503,39 @@ public final class TgStreamRelay {
     // queue; stale tasks fetched far-ahead chunks nobody needed
     // and held the gate. One read-ahead loop per session max.
     synchronized (s.cache) {
+      // sniff-relay-keepalive-fix1: remember the newest
+      // playback position even when a loop is already
+      // running; the old loop was anchored to a stale
+      // chunk and its 3MB read-ahead (~11s at this file's
+      // bitrate) drained during one 45s supply stall.
+      if (chunkStart > s.prefetchTarget) s.prefetchTarget = chunkStart;
       if (s.prefetchRunning) return;
       s.prefetchRunning = true;
     }
     PREFETCH.execute(new Runnable() {
       @Override public void run() {
         try {
-          for (int i = 1; i <= 3; i++) {
-            if (!s.id.equals(ACTIVE_ID)) return;
-            long next = chunkStart + (long) i * CHUNK;
+          long next = chunkStart + CHUNK;
+          while (!s.stopped && s.id.equals(ACTIVE_ID)) {
+            long target;
+            synchronized (s.cache) { target = s.prefetchTarget; }
+            if (next > target + 10L * CHUNK) break;
             if (s.total > 0 && next >= s.total) return;
+            boolean cached;
             synchronized (s.cache) {
-              if (s.cache.containsKey(Long.valueOf(next))) continue;
+              cached = s.cache.containsKey(Long.valueOf(next));
             }
-            if (fetchChunk(s, next, true) == null) return;
+            if (!cached && fetchChunk(s, next, true) == null) {
+              // One stall must not kill read-ahead for good;
+              // wake the page and retry the same chunk once
+              // after a short pause, then give up this loop
+              // (next chunk read re-triggers prefetch).
+              wakePage(s);
+              try { Thread.sleep(3000L); }
+              catch (InterruptedException e) { return; }
+              if (fetchChunk(s, next, true) == null) return;
+            }
+            next += CHUNK;
           }
         } finally {
           synchronized (s.cache) { s.prefetchRunning = false; }
@@ -536,10 +562,45 @@ public final class TgStreamRelay {
               + " status=" + s.lastStatus + " err=" + s.lastError
               + " blob=" + s.url.startsWith("blob:"));
       wakePage(s);
-      try { Thread.sleep(Math.min(4000L, 1200L * i)); }
+      try { Thread.sleep(Math.min(2500L, 800L * i)); }
       catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
     }
     return null;
+  }
+
+  // sniff-relay-keepalive-fix1: log 2026-12-13 06:17-06:19
+  // fetch fail at the same chunk every ~45s with status=0
+  // err= (empty): the foreground latch timed out and even
+  // the page-side AbortController timer never fired, i.e.
+  // the covered browser page's timers/SW supply had stalled
+  // while the player activity was in front. wakePage only
+  // ran at register and between retries, too late. Keep the
+  // page alive for the whole playback: resumeTimers +
+  // muted-play every 8s so the SW keeps serving ranges.
+  // Viewer is NOT closed (closing cuts the stream).
+  private static void startKeepalive(final Session s) {
+    synchronized (s.cache) {
+      if (s.keepaliveRunning) return;
+      s.keepaliveRunning = true;
+    }
+    Thread t = new Thread(new Runnable() {
+      @Override public void run() {
+        SpiderLog.log("sniff-relay-keepalive-fix1 keepalive started");
+        try {
+          while (!s.stopped && s.id.equals(ACTIVE_ID)
+                  && s.pageRef.get() != null
+                  && System.currentTimeMillis() - s.at < SESSION_TTL_MS) {
+            wakePage(s);
+            Thread.sleep(8000L);
+          }
+        } catch (InterruptedException ignored) {
+        } finally {
+          synchronized (s.cache) { s.keepaliveRunning = false; }
+        }
+      }
+    });
+    t.setDaemon(true);
+    t.start();
   }
 
   private static void wakePage(final Session s) {
@@ -618,7 +679,7 @@ public final class TgStreamRelay {
       final Pending pending = new Pending();
       PENDING.put(Integer.valueOf(reqId), pending);
       final String js = buildFetchJs(s.url, chunkStart, fetchEnd, reqId,
-              background ? 12000 : 40000);
+              background ? 20000 : 30000);
       final Session fs = s;
       page.post(new Runnable() {
         @Override public void run() {
@@ -637,7 +698,7 @@ public final class TgStreamRelay {
         // abort killed fetches that would have completed and
         // each retry restarted the download. Background keeps
         // a short leash so read-ahead cannot hog the worker.
-        done = pending.latch.await(background ? 15 : 45,
+        done = pending.latch.await(background ? 25 : 35,
                 TimeUnit.SECONDS);
       } catch (InterruptedException e) {
         done = false;
@@ -648,7 +709,8 @@ public final class TgStreamRelay {
         s.lastStatus = pending.status;
         s.lastError = pending.error;
         SpiderLog.log("tg-stream-fix2 fetch fail start=" + chunkStart
-                + " status=" + pending.status + " err=" + pending.error);
+                + " status=" + pending.status + " err=" + pending.error
+                + " sniff-relay-keepalive-fix1 bg=" + background);
         return null;
       }
       byte[] body = pending.body;

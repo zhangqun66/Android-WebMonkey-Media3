@@ -1,0 +1,293 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 70c5665..e01473d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -138,8 +138,9 @@ public class Media3PlayerActivity extends Activity {
+   private String mediaUrl;
+   private String mimeType;
+   private long startPositionMs;
+-  // sniff-window-crop-fix1: 默认裁剪填充（ZOOM），铺满高窗口无黑边。
+-  private int resizeMode = RESIZE_ZOOM;
++  // sniff-fit-default-fix1: 默认自适应（FIT 完整画面），
++  // 不用裁剪；高窗口一出来就高保留。
++  private int resizeMode = RESIZE_FIT;
+   private boolean wasPlayingBeforeError;
+   // sniff-live-greenfix: hw decoder green/mosaic on sniffed live HLS
+   // (mid-GOP start, slow segments) -> retry once preferring software.
+@@ -285,9 +286,15 @@ public class Media3PlayerActivity extends Activity {
+               + " index=" + sniffEpIndex);
+     }
+ 
++    // sniff-fit-default-fix1: remembered choice via v2 key;
++    // the old crop default was never a user choice, so it
++    // is ignored once and the default is 适应 (FIT).
++    resizeMode = getSharedPreferences("media3_sniff",
++            android.content.Context.MODE_PRIVATE)
++        .getInt("resize_mode_v2", RESIZE_FIT);
+     if (savedInstanceState != null) {
+       startPositionMs = Math.max(startPositionMs, savedInstanceState.getLong(STATE_POSITION, 0L));
+-      resizeMode = savedInstanceState.getInt(STATE_RESIZE, RESIZE_ZOOM);
++      resizeMode = savedInstanceState.getInt(STATE_RESIZE, resizeMode);
+     }
+ 
+     // sniff-cdrm-webonly: CCTV cdrm HLS segments are scrambled by
+@@ -376,7 +383,7 @@ public class Media3PlayerActivity extends Activity {
+     videoContainer.setLayoutParams(new LinearLayout.LayoutParams(
+       ViewGroup.LayoutParams.MATCH_PARENT, initialWindowH));
+     SpiderLog.log("sniff-window-crop-fix1 initial windowH=" + initialWindowH
+-        + " resize=crop");
++        + " resize=fit-default");
+     root.addView(videoContainer);
+ 
+     // sniff-live-videofix2: inflate so app:surface_type="texture_view"
+@@ -819,7 +826,7 @@ public class Media3PlayerActivity extends Activity {
+   }
+ 
+   /** 窗口高度：一出来就定死为屏宽 3/4（0.75 倍），上限屏高 42%，
+-   *  给下方标题/分集/简介留滚动空间。画面裁剪填充铺满，不留黑边。 */
++   *  给下方标题/分集/简介留滚动空间。画面默认自适应完整显示。 */
+   private int defaultWindowHeight() {
+     int w = getResources().getDisplayMetrics().widthPixels;
+     int h = getResources().getDisplayMetrics().heightPixels;
+@@ -830,11 +837,11 @@ public class Media3PlayerActivity extends Activity {
+   }
+ 
+   /** 窗口高度固定：一出来多高就一直多高，视频尺寸回调不再改高度，
+-   *  避免先矮后高跳动。画面由裁剪填充（ZOOM）铺满窗口。 */
++   *  避免先矮后高跳动。画面默认自适应（FIT）。 */
+   private void updateVideoWindowHeight() {
+     if (isFullscreen || inPip || videoContainer == null) return;
+     int height = defaultWindowHeight();
+-    SpiderLog.log("sniff-window-crop-fix1 windowH=" + height + " fixed crop");
++    SpiderLog.log("sniff-window-crop-fix1 windowH=" + height + " fixed fit-default");
+     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+     lp.height = height;
+     lp.weight = 0;
+@@ -957,15 +964,19 @@ public class Media3PlayerActivity extends Activity {
+   }
+ 
+   private void cycleResizeMode() {
+-    // sniff-window-crop-fix1: 默认裁剪，点按顺序 裁剪 -> 适应 -> 铺满 -> 裁剪。
+-    if (resizeMode == RESIZE_ZOOM) {
+-      resizeMode = RESIZE_FIT;
+-    } else if (resizeMode == RESIZE_FIT) {
++    // sniff-fit-default-fix1: 默认适应，点按顺序
++    // 适应 -> 裁剪 -> 铺满 -> 适应，选择记住。
++    if (resizeMode == RESIZE_FIT) {
++      resizeMode = RESIZE_ZOOM;
++    } else if (resizeMode == RESIZE_ZOOM) {
+       resizeMode = RESIZE_FILL;
+     } else {
+-      resizeMode = RESIZE_ZOOM;
++      resizeMode = RESIZE_FIT;
+     }
+     playerView.setResizeMode(resizeMode);
++    getSharedPreferences("media3_sniff",
++            android.content.Context.MODE_PRIVATE)
++        .edit().putInt("resize_mode_v2", resizeMode).apply();
+ 
+     String label;
+     if (resizeMode == RESIZE_FILL) {
+@@ -985,7 +996,7 @@ public class Media3PlayerActivity extends Activity {
+    * 进全屏：信息区藏起来，视频窗口铺满整个屏；先看视频本身的宽高比——
+    * 宽的横屏、高的竖屏（短剧竖屏就竖着全屏），再把画面改成铺满（FILL）。
+    * 出全屏：回到窗口（信息区回来，视频窗口按比例恢复高度，状态栏也回来）。
+-   * 默认就是高窗口 + 裁剪填充（ZOOM），不变形、左右裁切无黑边。
++   * 默认高窗口 + 自适应（FIT）完整画面。
+    */
+   private void setFullscreen(boolean fullscreen) {
+     isFullscreen = fullscreen;
+@@ -1022,13 +1033,16 @@ public class Media3PlayerActivity extends Activity {
+     } else {
+       if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.VISIBLE);
+       updateVideoWindowHeight();
+-      // sniff-window-crop-fix1: 退全屏回高窗口+裁剪填充，不回适应黑边。
+-      resizeMode = RESIZE_ZOOM;
+-      playerView.setResizeMode(RESIZE_ZOOM);
++      // sniff-fit-default-fix1: 退全屏回高窗口+记住的
++      // 画面档位（默认适应），不强制裁剪。
++      resizeMode = getSharedPreferences("media3_sniff",
++              android.content.Context.MODE_PRIVATE)
++          .getInt("resize_mode_v2", RESIZE_FIT);
++      playerView.setResizeMode(resizeMode);
+       if (btnAspect != null) btnAspect.setText(aspectLabel());
+       setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+       exitImmersiveMode();
+-      Toast.makeText(this, "裁剪填充", Toast.LENGTH_SHORT).show();
++      Toast.makeText(this, "画面：" + aspectLabel(), Toast.LENGTH_SHORT).show();
+     }
+     try {
+       playerView.setFullscreenButtonState(isFullscreen);
+@@ -1596,8 +1610,8 @@ public class Media3PlayerActivity extends Activity {
+     // file meant no picture at all. Start on 1s, rebuffer at 2s.
+     boolean tgRelay = mediaUrl != null && mediaUrl.contains("do=tgstream");
+     DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+-      .setBufferDurationsMs(tgRelay ? 15000 : 45000,
+-          tgRelay ? 60000 : 120000, tgRelay ? 500 : 5000,
++      .setBufferDurationsMs(tgRelay ? 30000 : 45000,
++          tgRelay ? 90000 : 120000, tgRelay ? 500 : 5000,
+           tgRelay ? 1500 : 10000)
+       .setPrioritizeTimeOverSizeThresholds(true)
+       .build();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index a771586..3fdbbf9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -54,6 +54,9 @@ public final class TgStreamRelay {
+     // before first frame; without cache every repeat re-fetched 1MB
+     // through the page bridge and playback never started.
+     boolean prefetchRunning;
++    long prefetchTarget;
++    boolean keepaliveRunning;
++    volatile boolean stopped;
+     final LinkedHashMap<Long, byte[]> cache =
+             new LinkedHashMap<Long, byte[]>(16, 0.75f, true);
+   }
+@@ -116,7 +119,9 @@ public final class TgStreamRelay {
+       if (url.equals(old.url) && old.pageRef.get() != null) {
+         old.pageRef = new WeakReference<WebView>(page);
+         old.at = System.currentTimeMillis();
++        old.stopped = false;
+         ACTIVE_ID = old.id;
++        startKeepalive(old);
+         SpiderLog.log("sniff-yunshui-fix1 reuse session cached="
+                 + old.cache.size() + " total=" + old.total);
+         return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id="
+@@ -132,6 +137,7 @@ public final class TgStreamRelay {
+     if (SESSIONS.size() > 8) SESSIONS.clear();
+     SESSIONS.put(id, s);
+     ACTIVE_ID = id;
++    startKeepalive(s);
+     // tg-early-fix1: warm head (ftyp) and tail (moov) chunks now,
+     // while the player activity opens, instead of making the
+     // extractor wait on two cold bridge fetches (spinning start).
+@@ -278,6 +284,7 @@ public final class TgStreamRelay {
+   // clickAlbumMid, cdrm back-to-page needs the web player alive.
+   public static void closeViewerOnExit() {
+     for (Session s : SESSIONS.values()) {
++      s.stopped = true; // sniff-relay-keepalive-fix1: exit ends keepalive
+       final WebView page = s.pageRef == null ? null : s.pageRef.get();
+       if (page == null) continue;
+       page.post(new Runnable() {
+@@ -496,20 +503,39 @@ public final class TgStreamRelay {
+     // queue; stale tasks fetched far-ahead chunks nobody needed
+     // and held the gate. One read-ahead loop per session max.
+     synchronized (s.cache) {
++      // sniff-relay-keepalive-fix1: remember the newest
++      // playback position even when a loop is already
++      // running; the old loop was anchored to a stale
++      // chunk and its 3MB read-ahead (~11s at this file's
++      // bitrate) drained during one 45s supply stall.
++      if (chunkStart > s.prefetchTarget) s.prefetchTarget = chunkStart;
+       if (s.prefetchRunning) return;
+       s.prefetchRunning = true;
+     }
+     PREFETCH.execute(new Runnable() {
+       @Override public void run() {
+         try {
+-          for (int i = 1; i <= 3; i++) {
+-            if (!s.id.equals(ACTIVE_ID)) return;
+-            long next = chunkStart + (long) i * CHUNK;
++          long next = chunkStart + CHUNK;
++          while (!s.stopped && s.id.equals(ACTIVE_ID)) {
++            long target;
++            synchronized (s.cache) { target = s.prefetchTarget; }
++            if (next > target + 10L * CHUNK) break;
+             if (s.total > 0 && next >= s.total) return;
++            boolean cached;
+             synchronized (s.cache) {
+-              if (s.cache.containsKey(Long.valueOf(next))) continue;
++              cached = s.cache.containsKey(Long.valueOf(next));
+             }
+-            if (fetchChunk(s, next, true) == null) return;
++            if (!cached && fetchChunk(s, next, true) == null) {
++              // One stall must not kill read-ahead for good;
++              // wake the page and retry the same chunk once
++              // after a short pause, then give up this loop
++              // (next chunk read re-triggers prefetch).
++              wakePage(s);
++              try { Thread.sleep(3000L); }
++              catch (InterruptedException e) { return; }
++              if (fetchChunk(s, next, true) == null) return;
++            }
++            next += CHUNK;
+           }
+         } finally {
+           synchronized (s.cache) { s.prefetchRunning = false; }
+@@ -536,12 +562,47 @@ public final class TgStreamRelay {
+               + " status=" + s.lastStatus + " err=" + s.lastError
+               + " blob=" + s.url.startsWith("blob:"));
+       wakePage(s);
+-      try { Thread.sleep(Math.min(4000L, 1200L * i)); }
++      try { Thread.sleep(Math.min(2500L, 800L * i)); }
+       catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+     }
+     return null;
+   }
+ 
++  // sniff-relay-keepalive-fix1: log 2026-12-13 06:17-06:19
++  // fetch fail at the same chunk every ~45s with status=0
++  // err= (empty): the foreground latch timed out and even
++  // the page-side AbortController timer never fired, i.e.
++  // the covered browser page's timers/SW supply had stalled
++  // while the player activity was in front. wakePage only
++  // ran at register and between retries, too late. Keep the
++  // page alive for the whole playback: resumeTimers +
++  // muted-play every 8s so the SW keeps serving ranges.
++  // Viewer is NOT closed (closing cuts the stream).
++  private static void startKeepalive(final Session s) {
++    synchronized (s.cache) {
++      if (s.keepaliveRunning) return;
++      s.keepaliveRunning = true;
++    }
++    Thread t = new Thread(new Runnable() {
++      @Override public void run() {
++        SpiderLog.log("sniff-relay-keepalive-fix1 keepalive started");
++        try {
++          while (!s.stopped && s.id.equals(ACTIVE_ID)
++                  && s.pageRef.get() != null
++                  && System.currentTimeMillis() - s.at < SESSION_TTL_MS) {
++            wakePage(s);
++            Thread.sleep(8000L);
++          }
++        } catch (InterruptedException ignored) {
++        } finally {
++          synchronized (s.cache) { s.keepaliveRunning = false; }
++        }
++      }
++    });
++    t.setDaemon(true);
++    t.start();
++  }
++
+   private static void wakePage(final Session s) {
+     try {
+       WebView page = s.pageRef.get();
+@@ -618,7 +679,7 @@ public final class TgStreamRelay {
+       final Pending pending = new Pending();
+       PENDING.put(Integer.valueOf(reqId), pending);
+       final String js = buildFetchJs(s.url, chunkStart, fetchEnd, reqId,
+-              background ? 12000 : 40000);
++              background ? 20000 : 30000);
+       final Session fs = s;
+       page.post(new Runnable() {
+         @Override public void run() {
+@@ -637,7 +698,7 @@ public final class TgStreamRelay {
+         // abort killed fetches that would have completed and
+         // each retry restarted the download. Background keeps
+         // a short leash so read-ahead cannot hog the worker.
+-        done = pending.latch.await(background ? 15 : 45,
++        done = pending.latch.await(background ? 25 : 35,
+                 TimeUnit.SECONDS);
+       } catch (InterruptedException e) {
+         done = false;
+@@ -648,7 +709,8 @@ public final class TgStreamRelay {
+         s.lastStatus = pending.status;
+         s.lastError = pending.error;
+         SpiderLog.log("tg-stream-fix2 fetch fail start=" + chunkStart
+-                + " status=" + pending.status + " err=" + pending.error);
++                + " status=" + pending.status + " err=" + pending.error
++                + " sniff-relay-keepalive-fix1 bg=" + background);
+         return null;
+       }
+       byte[] body = pending.body;

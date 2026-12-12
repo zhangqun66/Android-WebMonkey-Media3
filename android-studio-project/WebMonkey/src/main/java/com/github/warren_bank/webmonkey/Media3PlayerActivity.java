@@ -138,8 +138,9 @@ public class Media3PlayerActivity extends Activity {
   private String mediaUrl;
   private String mimeType;
   private long startPositionMs;
-  // sniff-window-crop-fix1: 默认裁剪填充（ZOOM），铺满高窗口无黑边。
-  private int resizeMode = RESIZE_ZOOM;
+  // sniff-fit-default-fix1: 默认自适应（FIT 完整画面），
+  // 不用裁剪；高窗口一出来就高保留。
+  private int resizeMode = RESIZE_FIT;
   private boolean wasPlayingBeforeError;
   // sniff-live-greenfix: hw decoder green/mosaic on sniffed live HLS
   // (mid-GOP start, slow segments) -> retry once preferring software.
@@ -285,9 +286,15 @@ public class Media3PlayerActivity extends Activity {
               + " index=" + sniffEpIndex);
     }
 
+    // sniff-fit-default-fix1: remembered choice via v2 key;
+    // the old crop default was never a user choice, so it
+    // is ignored once and the default is 适应 (FIT).
+    resizeMode = getSharedPreferences("media3_sniff",
+            android.content.Context.MODE_PRIVATE)
+        .getInt("resize_mode_v2", RESIZE_FIT);
     if (savedInstanceState != null) {
       startPositionMs = Math.max(startPositionMs, savedInstanceState.getLong(STATE_POSITION, 0L));
-      resizeMode = savedInstanceState.getInt(STATE_RESIZE, RESIZE_ZOOM);
+      resizeMode = savedInstanceState.getInt(STATE_RESIZE, resizeMode);
     }
 
     // sniff-cdrm-webonly: CCTV cdrm HLS segments are scrambled by
@@ -376,7 +383,7 @@ public class Media3PlayerActivity extends Activity {
     videoContainer.setLayoutParams(new LinearLayout.LayoutParams(
       ViewGroup.LayoutParams.MATCH_PARENT, initialWindowH));
     SpiderLog.log("sniff-window-crop-fix1 initial windowH=" + initialWindowH
-        + " resize=crop");
+        + " resize=fit-default");
     root.addView(videoContainer);
 
     // sniff-live-videofix2: inflate so app:surface_type="texture_view"
@@ -819,7 +826,7 @@ public class Media3PlayerActivity extends Activity {
   }
 
   /** 窗口高度：一出来就定死为屏宽 3/4（0.75 倍），上限屏高 42%，
-   *  给下方标题/分集/简介留滚动空间。画面裁剪填充铺满，不留黑边。 */
+   *  给下方标题/分集/简介留滚动空间。画面默认自适应完整显示。 */
   private int defaultWindowHeight() {
     int w = getResources().getDisplayMetrics().widthPixels;
     int h = getResources().getDisplayMetrics().heightPixels;
@@ -830,11 +837,11 @@ public class Media3PlayerActivity extends Activity {
   }
 
   /** 窗口高度固定：一出来多高就一直多高，视频尺寸回调不再改高度，
-   *  避免先矮后高跳动。画面由裁剪填充（ZOOM）铺满窗口。 */
+   *  避免先矮后高跳动。画面默认自适应（FIT）。 */
   private void updateVideoWindowHeight() {
     if (isFullscreen || inPip || videoContainer == null) return;
     int height = defaultWindowHeight();
-    SpiderLog.log("sniff-window-crop-fix1 windowH=" + height + " fixed crop");
+    SpiderLog.log("sniff-window-crop-fix1 windowH=" + height + " fixed fit-default");
     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
     lp.height = height;
     lp.weight = 0;
@@ -957,15 +964,19 @@ public class Media3PlayerActivity extends Activity {
   }
 
   private void cycleResizeMode() {
-    // sniff-window-crop-fix1: 默认裁剪，点按顺序 裁剪 -> 适应 -> 铺满 -> 裁剪。
-    if (resizeMode == RESIZE_ZOOM) {
-      resizeMode = RESIZE_FIT;
-    } else if (resizeMode == RESIZE_FIT) {
+    // sniff-fit-default-fix1: 默认适应，点按顺序
+    // 适应 -> 裁剪 -> 铺满 -> 适应，选择记住。
+    if (resizeMode == RESIZE_FIT) {
+      resizeMode = RESIZE_ZOOM;
+    } else if (resizeMode == RESIZE_ZOOM) {
       resizeMode = RESIZE_FILL;
     } else {
-      resizeMode = RESIZE_ZOOM;
+      resizeMode = RESIZE_FIT;
     }
     playerView.setResizeMode(resizeMode);
+    getSharedPreferences("media3_sniff",
+            android.content.Context.MODE_PRIVATE)
+        .edit().putInt("resize_mode_v2", resizeMode).apply();
 
     String label;
     if (resizeMode == RESIZE_FILL) {
@@ -985,7 +996,7 @@ public class Media3PlayerActivity extends Activity {
    * 进全屏：信息区藏起来，视频窗口铺满整个屏；先看视频本身的宽高比——
    * 宽的横屏、高的竖屏（短剧竖屏就竖着全屏），再把画面改成铺满（FILL）。
    * 出全屏：回到窗口（信息区回来，视频窗口按比例恢复高度，状态栏也回来）。
-   * 默认就是高窗口 + 裁剪填充（ZOOM），不变形、左右裁切无黑边。
+   * 默认高窗口 + 自适应（FIT）完整画面。
    */
   private void setFullscreen(boolean fullscreen) {
     isFullscreen = fullscreen;
@@ -1022,13 +1033,16 @@ public class Media3PlayerActivity extends Activity {
     } else {
       if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.VISIBLE);
       updateVideoWindowHeight();
-      // sniff-window-crop-fix1: 退全屏回高窗口+裁剪填充，不回适应黑边。
-      resizeMode = RESIZE_ZOOM;
-      playerView.setResizeMode(RESIZE_ZOOM);
+      // sniff-fit-default-fix1: 退全屏回高窗口+记住的
+      // 画面档位（默认适应），不强制裁剪。
+      resizeMode = getSharedPreferences("media3_sniff",
+              android.content.Context.MODE_PRIVATE)
+          .getInt("resize_mode_v2", RESIZE_FIT);
+      playerView.setResizeMode(resizeMode);
       if (btnAspect != null) btnAspect.setText(aspectLabel());
       setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
       exitImmersiveMode();
-      Toast.makeText(this, "裁剪填充", Toast.LENGTH_SHORT).show();
+      Toast.makeText(this, "画面：" + aspectLabel(), Toast.LENGTH_SHORT).show();
     }
     try {
       playerView.setFullscreenButtonState(isFullscreen);
@@ -1596,8 +1610,8 @@ public class Media3PlayerActivity extends Activity {
     // file meant no picture at all. Start on 1s, rebuffer at 2s.
     boolean tgRelay = mediaUrl != null && mediaUrl.contains("do=tgstream");
     DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-      .setBufferDurationsMs(tgRelay ? 15000 : 45000,
-          tgRelay ? 60000 : 120000, tgRelay ? 500 : 5000,
+      .setBufferDurationsMs(tgRelay ? 30000 : 45000,
+          tgRelay ? 90000 : 120000, tgRelay ? 500 : 5000,
           tgRelay ? 1500 : 10000)
       .setPrioritizeTimeOverSizeThresholds(true)
       .build();

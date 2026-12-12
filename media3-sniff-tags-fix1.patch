@@ -1,0 +1,90 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-12 00:05:31.551159966 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-12 00:05:43.469404905 +0000
+@@ -38,9 +38,11 @@
+             var hasMedia = !!(scope.querySelector && scope.querySelector('video, img, [class*="media"], [class*="Media"]'));
+             if (!hasMedia && !viewer) return;
+             var raw = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
+-            var cat = raw ? parseCatalog(raw, '') : { title: '', desc: '' };
++            var cat = raw ? parseCatalog(raw, '', raw) : { title: '', desc: '' };
++            // sniff-tags-fix1: raw is THIS tapped message only;
++            // keep it so tags/intro never come from another message.
+             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
+-                            poster: collectPoster(null, msg) || '' };
++                            raw: raw, poster: collectPoster(null, msg) || '' };
+             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+           } catch (e) {}
+         }, true);
+@@ -461,7 +463,12 @@
+       if (sm) res = res.slice(0, sm.index);
+       return cleanText(res.split('\n#')[0], 500);
+     }
+-    function parseCatalog(raw, fallbackTitle) {
++    // sniff-tags-fix1: hashtags are taken ONLY from tagText,
++    // which callers set to the current video message (TG) or
++    // the page's own meta (web). Text found by searching other
++    // messages passes tagText='' so no foreign tags are shown;
++    // no current-message tags = no tag line at all.
++    function parseCatalog(raw, fallbackTitle, tagText) {
+       var text = String(raw || '').slice(0, 4000);
+       var title = '';
+       var m = text.match(/(?:片名|名称|标题|剧名)\s*[:：]\s*([^\n]+)/);
+@@ -493,10 +500,18 @@
+       var deny = /计划|创作者|共创|抖音|即梦|热门|推荐|全集|合集|剧集|电影|短剧|创作|成长|造梦/;
+       var tags = [], seen = {};
+       var tagRe = /#([^\s#\n]+)/g, tg;
+-      while ((tg = tagRe.exec(text)) && tags.length < 8) {
++      var tagSrc = (tagText == null ? text : String(tagText || ''));
++      while ((tg = tagRe.exec(tagSrc)) && tags.length < 8) {
+         var tag = tg[1].replace(/[_\-,，、;；.。!！?？]+$/, '');
+         if (tag && !seen[tag] && !deny.test(tag) && !/^\d+$/.test(tag)) { seen[tag] = 1; tags.push(tag); }
+       }
++      // explicit tag line only counts from current message too
++      var explicit = tagSrc ? extractField(tagSrc, '标签|Tag|tags') : '';
++      if (explicit) explicit.split(/[\/\s,，、]+/).forEach(function(t) {
++        t = t.replace(/^#/, '').trim();
++        if (t && !seen[t] && tags.length < 8) { seen[t] = 1; tags.push(t); }
++      });
++      if (plot) plot = plot.replace(/(^|\n)\s*标签\s*[:：][^\n]*/g, '$1').trim();
+       var fields = [];
+       [['类型','类型'],['地区','地区|国家|制片国家|产地'],['语言','语言|语种'],['年份','年份|年代'],['导演','导演|监制'],['主演','主演|演员']].forEach(function(pair) {
+         var val = extractField(text, pair[1]);
+@@ -559,6 +574,7 @@
+       var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
+         || metaVal('meta[name="twitter:description"]');
+       var source = metaVal('meta[property="og:site_name"]') || metaVal('meta[name="author"]');
++      st._curTagText = null; // null = not TG, page meta tags ok
+       try {
+         if (isTg && v && v.closest) {
+           // tg-list-relay-fix1: og title/desc on TG are the generic
+@@ -568,8 +584,19 @@
+           if (/cloud-based mobile/i.test(desc)) desc = '';
+           var msg = v.closest('[data-mid], .bubble, .Message, .message');
+           var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
+-          if (stripViewerText(mt).length < 30) mt = tgMessageText(v);
++          // sniff-tags-fix1: current message = the bubble holding
++          // the video, else the message the user just tapped.
++          // tgMessageText() searches the whole chat and can pick
++          // a different video's caption, so its text may fill the
++          // intro but must never supply tags.
++          var curText = stripViewerText(mt).length >= 10 ? mt : '';
++          if (!curText && st.tgIntent && (now() - st.tgIntent.at) < 120000 && st.tgIntent.raw) {
++            curText = st.tgIntent.raw;
++            if (stripViewerText(mt).length < 30) mt = curText;
++          }
++          if (stripViewerText(mt).length < 30) { mt = tgMessageText(v); }
+           if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
++          st._curTagText = curText;
+           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
+           if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);
+           if (!title || /telegram/i.test(title)) title = source || title;
+@@ -587,7 +614,8 @@
+       if (!title) {
+         try { var h1 = document.querySelector('h1'); if (h1) title = cleanText(h1.innerText, 120); } catch (e) {}
+       }
+-      var cat = parseCatalog(desc, title);
++      var cat = parseCatalog(desc, title,
++        st._curTagText == null ? desc : st._curTagText);
+       var finalDesc = cat.desc || cleanText(desc, 800);
+       if (stripViewerText(finalDesc).length < 10) finalDesc = '';
+       return { title: cat.title || cleanText(title, 160), desc: finalDesc, source: cleanText(source, 80), poster: collectPoster(v, null) };

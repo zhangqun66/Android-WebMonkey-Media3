@@ -43,6 +43,18 @@
             // keep it so tags/intro never come from another message.
             var _mid = msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '';
             var _prev = st.tgIntent;
+            // sniff-tap-identity-fix1: pointerdown fires while
+            // scrolling/reading too; log 06:27 intent diff=true
+            // on post after post, each clearing the candidate.
+            // Only a tap ON the media tile (or viewer, or an
+            // episode sim-click target) is a play intent; caption
+            // and scroll touches never switch identity.
+            var _onMedia = !!(t.closest && t.closest(
+              'video, img, canvas, [class*="media"], [class*="Media"]'));
+            var _swTap = !!(st.epSwitch && _mid
+              && String(_mid) === String(st.epSwitch.mid)
+              && (now() - st.epSwitch.at) < 120000);
+            if (msg && !viewer && !_onMedia && !_swTap) return;
             // sniff-album-fix1: album caption lives in the tapped
             // bubble below the grid; tapping play inside the media
             // viewer has no bubble, so raw='' used to overwrite the
@@ -156,8 +168,23 @@
                   albumRaw: _album.raw || '' };
               }
             } catch (e) {}
+            var _durMs = 0;
+            try {
+              if (_album && typeof _album.tap === 'number'
+                  && _album.tap >= 0 && _album.durs
+                  && _album.durs[_album.tap])
+                _durMs = _album.durs[_album.tap] * 1000;
+              if (!_durMs && raw && raw.length < 40) {
+                var _dm = raw.match(/(\d+):(\d{2})(?::(\d{2}))?/);
+                if (_dm) _durMs = (((+_dm[1]) * 60 + (+_dm[2]))
+                  * (_dm[3] ? 60 : 1) + (+(_dm[3] || 0))) * 1000;
+              }
+            } catch (e) {}
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
-                            raw: raw, mid: _mid,
+                            raw: raw, mid: _mid, durMs: _durMs,
+                            seq: _different
+                              ? (((_prev && _prev.seq) || 0) + 1)
+                              : ((_prev && _prev.seq) || 1),
                             albumRaw: _album ? (_album.raw || '') : '',
                             albumCount: _album ? (_album.count || 0) : 0,
                             albumTap: _album && typeof _album.tap === 'number' ? _album.tap : -1,
@@ -190,7 +217,7 @@
               }
             } catch (e) {}
             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 sniff-intro-identity-fix1 capLen=' + (st.tgIntent.albumRaw || '').length); } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 sniff-intro-identity-fix1 capLen=' + (st.tgIntent.albumRaw || '').length + ' sniff-tap-identity-fix1 seq=' + st.tgIntent.seq + ' midVal=' + (st.tgIntent.mid || '') + ' durMs=' + (st.tgIntent.durMs || 0) + ' titleLen=' + (st.tgIntent.title || '').length); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
         };
@@ -246,7 +273,9 @@
         // preloads can join 分集. tgUrl selection unchanged.
         if (_doc) {
           st.tgStreams = st.tgStreams || {};
-          st.tgStreams[_doc] = { url: u, at: now() };
+          var _ex = st.tgStreams[_doc];
+          st.tgStreams[_doc] = { url: u, at: now(),
+            firstAt: (_ex && _ex.firstAt) || now() };
         }
         if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
           st.tgUrlAt = now(); return;
@@ -294,8 +323,11 @@
             if (!jd || jd === st.tgExcludeDoc) continue;
             var jat = (performance.timeOrigin && es[j].startTime)
               ? performance.timeOrigin + es[j].startTime : now();
-            if (!st.tgStreams[jd] || jat > st.tgStreams[jd].at)
-              st.tgStreams[jd] = { url: ju, at: jat };
+            var _je = st.tgStreams[jd];
+            if (!_je || jat > _je.at)
+              st.tgStreams[jd] = { url: ju, at: jat,
+                firstAt: (_je && _je.firstAt)
+                  ? Math.min(_je.firstAt, jat) : jat };
           }
         } catch (e) {}
         for (var i = es.length - 1; i >= 0; i--) {
@@ -608,6 +640,34 @@
       try { return !!(api.directPlay && api.directPlay()); }
       catch (e) { return false; }
     }
+    // sniff-tap-identity-fix1: point A play B root cause: the
+    // first stream seen after a tap was bound as the tapped
+    // video, but TG preloads neighbouring posts, so a preload
+    // stream (敦煌英雄) arriving first stole the intent
+    // (乱世护宝) title/desc and fallback launched it. Proof
+    // required: doc bound to this intent, or stream first
+    // seen after the tap, or duration matching the tapped
+    // tile. Pre-existing preload with no proof = wait, never
+    // launch; duration mismatch = wrong video, never launch.
+    function tappedIdentity(doc, durMs) {
+      try {
+        var it = st.tgIntent;
+        if (!isTg || !it || (now() - it.at) > 120000) return 'ok';
+        if (st.epSwitch && (now() - st.epSwitch.at) < 120000)
+          return (doc && doc === st.epSwitch.oldDoc) ? 'bad' : 'ok';
+        if (it.doc && doc && it.doc !== doc) return 'bad';
+        if (it.durMs > 0 && durMs > 0
+            && Math.abs(it.durMs - durMs) > 6000) return 'bad';
+        if (doc && !it.doc && it.durMs > 0
+            && st.tgStreams && st.tgStreams[doc]
+            && st.tgStreams[doc].firstAt
+            && st.tgStreams[doc].firstAt < it.at - 2000) {
+          if (it.durMs > 0 && durMs > 0) return 'ok';
+          return 'wait';
+        }
+        return 'ok';
+      } catch (e) { return 'ok'; }
+    }
     function maybeDirect(payload, v) {
       try {
         if (!directOn() || !payload || !payload.url) return false;
@@ -646,7 +706,8 @@
         st._directDone = st._directDone || {};
         var _doneAt = _pdoc ? st._directDone[_pdoc] : 0;
         if (!_swTarget && _doneAt && (t - _doneAt) < 120000
-            && !(st.tgIntent && st.tgIntent.at > _doneAt))
+            && !(st.tgIntent && st.tgIntent.at > _doneAt
+                 && st.tgIntent.doc && st.tgIntent.doc === _pdoc))
           return false;
         if (!_swTarget) {
           if (prev && (t - prev) < 120000) return false;
@@ -678,12 +739,37 @@
         if (!st.directPending || st.directPending.payload.url !== payload.url) {
           st.directTries = 0;
         }
-        st.directPending = { payload: payload, v: v };
+        st.directPending = { payload: payload, v: v,
+          seq: st.tgIntent ? (st.tgIntent.seq || 0) : 0,
+          mid: st.tgIntent ? (st.tgIntent.mid || '') : '' };
         if (st.directTimer) return true;
         var directTick = function () {
           st.directTimer = null;
           var pend = st.directPending;
           if (!pend || !directOn()) { st.directPending = null; return; }
+          // sniff-tap-identity-fix1: user tapped another video
+          // during the ready wait; the frozen pending payload is
+          // the old video and fallback used to launch it because
+          // the NEW intent was fresh (log 06:34 reuse old
+          // session). Latest tap wins by aborting, not launching.
+          var _idState = tappedIdentity(tgDocId(pend.payload.url),
+            pend.payload.dur || 0);
+          if ((pend.seq && st.tgIntent
+                && (st.tgIntent.seq || 0) !== pend.seq
+                && !(st.epSwitch
+                     && (now() - st.epSwitch.at) < 120000))
+              || _idState === 'bad') {
+            st.directPending = null;
+            try {
+              if (api.sniffDiag) api.sniffDiag(
+                'sniff-tap-identity-fix1 abort launch seq='
+                + pend.seq + ' curSeq='
+                + (st.tgIntent ? st.tgIntent.seq : 0)
+                + ' mid=' + pend.mid + ' doc='
+                + tgDocId(pend.payload.url) + ' state=' + _idState);
+            } catch (e) {}
+            return;
+          }
           var pv = pend.v;
           // sniff-fetch-fix2: pend.v can be a stale element TG
           // already replaced with its viewer video; its
@@ -799,7 +885,9 @@
             // with no fresh intent still does not launch, so no
             // dead player from background candidates.
             var _freshIntent = !!(st.tgIntent
-              && (now() - st.tgIntent.at) < 120000);
+              && (now() - st.tgIntent.at) < 120000)
+              && tappedIdentity(tgDocId(pend.payload.url),
+                   pend.payload.dur || 0) === 'ok';
             var _swPend = !!(st.epSwitch
               && (now() - st.epSwitch.at) < 120000);
             if (!isTg || _freshIntent || _swPend) {
@@ -855,6 +943,15 @@
               + (pend.payload.desc || '').length
               + ' eps=' + (pend.payload.eps || []).length
               + ' sniff-album-fix5 ' + (st._epsDiag || ''));
+          } catch (e) {}
+          try {
+            if (api.sniffDiag) api.sniffDiag(
+              'sniff-tap-identity-fix1 launch seq=' + pend.seq
+              + ' mid=' + pend.mid + ' doc='
+              + tgDocId(pend.payload.url)
+              + ' intentDoc=' + (st.tgIntent ? (st.tgIntent.doc || '') : '')
+              + ' titleLen=' + (pend.payload.title || '').length
+              + ' dur=' + (pend.payload.dur || 0));
           } catch (e) {}
           var r = '';
           try { r = api.play ? api.play(JSON.stringify(pend.payload)) : ''; } catch (e) {}
@@ -1816,6 +1913,23 @@
         if (tgBlobWait(url)) return false; // wait for /stream/
         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
         if (d > 0 && d < 15) return false; // known short preview
+        // sniff-tap-identity-fix1: neighbour preload must not
+        // bind as the tapped video (point A play B).
+        var _idS = tappedIdentity(tgDocId(url),
+          d ? Math.round(d * 1000) : 0);
+        if (_idS !== 'ok') {
+          if (intent && (now() - (st._diagAt || 0)) > 5000) {
+            st._diagAt = now();
+            try { if (api.sniffDiag) api.sniffDiag(
+              'sniff-tap-identity-fix1 takeover hold state='
+              + _idS + ' seq=' + (intent.seq || 0)
+              + ' mid=' + (intent.mid || '') + ' doc='
+              + tgDocId(url) + ' intentDur='
+              + (intent.durMs || 0) + ' durMs='
+              + (d ? Math.round(d * 1000) : 0)); } catch (e) {}
+          }
+          return false;
+        }
         var intro = v ? collectIntro(v, url) : { title: '', desc: '', source: '', poster: '' };
         // sniff-intro-only-fix1: bind tapped caption to the first
         // docId after the tap; stale intent or a different docId
@@ -1895,6 +2009,8 @@
           && tgDocId(url) && tgDocId(url) === st.epSwitch.oldDoc)
         return false;
       if (tgBlobWait(url)) return false; // tg-takeover-fix2
+      if (isTg && tappedIdentity(tgDocId(url),
+            _d ? Math.round(_d * 1000) : 0) !== 'ok') return false;
       if (!isTg && /^(blob|data|file|about):/i.test(url)) return false;
       if (url === location.href) return false;
 

@@ -1,0 +1,179 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 0b11473..9f0ffc3 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -222,7 +222,7 @@
+               }
+             } catch (e) {}
+             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
+-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 sniff-intro-identity-fix1 capLen=' + (st.tgIntent.albumRaw || '').length + ' sniff-tap-identity-fix1 seq=' + st.tgIntent.seq + ' midVal=' + (st.tgIntent.mid || '') + ' durMs=' + (st.tgIntent.durMs || 0) + ' titleLen=' + (st.tgIntent.title || '').length + ' sniff-album-intro-fix3 ' + (st.tgIntent.albumIntroDiag || 'noDiag')); } catch (e) {}
++            try { if (api.sniffDiag) api.sniffDiag('intent sniff-album-intro-fix5 ' + (st.tgIntent.albumIntroDiag || 'noDiag') + ' diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 sniff-intro-identity-fix1 capLen=' + (st.tgIntent.albumRaw || '').length + ' sniff-tap-identity-fix1 seq=' + st.tgIntent.seq + ' midVal=' + (st.tgIntent.mid || '') + ' durMs=' + (st.tgIntent.durMs || 0) + ' titleLen=' + (st.tgIntent.title || '').length); } catch (e) {}
+             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+           } catch (e) {}
+         };
+@@ -1378,6 +1378,22 @@
+       return n >= 2
+         && /(?:片名|名称|剧名|标题)\s*[:：]/.test(t);
+     }
++    // sniff-album-intro-fix5: user correction -- log the
++    // actual text evidence, do not guess from lengths.
++    // Channel caption is public text; first 120 chars per
++    // level/candidate go into the diag at line head.
++    // Also innerText can miss virtualised/hidden caption
++    // nodes; take the longer of innerText/textContent.
++    function elText(el) {
++      if (!el) return '';
++      var a = String(el.innerText || '');
++      var b = String(el.textContent || '');
++      return b.length > a.length ? b : a;
++    }
++    function diagSnip(t) {
++      return '[' + String(t || '').replace(/\s+/g, ' ')
++        .trim().slice(0, 120) + ']';
++    }
+     // sniff-intro-identity-fix1: intro identity is bound to
+     // the tapped video. Screenshot: title #设计师 but intro
+     // from another meta (寻找1999的月老) -- a neighbouring
+@@ -1647,12 +1663,12 @@
+           eps.push({ url: src, dur: d, ord: k,
+                      poster: isHttp(v.poster) ? v.poster : '' });
+         }
+-        var raw = String(root.innerText || root.textContent || '')
++        var raw = elText(root)
+           .split('\n').filter(function (l) {
+             return !/^\s*\d{1,2}:\d{2}(:\d{2})?\s*$/.test(l);
+           }).join('\n').slice(0, 4000);
+         var _introDiag = 'raw' + raw.length + 'f'
+-          + captionFieldCount(raw);
++          + captionFieldCount(raw) + diagSnip(raw);
+         if (!captionStrong(raw)) {
+           // sniff-album-intro-fix3: fix2 still descLen=1.
+           // The ancestor climb breaks on the FIRST guard
+@@ -1666,22 +1682,22 @@
+           // meta proof as before).
+           try {
+             var _ap = root;
+-            for (var _ai = 0; _ai < 8 && _ap; _ai++) {
++            for (var _ai = 0; _ai < 10 && _ap; _ai++) {
+               _ap = _ap.parentElement;
+               if (!_ap || !_ap.querySelectorAll) {
+                 _introDiag += ' L' + _ai + ':noParent'; break;
+               }
+               var _atiles = albumTiles(_ap).length;
+               var _amids = _ap.querySelectorAll('[data-mid]').length;
+-              var _atx = String(_ap.innerText
+-                || _ap.textContent || '').slice(0, 6000);
++              var _atx = elText(_ap).slice(0, 6000);
+               var _af = captionFieldCount(_atx);
+               _introDiag += ' L' + _ai + ':t' + _atiles
+-                + 'm' + _amids + 'x' + _atx.length + 'f' + _af;
++                + 'm' + _amids + 'x' + _atx.length + 'f' + _af
++                + diagSnip(_atx);
+               if (_atiles !== tiles.length) {
+                 _introDiag += 'stopTiles'; continue;
+               }
+-              if (_amids > tiles.length + (tiles.photos || 0) + 3) {
++              if (_amids > tiles.length + (tiles.photos || 0) + 6) {
+                 _introDiag += 'stopMids'; continue;
+               }
+               if (captionStrong(_atx)) {
+@@ -1730,8 +1746,7 @@
+                 _cand++;
+                 var _ce = _tn.parentElement;
+                 for (var _cu = 0; _cu < 4 && _ce; _cu++) {
+-                  var _ctx = String(_ce.innerText
+-                    || _ce.textContent || '').slice(0, 6000);
++                  var _ctx = elText(_ce).slice(0, 6000);
+                   if (captionStrong(_ctx)) {
+                     // Title text node position, not the whole
+                     // bubble (which also holds the grid above).
+@@ -1767,10 +1782,10 @@
+                       } catch (e) {}
+                       _introDiag += ' cand dy' + Math.round(_dy)
+                         + 'ov' + Math.round(_ov)
+-                        + 'mid' + (_midOk2 ? 1 : 0);
+-                      if (_dy > -40 && _dy < 200
+-                          && _ov > Math.min(_cr.width,
+-                              _bb.right - _bb.left) * 0.5
++                        + 'mid' + (_midOk2 ? 1 : 0)
++                        + diagSnip(_ctx);
++                      if (_dy > -80 && _dy < 1200
++                          && _ov > 0
+                           && _midOk2 && _dy < _bestDy) {
+                         _bestDy = _dy;
+                         var _ci2 = _ctx.search(
+@@ -1789,13 +1804,73 @@
+             if (_best) { raw = _best; _introDiag += ' hitBelow'; }
+           } catch (e) { _introDiag += ' belowErr'; }
+         }
++        if (!captionStrong(raw)) {
++          // sniff-album-intro-fix4: fix3 geometry/climb still
++          // descLen=1 and its diag sat at the truncated tail
++          // of the intent line. Grouped album items carry
++          // consecutive data-mid and the caption rides on one
++          // item bubble, which may not be an ancestor of the
++          // grid root nor within 200px geometry. Structural
++          // proof instead: a [data-mid] within +-8 of a tile
++          // mid, strong caption fields, and no video tile of
++          // its own outside this album (another meta's bubble
++          // fails that). Nearest mid wins.
++          try {
++            var _tileMids = [];
++            for (var _tmi = 0; _tmi < mids.length; _tmi++) {
++              var _tmv = parseInt(mids[_tmi], 10);
++              if (isFinite(_tmv)) _tileMids.push(_tmv);
++            }
++            var _near = null, _nearDiff = 99, _nearN = 0;
++            if (_tileMids.length) {
++              var _allMid = document.querySelectorAll('[data-mid]');
++              for (var _ni = 0; _ni < _allMid.length; _ni++) {
++                var _nel = _allMid[_ni];
++                var _nmv = parseInt(_nel.getAttribute
++                  ? (_nel.getAttribute('data-mid') || '') : '', 10);
++                if (!isFinite(_nmv)) continue;
++                var _nd = 99;
++                for (var _nj = 0; _nj < _tileMids.length; _nj++)
++                  _nd = Math.min(_nd,
++                    Math.abs(_nmv - _tileMids[_nj]));
++                if (_nd > 8) continue;
++                var _ntx = elText(_nel).slice(0, 6000);
++                _introDiag += ' nearMid' + _nmv + 'd' + _nd
++                  + 'x' + _ntx.length + 'f'
++                  + captionFieldCount(_ntx) + diagSnip(_ntx);
++                if (!captionStrong(_ntx)) continue;
++                _nearN++;
++                var _ntiles = albumTiles(_nel);
++                var _foreign = false;
++                for (var _nk = 0; _nk < _ntiles.length; _nk++)
++                  if (tiles.indexOf(_ntiles[_nk]) < 0)
++                    _foreign = true;
++                if (_foreign) continue;
++                if (_nd < _nearDiff) {
++                  _nearDiff = _nd;
++                  var _nci = _ntx.search(
++                    /(?:片名|名称|剧名|标题)\s*[:：]/);
++                  _near = (_nci > 0 ? _ntx.slice(_nci) : _ntx)
++                    .slice(0, 4000);
++                }
++              }
++            }
++            _introDiag += ' nearN' + _nearN
++              + 'nearD' + (_near ? _nearDiff : -1);
++            if (_near) { raw = _near; _introDiag += ' hitNear'; }
++          } catch (e) { _introDiag += ' nearErr'; }
++        }
+         if (!captionStrong(raw)
+             && !/《[^》]{2,60}》/.test(raw)) {
+           var cap2 = albumCaptionNear(msgEl);
++          _introDiag += ' cap2' + (cap2 ? cap2.length : 0)
++            + diagSnip(cap2 || '');
+           if (cap2) raw = (raw + '\n' + cap2).slice(0, 4000);
+         }
+         return { raw: raw, count: tiles.length, tap: tap, eps: eps, mids: mids, durs: durs,
+-                 photos: tiles.photos || 0, diag: _introDiag };
++                 photos: tiles.photos || 0,
++                 diag: 'hit' + (captionStrong(raw) ? 1 : 0)
++                   + 'cap' + raw.length + ' ' + _introDiag };
+       } catch (e) { return null; }
+     }
+     // sniff-album-fix1: 分集 rows for this album only: DOM album

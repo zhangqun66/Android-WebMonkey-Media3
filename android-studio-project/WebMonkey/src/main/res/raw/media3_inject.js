@@ -27,45 +27,25 @@
     // while the web viewer is still spinning with no metadata.
     if (/(^|\.)telegram\.org$/i.test(location.hostname || '')) {
       try {
-        // sniff-clicked-fix2: WebK may handle the tap on
-        // pointerdown and suppress click; intent must register
-        // on pointerdown too, else clicked+spinning = no sniff.
-        var _intentHandler = function (ev) {
+        window.addEventListener('click', function (ev) {
           try {
             var t = ev.target;
             if (!t || !t.closest) return;
             var msg = t.closest('[data-mid], .bubble, .Message, .message');
-            var viewer = t.closest('[class*="media-viewer"], [class*="MediaViewer"], [class*="mediaViewer"], [class*="Media-viewer"]');
+            var viewer = t.closest('[class*="media-viewer"], [class*="MediaViewer"]');
             if (!msg && !viewer) return;
             var scope = msg || viewer;
             var hasMedia = !!(scope.querySelector && scope.querySelector('video, img, [class*="media"], [class*="Media"]'));
             if (!hasMedia && !viewer) return;
             var raw = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
-            // sniff-clicked-fix1: viewer-only tap (next/prev in
-            // viewer): caption scoped INSIDE the viewer only,
-            // never searched across the chat page.
-            if (!raw && viewer && viewer.querySelector) {
-              var cap = viewer.querySelector('[class*="caption"], [class*="Caption"], [class*="text-content"]');
-              var capText = cap ? String(cap.innerText || cap.textContent || '').slice(0, 4000) : '';
-              if (stripViewerText(capText).length >= 10) raw = capText;
-            }
             var cat = raw ? parseCatalog(raw, '', raw) : { title: '', desc: '' };
             // sniff-tags-fix1: raw is THIS tapped message only;
             // keep it so tags/intro never come from another message.
-            var _prev = st.tgIntent;
-            if (_prev && (now() - _prev.at) < 2000 && _prev.raw === raw) return;
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
                             raw: raw, poster: collectPoster(null, msg) || '' };
-            // sniff-clicked-fix3: keep tapped video element; if
-            // viewer never opens (viewer=false in log) playing it
-            // is what makes WebK request stream/hls_stream at all.
-            try { st.tgIntentVideo = scope.querySelector ? scope.querySelector('video') : null; } catch (e) { st.tgIntentVideo = null; }
-            try { if (api.sniffDiag) api.sniffDiag('intent titleLen=' + (cat.title || '').length + ' rawLen=' + raw.length + ' hasStream=' + !!st.tgUrl); } catch (e) {}
-            try { [300,1000,2500,5000].forEach(function (ms) { setTimeout(function () { tgTakeover(); }, ms); }); } catch (e) {}
+            try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
-        };
-        window.addEventListener('pointerdown', _intentHandler, true);
-        window.addEventListener('click', _intentHandler, true);
+        }, true);
       } catch (e) {}
     }
 
@@ -104,18 +84,6 @@
         if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
           st.tgUrlAt = now(); return;
         }
-        // sniff-clicked-fix1: only the clicked video counts.
-        // First stream seen after the tap is the clicked one;
-        // a different docId arriving while that intent is fresh
-        // is preload/next-episode, do not steal the candidate.
-        // sniff-clicked-fix2: a preload stream seen just BEFORE
-        // the tap must not block the clicked video's stream.
-        // Only a stream claimed AFTER the tap locks the candidate;
-        // anything seen before the tap is replaceable.
-        if (_doc && st.tgUrl && st.tgIntent
-            && (now() - st.tgIntent.at) < 120000
-            && st.tgUrlAt > st.tgIntent.at
-            && tgDocId(st.tgUrl) && tgDocId(st.tgUrl) !== _doc) return;
         var _new = st.tgUrl !== u;
         st.tgUrl = u; st.tgUrlAt = now(); st.tgBlobAt = 0; st.tgBlobUrl = '';
         // tg-takeover-fix1: stream address appearing IS the sniff
@@ -123,15 +91,7 @@
         // (web spinning = no notify). If the user just tapped a
         // message or the viewer is open, hint right now.
         if (_new) { try { setTimeout(function () { tgTakeover(); }, 0); } catch (e) {} }
-        return true;
-      }
-      // sniff-clicked-fix3: HLS videos fetch hls/<enc> playlist
-      // and hls_quality_file/<id> BEFORE any hls_stream segment;
-      // while web spins only the playlist may exist. Capture it
-      // and resolve the segment URL from its text.
-      if (isTg && (u.indexOf('/hls/') >= 0 || u.indexOf('/hls_quality_file/') >= 0)) {
-        if (st.tgHlsUrl !== u) { st.tgHlsUrl = u; try { setTimeout(function () { tgResolveHls(u); }, 0); } catch (e) {} }
-        return true;
+        return;
       }
       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
@@ -148,61 +108,11 @@
       if (!isTg) return;
       try {
         var es = performance.getEntriesByType('resource');
-        // sniff-clicked-fix2: latest entry may be a preload of
-        // another video; walk post-tap entries newest-first and
-        // keep trying until one is actually claimed.
         for (var i = es.length - 1; i >= 0; i--) {
           var u = es[i] && es[i].name;
-          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0 && u.indexOf('/hls/') < 0 && u.indexOf('/hls_quality_file/') < 0)) continue;
-          if (st.tgIntent && performance.timeOrigin
-              && (performance.timeOrigin + (es[i].startTime || 0)) < st.tgIntent.at - 2000) continue;
-          if (remember(u)) return;
+          if (u && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) { remember(u); return; }
         }
       } catch (e) {}
-    }
-    // sniff-clicked-fix3: fetch HLS playlist in page context and
-    // pull the hls_stream/stream segment URL out of it; that
-    // segment is the whole-file Range URL relay can play.
-    function tgResolveHls(u) {
-      try {
-        if (!u) return;
-        // sniff-clicked-fix4: log showed hls=true perfStream=0
-        // and no notify: playlist fetch hangs while web spins,
-        // tgHlsBusy stayed set forever and every retry returned
-        // early; failures were swallowed silently. Time out,
-        // clear busy, diag status/len/matches, allow retry.
-        if (st.tgHlsBusy === u && now() - (st.tgHlsBusyAt || 0) < 4000) return;
-        st.tgHlsBusy = u; st.tgHlsBusyAt = now();
-        var f = window.__wmOrigFetch || window.fetch;
-        var done = false;
-        var timer = setTimeout(function () {
-          if (done) return; done = true; st.tgHlsBusy = '';
-          try { if (api.sniffDiag) api.sniffDiag('sniff-clicked-fix4 hls resolve timeout'); } catch (e) {}
-        }, 4000);
-        f(u, { credentials: 'include' }).then(function (r) {
-          return r.text().then(function (txt) { return { status: r.status, txt: txt }; });
-        }).then(function (res) {
-          if (done) return; done = true; clearTimeout(timer); st.tgHlsBusy = '';
-          var txt = String(res.txt || '');
-          var m = txt.match(/[^\s"']*(?:hls_stream|stream)\/[^\s"']+/g) || [];
-          var q = txt.match(/[^\s"']*hls_quality_file\/[^\s"']+/g) || [];
-          try { if (api.sniffDiag) api.sniffDiag('sniff-clicked-fix4 hls resolve status=' + res.status + ' len=' + txt.length + ' seg=' + m.length + ' variant=' + q.length); } catch (e) {}
-          for (var i = 0; i < m.length; i++) { if (remember(m[i])) return; }
-          for (var j = 0; j < q.length; j++) tgResolveHls(new URL(q[j], location.href).href);
-          // Fallback: any non-comment playlist line may be the
-          // segment/variant address in a form regex missed.
-          if (!m.length && !q.length) {
-            var lines = txt.split(/\r?\n/);
-            for (var k = 0; k < lines.length; k++) {
-              var line = lines[k].trim();
-              if (line && line.charAt(0) !== '#') { if (remember(line)) return; tgResolveHls(new URL(line, location.href).href); }
-            }
-          }
-        }).catch(function (err) {
-          if (done) return; done = true; clearTimeout(timer); st.tgHlsBusy = '';
-          try { if (api.sniffDiag) api.sniffDiag('sniff-clicked-fix4 hls resolve fail err=' + String(err && err.message || err).slice(0, 60)); } catch (e) {}
-        });
-      } catch (e) { st.tgHlsBusy = ''; }
     }
     // tg-takeover-fix2: hold a blob-only candidate for up to 10s
     // waiting for the stream address (1s poll retries); only fall
@@ -218,7 +128,7 @@
     }
 
     try {
-      var _fetch = window.fetch; window.__wmOrigFetch = _fetch;
+      var _fetch = window.fetch;
       if (_fetch) {
         window.fetch = function (input) {
           try { remember(typeof input === 'string' ? input : (input && input.url)); } catch (e) {}
@@ -620,21 +530,34 @@
         .replace(/[\uE000-\uF8FF\uFFFD]/g, ' ')
         .replace(/\s+/g, ' ').trim();
     }
-    // sniff-clicked-fix1: tgMessageText() whole-chat search
-    // removed. Intro/tags/poster come from the clicked message
-    // only; nothing found there = empty, never another video's.
+    function tgMessageText(v) {
+      // The clicked message caption is NOT inside the media viewer;
+      // search the chat DOM for the best message body instead.
+      var best = '', bestScore = 0;
+      var sels = '[data-mid], .bubble, .Message, .message, [class*="message-content"], [class*="MessageContent"], [class*="text-content"], [class*="caption"], [class*="Caption"]';
+      var nodes = document.querySelectorAll(sels);
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (el.closest && el.closest('[class*="media-viewer"], [class*="MediaViewer"], [class*="chat-list"], [class*="ChatList"]')) continue;
+        var raw = String(el.innerText || el.textContent || '').slice(0, 4000);
+        var clean = stripViewerText(raw);
+        if (clean.length < 30) continue;
+        var score = Math.min(clean.length, 800);
+        if (/片名|简介|剧情|主演|导演|类型|地区|年份/.test(clean)) score += 600;
+        if (/#\S+/.test(clean)) score += 80;
+        if (/《[^》]{2,60}》/.test(clean)) score += 200;
+        // chat-list rows / many timestamps = not a message body
+        if ((clean.match(/\d{1,2}:\d{2}/g) || []).length > 3) score -= 500;
+        if (score > bestScore) { bestScore = score; best = raw; }
+      }
+      return bestScore >= 120 ? best : '';
+    }
     function collectPoster(v, msgEl) {
       try {
         if (v && isHttp(v.poster)) return v.poster;
-        // sniff-clicked-fix1: TG poster only from the clicked
-        // message bubble; og:image is the site icon and the
-        // largest page img is some other message's cover.
-        if (!isTg) {
-          var og = metaVal('meta[property="og:image"]') || metaVal('meta[name="twitter:image"]');
-          if (isHttp(og)) return og;
-        }
-        var scope = msgEl || (isTg ? null : document);
-        if (!scope) return '';
+        var og = metaVal('meta[property="og:image"]') || metaVal('meta[name="twitter:image"]');
+        if (isHttp(og)) return og;
+        var scope = msgEl || document;
         var imgs = scope.querySelectorAll ? scope.querySelectorAll('img') : [];
         var best = '', bestArea = 0;
         for (var i = 0; i < imgs.length; i++) {
@@ -663,26 +586,23 @@
           var mt = msg ? String(msg.innerText || msg.textContent || '').slice(0, 4000) : '';
           // sniff-tags-fix1: current message = the bubble holding
           // the video, else the message the user just tapped.
-          // Whole-chat search removed (sniff-clicked-fix1):
-          // it picked other videos' captions for intro/tags.
+          // tgMessageText() searches the whole chat and can pick
+          // a different video's caption, so its text may fill the
+          // intro but must never supply tags.
           var curText = stripViewerText(mt).length >= 10 ? mt : '';
           if (!curText && st.tgIntent && (now() - st.tgIntent.at) < 120000 && st.tgIntent.raw) {
             curText = st.tgIntent.raw;
             if (stripViewerText(mt).length < 30) mt = curText;
           }
-          // sniff-clicked-fix1: intro follows the clicked
-          // message only. No whole-page search fallback: if
-          // the clicked bubble/intent has no text, desc stays
-          // empty instead of borrowing another video's intro.
-          desc = curText || '';
+          if (stripViewerText(mt).length < 30) { mt = tgMessageText(v); }
+          if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
           st._curTagText = curText;
-          st._curMsgEl = msg || null;
           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
           if (head && cleanText(head.innerText, 80)) source = cleanText(head.innerText, 80);
           if (!title || /telegram/i.test(title)) title = source || title;
         }
       } catch (e) {}
-      if (!desc && !isTg) {
+      if (!desc) {
         try {
           var ps = document.querySelectorAll('article p, main p, .description, [class*="desc"]');
           for (var i = 0; i < ps.length && desc.length < 200; i++) {
@@ -698,8 +618,7 @@
         st._curTagText == null ? desc : st._curTagText);
       var finalDesc = cat.desc || cleanText(desc, 800);
       if (stripViewerText(finalDesc).length < 10) finalDesc = '';
-      return { title: cat.title || cleanText(title, 160), desc: finalDesc, source: cleanText(source, 80), poster: collectPoster(v, isTg ? (st._curMsgEl || null) : null)
-        || (isTg && st.tgIntent && (now() - st.tgIntent.at) < 120000 ? (st.tgIntent.poster || '') : '') };
+      return { title: cat.title || cleanText(title, 160), desc: finalDesc, source: cleanText(source, 80), poster: collectPoster(v, null) };
     }
 
     // sniff-main-fix1: ads are short/muted/small or ad-hosted;
@@ -733,13 +652,9 @@
         if (!isTg || !st.enabled) return false;
         scanPerfStream();
         var intent = st.tgIntent;
-        // sniff-clicked-fix1: sniff only the video the user
-        // tapped. Viewer open / page autoplay alone no longer
-        // notifies; a fresh tapped-message intent is required.
-        if (!intent || (now() - intent.at) > 120000) return false;
-        var viewer = document.querySelector('[class*="media-viewer"], [class*="MediaViewer"], [class*="mediaViewer"], [class*="Media-viewer"]');
-        var vs = viewer ? viewer.querySelectorAll('video') : document.querySelectorAll('video');
-        if (!vs.length) vs = document.querySelectorAll('video');
+        var viewer = document.querySelector('[class*="media-viewer"], [class*="MediaViewer"]');
+        if ((!intent || (now() - intent.at) > 120000) && !viewer) return false;
+        var vs = document.querySelectorAll('video');
         var v = null, bestArea = -1;
         for (var i = 0; i < vs.length; i++) {
           var r = vs[i].getBoundingClientRect ? vs[i].getBoundingClientRect() : {width:0,height:0};
@@ -747,41 +662,16 @@
           if (area > bestArea) { bestArea = area; v = vs[i]; }
         }
         var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
-        // sniff-clicked-fix2: clicked but web still spinning and
-        // no stream address yet: log once per tap so the next
-        // spider-debug shows intent-without-stream vs no intent.
-        if (!url || tgBlobWait(url)) {
-          // sniff-clicked-fix3: viewer=false + no stream means
-          // WebK never started loading (tap on caption / viewer
-          // not opened / spinning before request). Kick the
-          // tapped video itself so stream/hls request fires.
-          try {
-            var iv = st.tgIntentVideo;
-            if (iv && iv.paused && (!st.tgKickAt || st.tgKickAt < intent.at)) {
-              st.tgKickAt = now();
-              var pr = iv.play && iv.play();
-              if (pr && pr.catch) pr.catch(function () {});
-            }
-          } catch (e) {}
-          if (st.tgHlsUrl) { tgResolveHls(st.tgHlsUrl); try { setTimeout(function () { if (!st.tgUrl) tgResolveHls(st.tgHlsUrl); }, 4500); } catch (e) {} }
-          if (!st.tgDiagAt || st.tgDiagAt < intent.at) {
-            st.tgDiagAt = now();
-            var _vc = 0, _pc = 0;
-            try { _vc = document.querySelectorAll('video').length; } catch (e) {}
-            try { _pc = performance.getEntriesByType('resource').filter(function (e) { return /stream\/|hls/.test(e.name || ''); }).length; } catch (e) {}
-            try { if (api.sniffDiag) api.sniffDiag('waiting-stream blob=' + /^blob:/i.test(url || '') + ' viewer=' + !!viewer + ' videos=' + _vc + ' perfStream=' + _pc + ' hls=' + !!st.tgHlsUrl); } catch (e) {}
-          }
-          return false;
-        }
+        if (!url) return false;
+        if (tgBlobWait(url)) return false; // wait for /stream/
         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
         if (d > 0 && d < 15) return false; // known short preview
         var intro = v ? collectIntro(v) : { title: '', desc: '', source: '', poster: '' };
-        // sniff-clicked-fix1: clicked message wins for
-        // title/intro/poster; page-derived values only fill
-        // gaps when the tapped message itself had none.
-        if (intent.title) intro.title = intent.title;
-        if (intent.desc) intro.desc = intent.desc;
-        if (intent.poster) intro.poster = intent.poster;
+        if (intent) {
+          if (!intro.title && intent.title) intro.title = intent.title;
+          if ((intro.desc || '').length < (intent.desc || '').length) intro.desc = intent.desc;
+          if (!intro.poster && intent.poster) intro.poster = intent.poster;
+        }
         var payload = {
           url: url, page: location.href, ua: navigator.userAgent,
           cookie: (document.cookie || '').substring(0, 4096),
@@ -828,10 +718,6 @@
       // blocked by isAdVideo below.
       if (isTg && st.tgIntent && (now() - st.tgIntent.at) < 120000
           && (st.tgUrl || /^blob:/i.test(v.currentSrc || v.src || ''))) _main = true;
-      // sniff-clicked-fix1: TG sniff is the tapped video only;
-      // autoplay/preview/main-looking videos the user did not
-      // tap never notify.
-      if (isTg && (!st.tgIntent || (now() - st.tgIntent.at) > 120000)) return false;
       if (!_main && !userWants() && !st.auto) return false;
       var url = pick(v);
       if (!url) return false;
@@ -848,12 +734,6 @@
       // sniff-main-fix3: no TG exemption, short previews blocked everywhere
       if (isAdVideo(v, url)) return false;
       var intro = collectIntro(v);
-      // sniff-clicked-fix1: clicked message wins here too
-      if (isTg && st.tgIntent) {
-        if (st.tgIntent.title) intro.title = st.tgIntent.title;
-        if (st.tgIntent.desc) intro.desc = st.tgIntent.desc;
-        if (st.tgIntent.poster) intro.poster = st.tgIntent.poster;
-      }
       var payload = {
         url: url,
         page: location.href,

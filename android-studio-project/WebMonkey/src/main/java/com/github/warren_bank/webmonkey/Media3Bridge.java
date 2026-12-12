@@ -169,7 +169,7 @@ public final class Media3Bridge {
       if (update) {
         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
                 o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
-        SpiderLog.log("sniff-clicked-fix3 notify update durMs=" + dur
+        SpiderLog.log("sniff-rollback-fix1 notify update durMs=" + dur
                 + " descLen=" + descLen);
         return "ok";
       }
@@ -185,16 +185,10 @@ public final class Media3Bridge {
         });
       }
       SpiderLog.log((o.optInt("early", 0) == 1
-              ? "sniff-clicked-fix3 notify early score=" : "sniff-clicked-fix3 notify score=")
+              ? "sniff-rollback-fix1 notify early score=" : "sniff-rollback-fix1 notify score=")
               + o.optInt("score", 0) + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }
-  }
-
-  /** sniff-clicked-fix3: TG tap/stream timing diagnostics. */
-  @JavascriptInterface
-  public void sniffDiag(String msg) {
-    try { SpiderLog.log("sniff-clicked-fix3 diag " + msg); } catch (Exception ignored) {}
   }
 
   /** sniff-cdrm-js: descrambled fMP4 chunk from the page MSE hook. */

@@ -1,5 +1,7 @@
 package com.github.warren_bank.webmonkey.spider;
 
+import com.github.warren_bank.webmonkey.DlnaCast;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
@@ -467,6 +469,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private SpiderHelper.PlayInfo lastPlayInfo = null;
     // 顶部条里的播放器切换按钮（显示当前引擎：Media3 / mpv）。
     private Button btnEngine;
+    private Button btnCast; // dlna-cast-fix1 投屏（顶部条可见，不藏菜单）
     // 预取下一集：本集开始播后，在后台把下一集的播放地址先取好缓存起来，
     // 切到下一集时直接用缓存，秒播。缓存的是 PlayInfo（url/parse/headers），
     // 切集时照常走 playCandidateUrl，直链直接播、parse==1 该嗅探还嗅探。
@@ -793,6 +796,25 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
         });
         topBar.addView(btnEngine);
+        // dlna-cast-fix1: 影视播放页可见投屏按钮，第一眼看得见。
+        btnCast = new Button(this);
+        btnCast.setText("投屏");
+        btnCast.setTextSize(13);
+        btnCast.setTextColor(0xFFFFFFFF);
+        btnCast.setBackgroundColor(0x00000000);
+        btnCast.setMinHeight(0);
+        btnCast.setMinWidth(0);
+        btnCast.setPadding(dp(8), 0, dp(12), 0);
+        btnCast.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        DlnaCast.updateButton(btnCast);
+        btnCast.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCastDialog();
+            }
+        });
+        topBar.addView(btnCast);
         updateEngineButton();
         videoBox.addView(topBar, topLp);
         updateTitle();
@@ -3268,6 +3290,47 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             dumpMpvLog();
             showFailDialog("loadfile 失败：" + e.getMessage());
         }
+    }
+
+    // dlna-cast-fix1: 影视投屏入口。当前播放地址（含 127.0.0.1
+    // 本地代理）由 DlnaCast 改写局域网 IP 透传给电视；投屏中
+    // 手机暂停，停止投屏按电视进度回手机续播。
+    private void showCastDialog() {
+        DlnaCast.showCast(this, btnCast, currentPlayUrl, title,
+                new DlnaCast.Listener() {
+            @Override public long currentPositionMs() {
+                return sttCurrentPosMs();
+            }
+            @Override public void onCastingStarted() {
+                try {
+                    paused = true;
+                    if (isExoActive() && exoPlayer != null) {
+                        exoPlayer.setPlayWhenReady(false);
+                    } else if (mpv != null) {
+                        mpv.setPropertyBoolean("pause", true);
+                    }
+                    updatePlayBtn();
+                } catch (Throwable ignored) {}
+                SpiderLog.log("dlna-cast-fix1 spider player paused for cast");
+            }
+            @Override public void onCastingStopped(long positionMs) {
+                try {
+                    paused = false;
+                    if (isExoActive() && exoPlayer != null) {
+                        if (positionMs > 0) exoPlayer.seekTo(positionMs);
+                        exoPlayer.setPlayWhenReady(true);
+                    } else if (mpv != null) {
+                        if (positionMs > 0) {
+                            mpv.command(new String[]{"seek",
+                                    String.valueOf(positionMs / 1000), "absolute"});
+                        }
+                        mpv.setPropertyBoolean("pause", false);
+                    }
+                    updatePlayBtn();
+                } catch (Throwable ignored) {}
+                SpiderLog.log("dlna-cast-fix1 spider player resume posMs=" + positionMs);
+            }
+        });
     }
 
     /** 点播放/暂停按钮切换播放状态，按钮文字跟着变。 */
@@ -8380,6 +8443,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
             backCallback = null;
         }
+        DlnaCast.stopQuietly();
         // fix16（B）：记一次销毁时的 finishing，下轮日志定回调顺序。
         SpiderLog.log("native mpvplayer onDestroy finishing=" + isFinishing());
         // sniff-cdrm-js: stop page forwarding + unmute the page.

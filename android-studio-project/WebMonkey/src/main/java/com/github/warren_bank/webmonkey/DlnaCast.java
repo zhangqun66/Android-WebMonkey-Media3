@@ -1,0 +1,655 @@
+package com.github.warren_bank.webmonkey;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.net.wifi.WifiManager;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.github.warren_bank.webmonkey.spider.SpiderLog;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * dlna-cast-fix1: DLNA/UPnP 投屏，纯 Java 实现，不加依赖。
+ *
+ * 合同对齐 TVBox 投屏：SSDP 发现局域网 MediaRenderer（电视/盒子），
+ * AVTransport SetAVTransportURI + Play 把当前视频地址推过去，手机变
+ * 遥控器（播放/暂停/进度/音量/停止）。本地代理链接（127.0.0.1，
+ * 含影视代理和 TG 嗅探 relay）推送前改写为手机局域网 IP 透传，
+ * 代理本身绑通配地址（ProxyHttpServer InetSocketAddress(port)），
+ * 电视同局域网可直接拉流。只加投屏层，不动嗅探/播放逻辑。
+ */
+public final class DlnaCast {
+
+    private DlnaCast() {}
+
+    public interface Listener {
+        long currentPositionMs();
+        void onCastingStarted();
+        void onCastingStopped(long positionMs);
+    }
+
+    public static final class Device {
+        public String name = "";
+        public String location = "";
+        public String host = "";
+        public String avTransportUrl = "";
+        public String renderingUrl = "";
+    }
+
+    private static Device castingDevice = null;
+    private static String castingTitle = "";
+
+    public static boolean isCasting() {
+        return castingDevice != null;
+    }
+
+    public static void updateButton(TextView btn) {
+        if (btn != null) btn.setText(isCasting() ? "投屏中" : "投屏");
+    }
+
+    /** 点投屏按钮入口：未投屏发现设备列表，投屏中出控制弹窗。 */
+    public static void showCast(final Activity act, final TextView btn,
+                                final String url, final String title,
+                                final Listener listener) {
+        if (act == null) return;
+        if (castingDevice != null) {
+            showControl(act, btn, listener);
+            return;
+        }
+        if (url != null && (url.startsWith("data:") || url.startsWith("blob:"))) {
+            Toast.makeText(act, "当前地址是内嵌清单，电视拉不到，暂不支持投屏",
+                    Toast.LENGTH_LONG).show();
+            SpiderLog.log("dlna-cast-fix1 unsupported scheme "
+                    + url.substring(0, Math.min(12, url.length())));
+            return;
+        }
+        if (url == null || url.trim().length() == 0) {
+            Toast.makeText(act, "当前没有可投屏的视频地址", Toast.LENGTH_SHORT).show();
+            SpiderLog.log("dlna-cast-fix1 no url to cast");
+            return;
+        }
+        final AlertDialog waiting = new AlertDialog.Builder(act)
+                .setTitle("投屏")
+                .setMessage("正在发现局域网投屏设备…")
+                .setNegativeButton("取消", null)
+                .show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final List<Device> devices = discover(act);
+                act.runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        try { waiting.dismiss(); } catch (Throwable ignored) {}
+                        if (act.isFinishing()) return;
+                        if (devices.isEmpty()) {
+                            SpiderLog.log("dlna-cast-fix1 discover none");
+                            new AlertDialog.Builder(act)
+                                    .setTitle("投屏")
+                                    .setMessage("没发现投屏设备。确认电视/盒子已开机、"
+                                            + "和手机同一 Wi-Fi，且电视端 DLNA/投屏功能已打开。")
+                                    .setPositiveButton("知道了", null)
+                                    .show();
+                            return;
+                        }
+                        String[] labels = new String[devices.size()];
+                        for (int i = 0; i < devices.size(); i++) {
+                            Device d = devices.get(i);
+                            labels[i] = d.name + "（" + d.host + "）";
+                        }
+                        new AlertDialog.Builder(act)
+                                .setTitle("选择投屏设备")
+                                .setItems(labels, new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface dialog, int which) {
+                                        push(act, btn, devices.get(which), url, title, listener);
+                                    }
+                                })
+                                .setNegativeButton("取消", null)
+                                .show();
+                    }
+                });
+            }
+        }, "dlna-discover").start();
+    }
+
+    private static void push(final Activity act, final TextView btn,
+                             final Device device, final String url,
+                             final String title, final Listener listener) {
+        final String castUrl = rewriteLocalUrl(url.trim());
+        final long posMs = listener != null ? listener.currentPositionMs() : 0L;
+        SpiderLog.log("dlna-cast-fix1 push device=[" + device.name + "] ip=" + device.host
+                + " title=[" + (title == null ? "" : title) + "] posMs=" + posMs
+                + " url=" + hostPath(castUrl));
+        Toast.makeText(act, "正在投屏到 " + device.name + "…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = setUri(device, castUrl, title);
+                if (ok) ok = soap(device.avTransportUrl, "AVTransport", "Play",
+                        "<InstanceID>0</InstanceID><Speed>1</Speed>") != null;
+                if (ok && posMs > 5000L) seek(device, posMs);
+                final boolean success = ok;
+                act.runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (success) {
+                            castingDevice = device;
+                            castingTitle = title == null ? "" : title;
+                            updateButton(btn);
+                            if (listener != null) listener.onCastingStarted();
+                            SpiderLog.log("dlna-cast-fix1 casting started device=["
+                                    + device.name + "] ip=" + device.host);
+                            Toast.makeText(act, "已投屏到 " + device.name
+                                    + "，点「投屏中」可控制/停止", Toast.LENGTH_LONG).show();
+                        } else {
+                            SpiderLog.log("dlna-cast-fix1 push fail device=["
+                                    + device.name + "] ip=" + device.host
+                                    + " url=" + hostPath(castUrl));
+                            Toast.makeText(act, "投屏失败，电视可能不支持该格式或地址不可达",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }, "dlna-push").start();
+    }
+
+    private static void showControl(final Activity act, final TextView btn,
+                                    final Listener listener) {
+        final Device device = castingDevice;
+        String[] items = new String[]{
+                "播放", "暂停", "快退 15 秒", "快进 15 秒",
+                "音量 +", "音量 -", "停止投屏，回手机播"};
+        new AlertDialog.Builder(act)
+                .setTitle("投屏中：" + device.name
+                        + (castingTitle.length() > 0 ? " · " + castingTitle : ""))
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, final int which) {
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                control(act, btn, device, which, listener);
+                            }
+                        }, "dlna-control").start();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private static void control(final Activity act, final TextView btn,
+                                final Device device, int which,
+                                final Listener listener) {
+        String action = "";
+        boolean ok = false;
+        long stopPosMs = -1L;
+        switch (which) {
+            case 0:
+                action = "Play";
+                ok = soap(device.avTransportUrl, "AVTransport", "Play",
+                        "<InstanceID>0</InstanceID><Speed>1</Speed>") != null;
+                break;
+            case 1:
+                action = "Pause";
+                ok = soap(device.avTransportUrl, "AVTransport", "Pause",
+                        "<InstanceID>0</InstanceID>") != null;
+                break;
+            case 2:
+            case 3: {
+                action = which == 2 ? "Seek-15" : "Seek+15";
+                long cur = positionMs(device);
+                if (cur < 0 && listener != null) cur = listener.currentPositionMs();
+                long target = Math.max(0L, cur + (which == 2 ? -15000L : 15000L));
+                ok = seek(device, target);
+                break;
+            }
+            case 4:
+            case 5: {
+                action = which == 4 ? "Volume+" : "Volume-";
+                ok = changeVolume(device, which == 4 ? 10 : -10);
+                break;
+            }
+            default: {
+                action = "Stop";
+                stopPosMs = positionMs(device);
+                ok = soap(device.avTransportUrl, "AVTransport", "Stop",
+                        "<InstanceID>0</InstanceID>") != null;
+                final long pos = stopPosMs;
+                act.runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        castingDevice = null;
+                        castingTitle = "";
+                        updateButton(btn);
+                        if (listener != null) listener.onCastingStopped(pos);
+                        Toast.makeText(act, "已停止投屏，回手机播", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                break;
+            }
+        }
+        SpiderLog.log("dlna-cast-fix1 control action=" + action + " ok=" + ok
+                + " device=[" + device.name + "] ip=" + device.host
+                + (stopPosMs >= 0 ? " stopPosMs=" + stopPosMs : ""));
+    }
+
+    /** 页面销毁时静默停止投屏，不回手机播。 */
+    public static void stopQuietly() {
+        final Device device = castingDevice;
+        castingDevice = null;
+        castingTitle = "";
+        if (device == null) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = soap(device.avTransportUrl, "AVTransport", "Stop",
+                        "<InstanceID>0</InstanceID>") != null;
+                SpiderLog.log("dlna-cast-fix1 stop on destroy ok=" + ok
+                        + " device=[" + device.name + "]");
+            }
+        }, "dlna-stop").start();
+    }
+
+    // ---------- 本地代理透传 ----------
+
+    /**
+     * 127.0.0.1/localhost 本地代理链接改写为手机局域网 IP，
+     * 电视同网段直接拉手机代理流（影视代理、TG relay 同理）。
+     * 非本地地址原样推送。日志写改写前后 host 内容证据。
+     */
+    public static String rewriteLocalUrl(String url) {
+        if (url == null) return "";
+        String lower = url.toLowerCase(Locale.US);
+        boolean local = lower.startsWith("http://127.0.0.1")
+                || lower.startsWith("https://127.0.0.1")
+                || lower.startsWith("http://localhost")
+                || lower.startsWith("https://localhost")
+                || lower.startsWith("http://0.0.0.0");
+        if (!local) {
+            SpiderLog.log("dlna-cast-fix1 url direct host=" + hostPath(url));
+            return url;
+        }
+        String ip = lanIp();
+        if (ip == null) {
+            SpiderLog.log("dlna-cast-fix1 rewrite fail no lan ip url=" + hostPath(url));
+            return url;
+        }
+        String rewritten = url
+                .replaceFirst("(?i)127\\.0\\.0\\.1", ip)
+                .replaceFirst("(?i)localhost", ip)
+                .replaceFirst("0\\.0\\.0\\.0", ip);
+        SpiderLog.log("dlna-cast-fix1 rewrite local proxy "
+                + hostPath(url) + " -> " + hostPath(rewritten));
+        return rewritten;
+    }
+
+    private static String hostPath(String url) {
+        try {
+            URL u = new URL(url);
+            return u.getProtocol() + "://" + u.getHost()
+                    + (u.getPort() > 0 ? ":" + u.getPort() : "") + u.getPath();
+        } catch (Throwable e) {
+            return url == null ? "" : url.substring(0, Math.min(60, url.length()));
+        }
+    }
+
+    public static String lanIp() {
+        String fallback = null;
+        try {
+            Enumeration<NetworkInterface> ifs = NetworkInterface.getNetworkInterfaces();
+            while (ifs != null && ifs.hasMoreElements()) {
+                NetworkInterface ni = ifs.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress a = addrs.nextElement();
+                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress()) continue;
+                    String ip = a.getHostAddress();
+                    if (ip == null) continue;
+                    if (ip.startsWith("192.168.")) return ip;
+                    if (a.isSiteLocalAddress() && fallback == null) fallback = ip;
+                }
+            }
+        } catch (Throwable e) {
+            SpiderLog.log("dlna-cast-fix1 lan ip fail " + e);
+        }
+        return fallback;
+    }
+
+    // ---------- SSDP 发现 ----------
+
+    public static List<Device> discover(Context context) {
+        Map<String, Device> found = new LinkedHashMap<String, Device>();
+        WifiManager.MulticastLock lock = null;
+        DatagramSocket socket = null;
+        try {
+            try {
+                WifiManager wifi = (WifiManager) context.getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                if (wifi != null) {
+                    lock = wifi.createMulticastLock("webmonkey-dlna");
+                    lock.setReferenceCounted(false);
+                    lock.acquire();
+                }
+            } catch (Throwable e) {
+                SpiderLog.log("dlna-cast-fix1 multicast lock fail " + e);
+            }
+            socket = new DatagramSocket();
+            socket.setSoTimeout(800);
+            String[] targets = new String[]{
+                    "urn:schemas-upnp-org:device:MediaRenderer:1",
+                    "urn:schemas-upnp-org:service:AVTransport:1"};
+            InetAddress group = InetAddress.getByName("239.255.255.250");
+            for (String st : targets) {
+                String msg = "M-SEARCH * HTTP/1.1\r\n"
+                        + "HOST: 239.255.255.250:1900\r\n"
+                        + "MAN: \"ssdp:discover\"\r\n"
+                        + "MX: 2\r\n"
+                        + "ST: " + st + "\r\n\r\n";
+                byte[] data = msg.getBytes("UTF-8");
+                for (int i = 0; i < 2; i++) {
+                    socket.send(new DatagramPacket(data, data.length, group, 1900));
+                }
+            }
+            long deadline = System.currentTimeMillis() + 3500L;
+            byte[] buf = new byte[4096];
+            while (System.currentTimeMillis() < deadline) {
+                DatagramPacket packet = new DatagramPacket(buf, buf.length);
+                try {
+                    socket.receive(packet);
+                } catch (Throwable timeout) {
+                    continue;
+                }
+                String resp = new String(packet.getData(), 0, packet.getLength(), "UTF-8");
+                String location = headerValue(resp, "LOCATION");
+                if (location == null || found.containsKey(location)) continue;
+                Device device = describe(location);
+                if (device != null && device.avTransportUrl.length() > 0) {
+                    found.put(location, device);
+                    SpiderLog.log("dlna-cast-fix1 found device=[" + device.name
+                            + "] ip=" + device.host
+                            + " avTransport=" + hostPath(device.avTransportUrl));
+                }
+            }
+        } catch (Throwable e) {
+            SpiderLog.log("dlna-cast-fix1 discover fail " + e);
+        } finally {
+            if (socket != null) socket.close();
+            if (lock != null) {
+                try { lock.release(); } catch (Throwable ignored) {}
+            }
+        }
+        List<Device> list = new ArrayList<Device>(found.values());
+        SpiderLog.log("dlna-cast-fix1 discover count=" + list.size());
+        return list;
+    }
+
+    private static String headerValue(String resp, String name) {
+        for (String line : resp.split("\r\n")) {
+            int colon = line.indexOf(':');
+            if (colon > 0 && line.substring(0, colon).trim().equalsIgnoreCase(name)) {
+                return line.substring(colon + 1).trim();
+            }
+        }
+        return null;
+    }
+
+    private static Device describe(String location) {
+        try {
+            String xml = httpGet(location);
+            if (xml == null) return null;
+            Device device = new Device();
+            device.location = location;
+            device.host = new URL(location).getHost();
+            String name = tagValue(xml, "friendlyName");
+            device.name = name != null && name.length() > 0 ? name : device.host;
+            String base = tagValue(xml, "URLBase");
+            if (base == null || base.length() == 0) {
+                URL u = new URL(location);
+                base = u.getProtocol() + "://" + u.getHost()
+                        + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/";
+            }
+            Matcher services = Pattern.compile(
+                    "<service[^>]*>(.*?)</service>", Pattern.DOTALL).matcher(xml);
+            while (services.find()) {
+                String block = services.group(1);
+                String type = tagValue(block, "serviceType");
+                String control = tagValue(block, "controlURL");
+                if (type == null || control == null) continue;
+                String resolved = resolve(base, control);
+                if (type.contains("AVTransport")) device.avTransportUrl = resolved;
+                if (type.contains("RenderingControl")) device.renderingUrl = resolved;
+            }
+            return device;
+        } catch (Throwable e) {
+            SpiderLog.log("dlna-cast-fix1 describe fail " + hostPath(location) + " " + e);
+            return null;
+        }
+    }
+
+    private static String resolve(String base, String control) {
+        try {
+            return new URL(new URL(base), control).toString();
+        } catch (Throwable e) {
+            return control;
+        }
+    }
+
+    private static String tagValue(String xml, String tag) {
+        Matcher m = Pattern.compile(
+                "<" + tag + "(?:\\s[^>]*)?>(.*?)</" + tag + ">",
+                Pattern.DOTALL).matcher(xml);
+        if (!m.find()) return null;
+        return unescapeXml(m.group(1).trim());
+    }
+
+    // ---------- AVTransport / RenderingControl SOAP ----------
+
+    private static boolean setUri(Device device, String url, String title) {
+        String mime = guessMime(url);
+        String name = title == null || title.length() == 0 ? "WebMonkey" : title;
+        String metadata = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" "
+                + "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
+                + "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
+                + "<item id=\"0\" parentID=\"-1\" restricted=\"1\">"
+                + "<dc:title>" + escapeXml(name) + "</dc:title>"
+                + "<upnp:class>object.item.videoItem</upnp:class>"
+                + "<res protocolInfo=\"http-get:*:" + mime + ":*\">"
+                + escapeXml(url) + "</res></item></DIDL-Lite>";
+        String body = "<InstanceID>0</InstanceID>"
+                + "<CurrentURI>" + escapeXml(url) + "</CurrentURI>"
+                + "<CurrentURIMetaData>" + escapeXml(metadata) + "</CurrentURIMetaData>";
+        String resp = soap(device.avTransportUrl, "AVTransport",
+                "SetAVTransportURI", body);
+        if (resp == null) {
+            // 部分电视拒绝 DIDL 元数据，无元数据重试一次。
+            String bare = "<InstanceID>0</InstanceID>"
+                    + "<CurrentURI>" + escapeXml(url) + "</CurrentURI>"
+                    + "<CurrentURIMetaData></CurrentURIMetaData>";
+            resp = soap(device.avTransportUrl, "AVTransport",
+                    "SetAVTransportURI", bare);
+            SpiderLog.log("dlna-cast-fix1 setUri bare retry ok=" + (resp != null));
+        }
+        SpiderLog.log("dlna-cast-fix1 setUri ok=" + (resp != null)
+                + " mime=" + mime + " url=" + hostPath(url));
+        return resp != null;
+    }
+
+    private static boolean seek(Device device, long positionMs) {
+        String target = formatTime(positionMs);
+        boolean ok = soap(device.avTransportUrl, "AVTransport", "Seek",
+                "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>"
+                        + target + "</Target>") != null;
+        SpiderLog.log("dlna-cast-fix1 seek target=" + target + " ok=" + ok);
+        return ok;
+    }
+
+    private static long positionMs(Device device) {
+        String resp = soap(device.avTransportUrl, "AVTransport", "GetPositionInfo",
+                "<InstanceID>0</InstanceID>");
+        if (resp == null) return -1L;
+        String rel = tagValue(resp, "RelTime");
+        long ms = parseTime(rel);
+        SpiderLog.log("dlna-cast-fix1 position relTime=" + rel + " ms=" + ms);
+        return ms;
+    }
+
+    private static boolean changeVolume(Device device, int delta) {
+        if (device.renderingUrl == null || device.renderingUrl.length() == 0) {
+            SpiderLog.log("dlna-cast-fix1 volume no RenderingControl");
+            return false;
+        }
+        String resp = soap(device.renderingUrl, "RenderingControl", "GetVolume",
+                "<InstanceID>0</InstanceID><Channel>Master</Channel>");
+        int current = 50;
+        if (resp != null) {
+            String v = tagValue(resp, "CurrentVolume");
+            try { current = Integer.parseInt(v.trim()); } catch (Throwable ignored) {}
+        }
+        int target = Math.max(0, Math.min(100, current + delta));
+        boolean ok = soap(device.renderingUrl, "RenderingControl", "SetVolume",
+                "<InstanceID>0</InstanceID><Channel>Master</Channel>"
+                        + "<DesiredVolume>" + target + "</DesiredVolume>") != null;
+        SpiderLog.log("dlna-cast-fix1 volume " + current + " -> " + target + " ok=" + ok);
+        return ok;
+    }
+
+    private static String soap(String controlUrl, String service,
+                               String action, String innerBody) {
+        if (controlUrl == null || controlUrl.length() == 0) return null;
+        String serviceType = "urn:schemas-upnp-org:service:" + service + ":1";
+        String envelope = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+                + "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+                + "<s:Body><u:" + action + " xmlns:u=\"" + serviceType + "\">"
+                + innerBody
+                + "</u:" + action + "></s:Body></s:Envelope>";
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(controlUrl).openConnection();
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(8000);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
+            conn.setRequestProperty("SOAPAction", "\"" + serviceType + "#" + action + "\"");
+            byte[] data = envelope.getBytes("UTF-8");
+            conn.setRequestProperty("Content-Length", String.valueOf(data.length));
+            OutputStream out = conn.getOutputStream();
+            out.write(data);
+            out.close();
+            int code = conn.getResponseCode();
+            String resp = readAll(code >= 400 ? conn.getErrorStream()
+                    : conn.getInputStream());
+            if (code >= 400) {
+                SpiderLog.log("dlna-cast-fix1 soap " + action + " http=" + code
+                        + " respHead=" + head(resp));
+                return null;
+            }
+            return resp == null ? "" : resp;
+        } catch (Throwable e) {
+            SpiderLog.log("dlna-cast-fix1 soap " + action + " fail " + e);
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String httpGet(String url) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(4000);
+            if (conn.getResponseCode() >= 400) return null;
+            return readAll(conn.getInputStream());
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String readAll(InputStream in) {
+        if (in == null) return null;
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            return out.toString("UTF-8");
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static String head(String s) {
+        if (s == null) return "";
+        String flat = s.replaceAll("\\s+", " ");
+        return flat.substring(0, Math.min(160, flat.length()));
+    }
+
+    private static String guessMime(String url) {
+        String low = url == null ? "" : url.toLowerCase(Locale.US);
+        if (low.contains("type=m3u8") || low.contains(".m3u8")) {
+            return "application/vnd.apple.mpegurl";
+        }
+        if (low.contains("type=mpd") || low.contains(".mpd")) {
+            return "application/dash+xml";
+        }
+        if (low.contains(".mkv")) return "video/x-matroska";
+        if (low.contains(".webm")) return "video/webm";
+        if (low.contains(".ts")) return "video/mp2t";
+        if (low.contains(".flv")) return "video/x-flv";
+        return "video/mp4";
+    }
+
+    private static String formatTime(long ms) {
+        long s = Math.max(0L, ms / 1000L);
+        return String.format(Locale.US, "%d:%02d:%02d",
+                s / 3600, (s % 3600) / 60, s % 60);
+    }
+
+    private static long parseTime(String text) {
+        if (text == null) return -1L;
+        try {
+            String[] parts = text.trim().split(":");
+            if (parts.length != 3) return -1L;
+            long h = Long.parseLong(parts[0]);
+            long m = Long.parseLong(parts[1]);
+            double s = Double.parseDouble(parts[2]);
+            return ((h * 60 + m) * 60) * 1000L + (long) (s * 1000);
+        } catch (Throwable e) {
+            return -1L;
+        }
+    }
+
+    private static String escapeXml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&apos;");
+    }
+
+    private static String unescapeXml(String s) {
+        if (s == null) return "";
+        return s.replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&apos;", "'")
+                .replace("&amp;", "&");
+    }
+
+}

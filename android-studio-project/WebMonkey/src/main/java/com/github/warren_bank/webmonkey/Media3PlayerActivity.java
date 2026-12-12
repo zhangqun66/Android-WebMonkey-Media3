@@ -229,6 +229,7 @@ public class Media3PlayerActivity extends Activity {
   private TextView btnSettings; // ⚙ 设置（并进现有控制条，其余功能都在弹窗里）
   private TextView btnAspect;   // 比例快捷图标（同影视页控制条末尾）
   private TextView btnFullscreen; // ⛶ 全屏（自有按钮，不依赖 exo_fullscreen 是否可见）
+  private TextView btnCast; // dlna-cast-fix1 投屏（控制条可见，不藏菜单）
   private TextView infoLineView; // 分辨率/时长/引擎一行
   private float playbackSpeed = 1.0f;
   private boolean inPip = false;
@@ -749,6 +750,39 @@ public class Media3PlayerActivity extends Activity {
     } catch (Throwable ignored) {}
   }
 
+  // dlna-cast-fix1: 投屏入口。当前地址（含 127.0.0.1 本地代理/TG
+  // relay）由 DlnaCast 改写局域网 IP 透传；投屏中手机暂停，停止
+  // 投屏按电视进度回手机续播。不动嗅探/分集/简介逻辑。
+  private void showCastDialog() {
+    String title = getIntent().getStringExtra(EXTRA_TITLE);
+    DlnaCast.showCast(this, btnCast, mediaUrl, title, new DlnaCast.Listener() {
+      @Override public long currentPositionMs() {
+        try {
+          return player != null ? Math.max(0L, player.getCurrentPosition()) : 0L;
+        } catch (Throwable e) {
+          return 0L;
+        }
+      }
+      @Override public void onCastingStarted() {
+        try {
+          if (player != null) player.pause();
+        } catch (Throwable ignored) {}
+        SpiderLog.log("dlna-cast-fix1 sniff player paused for cast url="
+                + (mediaUrl == null ? "" : mediaUrl.substring(0,
+                        Math.min(60, mediaUrl.length()))));
+      }
+      @Override public void onCastingStopped(long positionMs) {
+        try {
+          if (player != null) {
+            if (positionMs > 0) player.seekTo(positionMs);
+            player.play();
+          }
+        } catch (Throwable ignored) {}
+        SpiderLog.log("dlna-cast-fix1 sniff player resume posMs=" + positionMs);
+      }
+    });
+  }
+
   /** 把 ⚙/❐/比例并进 PlayerView 现有底部控制条（全屏按钮两侧）。 */
   private void addControllerIcons() {
     btnSettings = makeControllerIcon("⚙");
@@ -766,6 +800,13 @@ public class Media3PlayerActivity extends Activity {
     btnPip = makeControllerIcon("❐");
     btnPip.setOnClickListener(new View.OnClickListener() {
       @Override public void onClick(View v) { enterPip(); }
+    });
+    // dlna-cast-fix1: 可见投屏按钮，影视/嗅探共用本页控制条。
+    btnCast = makeControllerIcon("投屏");
+    btnCast.setTextSize(13f);
+    DlnaCast.updateButton(btnCast);
+    btnCast.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { showCastDialog(); }
     });
     btnAspect = makeControllerIcon(aspectLabel());
     btnAspect.setTextSize(13f);
@@ -799,8 +840,9 @@ public class Media3PlayerActivity extends Activity {
           if (bar.getChildAt(i).getId() == fsId) { fsIndex = i; break; }
         }
         bar.addView(btnSettings, fsIndex);
-        bar.addView(btnPip, fsIndex + 2);
-        bar.addView(btnAspect, fsIndex + 3);
+        bar.addView(btnCast, fsIndex + 1);
+        bar.addView(btnPip, fsIndex + 3);
+        bar.addView(btnAspect, fsIndex + 4);
         // sniff-fullscreen-fix1: merged bar keeps exo fullscreen;
         // force it visible (listener already set in buildUi).
         View fsView = fsId > 0 ? bar.findViewById(fsId) : null;
@@ -816,6 +858,7 @@ public class Media3PlayerActivity extends Activity {
     row.setOrientation(LinearLayout.HORIZONTAL);
     row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
     row.addView(btnSettings);
+    row.addView(btnCast);
     row.addView(btnFullscreen);
     row.addView(btnPip);
     row.addView(btnAspect);
@@ -904,6 +947,7 @@ public class Media3PlayerActivity extends Activity {
       if (btnPip != null) btnPip.setVisibility(View.GONE);
       if (btnAspect != null) btnAspect.setVisibility(View.GONE);
       if (btnFullscreen != null) btnFullscreen.setVisibility(View.GONE);
+      if (btnCast != null) btnCast.setVisibility(View.GONE);
       if (videoContainer != null) {
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
         lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -917,6 +961,7 @@ public class Media3PlayerActivity extends Activity {
       if (btnPip != null) btnPip.setVisibility(View.VISIBLE);
       if (btnAspect != null) btnAspect.setVisibility(View.VISIBLE);
       if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
+      if (btnCast != null) btnCast.setVisibility(View.VISIBLE);
       if (isFullscreen) {
         if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
         if (videoContainer != null) {
@@ -2241,6 +2286,7 @@ public class Media3PlayerActivity extends Activity {
       backCallback = null;
     }
     cdrmUdrmCancelled = true;
+    DlnaCast.stopQuietly();
     releasePlayer();
     super.onDestroy();
   }

@@ -4,6 +4,10 @@
   package="com.github.warren_bank.webmonkey">
 
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- dlna-cast-fix1: DLNA 投屏 SSDP 发现要组播锁和 Wi-Fi 状态 -->
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+  <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
   <!-- 第 6 期：后台播放要起前台 Service（Android 9+ 要求 FOREGROUND_SERVICE 权限；
        Android 14+ 还要求 FOREGROUND_SERVICE_MEDIA_PLAYBACK） -->

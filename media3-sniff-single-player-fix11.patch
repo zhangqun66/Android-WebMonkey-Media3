@@ -1,0 +1,96 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+index 70102cb..4981859 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+@@ -35,8 +35,8 @@ public final class Media3Launcher {
+ 
+   // sniff-eps-display-fix1: eps rows [url,title,desc,source,durMs,
+   // poster] are a read-only snapshot of the sniff list at launch;
+-  // the player only displays them as a 分集 row. Launch flags and
+-  // every existing extra stay exactly as before (no SINGLE_TOP,
++  // the player only displays them as a 分集 row. Every existing extra stays exactly as before (SINGLE_TOP
++  // added by sniff-album-fix11,
+   // no merge, no rotation change).
+   public static boolean launch(Activity activity, String mediaUrl, String pageUrl,
+                                String ua, String cookie, String title,
+@@ -51,6 +51,14 @@ public final class Media3Launcher {
+ 
+     try {
+       Intent intent = new Intent(activity, Media3PlayerActivity.class);
++      // sniff-album-fix11: one player interface only. Direct
++      // launch, list play and placeholder sim-click sniff can
++      // all launch for consecutive videos; without SINGLE_TOP
++      // each stacked a new player Activity (two interfaces,
++      // back revealed the old one). Reuse the top player and
++      // let onNewIntent replace the video in place. Sniff
++      // candidate/notify/relay logic untouched.
++      intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+       intent.putExtra(Media3PlayerActivity.EXTRA_URL, url);
+       intent.putExtra(Media3PlayerActivity.EXTRA_REFERER, pageUrl);
+       intent.putExtra(Media3PlayerActivity.EXTRA_USER_AGENT, ua);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index b3e7a44..6669e04 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -312,6 +312,61 @@ public class Media3PlayerActivity extends Activity {
+     }
+   }
+ 
++  // sniff-album-fix11: consecutive sniff launches (direct +
++  // list play, or placeholder sim-click then direct) used to
++  // stack a second player interface on the first. Launcher now
++  // sends SINGLE_TOP, so a new sniffed video arrives here and
++  // replaces the current one in the same interface, reusing
++  // the same reset + buildUi + initPlayer path as onCreate.
++  // Same URL again = duplicate launch, keep playing, do not
++  // restart. Sniff candidate/notify/relay logic untouched.
++  @Override
++  protected void onNewIntent(Intent intent) {
++    super.onNewIntent(intent);
++    if (intent == null) return;
++    String url = intent.getStringExtra(EXTRA_URL);
++    if (url == null || url.trim().isEmpty()) return;
++    url = url.trim();
++    if (!fromSpider && url.equals(mediaUrl)) {
++      SpiderLog.log("sniff-album-fix11 duplicate launch ignored same url");
++      return;
++    }
++    setIntent(intent);
++    mediaUrl = url;
++    mimeType = normalizeMimeType(intent.getStringExtra(EXTRA_MIME));
++    fromSpider = false;
++    sniffEps = parseSniffEps(intent);
++    sniffEpIndex = intent.getIntExtra(EXTRA_EP_INDEX, -1);
++    if (sniffEpIndex < -1 || sniffEpIndex >= sniffEps.size()) sniffEpIndex = -1;
++    decoderRetried = false;
++    hardwareFallback = false;
++    preferSoftwareDecoder = false;
++    mpvFallbackDone = false;
++    firstFrameRendered = false;
++    tgRetryCount = 0;
++    cdrmWebOnly = false;
++    if (isCdrmUrl(mediaUrl)) {
++      cdrmWebOnly = true;
++      SpiderLog.log("sniff-cdrm-webonly2 cdrm hls web only, back to page");
++      Toast.makeText(this, "央视加密流，只能在网页里播放",
++          Toast.LENGTH_LONG).show();
++      finish();
++      return;
++    }
++    releasePlayer();
++    startPositionMs = Math.max(0L, intent.getLongExtra(EXTRA_POSITION, 0L));
++    if (isFullscreen) setFullscreen(false);
++    buildUi();
++    SpiderLog.log("sniff-album-fix11 replace in place eps="
++            + sniffEps.size() + " index=" + sniffEpIndex);
++    if (isHlsUrl(mediaUrl)) {
++      SpiderLog.log("sniff-hls-directmpv sniffed hls direct to mpv");
++      switchToMpvFallback("sniffed hls direct");
++    } else {
++      initPlayer();
++    }
++  }
++
+   private void applyImmersiveMode() {
+     getWindow().setFlags(
+       WindowManager.LayoutParams.FLAG_FULLSCREEN,

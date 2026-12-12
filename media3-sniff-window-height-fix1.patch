@@ -1,0 +1,36 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 480508d..887e4d5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -803,10 +803,11 @@ public class Media3PlayerActivity extends Activity {
+     SpiderLog.log("sniff-fullscreen-fix1 icons fallback overlay row with own fullscreen");
+   }
+ 
+-  /** 默认窗口高度：16:9。拿到视频真实尺寸后按比例重算（updateVideoWindowHeight）。 */
++  /** 默认窗口高度：宽的 2/3（旧 16:9 太矮，宽银幕片只占屏幕约四分之一）。
++   *  拿到视频真实尺寸后按比例重算，但不低于这个高度。 */
+   private int defaultWindowHeight() {
+     int w = getResources().getDisplayMetrics().widthPixels;
+-    return w * 9 / 16;
++    return w * 2 / 3;
+   }
+ 
+   /** 按视频真实比例重算窗口高度（只在窗口模式下调，全屏/小窗不管）。 */
+@@ -828,9 +829,16 @@ public class Media3PlayerActivity extends Activity {
+     } catch (Throwable ignored) {
+     }
+     int height = (int) (screenW * (double) vh / vw);
+-    int maxH = (int) (screenH * 0.72);
++    // sniff-window-height-fix1: 窗口至少宽的 2/3 高。2.4:1 宽银幕旧高度
++    // 只有宽的 0.42 倍，现抬到 0.67 倍（多约六成）；16:9 也多约两成。
++    // 画面仍按原比例居中（FIT），多出的是上下黑边，不变形不裁切。
++    int minH = screenW * 2 / 3;
++    if (height < minH) height = minH;
++    int maxH = (int) (screenH * 0.62);
+     if (height > maxH) height = maxH;
+     if (height <= 0) height = defaultWindowHeight();
++    SpiderLog.log("sniff-window-height-fix1 windowH=" + height
++        + " screenH=" + screenH + " video=" + vw + "x" + vh);
+     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+     lp.height = height;
+     lp.weight = 0;

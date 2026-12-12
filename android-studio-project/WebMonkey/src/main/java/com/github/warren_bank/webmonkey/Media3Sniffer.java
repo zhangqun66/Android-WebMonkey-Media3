@@ -303,7 +303,13 @@ public final class Media3Sniffer {
     }
     String aBase2 = aTitle.replaceAll("第[0-9]+[集话話]", "").trim();
     String bBase2 = bTitle.replaceAll("第[0-9]+[集话話]", "").trim();
-    return !aBase2.isEmpty() && aBase2.equals(bBase2);
+    if (!aBase2.isEmpty() && aBase2.equals(bBase2)) return true;
+    // sniff-episodes-fix4: page episodes noted together share
+    // the current meta; when title/desc are both empty the
+    // shared non-empty source is the meta link. Bare network
+    // urls have no source, so they still cannot leak in.
+    return aTitle.isEmpty() && bTitle.isEmpty()
+            && !aSource.isEmpty() && aSource.equals(bSource);
   }
 
   // sniff-episodes-fix1: same-page sniffed videos as episodes.
@@ -351,6 +357,49 @@ public final class Media3Sniffer {
     SpiderLog.log("sniff-episodes-fix2 current-meta episodes=" + out.size()
             + " dropped-other-meta=" + dropped);
     return out;
+  }
+
+  // sniff-episodes-fix4: other videos already seen on this
+  // page/album (JS stream registry) join 分集 under the current
+  // meta. They are not candidates: no toast, no direct launch,
+  // no prune of the current video; dedupe by TG docId as usual.
+  public static void noteEpisodes(WebView view, String currentUrl,
+                                  ArrayList<String[]> rows) {
+    if (view == null || rows == null || rows.isEmpty()) return;
+    synchronized (states) {
+      State state = stateFor(view, true);
+      int added = 0;
+      for (String[] row : rows) {
+        if (row == null || row.length < 1) continue;
+        String url = row[0];
+        if (url == null || url.isEmpty() || url.startsWith("blob:")) continue;
+        if (!url.equals(currentUrl) && sameDocUrl(state, url) != null) continue;
+        if (!state.list.contains(url)) {
+          state.list.add(url);
+          added++;
+        }
+        String[] old = state.meta.get(url);
+        String desc = row.length > 2 && row[2] != null ? row[2] : "";
+        if (old == null || (old.length > 1 && desc.length() > old[1].length())) {
+          state.meta.put(url, new String[]{
+              row.length > 1 && row[1] != null ? row[1] : "",
+              desc,
+              row.length > 3 && row[3] != null ? row[3] : "",
+              row.length > 4 && row[4] != null ? row[4] : "0",
+              row.length > 5 && row[5] != null ? row[5] : ""});
+        }
+      }
+      while (state.list.size() > MAX_LIST) {
+        String tail = state.list.get(state.list.size() - 1);
+        if (tail.equals(currentUrl) || tail.equals(state.candidateUrl)) break;
+        state.list.remove(state.list.size() - 1);
+        state.meta.remove(tail);
+      }
+      if (added > 0) {
+        SpiderLog.log("sniff-episodes-fix4 page episodes added=" + added
+                + " list=" + state.list.size());
+      }
+    }
   }
 
   public static int episodeIndex(ArrayList<String[]> eps, String url) {

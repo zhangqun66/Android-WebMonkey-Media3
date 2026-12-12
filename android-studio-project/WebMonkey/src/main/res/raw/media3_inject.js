@@ -104,6 +104,67 @@
         return m ? m[1] : '';
       } catch (e) { return ''; }
     }
+    // sniff-episodes-fix4: a page/album with 10 videos only ever
+    // notified the tapped one -- remember() kept a single tgUrl
+    // and scanPerfStream took one entry, so the other videos on
+    // the page never reached 分集 (log episodes=1). Keep every
+    // distinct docId stream seen on this page (preload/fetch/
+    // perf) so they can ride the notify payload as episodes
+    // under the current meta. Candidate logic is unchanged.
+    function recordStream(u) {
+      try {
+        if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) return;
+        var doc = tgDocId(u) || u;
+        st.tgStreams = st.tgStreams || {};
+        st.tgStreamOrder = st.tgStreamOrder || [];
+        if (!st.tgStreams[doc]) {
+          st.tgStreams[doc] = u;
+          st.tgStreamsAt = st.tgStreamsAt || {};
+          st.tgStreamsAt[doc] = now();
+          st.tgStreamOrder.push(doc);
+          while (st.tgStreamOrder.length > 30) {
+            var _old = st.tgStreamOrder.shift();
+            delete st.tgStreams[_old];
+            if (st.tgStreamsAt) delete st.tgStreamsAt[_old];
+          }
+        }
+      } catch (e) {}
+    }
+    function collectEpisodes(currentUrl, intro) {
+      var eps = [], seen = {};
+      try {
+        var pushEp = function (u) {
+          if (!u || seen[u] || /^blob:/i.test(u) || eps.length >= 20) return;
+          seen[u] = 1;
+          eps.push({ url: u, title: (intro && intro.title) || '',
+            desc: (intro && intro.desc) || '',
+            source: (intro && intro.source) || '', dur: 0, poster: '' });
+        };
+        if (isTg) {
+          scanPerfStream();
+          var order = st.tgStreamOrder || [];
+          // Only streams seen around this tap belong to the
+          // current page/album; an earlier series tapped minutes
+          // ago must not ride along as episodes.
+          var since = (st.tgIntent && (now() - st.tgIntent.at) < 120000)
+            ? st.tgIntent.at - 180000 : now() - 300000;
+          for (var i = 0; i < order.length; i++) {
+            var at = st.tgStreamsAt ? (st.tgStreamsAt[order[i]] || 0) : 0;
+            if (at && at < since && st.tgStreams[order[i]] !== currentUrl) continue;
+            pushEp(st.tgStreams[order[i]]);
+          }
+          pushEp(currentUrl);
+        } else {
+          var vs = document.querySelectorAll('video');
+          for (var j = 0; j < vs.length; j++) {
+            var u = vs[j].currentSrc || vs[j].src || '';
+            if (isHttp(u) && (RE_MANIFEST.test(u) || RE_FILE.test(u))) pushEp(u);
+          }
+          pushEp(currentUrl);
+        }
+      } catch (e) {}
+      return eps;
+    }
     function remember(u) {
       // tg-takeover-fix3: WebK getFileURL returns RELATIVE
       // 'stream/<encoded>' / 'hls/<encoded>' (no leading slash,
@@ -126,6 +187,7 @@
             && st.tgIntent && (now() - st.tgIntent.at) < 120000
             && (!st.tgIntent.doc || st.tgIntent.doc !== _doc)) return;
         if (_doc && st.tgExcludeDoc && _doc !== st.tgExcludeDoc) st.tgExcludeDoc = '';
+        recordStream(u); // sniff-episodes-fix4: sibling episodes
         if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
           st.tgUrlAt = now(); return;
         }
@@ -160,6 +222,16 @@
         // the excluded old docId and anything started before the
         // fresh tap, take the newest qualifying stream.
         var _fresh = st.tgIntent && (now() - st.tgIntent.at) < 120000;
+        // sniff-episodes-fix4: page preloads of the other videos
+        // in this album/page are already in the perf buffer;
+        // collect every distinct docId (except the excluded
+        // previous video) for 分集, candidate pick below as before.
+        for (var k = 0; k < es.length; k++) {
+          var ku = es[k] && es[k].name;
+          if (!ku || (ku.indexOf('/stream/') < 0 && ku.indexOf('/hls_stream/') < 0)) continue;
+          if (_fresh && st.tgExcludeDoc && tgDocId(ku) === st.tgExcludeDoc) continue;
+          recordStream(ku);
+        }
         for (var i = es.length - 1; i >= 0; i--) {
           var u = es[i] && es[i].name;
           if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) continue;
@@ -778,6 +850,44 @@
               mt = ctxt; curText = ctxt;
             }
           } catch (e) {}
+          // sniff-episodes-fix4: tapped video message often has
+          // no caption at all (log rawLen=6, descLen=0); the meta
+          // (片名/简介/主演...) is the album caption or the post
+          // right before/after the videos. Only adjacent messages
+          // with strong catalog markers may fill the intro -- no
+          // whole-chat search, so another series cannot leak in.
+          if (stripViewerText(mt).length < 30) {
+            try {
+              var anchor = msg || (st.tgIntent && st.tgIntent.mid
+                ? document.querySelector('[data-mid="' + st.tgIntent.mid + '"]') : null);
+              var strongMeta = function (raw) {
+                var c = stripViewerText(raw);
+                return c.length >= 30 && (/(片名|简介|剧情|主演|导演|类型|地区|年份)\s*[:：]/.test(c)
+                  || (/《[^》]{2,60}》/.test(c) && /#\S+/.test(c)));
+              };
+              var tryMeta = function (el) {
+                if (!el) return false;
+                var raw = String(el.innerText || el.textContent || '').slice(0, 4000);
+                if (!strongMeta(raw)) return false;
+                mt = raw; curText = raw;
+                return true;
+              };
+              var album = anchor && anchor.closest
+                ? anchor.closest('[class*="album"], [class*="Album"], [class*="grouped"], [class*="Grouped"]') : null;
+              if (!tryMeta(album) && anchor) {
+                var sib = anchor.previousElementSibling, hops = 0;
+                while (sib && hops < 3 && !tryMeta(sib)) {
+                  sib = sib.previousElementSibling; hops++;
+                }
+                if (stripViewerText(mt).length < 30) {
+                  sib = anchor.nextElementSibling; hops = 0;
+                  while (sib && hops < 2 && !tryMeta(sib)) {
+                    sib = sib.nextElementSibling; hops++;
+                  }
+                }
+              }
+            } catch (e) {}
+          }
           // sniff-intro-only-fix1: no whole-chat tgMessageText()
           // fallback -- it picks the highest-scored caption in
           // the page, which is routinely a different video.
@@ -893,7 +1003,8 @@
           source: intro.source || '', vw: v ? (v.videoWidth || 0) : 0,
           vh: v ? (v.videoHeight || 0) : 0,
           pos: 0, dur: d ? Math.round(d * 1000) : 0,
-          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160
+          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160,
+          eps: collectEpisodes(url, intro)
         };
         st.notified = st.notified || {};
         var t = now(), prevN = st.notified[url];
@@ -968,7 +1079,8 @@
         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
         poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
-        tg: isTg ? 1 : 0
+        tg: isTg ? 1 : 0,
+        eps: collectEpisodes(url, intro)
       };
 
       payload.score = Math.round(mainScore(v));

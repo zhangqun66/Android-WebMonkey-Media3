@@ -569,7 +569,17 @@
         return best;
       } catch (e) { return ''; }
     }
-    function collectIntro(v) {
+    // sniff-intro-only-fix1: intro text only, sniff notify/list
+    // untouched. A tapped-message caption may only describe the
+    // docId it was first bound to; another video gets its own
+    // bubble text or an empty intro, never the previous caption.
+    function intentDocOk(urlHint) {
+      var it = st.tgIntent;
+      if (!it || !it.doc) return true;
+      var doc = tgDocId(urlHint || st.tgUrl || '');
+      return !doc || doc === it.doc;
+    }
+    function collectIntro(v, urlHint) {
       var title = metaVal('meta[property="og:title"]') || metaVal('meta[name="twitter:title"]');
       var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
         || metaVal('meta[name="twitter:description"]');
@@ -590,11 +600,17 @@
           // a different video's caption, so its text may fill the
           // intro but must never supply tags.
           var curText = stripViewerText(mt).length >= 10 ? mt : '';
-          if (!curText && st.tgIntent && (now() - st.tgIntent.at) < 120000 && st.tgIntent.raw) {
+          if (!curText && st.tgIntent && (now() - st.tgIntent.at) < 120000
+              && st.tgIntent.raw && intentDocOk(urlHint)) {
             curText = st.tgIntent.raw;
+            var _idoc = tgDocId(urlHint || '');
+            if (_idoc && !st.tgIntent.doc) st.tgIntent.doc = _idoc;
             if (stripViewerText(mt).length < 30) mt = curText;
           }
-          if (stripViewerText(mt).length < 30) { mt = tgMessageText(v); }
+          // sniff-intro-only-fix1: no whole-chat tgMessageText()
+          // fallback -- it picks the highest-scored caption in
+          // the page, which is routinely a different video.
+          // Short/absent own caption = empty intro, not borrowed.
           if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
           st._curTagText = curText;
           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
@@ -602,7 +618,7 @@
           if (!title || /telegram/i.test(title)) title = source || title;
         }
       } catch (e) {}
-      if (!desc) {
+      if (!desc && !isTg) {
         try {
           var ps = document.querySelectorAll('article p, main p, .description, [class*="desc"]');
           for (var i = 0; i < ps.length && desc.length < 200; i++) {
@@ -666,8 +682,17 @@
         if (tgBlobWait(url)) return false; // wait for /stream/
         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
         if (d > 0 && d < 15) return false; // known short preview
-        var intro = v ? collectIntro(v) : { title: '', desc: '', source: '', poster: '' };
-        if (intent) {
+        var intro = v ? collectIntro(v, url) : { title: '', desc: '', source: '', poster: '' };
+        // sniff-intro-only-fix1: bind tapped caption to the first
+        // docId after the tap; stale intent or a different docId
+        // (next/preloaded video) must not reuse title/desc/poster.
+        // Notify itself still fires exactly as before.
+        var _doc = tgDocId(url);
+        var _preTapStream = url === st.tgUrl && st.tgUrlAt
+          && intent && st.tgUrlAt < intent.at - 2000;
+        if (intent && !_preTapStream && (now() - intent.at) < 120000
+            && (!intent.doc || !_doc || intent.doc === _doc)) {
+          if (_doc && !intent.doc) intent.doc = _doc;
           if (!intro.title && intent.title) intro.title = intent.title;
           if ((intro.desc || '').length < (intent.desc || '').length) intro.desc = intent.desc;
           if (!intro.poster && intent.poster) intro.poster = intent.poster;
@@ -733,7 +758,7 @@
 
       // sniff-main-fix3: no TG exemption, short previews blocked everywhere
       if (isAdVideo(v, url)) return false;
-      var intro = collectIntro(v);
+      var intro = collectIntro(v, url);
       var payload = {
         url: url,
         page: location.href,

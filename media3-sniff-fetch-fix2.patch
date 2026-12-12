@@ -1,0 +1,88 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index 3fea22b..2f4189a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -138,7 +138,12 @@ public final class TgStreamRelay {
+     final Session warm = s;
+     PREFETCH.execute(new Runnable() {
+       @Override public void run() {
+-        if (fetchChunk(warm, 0L, true) == null) return;
++        // sniff-fetch-fix2: head chunk is foreground-class.
++        // As background it got the 12s abort, and serve()
++        // single-flight-waited on that same in-flight chunk,
++        // so start=0 aborted at 12s (log 15:23:00 register ->
++        // 15:23:12 abort) and the retry hit a quiet SW.
++        if (fetchChunk(warm, 0L, false) == null) return;
+         if (warm.total > CHUNK) {
+           long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
+           if (tail > 0L) fetchChunk(warm, tail, true);
+@@ -147,7 +152,10 @@ public final class TgStreamRelay {
+                 + " cached=" + warm.cache.size());
+       }
+     });
+-    SpiderLog.log("tg-stream-fix1 registered id=" + id
++    // sniff-fetch-fix2: keep the page video muted-playing so
++    // the SW keeps serving ranges while the player opens.
++    wakePage(s);
++    SpiderLog.log("sniff-fetch-fix2 registered id=" + id
+             + " blob=" + url.startsWith("blob:"));
+     return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";
+   }
+@@ -426,7 +434,9 @@ public final class TgStreamRelay {
+     // head/tail requests behind them. Single-flight per chunk
+     // only; different chunks fetch in parallel through the bridge.
+     synchronized (s.cache) {
+-      long waitUntil = System.currentTimeMillis() + 25000L;
++      // sniff-fetch-fix2: owner may legitimately take the
++      // 45s foreground latch; waiter must not give up at 25s.
++      long waitUntil = System.currentTimeMillis() + 50000L;
+       while (s.inFlight.contains(Long.valueOf(chunkStart))) {
+         byte[] hit = s.cache.get(Long.valueOf(chunkStart));
+         if (hit != null) return hit;
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 8f432d3..05ee993 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -503,9 +503,29 @@
+           var pend = st.directPending;
+           if (!pend || !directOn()) { st.directPending = null; return; }
+           var pv = pend.v;
++          // sniff-fetch-fix2: pend.v can be a stale element TG
++          // already replaced with its viewer video; its
++          // readyState stays 0, so direct waited the full 15s
++          // cap (log 15:22:38 notify -> 15:22:59 register) and
++          // launched after the page/SW had gone quiet, then
++          // relay fetch start=0 aborted/failed. Any large page
++          // video with data proves the SW is serving ranges.
+           var ready = !pv || (pv.readyState >= 2)
+             || ((pv.currentTime || 0) > 0.5)
+             || (pend.payload.dur > 0);
++          if (!ready) {
++            try {
++              var vs = document.querySelectorAll('video');
++              for (var i = 0; i < vs.length; i++) {
++                var vv = vs[i];
++                if (vv.getBoundingClientRect
++                    && vv.getBoundingClientRect().width < 300) continue;
++                if (vv.readyState >= 2 || (vv.currentTime || 0) > 0.5) {
++                  ready = true; break;
++                }
++              }
++            } catch (e) {}
++          }
+           if (!ready && (st.directTries = (st.directTries || 0) + 1) < 15) {
+             st.directTimer = setTimeout(directTick, 1000);
+             return;
+@@ -516,7 +536,11 @@
+           if (r !== 'ok') return;
+           st.directLaunched[pend.payload.url] = now();
+           st.directLastAt = now();
+-          try { if (pend.v) pend.v.muted = true; } catch (e) {}
++          try {
++            if (pend.v) pend.v.muted = true;
++            var mvs = document.querySelectorAll('video');
++            for (var mi = 0; mi < mvs.length; mi++) mvs[mi].muted = true;
++          } catch (e) {}
+         };
+         st.directTimer = setTimeout(directTick, 2500);
+         return true;

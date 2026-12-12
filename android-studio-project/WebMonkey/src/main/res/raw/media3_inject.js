@@ -503,9 +503,29 @@
           var pend = st.directPending;
           if (!pend || !directOn()) { st.directPending = null; return; }
           var pv = pend.v;
+          // sniff-fetch-fix2: pend.v can be a stale element TG
+          // already replaced with its viewer video; its
+          // readyState stays 0, so direct waited the full 15s
+          // cap (log 15:22:38 notify -> 15:22:59 register) and
+          // launched after the page/SW had gone quiet, then
+          // relay fetch start=0 aborted/failed. Any large page
+          // video with data proves the SW is serving ranges.
           var ready = !pv || (pv.readyState >= 2)
             || ((pv.currentTime || 0) > 0.5)
             || (pend.payload.dur > 0);
+          if (!ready) {
+            try {
+              var vs = document.querySelectorAll('video');
+              for (var i = 0; i < vs.length; i++) {
+                var vv = vs[i];
+                if (vv.getBoundingClientRect
+                    && vv.getBoundingClientRect().width < 300) continue;
+                if (vv.readyState >= 2 || (vv.currentTime || 0) > 0.5) {
+                  ready = true; break;
+                }
+              }
+            } catch (e) {}
+          }
           if (!ready && (st.directTries = (st.directTries || 0) + 1) < 15) {
             st.directTimer = setTimeout(directTick, 1000);
             return;
@@ -516,7 +536,11 @@
           if (r !== 'ok') return;
           st.directLaunched[pend.payload.url] = now();
           st.directLastAt = now();
-          try { if (pend.v) pend.v.muted = true; } catch (e) {}
+          try {
+            if (pend.v) pend.v.muted = true;
+            var mvs = document.querySelectorAll('video');
+            for (var mi = 0; mi < mvs.length; mi++) mvs[mi].muted = true;
+          } catch (e) {}
         };
         st.directTimer = setTimeout(directTick, 2500);
         return true;

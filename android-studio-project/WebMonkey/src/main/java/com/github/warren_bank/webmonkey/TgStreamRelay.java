@@ -138,7 +138,12 @@ public final class TgStreamRelay {
     final Session warm = s;
     PREFETCH.execute(new Runnable() {
       @Override public void run() {
-        if (fetchChunk(warm, 0L, true) == null) return;
+        // sniff-fetch-fix2: head chunk is foreground-class.
+        // As background it got the 12s abort, and serve()
+        // single-flight-waited on that same in-flight chunk,
+        // so start=0 aborted at 12s (log 15:23:00 register ->
+        // 15:23:12 abort) and the retry hit a quiet SW.
+        if (fetchChunk(warm, 0L, false) == null) return;
         if (warm.total > CHUNK) {
           long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
           if (tail > 0L) fetchChunk(warm, tail, true);
@@ -147,7 +152,10 @@ public final class TgStreamRelay {
                 + " cached=" + warm.cache.size());
       }
     });
-    SpiderLog.log("tg-stream-fix1 registered id=" + id
+    // sniff-fetch-fix2: keep the page video muted-playing so
+    // the SW keeps serving ranges while the player opens.
+    wakePage(s);
+    SpiderLog.log("sniff-fetch-fix2 registered id=" + id
             + " blob=" + url.startsWith("blob:"));
     return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";
   }
@@ -426,7 +434,9 @@ public final class TgStreamRelay {
     // head/tail requests behind them. Single-flight per chunk
     // only; different chunks fetch in parallel through the bridge.
     synchronized (s.cache) {
-      long waitUntil = System.currentTimeMillis() + 25000L;
+      // sniff-fetch-fix2: owner may legitimately take the
+      // 45s foreground latch; waiter must not give up at 25s.
+      long waitUntil = System.currentTimeMillis() + 50000L;
       while (s.inFlight.contains(Long.valueOf(chunkStart))) {
         byte[] hit = s.cache.get(Long.valueOf(chunkStart));
         if (hit != null) return hit;

@@ -326,6 +326,12 @@ public final class Media3Bridge {
           try {
             if (r.length > 6) ord = Integer.parseInt(r[6]);
           } catch (Exception ignored) {}
+          // sniff-album-fix9: current row may carry ord=-1
+          // (ord noted before candidate existed); fix8 cap
+          // dropped it, leaving 4 placeholder rows, index=-1.
+          // Display only: place current row at curOrd.
+          if (ord < 0 && currentUrl != null
+                  && currentUrl.equals(r[0])) ord = curOrd;
           if (ord < 0) continue;
           if (payloadSlots && !slots.contains(Integer.valueOf(ord)))
             continue;

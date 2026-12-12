@@ -1,0 +1,144 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index cc500e3..35bd359 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -36,12 +36,14 @@ public final class TgStreamRelay {
+   private static final int CHUNK = 1024 * 1024;
+   private static final int CACHE_CHUNKS = 64; // 64MB LRU per session
+   private static final java.util.concurrent.ExecutorService PREFETCH =
+-          java.util.concurrent.Executors.newSingleThreadExecutor();
++          java.util.concurrent.Executors.newFixedThreadPool(3);
+   private static final long SESSION_TTL_MS = 30L * 60L * 1000L;
+ 
+   private static final class Session {
+     WeakReference<WebView> pageRef;
++    String id;
+     String url;
++    final java.util.Set<Long> inFlight = new java.util.HashSet<Long>();
+     long at;
+     long total = -1;
+     String mime = "";
+@@ -88,11 +90,26 @@ public final class TgStreamRelay {
+       SpiderLog.log("tg-stream-fix1 register fail no proxy port");
+       return null;
+     }
++    // sniff-yunshui-fix1: re-entering the same video created a
++    // fresh session and threw away the head/tail chunk cache, so
++    // a 1.8GB file paid the cold bridge fetch again every entry
++    // (first frame ~30s). Reuse the session for the same URL.
++    for (Session old : SESSIONS.values()) {
++      if (url.equals(old.url) && old.pageRef.get() != null) {
++        old.pageRef = new WeakReference<WebView>(page);
++        old.at = System.currentTimeMillis();
++        SpiderLog.log("sniff-yunshui-fix1 reuse session cached="
++                + old.cache.size() + " total=" + old.total);
++        return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id="
++                + old.id + "&type=mp4";
++      }
++    }
+     Session s = new Session();
+     s.pageRef = new WeakReference<WebView>(page);
+     s.url = url;
+     s.at = System.currentTimeMillis();
+     String id = Integer.toHexString((url + System.nanoTime()).hashCode());
++    s.id = id;
+     if (SESSIONS.size() > 8) SESSIONS.clear();
+     SESSIONS.put(id, s);
+     // tg-early-fix1: warm head (ftyp) and tail (moov) chunks now,
+@@ -363,11 +380,26 @@ public final class TgStreamRelay {
+         return hit;
+       }
+     }
+-    synchronized (s) {
+-      synchronized (s.cache) {
++    // sniff-yunshui-fix1: was synchronized(s) -- every chunk
++    // serialized, so warm/prefetch chunks blocked the extractor's
++    // head/tail requests behind them. Single-flight per chunk
++    // only; different chunks fetch in parallel through the bridge.
++    synchronized (s.cache) {
++      long waitUntil = System.currentTimeMillis() + 25000L;
++      while (s.inFlight.contains(Long.valueOf(chunkStart))) {
+         byte[] hit = s.cache.get(Long.valueOf(chunkStart));
+         if (hit != null) return hit;
++        if (System.currentTimeMillis() > waitUntil) return null;
++        try { s.cache.wait(500L); }
++        catch (InterruptedException e) {
++          Thread.currentThread().interrupt(); return null;
++        }
+       }
++      byte[] hit = s.cache.get(Long.valueOf(chunkStart));
++      if (hit != null) return hit;
++      s.inFlight.add(Long.valueOf(chunkStart));
++    }
++    try {
+       WebView page = s.pageRef.get();
+       if (page == null) return null;
+       long fetchEnd = chunkStart + CHUNK - 1;
+@@ -426,6 +458,11 @@ public final class TgStreamRelay {
+         }
+       }
+       return body;
++    } finally {
++      synchronized (s.cache) {
++        s.inFlight.remove(Long.valueOf(chunkStart));
++        s.cache.notifyAll();
++      }
+     }
+   }
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 58e6e58..27d14ba 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -31,7 +31,7 @@
+           try {
+             var t = ev.target;
+             if (!t || !t.closest) return;
+-            var msg = t.closest('[data-mid], .bubble, .Message, .message');
++            var msg = t.closest('[data-mid]') || t.closest('.bubble, .Message, .message');
+             var viewer = t.closest('[class*="media-viewer"], [class*="MediaViewer"]');
+             if (!msg && !viewer) return;
+             var scope = msg || viewer;
+@@ -42,7 +42,8 @@
+             // sniff-tags-fix1: raw is THIS tapped message only;
+             // keep it so tags/intro never come from another message.
+             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
+-                            raw: raw, poster: collectPoster(null, msg) || '' };
++                            raw: raw, mid: msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '',
++                            poster: collectPoster(null, msg) || '' };
+             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+           } catch (e) {}
+         }, true);
+@@ -607,6 +608,32 @@
+             if (_idoc && !st.tgIntent.doc) st.tgIntent.doc = _idoc;
+             if (stripViewerText(mt).length < 30) mt = curText;
+           }
++          // sniff-yunshui-fix1: intro empty (descLen=0) when the
++          // tapped bubble text was not captured at click time.
++          // Re-read the SAME message by data-mid, else the media
++          // viewer's own caption (current video only, no chat search).
++          if (stripViewerText(mt).length < 30 && st.tgIntent && st.tgIntent.mid
++              && intentDocOk(urlHint)) {
++            try {
++              var same = document.querySelector('[data-mid="' + st.tgIntent.mid + '"]');
++              var stxt = same ? String(same.innerText || same.textContent || '').slice(0, 4000) : '';
++              if (stripViewerText(stxt).length > stripViewerText(mt).length) {
++                mt = stxt; curText = mt;
++                var _mdoc = tgDocId(urlHint || '');
++                if (_mdoc && !st.tgIntent.doc) st.tgIntent.doc = _mdoc;
++              }
++            } catch (e) {}
++          }
++          if (stripViewerText(mt).length < 30) {
++            try {
++              var cap = document.querySelector('[class*="media-viewer"] [class*="caption"], [class*="MediaViewer"] [class*="Caption"], [class*="media-viewer"] [class*="text-content"], [class*="MediaViewer"] [class*="TextContent"]');
++              var ctxt = cap ? String(cap.innerText || cap.textContent || '').slice(0, 4000) : '';
++              if (stripViewerText(ctxt).length >= 10
++                  && stripViewerText(ctxt).length > stripViewerText(mt).length) {
++                mt = ctxt; curText = ctxt;
++              }
++            } catch (e) {}
++          }
+           // sniff-intro-only-fix1: no whole-chat tgMessageText()
+           // fallback -- it picks the highest-scored caption in
+           // the page, which is routinely a different video.

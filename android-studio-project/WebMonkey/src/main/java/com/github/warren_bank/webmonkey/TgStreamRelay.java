@@ -36,12 +36,14 @@ public final class TgStreamRelay {
   private static final int CHUNK = 1024 * 1024;
   private static final int CACHE_CHUNKS = 64; // 64MB LRU per session
   private static final java.util.concurrent.ExecutorService PREFETCH =
-          java.util.concurrent.Executors.newSingleThreadExecutor();
+          java.util.concurrent.Executors.newFixedThreadPool(3);
   private static final long SESSION_TTL_MS = 30L * 60L * 1000L;
 
   private static final class Session {
     WeakReference<WebView> pageRef;
+    String id;
     String url;
+    final java.util.Set<Long> inFlight = new java.util.HashSet<Long>();
     long at;
     long total = -1;
     String mime = "";
@@ -88,11 +90,26 @@ public final class TgStreamRelay {
       SpiderLog.log("tg-stream-fix1 register fail no proxy port");
       return null;
     }
+    // sniff-yunshui-fix1: re-entering the same video created a
+    // fresh session and threw away the head/tail chunk cache, so
+    // a 1.8GB file paid the cold bridge fetch again every entry
+    // (first frame ~30s). Reuse the session for the same URL.
+    for (Session old : SESSIONS.values()) {
+      if (url.equals(old.url) && old.pageRef.get() != null) {
+        old.pageRef = new WeakReference<WebView>(page);
+        old.at = System.currentTimeMillis();
+        SpiderLog.log("sniff-yunshui-fix1 reuse session cached="
+                + old.cache.size() + " total=" + old.total);
+        return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id="
+                + old.id + "&type=mp4";
+      }
+    }
     Session s = new Session();
     s.pageRef = new WeakReference<WebView>(page);
     s.url = url;
     s.at = System.currentTimeMillis();
     String id = Integer.toHexString((url + System.nanoTime()).hashCode());
+    s.id = id;
     if (SESSIONS.size() > 8) SESSIONS.clear();
     SESSIONS.put(id, s);
     // tg-early-fix1: warm head (ftyp) and tail (moov) chunks now,
@@ -363,11 +380,26 @@ public final class TgStreamRelay {
         return hit;
       }
     }
-    synchronized (s) {
-      synchronized (s.cache) {
+    // sniff-yunshui-fix1: was synchronized(s) -- every chunk
+    // serialized, so warm/prefetch chunks blocked the extractor's
+    // head/tail requests behind them. Single-flight per chunk
+    // only; different chunks fetch in parallel through the bridge.
+    synchronized (s.cache) {
+      long waitUntil = System.currentTimeMillis() + 25000L;
+      while (s.inFlight.contains(Long.valueOf(chunkStart))) {
         byte[] hit = s.cache.get(Long.valueOf(chunkStart));
         if (hit != null) return hit;
+        if (System.currentTimeMillis() > waitUntil) return null;
+        try { s.cache.wait(500L); }
+        catch (InterruptedException e) {
+          Thread.currentThread().interrupt(); return null;
+        }
       }
+      byte[] hit = s.cache.get(Long.valueOf(chunkStart));
+      if (hit != null) return hit;
+      s.inFlight.add(Long.valueOf(chunkStart));
+    }
+    try {
       WebView page = s.pageRef.get();
       if (page == null) return null;
       long fetchEnd = chunkStart + CHUNK - 1;
@@ -426,6 +458,11 @@ public final class TgStreamRelay {
         }
       }
       return body;
+    } finally {
+      synchronized (s.cache) {
+        s.inFlight.remove(Long.valueOf(chunkStart));
+        s.cache.notifyAll();
+      }
     }
   }
 

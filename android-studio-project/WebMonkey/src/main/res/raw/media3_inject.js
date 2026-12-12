@@ -31,7 +31,7 @@
           try {
             var t = ev.target;
             if (!t || !t.closest) return;
-            var msg = t.closest('[data-mid], .bubble, .Message, .message');
+            var msg = t.closest('[data-mid]') || t.closest('.bubble, .Message, .message');
             var viewer = t.closest('[class*="media-viewer"], [class*="MediaViewer"]');
             if (!msg && !viewer) return;
             var scope = msg || viewer;
@@ -42,7 +42,8 @@
             // sniff-tags-fix1: raw is THIS tapped message only;
             // keep it so tags/intro never come from another message.
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
-                            raw: raw, poster: collectPoster(null, msg) || '' };
+                            raw: raw, mid: msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '',
+                            poster: collectPoster(null, msg) || '' };
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
         }, true);
@@ -606,6 +607,32 @@
             var _idoc = tgDocId(urlHint || '');
             if (_idoc && !st.tgIntent.doc) st.tgIntent.doc = _idoc;
             if (stripViewerText(mt).length < 30) mt = curText;
+          }
+          // sniff-yunshui-fix1: intro empty (descLen=0) when the
+          // tapped bubble text was not captured at click time.
+          // Re-read the SAME message by data-mid, else the media
+          // viewer's own caption (current video only, no chat search).
+          if (stripViewerText(mt).length < 30 && st.tgIntent && st.tgIntent.mid
+              && intentDocOk(urlHint)) {
+            try {
+              var same = document.querySelector('[data-mid="' + st.tgIntent.mid + '"]');
+              var stxt = same ? String(same.innerText || same.textContent || '').slice(0, 4000) : '';
+              if (stripViewerText(stxt).length > stripViewerText(mt).length) {
+                mt = stxt; curText = mt;
+                var _mdoc = tgDocId(urlHint || '');
+                if (_mdoc && !st.tgIntent.doc) st.tgIntent.doc = _mdoc;
+              }
+            } catch (e) {}
+          }
+          if (stripViewerText(mt).length < 30) {
+            try {
+              var cap = document.querySelector('[class*="media-viewer"] [class*="caption"], [class*="MediaViewer"] [class*="Caption"], [class*="media-viewer"] [class*="text-content"], [class*="MediaViewer"] [class*="TextContent"]');
+              var ctxt = cap ? String(cap.innerText || cap.textContent || '').slice(0, 4000) : '';
+              if (stripViewerText(ctxt).length >= 10
+                  && stripViewerText(ctxt).length > stripViewerText(mt).length) {
+                mt = ctxt; curText = ctxt;
+              }
+            } catch (e) {}
           }
           // sniff-intro-only-fix1: no whole-chat tgMessageText()
           // fallback -- it picks the highest-scored caption in

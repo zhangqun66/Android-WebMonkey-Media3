@@ -1,0 +1,124 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 3a70778..6b0f65b 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -552,6 +552,11 @@
+           if ((payload.eps || []).length > (_pp.eps || []).length)
+             _pp.eps = payload.eps;
+           if (payload.title) _pp.title = payload.title;
++          // sniff-direct-ready-fix1: improved notify knows the
++          // real duration; pending payload kept dur=0, so the
++          // ready check never saw it.
++          if ((payload.dur || 0) > (_pp.dur || 0))
++            _pp.dur = payload.dur;
+           return true;
+         }
+         st.directLaunched = st.directLaunched || {};
+@@ -607,9 +612,74 @@
+               }
+             } catch (e) {}
+           }
+-          if (!ready && (st.directTries = (st.directTries || 0) + 1) < 15) {
+-            st.directTimer = setTimeout(directTick, 1000);
++          if (!ready) {
++            st.directTries = (st.directTries || 0) + 1;
++            // sniff-direct-ready-fix1: log 21:33 notify durMs=0,
++            // viewer=false the whole wait, then the old 15s cap
++            // launched anyway and relay fetch start=0 aborted:
++            // the page never loaded this video, so the TG
++            // service worker never served its ranges. Only
++            // simulate-clicking the tile makes the page load it
++            // (user flow: sim click -> sniff -> wake media3).
++            // Once per url, only while no viewer is open, so a
++            // spinning viewer is never disturbed. Sniff
++            // candidate/notify/relay untouched.
++            if (isTg && st.directTries === 4
++                && st._simClickFor !== pend.payload.url
++                && !document.querySelector(
++                  '[class*="media-viewer"], [class*="MediaViewer"]')) {
++              st._simClickFor = pend.payload.url;
++              try {
++                var _it = st.tgIntent || {};
++                var _mid = '';
++                if (typeof _it.albumTap === 'number'
++                    && _it.albumTap >= 0 && _it.albumMids
++                    && _it.albumMids[_it.albumTap])
++                  _mid = String(_it.albumMids[_it.albumTap]);
++                else if (_it.mid) _mid = String(_it.mid);
++                var _el = _mid ? document.querySelector(
++                  '[data-mid="' + _mid + '"]') : null;
++                var _t = _el ? (_el.querySelector(
++                  'video, img, canvas') || _el) : null;
++                if (_t) {
++                  try { _t.scrollIntoView({ block: 'center' }); }
++                  catch (e) {}
++                  ['pointerdown', 'mousedown', 'mouseup', 'click']
++                    .forEach(function (n) {
++                      try { _t.dispatchEvent(new MouseEvent(n,
++                        { bubbles: true, cancelable: true })); }
++                      catch (e) {}
++                    });
++                  try { _t.click(); } catch (e) {}
++                  if (api.sniffDiag) api.sniffDiag(
++                    'sniff-direct-ready-fix1 sim click tile mid='
++                    + _mid);
++                }
++              } catch (e) {}
++            }
++            var _cap = (st._simClickFor === pend.payload.url)
++              ? 30 : 15;
++            if (st.directTries < _cap) {
++              st.directTimer = setTimeout(directTick, 1000);
++              return;
++            }
++            // Still not ready at the cap: do not launch a dead
++            // player. TG only: its relay needs the page/SW
++            // serving ranges; a plain http url plays without
++            // the page, so non-TG keeps the old cap launch.
++            // The sniff list entry stays; tapping the video
++            // again re-notifies and retries direct.
++            if (!isTg) {
++              // fall through to launch below
++            } else {
++            st.directPending = null;
++            try {
++              if (api.sniffDiag) api.sniffDiag(
++                'sniff-direct-ready-fix1 not ready, no launch tries='
++                + st.directTries);
++            } catch (e) {}
+             return;
++            }
+           }
+           st.directPending = null;
+           // sniff-intro-eps-fix3: payload was frozen at first
+@@ -1151,6 +1221,18 @@
+         if (it && albumCount > 0) {
+           st.tgCurOrd = (typeof it.albumTap === 'number')
+             ? it.albumTap : -1;
++          // sniff-direct-ready-fix1: tap on the caption/grid
++          // container leaves albumTap=-1 (log curOrd=-1,
++          // index=-1, current episode unmarked). The tapped
++          // message id itself is a tile identity: if it is one
++          // of this meta's tile mids, that slot is current.
++          if (st.tgCurOrd < 0 && it.mid && it.albumMids) {
++            for (var q5 = 0; q5 < it.albumMids.length; q5++) {
++              if (String(it.albumMids[q5] || '') === String(it.mid)) {
++                st.tgCurOrd = q5; break;
++              }
++            }
++          }
+           if (it.albumEps) {
+             for (var m = 0; m < it.albumEps.length; m++) {
+               if (curDoc && tgDocId(it.albumEps[m].url) === curDoc
+@@ -1165,6 +1247,11 @@
+           var fo = (typeof freshEps[f].ord === 'number')
+             ? freshEps[f].ord : -1;
+           if (fo >= 0) knownOrd[fo] = 1;
++          // sniff-direct-ready-fix1: a fresh DOM row whose
++          // stream is the current video names the current slot.
++          if (fo >= 0 && curDoc
++              && tgDocId(freshEps[f].url) === curDoc)
++            st.tgCurOrd = fo;
+           add(freshEps[f].url, freshEps[f].dur,
+               freshEps[f].poster, fo);
+         }

@@ -1,0 +1,168 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 21d19ca..c2d161d 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -623,7 +623,8 @@
+             if (api.sniffDiag) api.sniffDiag(
+               'sniff-intro-eps-fix3 direct refresh descLen='
+               + (pend.payload.desc || '').length
+-              + ' eps=' + (pend.payload.eps || []).length);
++              + ' eps=' + (pend.payload.eps || []).length
++              + ' sniff-album-fix5 ' + (st._epsDiag || ''));
+           } catch (e) {}
+           var r = '';
+           try { r = api.play ? api.play(JSON.stringify(pend.payload)) : ''; } catch (e) {}
+@@ -859,8 +860,11 @@
+         var offs = [1, -1, 2, -2, 3, -3];
+         for (var o = 0; o < offs.length && idx >= 0; o++) {
+           var nb = all[idx + offs[o]];
+-          if (!nb || (nb.querySelector && nb.querySelector('video'))) continue;
+-          if (albumTiles(nb).length) continue;
++          if (!nb) continue;
++          // sniff-album-fix5: the caption bubble itself holds an
++          // album tile; skipping tile-bearing neighbours skipped
++          // exactly the caption. Strong meta text below is the
++          // guard, not tile absence.
+           var nt = String(nb.innerText || nb.textContent || '').slice(0, 4000);
+           if (stripViewerText(nt).length >= 40
+               && /《[^》]{2,60}》/.test(nt)
+@@ -872,7 +876,7 @@
+     }
+     function albumContext(msgEl, ev) {
+       try {
+-        var root = null, el = msgEl, tiles = [];
++        var root = null, el = msgEl, tiles = [], rootTiles = [];
+         for (var i = 0; i < 8 && el; i++) {
+           tiles = albumTiles(el);
+           var _txt = String(el.innerText || el.textContent || '');
+@@ -885,12 +889,32 @@
+             var mids = el.querySelectorAll
+               ? el.querySelectorAll('[data-mid]') : [];
+             var ownMid = (el.getAttribute && el.getAttribute('data-mid')) ? 1 : 0;
+-            if (mids.length + ownMid <= tiles.length + 1) {
+-              root = el; break;
++            // Climbing to the caption bubble adds its own mid
++            // (items + caption + bubble = tiles+2); allow that
++            // only while the tile count is unchanged.
++            if (mids.length + ownMid
++                <= tiles.length + 1 + (root ? 1 : 0)) {
++              // sniff-album-fix5: album=3 but descLen=15 log.
++              // The first qualifying ancestor is the grid alone,
++              // whose text is only the tile durations
++              // ("15:26 3:14 5:00" = 15 chars); the caption
++              // (《片名》/类型/状态) sits in the bubble OUTSIDE
++              // the grid. Keep climbing while the tile count is
++              // unchanged and take the ancestor carrying the
++              // caption; stop at the first ancestor that no
++              // longer qualifies (chat column / other posts).
++              if (root && tiles.length !== rootTiles.length) break;
++              root = el; rootTiles = tiles;
++              if (/《[^》]{2,60}》/.test(_txt)
++                  && /(简介|类型|主演|状态)/.test(_txt)) break;
++              el = el.parentElement;
++              continue;
+             }
+           }
++          if (root) break;
+           el = el.parentElement;
+         }
++        tiles = rootTiles;
+         if (!root) {
+           var cap = albumCaptionNear(msgEl);
+           if (cap) return { raw: cap, count: 0, tap: -1, eps: [] };
+@@ -909,9 +933,34 @@
+         }
+         for (var k = 0; k < tiles.length; k++) {
+           var v = tiles[k];
+-          if (!v || String(v.tagName || '').toLowerCase() !== 'video')
+-            continue;
+-          var src = v.currentSrc || v.src || '';
++          if (!v) continue;
++          var src = '';
++          if (String(v.tagName || '').toLowerCase() === 'video')
++            src = v.currentSrc || v.src || '';
++          if (!src || /^blob:/i.test(src)) {
++            // sniff-album-fix5: unplayed album tiles are thumbnail
++            // img/canvas, so the video-src path finds no sibling
++            // addresses (albumEps=0 log). Any stream address the
++            // tile itself carries in an attribute still counts;
++            // nothing is clicked or loaded to obtain one.
++            src = '';
++            try {
++              var _els = [v].concat(v.querySelectorAll
++                ? Array.prototype.slice.call(
++                    v.querySelectorAll('video, a, [href], [src]')) : []);
++              for (var a2 = 0; a2 < _els.length && !src; a2++) {
++                var _at = _els[a2].attributes || [];
++                for (var b2 = 0; b2 < _at.length; b2++) {
++                  var _av = String(_at[b2].value || '');
++                  if (_av.indexOf('/stream/') >= 0
++                      || _av.indexOf('/hls_stream/') >= 0) {
++                    src = _av; break;
++                  }
++                }
++              }
++            } catch (e) {}
++            if (!src) continue;
++          }
+           try { if (src) src = new URL(src, location.href).href; } catch (e) {}
+           if (!src || /^blob:/i.test(src)) continue;
+           if (src.indexOf('/stream/') < 0
+@@ -923,7 +972,9 @@
+                      poster: isHttp(v.poster) ? v.poster : '' });
+         }
+         var raw = String(root.innerText || root.textContent || '')
+-          .slice(0, 4000);
++          .split('\n').filter(function (l) {
++            return !/^\s*\d{1,2}:\d{2}(:\d{2})?\s*$/.test(l);
++          }).join('\n').slice(0, 4000);
+         if (!/《[^》]{2,60}》/.test(raw)) {
+           var cap2 = albumCaptionNear(msgEl);
+           if (cap2) raw = (raw + '\n' + cap2).slice(0, 4000);
+@@ -1003,6 +1054,27 @@
+                 it.albumEps[i].poster, ao);
+           }
+         }
++        // sniff-album-fix5: sibling streams the viewer preloads
++        // during the direct-launch wait appear in performance
++        // entries after the last scanPerfStream(); register them
++        // here (registry only, candidate tgUrl untouched).
++        try {
++          if (isTg && it && it.albumCount >= 2) {
++            st.tgStreams = st.tgStreams || {};
++            var _es = performance.getEntriesByType('resource');
++            for (var j2 = 0; j2 < _es.length; j2++) {
++              var _ju = _es[j2] && _es[j2].name;
++              if (!_ju || (_ju.indexOf('/stream/') < 0
++                  && _ju.indexOf('/hls_stream/') < 0)) continue;
++              var _jd = tgDocId(_ju);
++              if (!_jd || _jd === st.tgExcludeDoc) continue;
++              var _jat = (performance.timeOrigin && _es[j2].startTime)
++                ? performance.timeOrigin + _es[j2].startTime : now();
++              if (!st.tgStreams[_jd] || _jat > st.tgStreams[_jd].at)
++                st.tgStreams[_jd] = { url: _ju, at: _jat };
++            }
++          }
++        } catch (e) {}
+         if (it && st.tgStreams) {
+           // Registry streams (viewer preload) have no grid index:
+           // take them first-seen first and give them the album
+@@ -1017,8 +1089,17 @@
+           var _win = (it.albumCount >= 2) ? 600000 : 2000;
+           for (var k = 0; k < keys.length; k++) {
+             var e = st.tgStreams[keys[k]];
+-            if (e && e.at >= it.at - _win) reg.push(e);
++            // sniff-album-fix5: exclude current/excluded/already
++            // added BEFORE slicing to album slots; slicing first
++            // let the current video eat a sibling slot and the
++            // add() dedupe then dropped it (eps short by one).
++            if (e && e.at >= it.at - _win
++                && keys[k] !== curDoc
++                && keys[k] !== st.tgExcludeDoc
++                && !seen[keys[k]] && !seen[e.url]) reg.push(e);
+           }
++          st._epsDiag = 'album=' + (it.albumCount || 0)
++            + ' reg=' + reg.length;
+           reg.sort(function (a, b) { return b.at - a.at; });
+           var slots = [];
+           if (it.albumCount > 0) {

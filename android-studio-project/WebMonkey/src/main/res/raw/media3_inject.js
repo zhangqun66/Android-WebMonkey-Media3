@@ -125,7 +125,7 @@
             // and scanPerfStream only ever sees the old stream.
             // Clear it on a new tap so the new stream is recorded.
             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4'); } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-album-fix7'); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
         };
@@ -918,10 +918,23 @@
               // unchanged and take the ancestor carrying the
               // caption; stop at the first ancestor that no
               // longer qualifies (chat column / other posts).
-              if (root && tiles.length !== rootTiles.length) break;
+              // sniff-album-fix7: meta has 4 videos but only 3
+              // episodes (album=3, caption filled from the
+              // neighbouring bubble). The caption bubble itself
+              // holds the 4th tile, outside the 3-tile grid, so
+              // the count grows exactly at the caption ancestor
+              // and the old unchanged-count rule dropped that
+              // video. Allow growth only into an ancestor whose
+              // text carries the caption (the meta boundary);
+              // growth without a caption still stops, so other
+              // posts' videos never join 分集.
+              var _cap = /《[^》]{2,60}》/.test(_txt)
+                && /(简介|类型|主演|状态)/.test(_txt);
+              if (root && tiles.length !== rootTiles.length
+                  && !(tiles.length > rootTiles.length && _cap))
+                break;
               root = el; rootTiles = tiles;
-              if (/《[^》]{2,60}》/.test(_txt)
-                  && /(简介|类型|主演|状态)/.test(_txt)) break;
+              if (_cap) break;
               el = el.parentElement;
               continue;
             }

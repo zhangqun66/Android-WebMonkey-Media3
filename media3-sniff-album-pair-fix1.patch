@@ -1,0 +1,111 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 231e1d6..1f08526 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -770,6 +770,60 @@
+             } catch (e) {}
+             return;
+           }
++          // sniff-album-pair-fix1: early launch fired tries=0
++          // with doc='' eps=0, relay registered total=-1
++          // mime=text/plain (empty/wrong stream), then a second
++          // launch with the real doc. Fast launch requires the
++          // identity actually bound: a TG relay payload must be
++          // a /stream/ or /hls_stream/ address (not an hls
++          // playlist / page / blob address). Unbound: swap in
++          // the bound stream address if it has appeared, else
++          // keep waiting a few ticks for binding -- never launch
++          // empty, never wait the old 17s either.
++          // Same-duration pair meta: duration cannot tell the
++          // two tiles apart, identity is tile mid + bound doc.
++          // A doc-less payload there is unbound even if it is a
++          // stream address; hold for the bound doc.
++          var _pairUnbound = !!(st.tgIntent
++            && (st.tgIntent.albumCount || 0) >= 2
++            && !tgDocId(pend.payload.url));
++          if (isTg && (_pairUnbound
++              || (pend.payload.url.indexOf('/stream/') < 0
++              && pend.payload.url.indexOf('/hls_stream/') < 0))) {
++            var _bound = '';
++            try {
++              scanPerfStream();
++              if (st.tgUrl && (st.tgUrl.indexOf('/stream/') >= 0
++                  || st.tgUrl.indexOf('/hls_stream/') >= 0)
++                  && (!_pairUnbound || tgDocId(st.tgUrl))
++                  && tappedIdentity(tgDocId(st.tgUrl),
++                       pend.payload.dur || 0) === 'ok')
++                _bound = st.tgUrl;
++            } catch (e) {}
++            if (_bound) {
++              pend.payload.url = _bound;
++              if (st.tgIntent && tgDocId(_bound))
++                st.tgIntent.doc = tgDocId(_bound);
++              try {
++                if (api.sniffDiag) api.sniffDiag(
++                  'sniff-album-pair-fix1 bound stream swapped in'
++                  + ' doc=' + tgDocId(_bound));
++              } catch (e) {}
++            } else {
++              st.directTries = (st.directTries || 0) + 1;
++              try {
++                if (api.sniffDiag) api.sniffDiag(
++                  'sniff-album-pair-fix1 hold unbound stream'
++                  + ' tries=' + st.directTries);
++              } catch (e) {}
++              if (st.directTries < 10) {
++                st.directTimer = setTimeout(directTick, 700);
++                return;
++              }
++              st.directPending = null;
++              return;
++            }
++          }
+           var pv = pend.v;
+           // sniff-fetch-fix2: pend.v can be a stale element TG
+           // already replaced with its viewer video; its
+@@ -1212,6 +1266,36 @@
+         }
+         if (/media-video|video-thumb|video-item|message-video/i
+             .test(chain)) return true;
++        // sniff-album-pair-fix1: poster + 2 video tiles + caption
++        // meta (罪恶清除工 screenshot, both tiles 48:38) gave
++        // album=0: video thumbs carry media-photo class and the
++        // duration badge is a sibling overlay, so the wrapper
++        // duration test below breaks on bigCount>1 (poster in
++        // the same grid). A duration badge geometrically INSIDE
++        // this tile's rect is positive video evidence; the
++        // poster rect contains no badge, so it stays a photo.
++        try {
++          var _cr = c.getBoundingClientRect
++            ? c.getBoundingClientRect() : null;
++          var _scope = (c.closest && c.closest('[data-mid]'))
++            || c.parentElement;
++          if (_cr && _cr.width >= 56 && _scope
++              && _scope.querySelectorAll) {
++            var _els = _scope.querySelectorAll('span, div');
++            for (var _bi = 0; _bi < _els.length; _bi++) {
++              var _bt = String(_els[_bi].textContent || '').trim();
++              if (!/^\d{1,2}:\d{2}(:\d{2})?$/.test(_bt)) continue;
++              var _br = _els[_bi].getBoundingClientRect
++                ? _els[_bi].getBoundingClientRect() : null;
++              if (!_br || _br.width <= 0) continue;
++              var _cx = _br.left + _br.width / 2;
++              var _cy = _br.top + _br.height / 2;
++              if (_cx >= _cr.left - 4 && _cx <= _cr.right + 4
++                  && _cy >= _cr.top - 4 && _cy <= _cr.bottom + 4)
++                return true;
++            }
++          }
++        } catch (e) {}
+         if (/media-photo/i.test(chain)) return false;
+         el = c.parentElement;
+         for (var w = 0; w < 5 && el; w++) {
+@@ -1266,7 +1350,7 @@
+     // launched descLen=1. Count distinct strong film fields;
+     // a neighbouring caption needs at least three of them.
+     function captionFieldCount(t) {
+-      var labels = [/片名|剧名|标题\s*[:：]/, /导演\s*[:：]/,
++      var labels = [/片名|名称|剧名|标题\s*[:：]/, /导演\s*[:：]/,
+         /主演|演员\s*[:：]/, /类型\s*[:：]/,
+         /制片国家|国家\/地区|地区\s*[:：]/,
+         /简介|剧情简介|剧情介绍|内容简介\s*[:：]/,

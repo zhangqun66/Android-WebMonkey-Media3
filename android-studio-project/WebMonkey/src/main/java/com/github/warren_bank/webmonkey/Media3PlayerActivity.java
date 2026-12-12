@@ -384,6 +384,10 @@ public class Media3PlayerActivity extends Activity {
     // too, not a separate top overlay only seen in fullscreen. Rest
     // (quality/speed/background/info/mpv) stays in settings dialog.
     addControllerIcons();
+    // controller may inflate after setPlayer; hide gear again then
+    playerView.post(new Runnable() {
+      @Override public void run() { hideExoSettings(); }
+    });
     playerView.showController();
 
     // --- 下：信息区（标题 + 功能按钮行）---
@@ -603,6 +607,20 @@ public class Media3PlayerActivity extends Activity {
         : resizeMode == RESIZE_ZOOM ? "裁剪" : "适应";
   }
 
+  private int exoId(String name) {
+    int id = getResources().getIdentifier(name, "id", "androidx.media3.ui");
+    if (id <= 0) id = getResources().getIdentifier(name, "id", getPackageName());
+    return id;
+  }
+
+  private void hideExoSettings() {
+    try {
+      int id = exoId("exo_settings");
+      View gear = id > 0 ? playerView.findViewById(id) : null;
+      if (gear != null) gear.setVisibility(View.GONE);
+    } catch (Throwable ignored) {}
+  }
+
   /** 把 ⚙/❐/比例并进 PlayerView 现有底部控制条（全屏按钮两侧）。 */
   private void addControllerIcons() {
     btnSettings = makeControllerIcon("⚙");
@@ -618,12 +636,26 @@ public class Media3PlayerActivity extends Activity {
     btnAspect.setOnClickListener(new View.OnClickListener() {
       @Override public void onClick(View v) { cycleResizeMode(); }
     });
+    // sniff-gear-fix1: hide media3's own big settings gear
+    // (exo_settings); only our spider-style icons stay. Ids live
+    // in the media3 ui package, app package lookup missed them
+    // (fallback overlay row overlapping the big gear).
+    hideExoSettings();
     try {
-      int barId = getResources().getIdentifier(
-          "exo_bottom_bar", "id", getPackageName());
-      int fsId = getResources().getIdentifier(
-          "exo_fullscreen", "id", getPackageName());
+      int barId = exoId("exo_bottom_bar");
+      int fsId = exoId("exo_fullscreen");
       View barView = barId > 0 ? playerView.findViewById(barId) : null;
+      if (barView == null) {
+        // controller bar = parent row of fullscreen/settings/time
+        String[] anchors = {"exo_fullscreen", "exo_settings", "exo_duration"};
+        for (int a = 0; a < anchors.length && barView == null; a++) {
+          int aid = exoId(anchors[a]);
+          View av = aid > 0 ? playerView.findViewById(aid) : null;
+          if (av != null && av.getParent() instanceof LinearLayout) {
+            barView = (View) av.getParent();
+          }
+        }
+      }
       if (barView instanceof LinearLayout) {
         LinearLayout bar = (LinearLayout) barView;
         int fsIndex = bar.getChildCount();
@@ -633,7 +665,7 @@ public class Media3PlayerActivity extends Activity {
         bar.addView(btnSettings, fsIndex);
         bar.addView(btnPip, fsIndex + 2);
         bar.addView(btnAspect, fsIndex + 3);
-        SpiderLog.log("sniff-player-align-fix2 icons merged into controller bar");
+        SpiderLog.log("sniff-gear-fix1 icons merged, exo gear hidden");
         return;
       }
     } catch (Throwable e) {

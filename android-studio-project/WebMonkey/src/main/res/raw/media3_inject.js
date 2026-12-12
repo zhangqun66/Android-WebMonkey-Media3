@@ -624,16 +624,18 @@
               }
             } catch (e) {}
           }
-          if (stripViewerText(mt).length < 30) {
-            try {
-              var cap = document.querySelector('[class*="media-viewer"] [class*="caption"], [class*="MediaViewer"] [class*="Caption"], [class*="media-viewer"] [class*="text-content"], [class*="MediaViewer"] [class*="TextContent"]');
-              var ctxt = cap ? String(cap.innerText || cap.textContent || '').slice(0, 4000) : '';
-              if (stripViewerText(ctxt).length >= 10
-                  && stripViewerText(ctxt).length > stripViewerText(mt).length) {
-                mt = ctxt; curText = ctxt;
-              }
-            } catch (e) {}
-          }
+          // sniff-gear-fix1: viewer caption belongs to the video
+          // the page is playing now; it wins over a tapped/old
+          // intent caption even when the old one is longer.
+          try {
+            var _inViewer = v.closest && v.closest('[class*="media-viewer"], [class*="MediaViewer"]');
+            var cap = document.querySelector('[class*="media-viewer"] [class*="caption"], [class*="MediaViewer"] [class*="Caption"], [class*="media-viewer"] [class*="text-content"], [class*="MediaViewer"] [class*="TextContent"]');
+            var ctxt = cap ? String(cap.innerText || cap.textContent || '').slice(0, 4000) : '';
+            if (stripViewerText(ctxt).length >= 10
+                && (_inViewer || stripViewerText(ctxt).length > stripViewerText(mt).length)) {
+              mt = ctxt; curText = ctxt;
+            }
+          } catch (e) {}
           // sniff-intro-only-fix1: no whole-chat tgMessageText()
           // fallback -- it picks the highest-scored caption in
           // the page, which is routinely a different video.
@@ -697,9 +699,13 @@
         var intent = st.tgIntent;
         var viewer = document.querySelector('[class*="media-viewer"], [class*="MediaViewer"]');
         if ((!intent || (now() - intent.at) > 120000) && !viewer) return false;
+        // sniff-gear-fix1: current web video = the one inside the
+        // media viewer, not the largest bubble video in chat;
+        // intro/duration must follow what the page is playing.
         var vs = document.querySelectorAll('video');
-        var v = null, bestArea = -1;
-        for (var i = 0; i < vs.length; i++) {
+        var v = viewer && viewer.querySelector ? viewer.querySelector('video') : null;
+        var bestArea = -1;
+        if (!v) for (var i = 0; i < vs.length; i++) {
           var r = vs[i].getBoundingClientRect ? vs[i].getBoundingClientRect() : {width:0,height:0};
           var area = r.width * r.height;
           if (area > bestArea) { bestArea = area; v = vs[i]; }

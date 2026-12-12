@@ -1270,12 +1270,46 @@ public class Media3PlayerActivity extends Activity {
     ArrayList<String[]> incoming = parseSniffEps(intent);
     if (incoming.isEmpty()) return;
     if (sniffEps == null) sniffEps = new ArrayList<String[]>();
+    // sniff-episodes-fix3: the sniffed video is the CURRENT one.
+    // A launch whose current row is a different video replaces
+    // the whole 分集 row with that video's current-meta group
+    // and switches to it; earlier episodes do not stay behind.
+    int inIndex = intent.getIntExtra(EXTRA_EP_INDEX, 0);
+    if (inIndex < 0 || inIndex >= incoming.size()) inIndex = 0;
+    String[] inCurrent = incoming.get(inIndex);
+    String[] playingRow = (sniffEpIndex >= 0
+            && sniffEpIndex < sniffEps.size())
+            ? sniffEps.get(sniffEpIndex) : null;
+    if ((playingRow == null || !inCurrent[0].equals(playingRow[0]))
+            && !isCdrmUrl(inCurrent[0])) {
+      sniffEps = incoming;
+      sniffEpIndex = -1;
+      SpiderLog.log("sniff-episodes-fix3 replace current episodes="
+              + sniffEps.size() + " index=" + inIndex);
+      renderSniffEpsRow();
+      playSniffEpisode(inIndex);
+      return;
+    }
     // sniff-episodes-fix2: merge only videos under the meta of
     // the episode now playing; a sniff from another meta (or an
     // earlier one) never joins this 分集 row.
-    String[] currentRow = (sniffEpIndex >= 0
-            && sniffEpIndex < sniffEps.size())
-            ? sniffEps.get(sniffEpIndex) : null;
+    // sniff-episodes-fix3: also drop any stale other-meta rows
+    // this player was opened with.
+    String[] currentRow = playingRow;
+    if (currentRow != null) {
+      int scan = 0;
+      java.util.Iterator<String[]> sit = sniffEps.iterator();
+      while (sit.hasNext()) {
+        String[] oldRow = sit.next();
+        if (!oldRow[0].equals(currentRow[0])
+                && !Media3Sniffer.sameEpisodeMeta(oldRow, currentRow)) {
+          sit.remove();
+          if (scan < sniffEpIndex) sniffEpIndex--;
+        } else {
+          scan++;
+        }
+      }
+    }
     int added = 0;
     int dropped = 0;
     for (String[] row : incoming) {

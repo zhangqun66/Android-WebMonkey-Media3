@@ -1,0 +1,121 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 63e0ff6..2b2e0eb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -1270,12 +1270,46 @@ public class Media3PlayerActivity extends Activity {
+     ArrayList<String[]> incoming = parseSniffEps(intent);
+     if (incoming.isEmpty()) return;
+     if (sniffEps == null) sniffEps = new ArrayList<String[]>();
++    // sniff-episodes-fix3: the sniffed video is the CURRENT one.
++    // A launch whose current row is a different video replaces
++    // the whole 分集 row with that video's current-meta group
++    // and switches to it; earlier episodes do not stay behind.
++    int inIndex = intent.getIntExtra(EXTRA_EP_INDEX, 0);
++    if (inIndex < 0 || inIndex >= incoming.size()) inIndex = 0;
++    String[] inCurrent = incoming.get(inIndex);
++    String[] playingRow = (sniffEpIndex >= 0
++            && sniffEpIndex < sniffEps.size())
++            ? sniffEps.get(sniffEpIndex) : null;
++    if ((playingRow == null || !inCurrent[0].equals(playingRow[0]))
++            && !isCdrmUrl(inCurrent[0])) {
++      sniffEps = incoming;
++      sniffEpIndex = -1;
++      SpiderLog.log("sniff-episodes-fix3 replace current episodes="
++              + sniffEps.size() + " index=" + inIndex);
++      renderSniffEpsRow();
++      playSniffEpisode(inIndex);
++      return;
++    }
+     // sniff-episodes-fix2: merge only videos under the meta of
+     // the episode now playing; a sniff from another meta (or an
+     // earlier one) never joins this 分集 row.
+-    String[] currentRow = (sniffEpIndex >= 0
+-            && sniffEpIndex < sniffEps.size())
+-            ? sniffEps.get(sniffEpIndex) : null;
++    // sniff-episodes-fix3: also drop any stale other-meta rows
++    // this player was opened with.
++    String[] currentRow = playingRow;
++    if (currentRow != null) {
++      int scan = 0;
++      java.util.Iterator<String[]> sit = sniffEps.iterator();
++      while (sit.hasNext()) {
++        String[] oldRow = sit.next();
++        if (!oldRow[0].equals(currentRow[0])
++                && !Media3Sniffer.sameEpisodeMeta(oldRow, currentRow)) {
++          sit.remove();
++          if (scan < sniffEpIndex) sniffEpIndex--;
++        } else {
++          scan++;
++        }
++      }
++    }
+     int added = 0;
+     int dropped = 0;
+     for (String[] row : incoming) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 371bc3c..254dc81 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -138,7 +138,13 @@ public final class Media3Sniffer {
+         state.lastFileUrl = url;
+         state.lastFileTs = now;
+       }
+-      noteList(state, url);
++      // sniff-episodes-fix3: sniffed list is the CURRENT video
++      // (and its same-meta episodes) only. Once a main candidate
++      // exists, bare network-noted urls -- preloads, variants,
++      // earlier videos -- must not pile back into the list.
++      if (state.candidateUrl == null || url.equals(state.candidateUrl)) {
++        noteList(state, url);
++      }
+     }
+   }
+ 
+@@ -188,6 +194,36 @@ public final class Media3Sniffer {
+       state.meta.put(url, new String[]{title == null ? "" : title,
+               keepDesc, source == null ? "" : source,
+               String.valueOf(durMs), keepPoster});
++      // sniff-episodes-fix3: a newly sniffed video replaces the
++      // old ones -- prune list+meta to the current meta only, so
++      // earlier sniffed videos neither stay in the sniff list
++      // nor leak into 分集. Same-meta episodes are kept.
++      String[] cur = new String[]{url, title == null ? "" : title,
++              keepDesc, source == null ? "" : source,
++              String.valueOf(durMs), keepPoster};
++      int droppedOld = 0;
++      java.util.Iterator<String> pit = state.list.iterator();
++      while (pit.hasNext()) {
++        String u = pit.next();
++        if (u.equals(url)) continue;
++        String[] m = state.meta.get(u);
++        String[] row = new String[]{u,
++            m != null && m.length > 0 ? m[0] : "",
++            m != null && m.length > 1 ? m[1] : "",
++            m != null && m.length > 2 ? m[2] : "",
++            m != null && m.length > 3 ? m[3] : "0",
++            m != null && m.length > 4 ? m[4] : ""};
++        if (!sameEpisodeMeta(row, cur)) {
++          pit.remove();
++          state.meta.remove(u);
++          droppedOld++;
++        }
++      }
++      if (droppedOld > 0) {
++        SpiderLog.log("sniff-episodes-fix3 prune old sniffed dropped="
++                + droppedOld + " keep=" + (state.list.size()
++                + (state.list.contains(url) ? 0 : 1)));
++      }
+     }
+     noteCandidate(view, url);
+   }
+@@ -265,7 +301,9 @@ public final class Media3Sniffer {
+                   || commonPrefix(aDesc, bDesc) >= 40)) return true;
+       return false;
+     }
+-    return !aTitle.isEmpty() && aTitle.equals(bTitle);
++    String aBase2 = aTitle.replaceAll("第[0-9]+[集话話]", "").trim();
++    String bBase2 = bTitle.replaceAll("第[0-9]+[集话話]", "").trim();
++    return !aBase2.isEmpty() && aBase2.equals(bBase2);
+   }
+ 
+   // sniff-episodes-fix1: same-page sniffed videos as episodes.

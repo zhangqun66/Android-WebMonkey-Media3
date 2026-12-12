@@ -138,7 +138,13 @@ public final class Media3Sniffer {
         state.lastFileUrl = url;
         state.lastFileTs = now;
       }
-      noteList(state, url);
+      // sniff-episodes-fix3: sniffed list is the CURRENT video
+      // (and its same-meta episodes) only. Once a main candidate
+      // exists, bare network-noted urls -- preloads, variants,
+      // earlier videos -- must not pile back into the list.
+      if (state.candidateUrl == null || url.equals(state.candidateUrl)) {
+        noteList(state, url);
+      }
     }
   }
 
@@ -188,6 +194,36 @@ public final class Media3Sniffer {
       state.meta.put(url, new String[]{title == null ? "" : title,
               keepDesc, source == null ? "" : source,
               String.valueOf(durMs), keepPoster});
+      // sniff-episodes-fix3: a newly sniffed video replaces the
+      // old ones -- prune list+meta to the current meta only, so
+      // earlier sniffed videos neither stay in the sniff list
+      // nor leak into 分集. Same-meta episodes are kept.
+      String[] cur = new String[]{url, title == null ? "" : title,
+              keepDesc, source == null ? "" : source,
+              String.valueOf(durMs), keepPoster};
+      int droppedOld = 0;
+      java.util.Iterator<String> pit = state.list.iterator();
+      while (pit.hasNext()) {
+        String u = pit.next();
+        if (u.equals(url)) continue;
+        String[] m = state.meta.get(u);
+        String[] row = new String[]{u,
+            m != null && m.length > 0 ? m[0] : "",
+            m != null && m.length > 1 ? m[1] : "",
+            m != null && m.length > 2 ? m[2] : "",
+            m != null && m.length > 3 ? m[3] : "0",
+            m != null && m.length > 4 ? m[4] : ""};
+        if (!sameEpisodeMeta(row, cur)) {
+          pit.remove();
+          state.meta.remove(u);
+          droppedOld++;
+        }
+      }
+      if (droppedOld > 0) {
+        SpiderLog.log("sniff-episodes-fix3 prune old sniffed dropped="
+                + droppedOld + " keep=" + (state.list.size()
+                + (state.list.contains(url) ? 0 : 1)));
+      }
     }
     noteCandidate(view, url);
   }
@@ -265,7 +301,9 @@ public final class Media3Sniffer {
                   || commonPrefix(aDesc, bDesc) >= 40)) return true;
       return false;
     }
-    return !aTitle.isEmpty() && aTitle.equals(bTitle);
+    String aBase2 = aTitle.replaceAll("第[0-9]+[集话話]", "").trim();
+    String bBase2 = bTitle.replaceAll("第[0-9]+[集话話]", "").trim();
+    return !aBase2.isEmpty() && aBase2.equals(bBase2);
   }
 
   // sniff-episodes-fix1: same-page sniffed videos as episodes.

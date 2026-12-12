@@ -71,6 +71,14 @@ public final class TgStreamRelay {
   private static final ConcurrentHashMap<Integer, Pending> PENDING =
           new ConcurrentHashMap<Integer, Pending>();
   private static final AtomicInteger SEQ = new AtomicInteger(1);
+  // sniff-direct-fix4: cap concurrent page-bridge fetches.
+  // Warm + prefetch + extractor head/tail in parallel (and
+  // several sessions after rapid taps) overloaded the TG
+  // service worker: fetches timed out with empty error and
+  // retries piled more on. Two in flight keeps head+tail
+  // parallel without flooding the page.
+  private static final java.util.concurrent.Semaphore FETCH_GATE =
+          new java.util.concurrent.Semaphore(2, true);
 
   private TgStreamRelay() {}
 
@@ -399,7 +407,15 @@ public final class TgStreamRelay {
       if (hit != null) return hit;
       s.inFlight.add(Long.valueOf(chunkStart));
     }
+    boolean gated = false;
     try {
+      try {
+        gated = FETCH_GATE.tryAcquire(25, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return null;
+      }
+      if (!gated) return null;
       WebView page = s.pageRef.get();
       if (page == null) return null;
       long fetchEnd = chunkStart + CHUNK - 1;
@@ -459,6 +475,7 @@ public final class TgStreamRelay {
       }
       return body;
     } finally {
+      if (gated) FETCH_GATE.release();
       synchronized (s.cache) {
         s.inFlight.remove(Long.valueOf(chunkStart));
         s.cache.notifyAll();
@@ -496,17 +513,25 @@ public final class TgStreamRelay {
     } catch (Throwable e) {
       quoted = "\"\"";
     }
+    // sniff-direct-fix4: abort a stuck page fetch at 18s.
+    // Before, the Java latch timed out at 25s but the fetch
+    // kept running in the page, so every retry stacked another
+    // zombie fetch on the service worker.
     return "(function(){var api=window.WebMonkeyMedia3;if(!api||!api.tgChunk)return;"
-            + "fetch(" + quoted + ",{method:'GET',credentials:'include',"
-            + "headers:{Range:'bytes=" + start + "-" + end + "'}})"
+            + "var ctl=(typeof AbortController!=='undefined')?new AbortController():null;"
+            + "var tm=ctl?setTimeout(function(){try{ctl.abort();}catch(_){}},18000):0;"
+            + "var opt={method:'GET',credentials:'include',"
+            + "headers:{Range:'bytes=" + start + "-" + end + "'}};"
+            + "if(ctl)opt.signal=ctl.signal;"
+            + "fetch(" + quoted + ",opt)"
             + ".then(function(res){var cr=res.headers.get('Content-Range')||'';"
             + "var ct=(res.headers.get('Content-Type')||'').split(';')[0];"
-            + "return res.arrayBuffer().then(function(buf){"
+            + "return res.arrayBuffer().then(function(buf){clearTimeout(tm);"
             + "var bytes=new Uint8Array(buf);var bin='';var CH=32768;"
             + "for(var i=0;i<bytes.length;i+=CH){"
             + "bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));}"
             + "api.tgChunk(" + reqId + ",res.status,cr,ct,btoa(bin));});})"
-            + ".catch(function(e){try{api.tgError(" + reqId
+            + ".catch(function(e){clearTimeout(tm);try{api.tgError(" + reqId
             + ",String(e&&e.message||e));}catch(_){}});})();";
   }
 }

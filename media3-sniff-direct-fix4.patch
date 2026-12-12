@@ -1,0 +1,120 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index 35bd359..ee01030 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -71,6 +71,14 @@ public final class TgStreamRelay {
+   private static final ConcurrentHashMap<Integer, Pending> PENDING =
+           new ConcurrentHashMap<Integer, Pending>();
+   private static final AtomicInteger SEQ = new AtomicInteger(1);
++  // sniff-direct-fix4: cap concurrent page-bridge fetches.
++  // Warm + prefetch + extractor head/tail in parallel (and
++  // several sessions after rapid taps) overloaded the TG
++  // service worker: fetches timed out with empty error and
++  // retries piled more on. Two in flight keeps head+tail
++  // parallel without flooding the page.
++  private static final java.util.concurrent.Semaphore FETCH_GATE =
++          new java.util.concurrent.Semaphore(2, true);
+ 
+   private TgStreamRelay() {}
+ 
+@@ -399,7 +407,15 @@ public final class TgStreamRelay {
+       if (hit != null) return hit;
+       s.inFlight.add(Long.valueOf(chunkStart));
+     }
++    boolean gated = false;
+     try {
++      try {
++        gated = FETCH_GATE.tryAcquire(25, TimeUnit.SECONDS);
++      } catch (InterruptedException e) {
++        Thread.currentThread().interrupt();
++        return null;
++      }
++      if (!gated) return null;
+       WebView page = s.pageRef.get();
+       if (page == null) return null;
+       long fetchEnd = chunkStart + CHUNK - 1;
+@@ -459,6 +475,7 @@ public final class TgStreamRelay {
+       }
+       return body;
+     } finally {
++      if (gated) FETCH_GATE.release();
+       synchronized (s.cache) {
+         s.inFlight.remove(Long.valueOf(chunkStart));
+         s.cache.notifyAll();
+@@ -496,17 +513,25 @@ public final class TgStreamRelay {
+     } catch (Throwable e) {
+       quoted = "\"\"";
+     }
++    // sniff-direct-fix4: abort a stuck page fetch at 18s.
++    // Before, the Java latch timed out at 25s but the fetch
++    // kept running in the page, so every retry stacked another
++    // zombie fetch on the service worker.
+     return "(function(){var api=window.WebMonkeyMedia3;if(!api||!api.tgChunk)return;"
+-            + "fetch(" + quoted + ",{method:'GET',credentials:'include',"
+-            + "headers:{Range:'bytes=" + start + "-" + end + "'}})"
++            + "var ctl=(typeof AbortController!=='undefined')?new AbortController():null;"
++            + "var tm=ctl?setTimeout(function(){try{ctl.abort();}catch(_){}},18000):0;"
++            + "var opt={method:'GET',credentials:'include',"
++            + "headers:{Range:'bytes=" + start + "-" + end + "'}};"
++            + "if(ctl)opt.signal=ctl.signal;"
++            + "fetch(" + quoted + ",opt)"
+             + ".then(function(res){var cr=res.headers.get('Content-Range')||'';"
+             + "var ct=(res.headers.get('Content-Type')||'').split(';')[0];"
+-            + "return res.arrayBuffer().then(function(buf){"
++            + "return res.arrayBuffer().then(function(buf){clearTimeout(tm);"
+             + "var bytes=new Uint8Array(buf);var bin='';var CH=32768;"
+             + "for(var i=0;i<bytes.length;i+=CH){"
+             + "bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));}"
+             + "api.tgChunk(" + reqId + ",res.status,cr,ct,btoa(bin));});})"
+-            + ".catch(function(e){try{api.tgError(" + reqId
++            + ".catch(function(e){clearTimeout(tm);try{api.tgError(" + reqId
+             + ",String(e&&e.message||e));}catch(_){}});})();";
+   }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index c4cf120..8f432d3 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -487,19 +487,38 @@
+         // re-notify for 120s, so direct never recovered). The
+         // 2.5s pending timer already coalesces rapid taps and
+         // the per-url check above stops relaunching the same one.
++        // sniff-direct-fix4: a fixed 2.5s delay is not proof the
++        // TG service worker is serving ranges yet. Launching
++        // while the page video is still spinning (readyState 0,
++        // currentTime 0) made relay fetches time out / fail,
++        // while list play later worked. Wait until the page
++        // video itself has data (or ~15s cap), latest tap wins.
++        if (!st.directPending || st.directPending.payload.url !== payload.url) {
++          st.directTries = 0;
++        }
+         st.directPending = { payload: payload, v: v };
+         if (st.directTimer) return true;
+-        st.directTimer = setTimeout(function () {
++        var directTick = function () {
+           st.directTimer = null;
+-          var pend = st.directPending; st.directPending = null;
+-          if (!pend || !directOn()) return;
++          var pend = st.directPending;
++          if (!pend || !directOn()) { st.directPending = null; return; }
++          var pv = pend.v;
++          var ready = !pv || (pv.readyState >= 2)
++            || ((pv.currentTime || 0) > 0.5)
++            || (pend.payload.dur > 0);
++          if (!ready && (st.directTries = (st.directTries || 0) + 1) < 15) {
++            st.directTimer = setTimeout(directTick, 1000);
++            return;
++          }
++          st.directPending = null;
+           var r = '';
+           try { r = api.play ? api.play(JSON.stringify(pend.payload)) : ''; } catch (e) {}
+           if (r !== 'ok') return;
+           st.directLaunched[pend.payload.url] = now();
+           st.directLastAt = now();
+           try { if (pend.v) pend.v.muted = true; } catch (e) {}
+-        }, 2500);
++        };
++        st.directTimer = setTimeout(directTick, 2500);
+         return true;
+       } catch (e) { return false; }
+     }

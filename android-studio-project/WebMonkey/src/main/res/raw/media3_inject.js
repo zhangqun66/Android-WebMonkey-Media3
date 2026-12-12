@@ -487,19 +487,38 @@
         // re-notify for 120s, so direct never recovered). The
         // 2.5s pending timer already coalesces rapid taps and
         // the per-url check above stops relaunching the same one.
+        // sniff-direct-fix4: a fixed 2.5s delay is not proof the
+        // TG service worker is serving ranges yet. Launching
+        // while the page video is still spinning (readyState 0,
+        // currentTime 0) made relay fetches time out / fail,
+        // while list play later worked. Wait until the page
+        // video itself has data (or ~15s cap), latest tap wins.
+        if (!st.directPending || st.directPending.payload.url !== payload.url) {
+          st.directTries = 0;
+        }
         st.directPending = { payload: payload, v: v };
         if (st.directTimer) return true;
-        st.directTimer = setTimeout(function () {
+        var directTick = function () {
           st.directTimer = null;
-          var pend = st.directPending; st.directPending = null;
-          if (!pend || !directOn()) return;
+          var pend = st.directPending;
+          if (!pend || !directOn()) { st.directPending = null; return; }
+          var pv = pend.v;
+          var ready = !pv || (pv.readyState >= 2)
+            || ((pv.currentTime || 0) > 0.5)
+            || (pend.payload.dur > 0);
+          if (!ready && (st.directTries = (st.directTries || 0) + 1) < 15) {
+            st.directTimer = setTimeout(directTick, 1000);
+            return;
+          }
+          st.directPending = null;
           var r = '';
           try { r = api.play ? api.play(JSON.stringify(pend.payload)) : ''; } catch (e) {}
           if (r !== 'ok') return;
           st.directLaunched[pend.payload.url] = now();
           st.directLastAt = now();
           try { if (pend.v) pend.v.muted = true; } catch (e) {}
-        }, 2500);
+        };
+        st.directTimer = setTimeout(directTick, 2500);
         return true;
       } catch (e) { return false; }
     }

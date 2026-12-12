@@ -218,9 +218,53 @@
         if (_new) { try { setTimeout(function () { tgTakeover(); }, 0); } catch (e) {} }
         return;
       }
+      // sniff-fix6: HLS-type TG video spinning in web: only the
+      // hls/<enc> playlist request ever appears, no /stream/ and
+      // no hls_stream segment until hls.js parses it, so waiting
+      // url=false forever. Fetch the playlist in page context
+      // (SW serves it), pull the hls_stream whole-file address
+      // out and remember that; relay range-fetches it as before.
+      if (isTg && u.indexOf('/hls/') >= 0) { resolveHls(u); return; }
       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
       while (st.net.length > 16) st.net.shift();
+    }
+
+    // sniff-fix6: see remember() hls/ branch. Async, deduped per
+    // playlist for 15s, never blocks stream-type sniffing.
+    function resolveHls(u) {
+      try {
+        st.tgHlsAt = st.tgHlsAt || {};
+        if (st.tgHlsAt[u] && (now() - st.tgHlsAt[u]) < 15000) return;
+        st.tgHlsAt[u] = now();
+        var ctl = null, timer = 0;
+        try { ctl = new AbortController(); timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 20000); } catch (e) {}
+        fetch(u, ctl ? { signal: ctl.signal } : undefined).then(function (r) {
+          return r && r.ok ? r.text() : '';
+        }).then(function (txt) {
+          try { if (timer) clearTimeout(timer); } catch (e) {}
+          if (!txt) return;
+          var lines = String(txt).split(/\r?\n/);
+          for (var i = 0; i < lines.length; i++) {
+            var ln = lines[i].trim();
+            if (!ln || ln.charAt(0) === '#') continue;
+            var seg = ln;
+            try { seg = new URL(ln, u).href; } catch (e) {}
+            if (seg.indexOf('/hls_stream/') >= 0 || seg.indexOf('/stream/') >= 0) {
+              try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 hls resolved seg=true'); } catch (e) {}
+              remember(seg);
+              return;
+            }
+            if (seg.indexOf('/hls/') >= 0 || seg.indexOf('hls_quality') >= 0) {
+              resolveHls(seg); return;
+            }
+          }
+          try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 hls resolved seg=false lines=' + lines.length); } catch (e) {}
+        }).catch(function (e) {
+          try { if (timer) clearTimeout(timer); } catch (e2) {}
+          try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 hls resolve fail'); } catch (e2) {}
+        });
+      } catch (e) {}
     }
 
     // tg-takeover-fix2: early takeover grabbed the blob: src before
@@ -252,7 +296,12 @@
         }
         for (var i = es.length - 1; i >= 0; i--) {
           var u = es[i] && es[i].name;
-          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) continue;
+          // sniff-fix6: hls/ playlist entry counts too (remember
+          // resolves it to the hls_stream address); without this
+          // an HLS video whose playlist bypassed fetch/XHR hooks
+          // was never seen while the web viewer spun.
+          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0
+              && u.indexOf('/hls/') < 0)) continue;
           if (_fresh && st.tgExcludeDoc && tgDocId(u) === st.tgExcludeDoc) continue;
           if (_fresh && es[i].startTime && performance.timeOrigin
               && (performance.timeOrigin + es[i].startTime) < st.tgIntent.at - 2000) continue;
@@ -1038,7 +1087,30 @@
           if (intent && (now() - intent.at) < 120000
               && (now() - (st._diagAt || 0)) > 5000) {
             st._diagAt = now();
-            try { if (api.sniffDiag) api.sniffDiag('waiting url=' + !!url + ' excl=' + !!st.tgExcludeDoc + ' viewer=' + !!viewer); } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 waiting url=' + !!url + ' excl=' + !!st.tgExcludeDoc + ' viewer=' + !!viewer + ' videos=' + vs.length); } catch (e) {}
+          }
+          // sniff-fix6: web spinning, no stream address yet and
+          // no viewer: nudge the tapped message's own video to
+          // start (muted, not paused) so TG/SW issues the stream
+          // request we sniff. At most once per 6s per tap; page
+          // playback itself is not stopped or replaced here.
+          if (intent && (now() - intent.at) < 120000
+              && (now() - (st._kickAt || 0)) > 6000) {
+            st._kickAt = now();
+            try {
+              var kv = null;
+              if (intent.mid) {
+                var km = document.querySelector('[data-mid="' + intent.mid + '"]');
+                if (km && km.querySelector) kv = km.querySelector('video');
+              }
+              if (!kv) kv = v;
+              if (kv && kv.paused) {
+                kv.muted = true;
+                var kp = kv.play && kv.play();
+                if (kp && kp.catch) kp.catch(function () {});
+                try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 kick page video'); } catch (e) {}
+              }
+            } catch (e) {}
           }
           return false;
         }

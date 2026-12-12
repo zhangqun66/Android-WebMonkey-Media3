@@ -222,6 +222,44 @@ public final class Media3Sniffer {
     }
   }
 
+  // sniff-eps-display-fix1: read-only snapshot of the sniff list
+  // exactly as it stands, for the player 分集 row display only.
+  // No add/remove/prune/filter here: what the sniff list shows is
+  // what 分集 shows, in the same order. Rows are
+  // [url,title,desc,source,durMs,poster] from stored meta; the
+  // launching payload only fills the current row's display text.
+  public static ArrayList<String[]> episodeSnapshot(WebView view,
+      String currentUrl, String title, String desc, String source,
+      long durMs, String poster) {
+    ArrayList<String[]> out = new ArrayList<String[]>();
+    for (String u : list(view)) {
+      String[] m = metaFor(view, u);
+      String[] row = new String[]{u,
+          m != null && m.length > 0 ? m[0] : "",
+          m != null && m.length > 1 ? m[1] : "",
+          m != null && m.length > 2 ? m[2] : "",
+          m != null && m.length > 3 ? m[3] : "0",
+          m != null && m.length > 4 ? m[4] : ""};
+      if (u.equals(currentUrl)) {
+        if (title != null && !title.isEmpty()) row[1] = title;
+        if (desc != null && !desc.isEmpty()) row[2] = desc;
+        if (source != null && !source.isEmpty()) row[3] = source;
+        if (durMs > 0L) row[4] = String.valueOf(durMs);
+        if (poster != null && !poster.isEmpty()) row[5] = poster;
+      }
+      out.add(row);
+    }
+    return out;
+  }
+
+  public static int episodeIndex(ArrayList<String[]> eps, String url) {
+    if (eps == null || url == null) return -1;
+    for (int i = 0; i < eps.size(); i++) {
+      if (url.equals(eps.get(i)[0])) return i;
+    }
+    return -1;
+  }
+
   /** newest usable media URL for this tab, manifests first */
   public static String recent(WebView view) {
     synchronized (states) {

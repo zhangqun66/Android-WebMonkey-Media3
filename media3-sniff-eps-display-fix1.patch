@@ -1,0 +1,395 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 6164724..6dca155 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2422,8 +2422,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     if (title == null || title.isEmpty()) {
+       try { title = webViewGm.getTitle(); } catch (Exception ignored) {}
+     }
++    // sniff-eps-display-fix1: sniff list as-is becomes the player
++    // 分集 row display; list/sniff logic itself untouched.
++    java.util.ArrayList<String[]> sniffEps = Media3Sniffer.episodeSnapshot(
++            cur == null ? null : cur.webView, mediaUrl, title, desc, source, durMs, poster);
+     boolean started = Media3Launcher.launch(this, playUrl, pageUrl, ua, cookie,
+-            title, poster, 0L, desc, source, durMs);
++            title, poster, 0L, desc, source, durMs,
++            sniffEps, Media3Sniffer.episodeIndex(sniffEps, mediaUrl));
+     if (!started) {
+       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index a5f7f84..a1f6339 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -108,6 +108,12 @@ public final class Media3Bridge {
+       return "bad-payload";
+     }
+ 
++    // sniff-eps-display-fix1: snapshot the sniff list as-is for
++    // the player 分集 row display; notify/sniff logic untouched.
++    final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
++            webView, url, title, desc, source, duration, poster);
++    final int epIndex = Media3Sniffer.episodeIndex(eps, url);
++
+     // tg-stream-fix1: TG src is blob:/service-worker only the page
+     // can read; relay Range fetches through the local proxy.
+     if (TgStreamRelay.isTelegramPage(page)) {
+@@ -116,7 +122,7 @@ public final class Media3Bridge {
+       activity.runOnUiThread(new Runnable() {
+         @Override
+         public void run() {
+-          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration);
++          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
+           if (!started) {
+             Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
+           }
+@@ -132,7 +138,7 @@ public final class Media3Bridge {
+     activity.runOnUiThread(new Runnable() {
+       @Override
+       public void run() {
+-        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration);
++        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
+         if (!started) {
+           Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
+         }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+index 5d886be..edbc888 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Launcher.java
+@@ -29,6 +29,20 @@ public final class Media3Launcher {
+                                String ua, String cookie, String title,
+                                String poster, long positionMs,
+                                String desc, String source, long durationMs) {
++    return launch(activity, mediaUrl, pageUrl, ua, cookie, title, poster,
++            positionMs, desc, source, durationMs, null, -1);
++  }
++
++  // sniff-eps-display-fix1: eps rows [url,title,desc,source,durMs,
++  // poster] are a read-only snapshot of the sniff list at launch;
++  // the player only displays them as a 分集 row. Launch flags and
++  // every existing extra stay exactly as before (no SINGLE_TOP,
++  // no merge, no rotation change).
++  public static boolean launch(Activity activity, String mediaUrl, String pageUrl,
++                               String ua, String cookie, String title,
++                               String poster, long positionMs,
++                               String desc, String source, long durationMs,
++                               java.util.ArrayList<String[]> eps, int epIndex) {
+     if (activity == null) return false;
+ 
+     String url = (mediaUrl == null) ? "" : mediaUrl.trim();
+@@ -47,6 +61,31 @@ public final class Media3Launcher {
+       intent.putExtra(Media3PlayerActivity.EXTRA_DESC, desc);
+       intent.putExtra(Media3PlayerActivity.EXTRA_SOURCE, source);
+       intent.putExtra(Media3PlayerActivity.EXTRA_DURATION, durationMs);
++      if (eps != null && eps.size() > 1) {
++        java.util.ArrayList<String> urls = new java.util.ArrayList<String>();
++        java.util.ArrayList<String> titles = new java.util.ArrayList<String>();
++        java.util.ArrayList<String> descs = new java.util.ArrayList<String>();
++        java.util.ArrayList<String> sources = new java.util.ArrayList<String>();
++        java.util.ArrayList<String> posters = new java.util.ArrayList<String>();
++        long[] durs = new long[eps.size()];
++        for (int i = 0; i < eps.size(); i++) {
++          String[] r = eps.get(i);
++          urls.add(r.length > 0 ? r[0] : "");
++          titles.add(r.length > 1 ? r[1] : "");
++          descs.add(r.length > 2 ? r[2] : "");
++          sources.add(r.length > 3 ? r[3] : "");
++          try { durs[i] = Long.parseLong(r.length > 4 ? r[4] : "0"); }
++          catch (Exception ignored) { durs[i] = 0L; }
++          posters.add(r.length > 5 ? r[5] : "");
++        }
++        intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_URLS, urls);
++        intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_TITLES, titles);
++        intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_DESCS, descs);
++        intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_SOURCES, sources);
++        intent.putStringArrayListExtra(Media3PlayerActivity.EXTRA_EP_POSTERS, posters);
++        intent.putExtra(Media3PlayerActivity.EXTRA_EP_DURS, durs);
++        intent.putExtra(Media3PlayerActivity.EXTRA_EP_INDEX, epIndex);
++      }
+       activity.startActivity(intent);
+       return true;
+     } catch (Exception e) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 252808f..89482a0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -92,6 +92,14 @@ public class Media3PlayerActivity extends Activity {
+   public static final String EXTRA_DURATION       = "media3.duration";
+   public static final String EXTRA_DESC           = "media3.desc";
+   public static final String EXTRA_SOURCE         = "media3.source";
++  // sniff-eps-display-fix1: sniff-list snapshot rows for 分集 display
++  public static final String EXTRA_EP_URLS        = "media3.ep_urls";
++  public static final String EXTRA_EP_TITLES      = "media3.ep_titles";
++  public static final String EXTRA_EP_DESCS       = "media3.ep_descs";
++  public static final String EXTRA_EP_SOURCES     = "media3.ep_sources";
++  public static final String EXTRA_EP_POSTERS     = "media3.ep_posters";
++  public static final String EXTRA_EP_DURS        = "media3.ep_durs";
++  public static final String EXTRA_EP_INDEX       = "media3.ep_index";
+ 
+   // 蜘蛛播放页交过来时带的集信息（和 SpiderMpvPlayerActivity 收的 key 同名），
+   // 用来在“用 mpv 播放”时原样交回去。不是从蜘蛛来的就没有这些 extra。
+@@ -222,6 +230,12 @@ public class Media3PlayerActivity extends Activity {
+   private HorizontalScrollView epsScroll;
+   private LinearLayout epsRow;
+   private ArrayList<SpiderHelper.Episode> epsList;
++  // sniff-eps-display-fix1: sniffed 分集 display rows
++  // [url,title,desc,source,durMs,poster], snapshot at launch only
++  private ArrayList<String[]> sniffEps;
++  private int sniffEpIndex = -1;
++  private TextView sniffIntroView;
++  private LinearLayout sniffEpsRowView;
+ 
+   @Override
+   protected void onCreate(Bundle savedInstanceState) {
+@@ -246,6 +260,13 @@ public class Media3PlayerActivity extends Activity {
+     String spiderEpUrl = getIntent().getStringExtra(EXTRA_SPIDER_EPURL);
+     fromSpider = spiderSiteKey != null && !spiderSiteKey.isEmpty()
+             && spiderEpUrl != null && !spiderEpUrl.isEmpty();
++    sniffEps = parseSniffEps(getIntent());
++    sniffEpIndex = getIntent().getIntExtra(EXTRA_EP_INDEX, -1);
++    if (sniffEpIndex < -1 || sniffEpIndex >= sniffEps.size()) sniffEpIndex = -1;
++    if (!fromSpider && sniffEps.size() > 1) {
++      SpiderLog.log("sniff-eps-display-fix1 episodes=" + sniffEps.size()
++              + " index=" + sniffEpIndex);
++    }
+ 
+     if (savedInstanceState != null) {
+       startPositionMs = Math.max(startPositionMs, savedInstanceState.getLong(STATE_POSITION, 0L));
+@@ -474,6 +495,58 @@ public class Media3PlayerActivity extends Activity {
+     infoLineView.setText("Media3 · 等待起播");
+     infoArea.addView(infoLineView);
+ 
++    // sniff-eps-display-fix1: 分集 row = sniff list snapshot as-is,
++    // above intro. Display + tap-to-switch only; nothing here
++    // feeds back into sniffing, direct launch or the relay.
++    if (!fromSpider && sniffEps != null && sniffEps.size() > 1) {
++      LinearLayout epsHeadRow = new LinearLayout(this);
++      epsHeadRow.setOrientation(LinearLayout.VERTICAL);
++      epsHeadRow.setPadding(dp(16), dp(10), dp(16), dp(4));
++      TextView epsHead = new TextView(this);
++      epsHead.setText("分集 (" + sniffEps.size() + ")");
++      epsHead.setTextColor(Color.WHITE);
++      epsHead.setTextSize(15f);
++      epsHead.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
++      epsHead.setPadding(0, 0, 0, dp(8));
++      epsHeadRow.addView(epsHead);
++      HorizontalScrollView epsScrollView = new HorizontalScrollView(this);
++      epsScrollView.setHorizontalScrollBarEnabled(false);
++      LinearLayout row = new LinearLayout(this);
++      row.setOrientation(LinearLayout.HORIZONTAL);
++      sniffEpsRowView = row;
++      for (int i = 0; i < sniffEps.size(); i++) {
++        final int idx = i;
++        String name = sniffEps.get(i)[1];
++        if (name == null || name.trim().isEmpty()) name = "视频" + (i + 1);
++        name = name.trim();
++        if (name.length() > 14) name = name.substring(0, 14) + "…";
++        Button b = new Button(this);
++        b.setText((i + 1) + ". " + name);
++        b.setTextSize(13f);
++        b.setAllCaps(false);
++        b.setMinWidth(dp(56));
++        b.setPadding(dp(10), dp(6), dp(10), dp(6));
++        b.setMaxLines(1);
++        b.setEllipsize(TextUtils.TruncateAt.END);
++        b.setBackgroundColor(idx == sniffEpIndex ? 0xFF2E6BFF : 0xFF222222);
++        b.setTextColor(Color.WHITE);
++        b.setTag(Integer.valueOf(idx));
++        b.setOnClickListener(new View.OnClickListener() {
++          @Override public void onClick(View v) { playSniffEpisode(idx); }
++        });
++        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++          ViewGroup.LayoutParams.WRAP_CONTENT,
++          ViewGroup.LayoutParams.WRAP_CONTENT);
++        if (i > 0) lp.leftMargin = dp(8);
++        row.addView(b, lp);
++      }
++      epsScrollView.addView(row, new ViewGroup.LayoutParams(
++        ViewGroup.LayoutParams.WRAP_CONTENT,
++        ViewGroup.LayoutParams.WRAP_CONTENT));
++      epsHeadRow.addView(epsScrollView);
++      infoArea.addView(epsHeadRow);
++    }
++
+     // sniff-detail-ui-fix1: intro card like spider detail synopsis
+     if (!fromSpider) {
+       TextView introHead = new TextView(this);
+@@ -485,6 +558,7 @@ public class Media3PlayerActivity extends Activity {
+       infoArea.addView(introHead);
+       String introDesc = getIntent().getStringExtra(EXTRA_DESC);
+       final TextView introView = new TextView(this);
++      sniffIntroView = introView;
+       introView.setText(introDesc != null && !introDesc.trim().isEmpty()
+           ? introDesc.trim() : "暂无简介");
+       introView.setTextColor(0xFFCCCCCC);
+@@ -1187,6 +1261,94 @@ public class Media3PlayerActivity extends Activity {
+     sb.append(v);
+   }
+ 
++  // sniff-eps-display-fix1: parse 分集 snapshot extras into rows.
++  private ArrayList<String[]> parseSniffEps(Intent in) {
++    ArrayList<String[]> out = new ArrayList<String[]>();
++    try {
++      ArrayList<String> urls = in.getStringArrayListExtra(EXTRA_EP_URLS);
++      if (urls == null) return out;
++      ArrayList<String> titles = in.getStringArrayListExtra(EXTRA_EP_TITLES);
++      ArrayList<String> descs = in.getStringArrayListExtra(EXTRA_EP_DESCS);
++      ArrayList<String> sources = in.getStringArrayListExtra(EXTRA_EP_SOURCES);
++      ArrayList<String> posters = in.getStringArrayListExtra(EXTRA_EP_POSTERS);
++      long[] durs = in.getLongArrayExtra(EXTRA_EP_DURS);
++      for (int i = 0; i < urls.size(); i++) {
++        String u = urls.get(i);
++        if (u == null || u.isEmpty()) continue;
++        out.add(new String[]{u,
++            titles != null && i < titles.size() && titles.get(i) != null ? titles.get(i) : "",
++            descs != null && i < descs.size() && descs.get(i) != null ? descs.get(i) : "",
++            sources != null && i < sources.size() && sources.get(i) != null ? sources.get(i) : "",
++            String.valueOf(durs != null && i < durs.length ? durs[i] : 0L),
++            posters != null && i < posters.size() && posters.get(i) != null ? posters.get(i) : ""});
++      }
++    } catch (Throwable ignored) {}
++    return out;
++  }
++
++  // sniff-eps-display-fix1: tap a 分集 row switches in this player
++  // through the same release/init path existing retries use. No
++  // auto-next, no merge: rows never change after launch.
++  private void playSniffEpisode(int index) {
++    if (fromSpider || sniffEps == null) return;
++    if (index < 0 || index >= sniffEps.size() || index == sniffEpIndex) return;
++    String[] row = sniffEps.get(index);
++    String raw = row[0];
++    if (raw == null || raw.isEmpty()) return;
++    if (isCdrmUrl(raw)) {
++      Toast.makeText(this, "央视加密流，只能在网页里播放", Toast.LENGTH_LONG).show();
++      return;
++    }
++    String playUrl = raw;
++    String referer = getIntent().getStringExtra(EXTRA_REFERER);
++    if (raw.startsWith("blob:") || raw.contains("stream/")
++            || TgStreamRelay.isTelegramPage(referer)) {
++      playUrl = TgStreamRelay.registerFromActive(raw);
++      if (playUrl == null) {
++        Toast.makeText(this, "换集失败：网页已关闭，回网页重新点播",
++                Toast.LENGTH_LONG).show();
++        return;
++      }
++    } else if (!(raw.startsWith("http://") || raw.startsWith("https://"))) {
++      Toast.makeText(this, "换集失败：地址不支持", Toast.LENGTH_SHORT).show();
++      return;
++    }
++    sniffEpIndex = index;
++    mediaUrl = playUrl;
++    mimeType = null;
++    decoderRetried = false;
++    hardwareFallback = false;
++    preferSoftwareDecoder = false;
++    mpvFallbackDone = false;
++    firstFrameRendered = false;
++    tgRetryCount = 0;
++    String newTitle = row[1] != null && !row[1].trim().isEmpty()
++            ? row[1].trim() : "视频" + (index + 1);
++    if (titleView != null) titleView.setText(newTitle);
++    if (sniffIntroView != null) {
++      sniffIntroView.setText(row[2] != null && !row[2].trim().isEmpty()
++              ? row[2].trim() : "暂无简介");
++      sniffIntroView.setMaxLines(6);
++      sniffIntroView.setEllipsize(TextUtils.TruncateAt.END);
++    }
++    if (infoLineView != null) infoLineView.setText("Media3 · 等待起播");
++    getIntent().putExtra(EXTRA_TITLE, newTitle);
++    getIntent().putExtra(EXTRA_DESC, row[2]);
++    getIntent().putExtra(EXTRA_SOURCE, row[3]);
++    getIntent().putExtra(EXTRA_POSTER, row[5]);
++    if (sniffEpsRowView != null) {
++      for (int i = 0; i < sniffEpsRowView.getChildCount(); i++) {
++        sniffEpsRowView.getChildAt(i).setBackgroundColor(
++            i == sniffEpIndex ? 0xFF2E6BFF : 0xFF222222);
++      }
++    }
++    SpiderLog.log("sniff-eps-display-fix1 switch index=" + index
++            + " episodes=" + sniffEps.size());
++    releasePlayer();
++    startPositionMs = 0L;
++    initPlayer();
++  }
++
+   /** 画选集那排按钮：当前集高亮（蓝底白字），别的集灰底白字；点一下换集。 */
+   private void renderEpsRow() {
+     if (epsRow == null || epsList == null || epsList.isEmpty()) return;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 96fcbf6..b73dee6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -222,6 +222,44 @@ public final class Media3Sniffer {
+     }
+   }
+ 
++  // sniff-eps-display-fix1: read-only snapshot of the sniff list
++  // exactly as it stands, for the player 分集 row display only.
++  // No add/remove/prune/filter here: what the sniff list shows is
++  // what 分集 shows, in the same order. Rows are
++  // [url,title,desc,source,durMs,poster] from stored meta; the
++  // launching payload only fills the current row's display text.
++  public static ArrayList<String[]> episodeSnapshot(WebView view,
++      String currentUrl, String title, String desc, String source,
++      long durMs, String poster) {
++    ArrayList<String[]> out = new ArrayList<String[]>();
++    for (String u : list(view)) {
++      String[] m = metaFor(view, u);
++      String[] row = new String[]{u,
++          m != null && m.length > 0 ? m[0] : "",
++          m != null && m.length > 1 ? m[1] : "",
++          m != null && m.length > 2 ? m[2] : "",
++          m != null && m.length > 3 ? m[3] : "0",
++          m != null && m.length > 4 ? m[4] : ""};
++      if (u.equals(currentUrl)) {
++        if (title != null && !title.isEmpty()) row[1] = title;
++        if (desc != null && !desc.isEmpty()) row[2] = desc;
++        if (source != null && !source.isEmpty()) row[3] = source;
++        if (durMs > 0L) row[4] = String.valueOf(durMs);
++        if (poster != null && !poster.isEmpty()) row[5] = poster;
++      }
++      out.add(row);
++    }
++    return out;
++  }
++
++  public static int episodeIndex(ArrayList<String[]> eps, String url) {
++    if (eps == null || url == null) return -1;
++    for (int i = 0; i < eps.size(); i++) {
++      if (url.equals(eps.get(i)[0])) return i;
++    }
++    return -1;
++  }
++
+   /** newest usable media URL for this tab, manifests first */
+   public static String recent(WebView view) {
+     synchronized (states) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index 2f4189a..94e6e25 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -160,6 +160,22 @@ public final class TgStreamRelay {
+     return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";
+   }
+ 
++  // sniff-eps-display-fix1: player tapping a 分集 row has no
++  // WebView; reuse the page a live session already holds to
++  // register that row through the existing register() path.
++  // Additive only: existing register/serve/fetch paths unchanged.
++  public static String registerFromActive(String url) {
++    for (Session s : SESSIONS.values()) {
++      WebView page = s.pageRef == null ? null : s.pageRef.get();
++      if (page != null) {
++        SpiderLog.log("sniff-eps-display-fix1 register episode via active page");
++        return register(page, url);
++      }
++    }
++    SpiderLog.log("sniff-eps-display-fix1 register fail no active page");
++    return null;
++  }
++
+   public static boolean isActive() {
+     long now = System.currentTimeMillis();
+     for (Session s : SESSIONS.values()) {

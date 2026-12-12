@@ -160,6 +160,22 @@ public final class TgStreamRelay {
     return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";
   }
 
+  // sniff-eps-display-fix1: player tapping a 分集 row has no
+  // WebView; reuse the page a live session already holds to
+  // register that row through the existing register() path.
+  // Additive only: existing register/serve/fetch paths unchanged.
+  public static String registerFromActive(String url) {
+    for (Session s : SESSIONS.values()) {
+      WebView page = s.pageRef == null ? null : s.pageRef.get();
+      if (page != null) {
+        SpiderLog.log("sniff-eps-display-fix1 register episode via active page");
+        return register(page, url);
+      }
+    }
+    SpiderLog.log("sniff-eps-display-fix1 register fail no active page");
+    return null;
+  }
+
   public static boolean isActive() {
     long now = System.currentTimeMillis();
     for (Session s : SESSIONS.values()) {

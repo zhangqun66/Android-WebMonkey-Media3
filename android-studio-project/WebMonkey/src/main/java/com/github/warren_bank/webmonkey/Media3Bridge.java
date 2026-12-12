@@ -108,6 +108,12 @@ public final class Media3Bridge {
       return "bad-payload";
     }
 
+    // sniff-eps-display-fix1: snapshot the sniff list as-is for
+    // the player 分集 row display; notify/sniff logic untouched.
+    final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
+            webView, url, title, desc, source, duration, poster);
+    final int epIndex = Media3Sniffer.episodeIndex(eps, url);
+
     // tg-stream-fix1: TG src is blob:/service-worker only the page
     // can read; relay Range fetches through the local proxy.
     if (TgStreamRelay.isTelegramPage(page)) {
@@ -116,7 +122,7 @@ public final class Media3Bridge {
       activity.runOnUiThread(new Runnable() {
         @Override
         public void run() {
-          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration);
+          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
           if (!started) {
             Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
           }
@@ -132,7 +138,7 @@ public final class Media3Bridge {
     activity.runOnUiThread(new Runnable() {
       @Override
       public void run() {
-        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration);
+        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
         if (!started) {
           Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
         }

@@ -1,0 +1,126 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 4bdff5a..f804dd9 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -626,6 +626,15 @@
+         var _swTarget = !!(st.epSwitch
+           && (now() - st.epSwitch.at) < 120000
+           && _pdoc && _pdoc !== st.epSwitch.oldDoc);
++        // sniff-direct-fallback-fix1: a doc direct already
++        // launched or abandoned must not relaunch on an improved
++        // notify (log 05:31 list play, then direct launched the
++        // same video again). A fresh tap after that re-arms it.
++        st._directDone = st._directDone || {};
++        var _doneAt = _pdoc ? st._directDone[_pdoc] : 0;
++        if (!_swTarget && _doneAt && (t - _doneAt) < 120000
++            && !(st.tgIntent && st.tgIntent.at > _doneAt))
++          return false;
+         if (!_swTarget) {
+           if (prev && (t - prev) < 120000) return false;
+           if (_pdoc) {
+@@ -698,10 +707,27 @@
+             // Once per url, only while no viewer is open, so a
+             // spinning viewer is never disturbed. Sniff
+             // candidate/notify/relay untouched.
+-            if (isTg && st.directTries === 4
+-                && st._simClickFor !== pend.payload.url
+-                && !document.querySelector(
+-                  '[class*="media-viewer"], [class*="MediaViewer"]')) {
++            // sniff-direct-fallback-fix1: log 05:30 tries=15 cap
++            // hit with no sim click at all: a hidden viewer
++            // container stays in the DOM, so querySelector alone
++            // blocked the sim click forever. Only a VISIBLE
++            // viewer counts. Retry the sim click, and also play
++            // the page video muted so the SW starts serving.
++            var _viewerOpen = false;
++            try {
++              var _vws = document.querySelectorAll(
++                '[class*="media-viewer"], [class*="MediaViewer"]');
++              for (var _vi = 0; _vi < _vws.length; _vi++) {
++                var _vr = _vws[_vi].getBoundingClientRect
++                  ? _vws[_vi].getBoundingClientRect() : null;
++                if (_vr && _vr.width > 200 && _vr.height > 200) {
++                  _viewerOpen = true; break;
++                }
++              }
++            } catch (e) {}
++            if (isTg && (st.directTries === 2
++                || st.directTries === 8 || st.directTries === 14)
++                && !_viewerOpen) {
+               st._simClickFor = pend.payload.url;
+               try {
+                 var _it = st.tgIntent || {};
+@@ -725,14 +751,18 @@
+                       catch (e) {}
+                     });
+                   try { _t.click(); } catch (e) {}
++                  try {
++                    var _pv2 = _el ? _el.querySelector('video') : null;
++                    if (_pv2) { _pv2.muted = true; _pv2.play(); }
++                  } catch (e) {}
+                   if (api.sniffDiag) api.sniffDiag(
+-                    'sniff-direct-ready-fix1 sim click tile mid='
+-                    + _mid);
++                    'sniff-direct-fallback-fix1 sim click tile mid='
++                    + _mid + ' tries=' + st.directTries);
+                 }
+               } catch (e) {}
+             }
+             var _cap = (st._simClickFor === pend.payload.url)
+-              ? 30 : 15;
++              ? 20 : 15;
+             if (st.directTries < _cap) {
+               st.directTimer = setTimeout(directTick, 1000);
+               return;
+@@ -743,14 +773,38 @@
+             // the page, so non-TG keeps the old cap launch.
+             // The sniff list entry stays; tapping the video
+             // again re-notifies and retries direct.
+-            if (!isTg) {
++            // sniff-direct-fallback-fix1: not ready at the cap
++            // must not silently abandon a video the user just
++            // tapped (log 05:30/05:31/05:32 sniffed, never
++            // played; manual list play of the same registered
++            // stream worked, first frame 2592x1080). Judgement:
++            // maybeDirect only runs after notify ok, so this
++            // stream is registered, not a bare preload guess;
++            // a fresh tap intent (or pending episode switch)
++            // names this video. Then launch the relay anyway:
++            // relay fetch retry covers SW warm-up. Pure preload
++            // with no fresh intent still does not launch, so no
++            // dead player from background candidates.
++            var _freshIntent = !!(st.tgIntent
++              && (now() - st.tgIntent.at) < 120000);
++            var _swPend = !!(st.epSwitch
++              && (now() - st.epSwitch.at) < 120000);
++            if (!isTg || _freshIntent || _swPend) {
++              try {
++                if (api.sniffDiag) api.sniffDiag(
++                  'sniff-direct-fallback-fix1 not ready, '
++                  + 'fallback launch tries=' + st.directTries);
++              } catch (e) {}
+               // fall through to launch below
+             } else {
+             st.directPending = null;
++            st._directDone = st._directDone || {};
++            if (tgDocId(pend.payload.url))
++              st._directDone[tgDocId(pend.payload.url)] = now();
+             try {
+               if (api.sniffDiag) api.sniffDiag(
+-                'sniff-direct-ready-fix1 not ready, no launch tries='
+-                + st.directTries);
++                'sniff-direct-fallback-fix1 preload only, '
++                + 'no launch tries=' + st.directTries);
+             } catch (e) {}
+             return;
+             }
+@@ -794,6 +848,9 @@
+           if (r !== 'ok') return;
+           st.directLaunched[pend.payload.url] = now();
+           st.directLastAt = now();
++          st._directDone = st._directDone || {};
++          if (tgDocId(pend.payload.url))
++            st._directDone[tgDocId(pend.payload.url)] = now();
+           // sniff-eps-flow-fix1: switch completed by this launch.
+           if (st.epSwitch && tgDocId(pend.payload.url)
+               && tgDocId(pend.payload.url) !== st.epSwitch.oldDoc)

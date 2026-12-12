@@ -1665,10 +1665,29 @@
               _ap = _ap.parentElement;
               if (!_ap || !_ap.querySelectorAll) break;
               if (albumTiles(_ap).length !== tiles.length) break;
+              // sniff-album-intro-fix2: caption full text
+              // (名称/演员名单/类型/年份/剧情) exceeds 2500
+              // chars, so the old length break abandoned the
+              // climb before captionStrong ever ran (album=2
+              // eps=2 but descLen=1 log). Length is not an
+              // identity guard; tile count unchanged plus a
+              // bounded [data-mid] count is. A chat column
+              // holding other posts has far more mids.
+              var _amids = _ap.querySelectorAll
+                ? _ap.querySelectorAll('[data-mid]').length : 0;
+              if (_amids > tiles.length + (tiles.photos || 0) + 3)
+                break;
               var _atx = String(_ap.innerText
-                || _ap.textContent || '').slice(0, 4000);
-              if (_atx.length >= 2500) break;
-              if (captionStrong(_atx)) { raw = _atx; break; }
+                || _ap.textContent || '').slice(0, 6000);
+              if (captionStrong(_atx)) {
+                // Take the caption segment from its title
+                // field on, never preceding chat text.
+                var _ci = _atx.search(
+                  /(?:片名|名称|剧名|标题)\s*[:：]/);
+                raw = (_ci > 0 ? _atx.slice(_ci) : _atx)
+                  .slice(0, 4000);
+                break;
+              }
             }
           } catch (e) {}
         }

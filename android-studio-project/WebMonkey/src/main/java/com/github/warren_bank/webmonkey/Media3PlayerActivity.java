@@ -1270,8 +1270,24 @@ public class Media3PlayerActivity extends Activity {
     ArrayList<String[]> incoming = parseSniffEps(intent);
     if (incoming.isEmpty()) return;
     if (sniffEps == null) sniffEps = new ArrayList<String[]>();
+    // sniff-episodes-fix2: merge only videos under the meta of
+    // the episode now playing; a sniff from another meta (or an
+    // earlier one) never joins this 分集 row.
+    String[] currentRow = (sniffEpIndex >= 0
+            && sniffEpIndex < sniffEps.size())
+            ? sniffEps.get(sniffEpIndex) : null;
     int added = 0;
+    int dropped = 0;
     for (String[] row : incoming) {
+      boolean alreadyHere = false;
+      for (String[] old : sniffEps) {
+        if (row[0].equals(old[0])) { alreadyHere = true; break; }
+      }
+      if (!alreadyHere && currentRow != null
+              && !Media3Sniffer.sameEpisodeMeta(row, currentRow)) {
+        dropped++;
+        continue;
+      }
       boolean exists = false;
       for (String[] old : sniffEps) {
         if (row[0].equals(old[0])) {
@@ -1283,7 +1299,8 @@ public class Media3PlayerActivity extends Activity {
       }
       if (!exists) { sniffEps.add(row); added++; }
     }
-    SpiderLog.log("sniff-episodes-fix1 merge added=" + added
+    SpiderLog.log("sniff-episodes-fix2 merge added=" + added
+            + " dropped-other-meta=" + dropped
             + " episodes=" + sniffEps.size() + " keep index=" + sniffEpIndex);
     if (added > 0) {
       Toast.makeText(this, "新嗅到视频，已加入分集 (" + sniffEps.size() + ")",

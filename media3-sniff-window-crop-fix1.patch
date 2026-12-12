@@ -1,0 +1,145 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 887e4d5..dddbb81 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -135,7 +135,8 @@ public class Media3PlayerActivity extends Activity {
+   private String mediaUrl;
+   private String mimeType;
+   private long startPositionMs;
+-  private int resizeMode = RESIZE_FIT;
++  // sniff-window-crop-fix1: 默认裁剪填充（ZOOM），铺满高窗口无黑边。
++  private int resizeMode = RESIZE_ZOOM;
+   private boolean wasPlayingBeforeError;
+   // sniff-live-greenfix: hw decoder green/mosaic on sniffed live HLS
+   // (mid-GOP start, slow segments) -> retry once preferring software.
+@@ -277,7 +278,7 @@ public class Media3PlayerActivity extends Activity {
+ 
+     if (savedInstanceState != null) {
+       startPositionMs = Math.max(startPositionMs, savedInstanceState.getLong(STATE_POSITION, 0L));
+-      resizeMode = savedInstanceState.getInt(STATE_RESIZE, RESIZE_FIT);
++      resizeMode = savedInstanceState.getInt(STATE_RESIZE, RESIZE_ZOOM);
+     }
+ 
+     // sniff-cdrm-webonly: CCTV cdrm HLS segments are scrambled by
+@@ -360,8 +361,13 @@ public class Media3PlayerActivity extends Activity {
+     // --- 上：视频窗口 ---
+     videoContainer = new FrameLayout(this);
+     videoContainer.setBackgroundColor(Color.BLACK);
++    // sniff-window-crop-fix1: 一打开就是高窗口，初始布局直接定高，
++    // 不等视频尺寸回调后再变大。
++    int initialWindowH = defaultWindowHeight();
+     videoContainer.setLayoutParams(new LinearLayout.LayoutParams(
+-      ViewGroup.LayoutParams.MATCH_PARENT, defaultWindowHeight()));
++      ViewGroup.LayoutParams.MATCH_PARENT, initialWindowH));
++    SpiderLog.log("sniff-window-crop-fix1 initial windowH=" + initialWindowH
++        + " resize=crop");
+     root.addView(videoContainer);
+ 
+     // sniff-live-videofix2: inflate so app:surface_type="texture_view"
+@@ -803,42 +809,23 @@ public class Media3PlayerActivity extends Activity {
+     SpiderLog.log("sniff-fullscreen-fix1 icons fallback overlay row with own fullscreen");
+   }
+ 
+-  /** 默认窗口高度：宽的 2/3（旧 16:9 太矮，宽银幕片只占屏幕约四分之一）。
+-   *  拿到视频真实尺寸后按比例重算，但不低于这个高度。 */
++  /** 窗口高度：一出来就定死为屏宽 3/4（0.75 倍），上限屏高 42%，
++   *  给下方标题/分集/简介留滚动空间。画面裁剪填充铺满，不留黑边。 */
+   private int defaultWindowHeight() {
+     int w = getResources().getDisplayMetrics().widthPixels;
+-    return w * 2 / 3;
++    int h = getResources().getDisplayMetrics().heightPixels;
++    int height = w * 3 / 4;
++    int maxH = (int) (h * 0.42);
++    if (maxH > 0 && height > maxH) height = maxH;
++    return height;
+   }
+ 
+-  /** 按视频真实比例重算窗口高度（只在窗口模式下调，全屏/小窗不管）。 */
++  /** 窗口高度固定：一出来多高就一直多高，视频尺寸回调不再改高度，
++   *  避免先矮后高跳动。画面由裁剪填充（ZOOM）铺满窗口。 */
+   private void updateVideoWindowHeight() {
+     if (isFullscreen || inPip || videoContainer == null) return;
+-    int screenW = getResources().getDisplayMetrics().widthPixels;
+-    int screenH = getResources().getDisplayMetrics().heightPixels;
+-    int vw = 16;
+-    int vh = 9;
+-    try {
+-      if (player != null) {
+-        int w = player.getVideoSize().width;
+-        int h = player.getVideoSize().height;
+-        if (w > 0 && h > 0) {
+-          vw = w;
+-          vh = h;
+-        }
+-      }
+-    } catch (Throwable ignored) {
+-    }
+-    int height = (int) (screenW * (double) vh / vw);
+-    // sniff-window-height-fix1: 窗口至少宽的 2/3 高。2.4:1 宽银幕旧高度
+-    // 只有宽的 0.42 倍，现抬到 0.67 倍（多约六成）；16:9 也多约两成。
+-    // 画面仍按原比例居中（FIT），多出的是上下黑边，不变形不裁切。
+-    int minH = screenW * 2 / 3;
+-    if (height < minH) height = minH;
+-    int maxH = (int) (screenH * 0.62);
+-    if (height > maxH) height = maxH;
+-    if (height <= 0) height = defaultWindowHeight();
+-    SpiderLog.log("sniff-window-height-fix1 windowH=" + height
+-        + " screenH=" + screenH + " video=" + vw + "x" + vh);
++    int height = defaultWindowHeight();
++    SpiderLog.log("sniff-window-crop-fix1 windowH=" + height + " fixed crop");
+     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+     lp.height = height;
+     lp.weight = 0;
+@@ -961,12 +948,13 @@ public class Media3PlayerActivity extends Activity {
+   }
+ 
+   private void cycleResizeMode() {
+-    if (resizeMode == RESIZE_FIT) {
++    // sniff-window-crop-fix1: 默认裁剪，点按顺序 裁剪 -> 适应 -> 铺满 -> 裁剪。
++    if (resizeMode == RESIZE_ZOOM) {
++      resizeMode = RESIZE_FIT;
++    } else if (resizeMode == RESIZE_FIT) {
+       resizeMode = RESIZE_FILL;
+-    } else if (resizeMode == RESIZE_FILL) {
+-      resizeMode = RESIZE_ZOOM;
+     } else {
+-      resizeMode = RESIZE_FIT;
++      resizeMode = RESIZE_ZOOM;
+     }
+     playerView.setResizeMode(resizeMode);
+ 
+@@ -988,7 +976,7 @@ public class Media3PlayerActivity extends Activity {
+    * 进全屏：信息区藏起来，视频窗口铺满整个屏；先看视频本身的宽高比——
+    * 宽的横屏、高的竖屏（短剧竖屏就竖着全屏），再把画面改成铺满（FILL）。
+    * 出全屏：回到窗口（信息区回来，视频窗口按比例恢复高度，状态栏也回来）。
+-   * 默认就是窗口 + 原始比例（FIT），不点全屏永远不拉伸、不放大。
++   * 默认就是高窗口 + 裁剪填充（ZOOM），不变形、左右裁切无黑边。
+    */
+   private void setFullscreen(boolean fullscreen) {
+     isFullscreen = fullscreen;
+@@ -1025,12 +1013,13 @@ public class Media3PlayerActivity extends Activity {
+     } else {
+       if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.VISIBLE);
+       updateVideoWindowHeight();
+-      resizeMode = RESIZE_FIT;
+-      playerView.setResizeMode(RESIZE_FIT);
++      // sniff-window-crop-fix1: 退全屏回高窗口+裁剪填充，不回适应黑边。
++      resizeMode = RESIZE_ZOOM;
++      playerView.setResizeMode(RESIZE_ZOOM);
+       if (btnAspect != null) btnAspect.setText(aspectLabel());
+       setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+       exitImmersiveMode();
+-      Toast.makeText(this, "原始比例", Toast.LENGTH_SHORT).show();
++      Toast.makeText(this, "裁剪填充", Toast.LENGTH_SHORT).show();
+     }
+     try {
+       playerView.setFullscreenButtonState(isFullscreen);
+@@ -1685,7 +1674,7 @@ public class Media3PlayerActivity extends Activity {
+ 
+       @Override
+       public void onVideoSizeChanged(VideoSize videoSize) {
+-        // 拿到视频真实尺寸就按比例重算窗口高度（竖屏短剧窗口会变高，横屏变矮）。
++        // 窗口高度固定不随视频尺寸变（sniff-window-crop-fix1），这里只保持定高。
+         updateVideoWindowHeight();
+       }
+ 

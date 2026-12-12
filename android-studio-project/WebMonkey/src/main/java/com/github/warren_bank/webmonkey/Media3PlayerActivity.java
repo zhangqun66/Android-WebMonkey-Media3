@@ -1390,11 +1390,15 @@ public class Media3PlayerActivity extends Activity {
         Toast.makeText(this, "正在加载这一集…", Toast.LENGTH_SHORT).show();
         SpiderLog.log("sniff-eps-simclick-fix1 tap index=" + index
                 + " sim click tile, close player");
+        // sniff-viewer-switch-fix1: page now closes the old
+        // viewer first and sim-clicks the tile ~450ms later,
+        // so keep this window a bit longer for the tap intent
+        // to register before finishing.
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
           @Override public void run() {
             if (!isFinishing()) finish();
           }
-        }, 600L);
+        }, 1300L);
       } else {
         Toast.makeText(this, "换集失败：网页已关闭，回网页重新点播",
                 Toast.LENGTH_LONG).show();

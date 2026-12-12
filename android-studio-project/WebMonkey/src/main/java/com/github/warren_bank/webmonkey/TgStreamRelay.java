@@ -144,17 +144,16 @@ public final class TgStreamRelay {
         // so start=0 aborted at 12s (log 15:23:00 register ->
         // 15:23:12 abort) and the retry hit a quiet SW.
         if (fetchChunk(warm, 0L, false) == null) return;
-        // sniff-viewer-close-fix1: head chunk served = SW is
-        // supplying ranges through page fetch, which does not
-        // need the media viewer or its <video> element (relay
-        // fetch is an independent page fetch to the SW stream
-        // URL). Now close the viewer back to the channel list
-        // and pause/mute page videos, so web and media3 never
-        // double-play and returning to the page shows the list,
-        // not the player. Closing earlier could starve the SW
-        // before it started serving; closing the page itself
-        // would break relay, so only the viewer is closed.
-        closeViewer(warm);
+        // sniff-viewer-switch-fix1: do NOT close the web media
+        // viewer while this episode plays. Device test proved
+        // closing it cuts the relay stream (SW stops serving
+        // ranges once its viewer is gone), even after the head
+        // chunk arrived. The viewer stays open for the whole
+        // playback; wakePage below only keeps its video
+        // muted-playing (no double audio, SW keeps serving).
+        // The viewer is closed only at switch time, inside
+        // clickAlbumMid, right before sim-clicking the next
+        // tile.
         if (warm.total > CHUNK) {
           long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
           if (tail > 0L) fetchChunk(warm, tail, true);
@@ -223,6 +222,29 @@ public final class TgStreamRelay {
               + "oldDoc:old,at:Date.now()};"
               + "if(old)st.tgExcludeDoc=old;st.tgUrl='';"
               + "st.tgUrlAt=0;}"
+              // sniff-viewer-switch-fix1: switch time is the
+              // ONLY moment the old web player page is closed.
+              // Order matters: close the viewer first (back to
+              // the channel list, where the tile lives), then
+              // sim-click the new tile, sniff it, wake media3.
+              // Closing during playback cut the stream, so it
+              // never happens before this point.
+              + "var vw=document.querySelector("
+              + "'[class*=\"media-viewer\"],[class*=\"MediaViewer\"]');"
+              + "var delay=0;"
+              + "if(vw){var vs=document.querySelectorAll('video');"
+              + "for(var i=0;i<vs.length;i++){try{vs[i].muted=true;"
+              + "vs[i].pause();}catch(e){}}"
+              + "var btn=vw.querySelector("
+              + "'[aria-label*=\"close\" i],[title*=\"close\" i],"
+              + "[class*=\"close\" i]');"
+              + "if(btn){try{btn.click();}catch(e){}}"
+              + "['keydown','keyup'].forEach(function(n){try{"
+              + "document.dispatchEvent(new KeyboardEvent(n,"
+              + "{key:'Escape',code:'Escape',keyCode:27,"
+              + "bubbles:true,cancelable:true}));}catch(e){}});"
+              + "delay=450;}"
+              + "setTimeout(function(){try{"
               + "var el=document.querySelector("
               + "'[data-mid=\"" + mid + "\"]');if(!el)return;"
               + "var t=el.querySelector('video,img,canvas')||el;"
@@ -231,11 +253,13 @@ public final class TgStreamRelay {
               + ".forEach(function(n){try{t.dispatchEvent("
               + "new MouseEvent(n,{bubbles:true,cancelable:true}));"
               + "}catch(e){}});"
-              + "try{t.click();}catch(e){}}catch(e){}})();", null);
+              + "try{t.click();}catch(e){}}catch(e){}},delay);"
+              + "}catch(e){}})();", null);
           } catch (Throwable ignored) {}
         }
       });
-      SpiderLog.log("sniff-album-fix6 click album tile mid=" + mid);
+      SpiderLog.log("sniff-album-fix6 click album tile mid=" + mid
+              + " sniff-viewer-switch-fix1 close viewer then sim click");
       return true;
     }
     SpiderLog.log("sniff-album-fix6 click fail no active page");
@@ -474,47 +498,6 @@ public final class TgStreamRelay {
       catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
     }
     return null;
-  }
-
-  // sniff-viewer-close-fix1: close TG media viewer back to the
-  // channel list after takeover is serving. Pause+mute first
-  // (no double playback), then Escape + a labelled close
-  // control if present. Page/SW stay alive for relay fetch.
-  private static void closeViewer(final Session s) {
-    try {
-      WebView page = s.pageRef.get();
-      if (page == null) return;
-      page.post(new Runnable() {
-        @Override public void run() {
-          try {
-            WebView p = s.pageRef.get();
-            if (p == null) return;
-            p.evaluateJavascript(
-              "(function(){try{var vs=document.querySelectorAll('video');"
-              + "for(var i=0;i<vs.length;i++){try{vs[i].muted=true;"
-              + "vs[i].pause();}catch(e){}}"
-              + "var vw=document.querySelector("
-              + "'[class*=\"media-viewer\"],[class*=\"MediaViewer\"]');"
-              + "if(!vw)return 'no-viewer';"
-              + "var btn=vw.querySelector("
-              + "'[aria-label*=\"close\" i],[title*=\"close\" i],"
-              + "[class*=\"close\" i]');"
-              + "if(btn){try{btn.click();}catch(e){}}"
-              + "['keydown','keyup'].forEach(function(n){try{"
-              + "document.dispatchEvent(new KeyboardEvent(n,"
-              + "{key:'Escape',code:'Escape',keyCode:27,"
-              + "bubbles:true,cancelable:true}));}catch(e){}});"
-              + "return 'closed';}catch(e){return 'err';}})();",
-              new android.webkit.ValueCallback<String>() {
-                @Override public void onReceiveValue(String v) {
-                  SpiderLog.log("sniff-viewer-close-fix1 viewer "
-                          + v);
-                }
-              });
-          } catch (Throwable ignored) {}
-        }
-      });
-    } catch (Throwable ignored) {}
   }
 
   private static void wakePage(final Session s) {

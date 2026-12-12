@@ -530,6 +530,14 @@
         .replace(/[\uE000-\uF8FF\uFFFD]/g, ' ')
         .replace(/\s+/g, ' ').trim();
     }
+    // sniff-intro-doc-fix1: intro must follow the playing docId.
+    function tgDocId(u) {
+      try {
+        var d = decodeURIComponent(String(u || ''));
+        var m = d.match(/"docid"\s*:\s*"?([0-9]+)/i);
+        return m ? m[1] : '';
+      } catch (e) { return ''; }
+    }
     function tgMessageText(v) {
       // The clicked message caption is NOT inside the media viewer;
       // search the chat DOM for the best message body instead.
@@ -590,11 +598,15 @@
           // a different video's caption, so its text may fill the
           // intro but must never supply tags.
           var curText = stripViewerText(mt).length >= 10 ? mt : '';
-          if (!curText && st.tgIntent && (now() - st.tgIntent.at) < 120000 && st.tgIntent.raw) {
+          var curDoc = tgDocId(st.tgUrl || '');
+          if (!curText && st.tgIntent && (now() - st.tgIntent.at) < 120000 && st.tgIntent.raw
+              && (!st.tgIntent.docId || !curDoc || st.tgIntent.docId === curDoc)) {
             curText = st.tgIntent.raw;
             if (stripViewerText(mt).length < 30) mt = curText;
           }
-          if (stripViewerText(mt).length < 30) { mt = tgMessageText(v); }
+          // sniff-intro-doc-fix1: no whole-chat search; that picked
+          // another video's caption (descLen=557 reused x3). Empty
+          // intro beats a wrong intro.
           if (mt && stripViewerText(mt).length > stripViewerText(desc).length) desc = mt;
           st._curTagText = curText;
           var head = document.querySelector('.chat-info .title, .topbar .title, [class*="ChatInfo"] h3, header h3');
@@ -602,7 +614,7 @@
           if (!title || /telegram/i.test(title)) title = source || title;
         }
       } catch (e) {}
-      if (!desc) {
+      if (!desc && !isTg) { // sniff-intro-doc-fix1: TG never borrow page text
         try {
           var ps = document.querySelectorAll('article p, main p, .description, [class*="desc"]');
           for (var i = 0; i < ps.length && desc.length < 200; i++) {
@@ -667,7 +679,9 @@
         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
         if (d > 0 && d < 15) return false; // known short preview
         var intro = v ? collectIntro(v) : { title: '', desc: '', source: '', poster: '' };
-        if (intent) {
+        var urlDoc = tgDocId(url);
+        if (intent && (!intent.docId || !urlDoc || intent.docId === urlDoc)) {
+          if (urlDoc && !intent.docId) intent.docId = urlDoc;
           if (!intro.title && intent.title) intro.title = intent.title;
           if ((intro.desc || '').length < (intent.desc || '').length) intro.desc = intent.desc;
           if (!intro.poster && intent.poster) intro.poster = intent.poster;

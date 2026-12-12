@@ -506,9 +506,15 @@ public class Media3PlayerActivity extends Activity {
     // above intro. Display + tap-to-switch only; nothing here
     // feeds back into sniffing, direct launch or the relay.
     if (!fromSpider && sniffEps != null && sniffEps.size() > 1) {
+      // sniff-eps-video-only-fix1: multi-video grid order is
+      // the reverse of the real episode order, so the default
+      // is now 逆序. One-time correction: the old eps_reverse
+      // value (written under the wrong default) is ignored
+      // once via the v2 key; toggling after this is remembered
+      // as before.
       sniffEpsReverse = getSharedPreferences("media3_sniff",
               android.content.Context.MODE_PRIVATE)
-          .getBoolean("eps_reverse", false);
+          .getBoolean("eps_reverse_v2", true);
       LinearLayout epsHeadRow = new LinearLayout(this);
       epsHeadRow.setOrientation(LinearLayout.VERTICAL);
       epsHeadRow.setPadding(dp(16), dp(10), dp(16), dp(4));
@@ -538,10 +544,10 @@ public class Media3PlayerActivity extends Activity {
           sniffEpsReverse = !sniffEpsReverse;
           getSharedPreferences("media3_sniff",
                   android.content.Context.MODE_PRIVATE)
-              .edit().putBoolean("eps_reverse", sniffEpsReverse)
+              .edit().putBoolean("eps_reverse_v2", sniffEpsReverse)
               .apply();
           sniffEpsSortBtn.setText(sniffEpsReverse ? "逆序" : "顺序");
-          SpiderLog.log("sniff-eps-sort-fix1 reverse="
+          SpiderLog.log("sniff-eps-video-only-fix1 reverse="
                   + sniffEpsReverse + " index=" + sniffEpIndex);
           renderSniffEpsRow();
         }

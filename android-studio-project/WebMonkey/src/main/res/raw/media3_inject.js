@@ -59,7 +59,8 @@
                       tap: (typeof _prev.albumTap === 'number' ? _prev.albumTap : -1),
                       eps: _prev.albumEps || [],
                       mids: _prev.albumMids || [],
-                      durs: _prev.albumDurs || [] } : null);
+                      durs: _prev.albumDurs || [],
+                      photos: _prev.albumPhotos || 0 } : null);
             // sniff-newclick-fix1: tapping a DIFFERENT message must
             // replace the candidate. Old tgUrl stayed pinned, the
             // takeover re-notified the old video (deduped), and
@@ -150,6 +151,7 @@
                             albumEps: _album ? (_album.eps || []) : [],
                             albumMids: _album ? (_album.mids || []) : [],
                             albumDurs: _album ? (_album.durs || []) : [],
+                            albumPhotos: _album ? (_album.photos || 0) : 0,
                             poster: collectPoster(null, msg)
                               || (_prev && !msg ? (_prev.poster || '') : '') };
             // sniff-newclick-fix2: performance resource buffer
@@ -175,7 +177,7 @@
               }
             } catch (e) {}
             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4'); } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0)); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
         };
@@ -995,8 +997,53 @@
     // tiles instead and accept the grouped wrapper holding the
     // item bubbles plus at most one caption bubble. Sniff
     // candidate/notify/direct/relay logic untouched.
+    // sniff-eps-video-only-fix1: a meta album can mix photos
+    // and videos; counting every big img/canvas made photo
+    // tiles into fake episodes. A tile is a video tile only
+    // with positive evidence: a <video> element, a media-video
+    // class on the tile/its bubble, or a duration badge in a
+    // wrapper holding only this tile. media-photo with no
+    // video evidence is a photo. No evidence = not an episode
+    // (rather fewer episodes than a photo as an episode).
+    function isVideoTile(c) {
+      try {
+        if (String(c.tagName || '').toLowerCase() === 'video')
+          return true;
+        var chain = '', el = c;
+        for (var i = 0; i < 5 && el; i++) {
+          chain += ' ' + String(el.className || '');
+          if (el.getAttribute && el.getAttribute('data-mid')) break;
+          el = el.parentElement;
+        }
+        if (/media-video|video-thumb|video-item|message-video/i
+            .test(chain)) return true;
+        if (/media-photo/i.test(chain)) return false;
+        el = c.parentElement;
+        for (var w = 0; w < 5 && el; w++) {
+          var media = el.querySelectorAll
+            ? el.querySelectorAll('video, img, canvas') : [];
+          var bigCount = 0;
+          for (var m = 0; m < media.length; m++) {
+            var mr = media[m].getBoundingClientRect
+              ? media[m].getBoundingClientRect() : null;
+            if ((mr && mr.width >= 56 && mr.height >= 56)
+                || /media-photo|media-video/i
+                    .test(String(media[m].className || '')))
+              bigCount++;
+          }
+          if (bigCount > 1) break;
+          var wt = String(el.innerText || el.textContent || '');
+          if (/(^|\s)\d{1,2}:\d{2}(:\d{2})?(\s|$)/.test(wt))
+            return true;
+          if (el.getAttribute && el.getAttribute('data-mid')) break;
+          el = el.parentElement;
+        }
+      } catch (e) {}
+      return false;
+    }
     function albumTiles(el) {
       var out = [];
+      out.photos = 0;
       try {
         var cand = el.querySelectorAll
           ? el.querySelectorAll('video, img, canvas') : [];
@@ -1007,6 +1054,7 @@
             ? c.getBoundingClientRect() : null;
           var big = r && r.width >= 56 && r.height >= 56;
           if (!big && !/media-photo|media-video/i.test(cls)) continue;
+          if (!isVideoTile(c)) { out.photos++; continue; }
           var nested = false;
           for (var j = 0; j < out.length; j++)
             if (out[j].contains && out[j].contains(c)) nested = true;
@@ -1058,7 +1106,8 @@
             // (items + caption + bubble = tiles+2); allow that
             // only while the tile count is unchanged.
             if (mids.length + ownMid
-                <= tiles.length + 1 + (root ? 1 : 0)) {
+                <= tiles.length + (tiles.photos || 0)
+                   + 1 + (root ? 1 : 0)) {
               // sniff-album-fix5: album=3 but descLen=15 log.
               // The first qualifying ancestor is the grid alone,
               // whose text is only the tile durations
@@ -1185,7 +1234,8 @@
           var cap2 = albumCaptionNear(msgEl);
           if (cap2) raw = (raw + '\n' + cap2).slice(0, 4000);
         }
-        return { raw: raw, count: tiles.length, tap: tap, eps: eps, mids: mids, durs: durs };
+        return { raw: raw, count: tiles.length, tap: tap, eps: eps, mids: mids, durs: durs,
+                 photos: tiles.photos || 0 };
       } catch (e) { return null; }
     }
     // sniff-album-fix1: 分集 rows for this album only: DOM album
@@ -1253,6 +1303,8 @@
               it.albumMids = fresh.mids;
             if (fresh && fresh.durs && fresh.durs.length)
               it.albumDurs = fresh.durs;
+            if (fresh && typeof fresh.photos === 'number')
+              it.albumPhotos = fresh.photos;
           }
         } catch (e) {}
         // sniff-eps-current-fix2: one video must not gain 分集.
@@ -1289,7 +1341,8 @@
                 .replace(/\s+/g, '') : '';
               if (_tx4.length > 24) _long++;
             }
-            if (albumOk && (_max - _min > it.albumCount + 2
+            if (albumOk && (_max - _min
+                > it.albumCount + 2 + (it.albumPhotos || 0)
                 || _long > 1)) albumOk = false;
           }
         } catch (e) { albumOk = false; }
@@ -1378,7 +1431,9 @@
         // relay untouched; tgStreams is still written by the
         // sniff paths, just no longer read for episodes.
         st._epsDiag = 'sniff-go-meta-fix1 albumOk=' + albumOk
-          + ' album=' + albumCount + ' reg=0';
+          + ' album=' + albumCount + ' reg=0'
+          + ' sniff-eps-video-only-fix1 photos='
+          + ((it && it.albumPhotos) || 0);
         // sniff-album-fix6: slots still without an address become
         // placeholder rows carrying the tile message id, but only
         // when every tile has its own distinct mid (grouped tiles

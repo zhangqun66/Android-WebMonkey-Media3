@@ -182,6 +182,16 @@ public final class TgStreamRelay {
   // existing intent/sniff/direct path then opens that episode.
   // Mid is digits-only, checked before it enters the JS string.
   public static boolean clickAlbumMid(final String mid) {
+    return clickAlbumMid(mid, "");
+  }
+
+  // sniff-eps-flow-fix1: episode switch identity. Before the
+  // sim-click, record epSwitch{mid,mids,oldDoc} in the page so
+  // sniff waits for THIS tile's stream and the old episode can
+  // never notify/direct-launch again in its place. midsCsv is
+  // the current meta's tile mids in grid order (digits/commas).
+  public static boolean clickAlbumMid(final String mid,
+                                      final String midsCsv) {
     if (mid == null || !mid.matches("[0-9]+")) return false;
     for (Session s : SESSIONS.values()) {
       final WebView page = s.pageRef == null ? null : s.pageRef.get();
@@ -189,8 +199,20 @@ public final class TgStreamRelay {
       page.post(new Runnable() {
         @Override public void run() {
           try {
+            String midsJs = (midsCsv != null
+                    && midsCsv.matches("[0-9,]+")) ? midsCsv : "";
             page.evaluateJavascript(
-              "(function(){try{var el=document.querySelector("
+              "(function(){try{var st=window.__wm3;if(st){"
+              + "var mids='" + midsJs + "'.split(',')"
+              + ".filter(function(x){return x;});"
+              + "var old='';try{var mm=decodeURIComponent("
+              + "st.tgUrl||'').match(/\"docid\"\\s*:\\s*\"?(\\d+)/i);"
+              + "old=mm?mm[1]:'';}catch(e){}"
+              + "st.epSwitch={mid:'" + mid + "',mids:mids,"
+              + "oldDoc:old,at:Date.now()};"
+              + "if(old)st.tgExcludeDoc=old;st.tgUrl='';"
+              + "st.tgUrlAt=0;}"
+              + "var el=document.querySelector("
               + "'[data-mid=\"" + mid + "\"]');if(!el)return;"
               + "var t=el.querySelector('video,img,canvas')||el;"
               + "t.scrollIntoView({block:'center'});"

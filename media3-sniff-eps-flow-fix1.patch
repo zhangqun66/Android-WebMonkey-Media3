@@ -1,0 +1,360 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index beaa8a6..cabdf0b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -79,6 +79,7 @@ public final class Media3Bridge {
+     final long position;
+     final String epsJson;
+     final int curOrd;
++    final String curMid;
+ 
+     try {
+       JSONObject o = new JSONObject(json == null ? "{}" : json);
+@@ -101,6 +102,7 @@ public final class Media3Bridge {
+       epsJson = o.optJSONArray("eps") == null ? ""
+               : o.optJSONArray("eps").toString();
+       curOrd = o.optInt("curOrd", -1);
++      curMid = o.optString("curMid", "");
+ 
+       if (uaValue.isEmpty() && webView != null) {
+         try {
+@@ -148,10 +150,50 @@ public final class Media3Bridge {
+         }
+       }
+     } catch (Exception ignored) {}
+-    final java.util.ArrayList<String[]> eps =
+-        Media3Sniffer.filterCurrentMeta(epsAll, url, siblingUrls,
++    // sniff-eps-flow-fix1: episodes are built ONLY from this
++    // payload's meta tiles + the current row at curOrd, sorted
++    // by grid slot. The old snapshot+filter path shrank 4->3->2
++    // across taps (stale ord collisions, dropped rows) and
++    // accumulated placeholders. One meta = one set, every tap.
++    // Fallback to the old filter only when curOrd is unknown.
++    java.util.ArrayList<String[]> epsBuilt = null;
++    int epIndexBuilt = -1;
++    if (curOrd >= 0 && epsJson != null && !epsJson.isEmpty()) {
++      try {
++        java.util.TreeMap<Integer, String[]> bySlot =
++            new java.util.TreeMap<Integer, String[]>();
++        JSONArray arr = new JSONArray(epsJson);
++        for (int i = 0; i < arr.length() && i < 11; i++) {
++          JSONObject e = arr.optJSONObject(i);
++          if (e == null) continue;
++          int ord = e.optInt("ord", -1);
++          if (ord < 0 || ord == curOrd) continue;
++          bySlot.put(Integer.valueOf(ord), new String[]{
++              e.optString("url", ""), e.optString("title", ""),
++              e.optString("desc", ""), e.optString("source", ""),
++              String.valueOf(e.optLong("dur", 0L)),
++              e.optString("poster", ""), String.valueOf(ord),
++              e.optString("mid", "")});
++        }
++        if (!bySlot.isEmpty()) {
++          bySlot.put(Integer.valueOf(curOrd), new String[]{url,
++              title, desc, source, String.valueOf(duration),
++              poster, String.valueOf(curOrd), curMid});
++          epsBuilt = new java.util.ArrayList<String[]>(bySlot.values());
++          epIndexBuilt = new java.util.ArrayList<Integer>(
++              bySlot.keySet()).indexOf(Integer.valueOf(curOrd));
++          SpiderLog.log("sniff-eps-flow-fix1 eps meta-only eps="
++                  + epsBuilt.size() + " index=" + epIndexBuilt
++                  + " curOrd=" + curOrd);
++        }
++      } catch (Exception ignored) { epsBuilt = null; }
++    }
++    final java.util.ArrayList<String[]> eps = epsBuilt != null
++        ? epsBuilt
++        : Media3Sniffer.filterCurrentMeta(epsAll, url, siblingUrls,
+             placeholderOrds, true);
+-    final int epIndex = Media3Sniffer.episodeIndex(eps, url);
++    final int epIndex = epsBuilt != null ? epIndexBuilt
++        : Media3Sniffer.episodeIndex(eps, url);
+     // sniff-intro-eps-fix3: direct payload may carry empty desc
+     // while sniff meta/eps row already has the caption; never
+     // launch the player with 暂无简介 when meta knows it.
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index bbaeab5..fc778c9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -236,6 +236,7 @@ public class Media3PlayerActivity extends Activity {
+   // [url,title,desc,source,durMs,poster], snapshot at launch only
+   private ArrayList<String[]> sniffEps;
+   private int sniffEpIndex = -1;
++  private boolean sniffAutoNextDone = false;
+   private TextView sniffIntroView;
+   private LinearLayout sniffEpsRowView;
+ 
+@@ -1325,7 +1326,16 @@ public class Media3PlayerActivity extends Activity {
+     // is gone, keep this window and current playback.
+     String tileMid = row.length > 6 ? row[6] : "";
+     if (tileMid != null && !tileMid.isEmpty()) {
+-      if (TgStreamRelay.clickAlbumMid(tileMid)) {
++      // sniff-eps-flow-fix1: pass the whole meta tile set so the
++      // page knows which meta/slot this switch belongs to.
++      StringBuilder midsCsv = new StringBuilder();
++      for (String[] r : sniffEps) {
++        if (r.length > 6 && r[6] != null && !r[6].isEmpty()) {
++          if (midsCsv.length() > 0) midsCsv.append(',');
++          midsCsv.append(r[6]);
++        }
++      }
++      if (TgStreamRelay.clickAlbumMid(tileMid, midsCsv.toString())) {
+         Toast.makeText(this, "正在加载这一集…", Toast.LENGTH_SHORT).show();
+         SpiderLog.log("sniff-eps-simclick-fix1 tap index=" + index
+                 + " sim click tile, close player");
+@@ -1557,6 +1567,19 @@ public class Media3PlayerActivity extends Activity {
+     player.addListener(new Player.Listener() {
+       @Override
+       public void onPlaybackStateChanged(int state) {
++        // sniff-eps-flow-fix1: auto-next follows the same user
++        // flow as tapping 分集: sim-click next tile, sniff it,
++        // wake media3. No next episode = stop. Once only.
++        if (state == Player.STATE_ENDED && !fromSpider
++            && sniffEps != null && sniffEpIndex >= 0
++            && sniffEpIndex + 1 < sniffEps.size()
++            && !sniffAutoNextDone) {
++          sniffAutoNextDone = true;
++          SpiderLog.log("sniff-eps-flow-fix1 auto next index="
++                  + (sniffEpIndex + 1));
++          playSniffEpisode(sniffEpIndex + 1);
++          return;
++        }
+         if (state == Player.STATE_READY) {
+           hideStatus();
+           armVideoWatchdog();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+index a836d9f..132d8c5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/TgStreamRelay.java
+@@ -182,6 +182,16 @@ public final class TgStreamRelay {
+   // existing intent/sniff/direct path then opens that episode.
+   // Mid is digits-only, checked before it enters the JS string.
+   public static boolean clickAlbumMid(final String mid) {
++    return clickAlbumMid(mid, "");
++  }
++
++  // sniff-eps-flow-fix1: episode switch identity. Before the
++  // sim-click, record epSwitch{mid,mids,oldDoc} in the page so
++  // sniff waits for THIS tile's stream and the old episode can
++  // never notify/direct-launch again in its place. midsCsv is
++  // the current meta's tile mids in grid order (digits/commas).
++  public static boolean clickAlbumMid(final String mid,
++                                      final String midsCsv) {
+     if (mid == null || !mid.matches("[0-9]+")) return false;
+     for (Session s : SESSIONS.values()) {
+       final WebView page = s.pageRef == null ? null : s.pageRef.get();
+@@ -189,8 +199,20 @@ public final class TgStreamRelay {
+       page.post(new Runnable() {
+         @Override public void run() {
+           try {
++            String midsJs = (midsCsv != null
++                    && midsCsv.matches("[0-9,]+")) ? midsCsv : "";
+             page.evaluateJavascript(
+-              "(function(){try{var el=document.querySelector("
++              "(function(){try{var st=window.__wm3;if(st){"
++              + "var mids='" + midsJs + "'.split(',')"
++              + ".filter(function(x){return x;});"
++              + "var old='';try{var mm=decodeURIComponent("
++              + "st.tgUrl||'').match(/\"docid\"\\s*:\\s*\"?(\\d+)/i);"
++              + "old=mm?mm[1]:'';}catch(e){}"
++              + "st.epSwitch={mid:'" + mid + "',mids:mids,"
++              + "oldDoc:old,at:Date.now()};"
++              + "if(old)st.tgExcludeDoc=old;st.tgUrl='';"
++              + "st.tgUrlAt=0;}"
++              + "var el=document.querySelector("
+               + "'[data-mid=\"" + mid + "\"]');if(!el)return;"
+               + "var t=el.querySelector('video,img,canvas')||el;"
+               + "t.scrollIntoView({block:'center'});"
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 6b0f65b..9b4e4a7 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -82,17 +82,13 @@
+             var _different = !_prev || (!!msg && !_same);
+             if (_different && st.tgUrl) {
+               st.tgExcludeDoc = tgDocId(st.tgUrl) || '';
+-              // sniff-album-fix6: tapping a different album tile
+-              // (incl. player 分集 placeholder click) must allow
+-              // direct-launching the previous video again later;
+-              // per-url 120s dedupe otherwise blocks switching back.
+-              try {
+-                if (st.directLaunched && st.tgExcludeDoc) {
+-                  for (var _dk in st.directLaunched)
+-                    if (tgDocId(_dk) === st.tgExcludeDoc)
+-                      delete st.directLaunched[_dk];
+-                }
+-              } catch (e) {}
++              // sniff-eps-flow-fix1: do NOT clear the direct-launch
++              // dedupe of the excluded old video. Clearing it let
++              // the old candidate notify/direct-launch again after
++              // a 分集 sim-click (log 21:41 tap index=0, player
++              // reopened old index=1). Switching back is allowed
++              // through epSwitch below, which bypasses dedupe only
++              // for the newly sniffed target doc.
+               st.tgUrl = ''; st.tgUrlAt = 0;
+               st.tgBlobUrl = ''; st.tgBlobAt = 0;
+             } else if (!_different && _same) {
+@@ -124,6 +120,23 @@
+             // for the second clicked video are then never recorded
+             // and scanPerfStream only ever sees the old stream.
+             // Clear it on a new tap so the new stream is recorded.
++            // sniff-eps-flow-fix1: player 分集 / auto-next sim-click
++            // sets epSwitch{mid,mids,oldDoc} before dispatching.
++            // Identity is the tile mid: intent album = that meta's
++            // tile set, tap slot = mid position, old doc excluded.
++            try {
++              var _sw = st.epSwitch;
++              if (_sw && (now() - _sw.at) < 120000 && _mid
++                  && String(_mid) === String(_sw.mid)) {
++                st.tgExcludeDoc = _sw.oldDoc || st.tgExcludeDoc || '';
++                if (_sw.mids && _sw.mids.length >= 2) {
++                  st.tgIntent.albumMids = _sw.mids.slice();
++                  st.tgIntent.albumCount = _sw.mids.length;
++                  st.tgIntent.albumTap = _sw.mids.indexOf(String(_mid));
++                }
++                st.tgIntent.doc = '';
++              }
++            } catch (e) {}
+             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
+             try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4'); } catch (e) {}
+             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+@@ -171,6 +184,10 @@
+         if (_doc && st.tgExcludeDoc && _doc === st.tgExcludeDoc
+             && st.tgIntent && (now() - st.tgIntent.at) < 120000
+             && (!st.tgIntent.doc || st.tgIntent.doc !== _doc)) return;
++        // sniff-eps-flow-fix1: while an episode switch is pending,
++        // the old video's segments must never resurrect it.
++        if (_doc && st.epSwitch && (now() - st.epSwitch.at) < 120000
++            && _doc === st.epSwitch.oldDoc) return;
+         if (_doc && st.tgExcludeDoc && _doc !== st.tgExcludeDoc) st.tgExcludeDoc = '';
+         // sniff-album-fix1: remember every stream docId seen, not
+         // only the pinned candidate, so album siblings the viewer
+@@ -561,7 +578,25 @@
+         }
+         st.directLaunched = st.directLaunched || {};
+         var t = now(), prev = st.directLaunched[payload.url];
+-        if (prev && (t - prev) < 120000) return false;
++        // sniff-eps-flow-fix1: dedupe by docId, not url variant
++        // (same video re-notified with a variant url relaunched
++        // the player repeatedly, log 21:42). A pending episode
++        // switch bypasses dedupe only for a doc that is not the
++        // old episode, so switching back still works.
++        var _pdoc = tgDocId(payload.url);
++        var _swTarget = !!(st.epSwitch
++          && (now() - st.epSwitch.at) < 120000
++          && _pdoc && _pdoc !== st.epSwitch.oldDoc);
++        if (!_swTarget) {
++          if (prev && (t - prev) < 120000) return false;
++          if (_pdoc) {
++            for (var _lk in st.directLaunched) {
++              if (tgDocId(_lk) === _pdoc
++                  && (t - st.directLaunched[_lk]) < 120000)
++                return false;
++            }
++          }
++        }
+         // sniff-direct-fix2: early notify fires before the TG
+         // service worker is serving ranges; launching at once
+         // (and pausing the page video) starved the relay fetch.
+@@ -705,6 +740,10 @@
+             if (_eps2.length > (pend.payload.eps || []).length)
+               pend.payload.eps = _eps2;
+             pend.payload.curOrd = st.tgCurOrd;
++            pend.payload.curMid = (st.tgIntent
++              && st.tgIntent.albumMids && st.tgCurOrd >= 0)
++              ? String(st.tgIntent.albumMids[st.tgCurOrd] || '')
++              : (pend.payload.curMid || '');
+             if (api.sniffDiag) api.sniffDiag(
+               'sniff-intro-eps-fix3 direct refresh descLen='
+               + (pend.payload.desc || '').length
+@@ -716,6 +755,10 @@
+           if (r !== 'ok') return;
+           st.directLaunched[pend.payload.url] = now();
+           st.directLastAt = now();
++          // sniff-eps-flow-fix1: switch completed by this launch.
++          if (st.epSwitch && tgDocId(pend.payload.url)
++              && tgDocId(pend.payload.url) !== st.epSwitch.oldDoc)
++            st.epSwitch = null;
+           try {
+             if (pend.v) pend.v.muted = true;
+             var mvs = document.querySelectorAll('video');
+@@ -1213,6 +1256,17 @@
+                 || _long > 1)) albumOk = false;
+           }
+         } catch (e) { albumOk = false; }
++        // sniff-eps-flow-fix1: pending switch names the current
++        // slot by tile mid; trust it over albumTap guessing.
++        try {
++          if (st.epSwitch && (now() - st.epSwitch.at) < 120000
++              && st.epSwitch.mids && st.epSwitch.mids.length >= 2
++              && it) {
++            it.albumMids = st.epSwitch.mids.slice();
++            it.albumCount = st.epSwitch.mids.length;
++            albumOk = true;
++          }
++        } catch (e) {}
+         var albumCount = albumOk ? it.albumCount : 0;
+         // sniff-album-fix2: current video's album position. The
+         // tapped grid index, unless the current docId is itself a
+@@ -1233,6 +1287,14 @@
+               }
+             }
+           }
++          try {
++            if (st.epSwitch && (now() - st.epSwitch.at) < 120000
++                && st.epSwitch.mids) {
++              var _swOrd = st.epSwitch.mids.indexOf(
++                String(st.epSwitch.mid));
++              if (_swOrd >= 0) st.tgCurOrd = _swOrd;
++            }
++          } catch (e) {}
+           if (it.albumEps) {
+             for (var m = 0; m < it.albumEps.length; m++) {
+               if (curDoc && tgDocId(it.albumEps[m].url) === curDoc
+@@ -1456,6 +1518,11 @@
+           if (area > bestArea) { bestArea = area; v = vs[i]; }
+         }
+         var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
++        // sniff-eps-flow-fix1: pending switch waits for the
++        // clicked tile's stream; old doc notify/direct blocked.
++        if (st.epSwitch && (now() - st.epSwitch.at) < 120000
++            && tgDocId(url) && tgDocId(url) === st.epSwitch.oldDoc)
++          return false;
+         if (!url || (st.tgExcludeDoc && tgDocId(url) === st.tgExcludeDoc
+             && intent && (now() - intent.at) < 120000)) {
+           if (intent && (now() - intent.at) < 120000
+@@ -1497,7 +1564,10 @@
+           vh: v ? (v.videoHeight || 0) : 0,
+           pos: 0, dur: d ? Math.round(d * 1000) : 0,
+           poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160,
+-          eps: collectEps(url, intro), curOrd: st.tgCurOrd
++          eps: collectEps(url, intro), curOrd: st.tgCurOrd,
++          curMid: (st.tgIntent && st.tgIntent.albumMids
++            && st.tgCurOrd >= 0)
++            ? String(st.tgIntent.albumMids[st.tgCurOrd] || '') : ''
+         };
+         st.notified = st.notified || {};
+         var t = now(), prevN = st.notified[url];
+@@ -1545,6 +1615,10 @@
+       if (!_main && !userWants() && !st.auto) return false;
+       var url = pick(v);
+       if (!url) return false;
++      // sniff-eps-flow-fix1: same old-doc block on handoff path.
++      if (st.epSwitch && (now() - st.epSwitch.at) < 120000
++          && tgDocId(url) && tgDocId(url) === st.epSwitch.oldDoc)
++        return false;
+       if (tgBlobWait(url)) return false; // tg-takeover-fix2
+       if (!isTg && /^(blob|data|file|about):/i.test(url)) return false;
+       if (url === location.href) return false;
+@@ -1573,7 +1647,10 @@
+         poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
+         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
+         tg: isTg ? 1 : 0,
+-        eps: collectEps(url, intro), curOrd: st.tgCurOrd
++        eps: collectEps(url, intro), curOrd: st.tgCurOrd,
++          curMid: (st.tgIntent && st.tgIntent.albumMids
++            && st.tgCurOrd >= 0)
++            ? String(st.tgIntent.albumMids[st.tgCurOrd] || '') : ''
+       };
+ 
+       payload.score = Math.round(mainScore(v));

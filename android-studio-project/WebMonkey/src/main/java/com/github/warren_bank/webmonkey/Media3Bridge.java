@@ -79,6 +79,7 @@ public final class Media3Bridge {
     final long position;
     final String epsJson;
     final int curOrd;
+    final String curMid;
 
     try {
       JSONObject o = new JSONObject(json == null ? "{}" : json);
@@ -101,6 +102,7 @@ public final class Media3Bridge {
       epsJson = o.optJSONArray("eps") == null ? ""
               : o.optJSONArray("eps").toString();
       curOrd = o.optInt("curOrd", -1);
+      curMid = o.optString("curMid", "");
 
       if (uaValue.isEmpty() && webView != null) {
         try {
@@ -148,10 +150,50 @@ public final class Media3Bridge {
         }
       }
     } catch (Exception ignored) {}
-    final java.util.ArrayList<String[]> eps =
-        Media3Sniffer.filterCurrentMeta(epsAll, url, siblingUrls,
+    // sniff-eps-flow-fix1: episodes are built ONLY from this
+    // payload's meta tiles + the current row at curOrd, sorted
+    // by grid slot. The old snapshot+filter path shrank 4->3->2
+    // across taps (stale ord collisions, dropped rows) and
+    // accumulated placeholders. One meta = one set, every tap.
+    // Fallback to the old filter only when curOrd is unknown.
+    java.util.ArrayList<String[]> epsBuilt = null;
+    int epIndexBuilt = -1;
+    if (curOrd >= 0 && epsJson != null && !epsJson.isEmpty()) {
+      try {
+        java.util.TreeMap<Integer, String[]> bySlot =
+            new java.util.TreeMap<Integer, String[]>();
+        JSONArray arr = new JSONArray(epsJson);
+        for (int i = 0; i < arr.length() && i < 11; i++) {
+          JSONObject e = arr.optJSONObject(i);
+          if (e == null) continue;
+          int ord = e.optInt("ord", -1);
+          if (ord < 0 || ord == curOrd) continue;
+          bySlot.put(Integer.valueOf(ord), new String[]{
+              e.optString("url", ""), e.optString("title", ""),
+              e.optString("desc", ""), e.optString("source", ""),
+              String.valueOf(e.optLong("dur", 0L)),
+              e.optString("poster", ""), String.valueOf(ord),
+              e.optString("mid", "")});
+        }
+        if (!bySlot.isEmpty()) {
+          bySlot.put(Integer.valueOf(curOrd), new String[]{url,
+              title, desc, source, String.valueOf(duration),
+              poster, String.valueOf(curOrd), curMid});
+          epsBuilt = new java.util.ArrayList<String[]>(bySlot.values());
+          epIndexBuilt = new java.util.ArrayList<Integer>(
+              bySlot.keySet()).indexOf(Integer.valueOf(curOrd));
+          SpiderLog.log("sniff-eps-flow-fix1 eps meta-only eps="
+                  + epsBuilt.size() + " index=" + epIndexBuilt
+                  + " curOrd=" + curOrd);
+        }
+      } catch (Exception ignored) { epsBuilt = null; }
+    }
+    final java.util.ArrayList<String[]> eps = epsBuilt != null
+        ? epsBuilt
+        : Media3Sniffer.filterCurrentMeta(epsAll, url, siblingUrls,
             placeholderOrds, true);
-    final int epIndex = Media3Sniffer.episodeIndex(eps, url);
+    final int epIndex = epsBuilt != null ? epIndexBuilt
+        : Media3Sniffer.episodeIndex(eps, url);
     // sniff-intro-eps-fix3: direct payload may carry empty desc
     // while sniff meta/eps row already has the caption; never
     // launch the player with 暂无简介 when meta knows it.

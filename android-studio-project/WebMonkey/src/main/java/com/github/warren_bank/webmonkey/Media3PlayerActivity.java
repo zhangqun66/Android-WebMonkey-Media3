@@ -236,6 +236,7 @@ public class Media3PlayerActivity extends Activity {
   // [url,title,desc,source,durMs,poster], snapshot at launch only
   private ArrayList<String[]> sniffEps;
   private int sniffEpIndex = -1;
+  private boolean sniffAutoNextDone = false;
   private TextView sniffIntroView;
   private LinearLayout sniffEpsRowView;
 
@@ -1325,7 +1326,16 @@ public class Media3PlayerActivity extends Activity {
     // is gone, keep this window and current playback.
     String tileMid = row.length > 6 ? row[6] : "";
     if (tileMid != null && !tileMid.isEmpty()) {
-      if (TgStreamRelay.clickAlbumMid(tileMid)) {
+      // sniff-eps-flow-fix1: pass the whole meta tile set so the
+      // page knows which meta/slot this switch belongs to.
+      StringBuilder midsCsv = new StringBuilder();
+      for (String[] r : sniffEps) {
+        if (r.length > 6 && r[6] != null && !r[6].isEmpty()) {
+          if (midsCsv.length() > 0) midsCsv.append(',');
+          midsCsv.append(r[6]);
+        }
+      }
+      if (TgStreamRelay.clickAlbumMid(tileMid, midsCsv.toString())) {
         Toast.makeText(this, "正在加载这一集…", Toast.LENGTH_SHORT).show();
         SpiderLog.log("sniff-eps-simclick-fix1 tap index=" + index
                 + " sim click tile, close player");
@@ -1557,6 +1567,19 @@ public class Media3PlayerActivity extends Activity {
     player.addListener(new Player.Listener() {
       @Override
       public void onPlaybackStateChanged(int state) {
+        // sniff-eps-flow-fix1: auto-next follows the same user
+        // flow as tapping 分集: sim-click next tile, sniff it,
+        // wake media3. No next episode = stop. Once only.
+        if (state == Player.STATE_ENDED && !fromSpider
+            && sniffEps != null && sniffEpIndex >= 0
+            && sniffEpIndex + 1 < sniffEps.size()
+            && !sniffAutoNextDone) {
+          sniffAutoNextDone = true;
+          SpiderLog.log("sniff-eps-flow-fix1 auto next index="
+                  + (sniffEpIndex + 1));
+          playSniffEpisode(sniffEpIndex + 1);
+          return;
+        }
         if (state == Player.STATE_READY) {
           hideStatus();
           armVideoWatchdog();

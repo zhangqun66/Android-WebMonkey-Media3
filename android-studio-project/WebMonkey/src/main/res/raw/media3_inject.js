@@ -82,17 +82,13 @@
             var _different = !_prev || (!!msg && !_same);
             if (_different && st.tgUrl) {
               st.tgExcludeDoc = tgDocId(st.tgUrl) || '';
-              // sniff-album-fix6: tapping a different album tile
-              // (incl. player 分集 placeholder click) must allow
-              // direct-launching the previous video again later;
-              // per-url 120s dedupe otherwise blocks switching back.
-              try {
-                if (st.directLaunched && st.tgExcludeDoc) {
-                  for (var _dk in st.directLaunched)
-                    if (tgDocId(_dk) === st.tgExcludeDoc)
-                      delete st.directLaunched[_dk];
-                }
-              } catch (e) {}
+              // sniff-eps-flow-fix1: do NOT clear the direct-launch
+              // dedupe of the excluded old video. Clearing it let
+              // the old candidate notify/direct-launch again after
+              // a 分集 sim-click (log 21:41 tap index=0, player
+              // reopened old index=1). Switching back is allowed
+              // through epSwitch below, which bypasses dedupe only
+              // for the newly sniffed target doc.
               st.tgUrl = ''; st.tgUrlAt = 0;
               st.tgBlobUrl = ''; st.tgBlobAt = 0;
             } else if (!_different && _same) {
@@ -124,6 +120,23 @@
             // for the second clicked video are then never recorded
             // and scanPerfStream only ever sees the old stream.
             // Clear it on a new tap so the new stream is recorded.
+            // sniff-eps-flow-fix1: player 分集 / auto-next sim-click
+            // sets epSwitch{mid,mids,oldDoc} before dispatching.
+            // Identity is the tile mid: intent album = that meta's
+            // tile set, tap slot = mid position, old doc excluded.
+            try {
+              var _sw = st.epSwitch;
+              if (_sw && (now() - _sw.at) < 120000 && _mid
+                  && String(_mid) === String(_sw.mid)) {
+                st.tgExcludeDoc = _sw.oldDoc || st.tgExcludeDoc || '';
+                if (_sw.mids && _sw.mids.length >= 2) {
+                  st.tgIntent.albumMids = _sw.mids.slice();
+                  st.tgIntent.albumCount = _sw.mids.length;
+                  st.tgIntent.albumTap = _sw.mids.indexOf(String(_mid));
+                }
+                st.tgIntent.doc = '';
+              }
+            } catch (e) {}
             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
             try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4'); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
@@ -171,6 +184,10 @@
         if (_doc && st.tgExcludeDoc && _doc === st.tgExcludeDoc
             && st.tgIntent && (now() - st.tgIntent.at) < 120000
             && (!st.tgIntent.doc || st.tgIntent.doc !== _doc)) return;
+        // sniff-eps-flow-fix1: while an episode switch is pending,
+        // the old video's segments must never resurrect it.
+        if (_doc && st.epSwitch && (now() - st.epSwitch.at) < 120000
+            && _doc === st.epSwitch.oldDoc) return;
         if (_doc && st.tgExcludeDoc && _doc !== st.tgExcludeDoc) st.tgExcludeDoc = '';
         // sniff-album-fix1: remember every stream docId seen, not
         // only the pinned candidate, so album siblings the viewer
@@ -561,7 +578,25 @@
         }
         st.directLaunched = st.directLaunched || {};
         var t = now(), prev = st.directLaunched[payload.url];
-        if (prev && (t - prev) < 120000) return false;
+        // sniff-eps-flow-fix1: dedupe by docId, not url variant
+        // (same video re-notified with a variant url relaunched
+        // the player repeatedly, log 21:42). A pending episode
+        // switch bypasses dedupe only for a doc that is not the
+        // old episode, so switching back still works.
+        var _pdoc = tgDocId(payload.url);
+        var _swTarget = !!(st.epSwitch
+          && (now() - st.epSwitch.at) < 120000
+          && _pdoc && _pdoc !== st.epSwitch.oldDoc);
+        if (!_swTarget) {
+          if (prev && (t - prev) < 120000) return false;
+          if (_pdoc) {
+            for (var _lk in st.directLaunched) {
+              if (tgDocId(_lk) === _pdoc
+                  && (t - st.directLaunched[_lk]) < 120000)
+                return false;
+            }
+          }
+        }
         // sniff-direct-fix2: early notify fires before the TG
         // service worker is serving ranges; launching at once
         // (and pausing the page video) starved the relay fetch.
@@ -705,6 +740,10 @@
             if (_eps2.length > (pend.payload.eps || []).length)
               pend.payload.eps = _eps2;
             pend.payload.curOrd = st.tgCurOrd;
+            pend.payload.curMid = (st.tgIntent
+              && st.tgIntent.albumMids && st.tgCurOrd >= 0)
+              ? String(st.tgIntent.albumMids[st.tgCurOrd] || '')
+              : (pend.payload.curMid || '');
             if (api.sniffDiag) api.sniffDiag(
               'sniff-intro-eps-fix3 direct refresh descLen='
               + (pend.payload.desc || '').length
@@ -716,6 +755,10 @@
           if (r !== 'ok') return;
           st.directLaunched[pend.payload.url] = now();
           st.directLastAt = now();
+          // sniff-eps-flow-fix1: switch completed by this launch.
+          if (st.epSwitch && tgDocId(pend.payload.url)
+              && tgDocId(pend.payload.url) !== st.epSwitch.oldDoc)
+            st.epSwitch = null;
           try {
             if (pend.v) pend.v.muted = true;
             var mvs = document.querySelectorAll('video');
@@ -1213,6 +1256,17 @@
                 || _long > 1)) albumOk = false;
           }
         } catch (e) { albumOk = false; }
+        // sniff-eps-flow-fix1: pending switch names the current
+        // slot by tile mid; trust it over albumTap guessing.
+        try {
+          if (st.epSwitch && (now() - st.epSwitch.at) < 120000
+              && st.epSwitch.mids && st.epSwitch.mids.length >= 2
+              && it) {
+            it.albumMids = st.epSwitch.mids.slice();
+            it.albumCount = st.epSwitch.mids.length;
+            albumOk = true;
+          }
+        } catch (e) {}
         var albumCount = albumOk ? it.albumCount : 0;
         // sniff-album-fix2: current video's album position. The
         // tapped grid index, unless the current docId is itself a
@@ -1233,6 +1287,14 @@
               }
             }
           }
+          try {
+            if (st.epSwitch && (now() - st.epSwitch.at) < 120000
+                && st.epSwitch.mids) {
+              var _swOrd = st.epSwitch.mids.indexOf(
+                String(st.epSwitch.mid));
+              if (_swOrd >= 0) st.tgCurOrd = _swOrd;
+            }
+          } catch (e) {}
           if (it.albumEps) {
             for (var m = 0; m < it.albumEps.length; m++) {
               if (curDoc && tgDocId(it.albumEps[m].url) === curDoc
@@ -1456,6 +1518,11 @@
           if (area > bestArea) { bestArea = area; v = vs[i]; }
         }
         var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
+        // sniff-eps-flow-fix1: pending switch waits for the
+        // clicked tile's stream; old doc notify/direct blocked.
+        if (st.epSwitch && (now() - st.epSwitch.at) < 120000
+            && tgDocId(url) && tgDocId(url) === st.epSwitch.oldDoc)
+          return false;
         if (!url || (st.tgExcludeDoc && tgDocId(url) === st.tgExcludeDoc
             && intent && (now() - intent.at) < 120000)) {
           if (intent && (now() - intent.at) < 120000
@@ -1497,7 +1564,10 @@
           vh: v ? (v.videoHeight || 0) : 0,
           pos: 0, dur: d ? Math.round(d * 1000) : 0,
           poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160,
-          eps: collectEps(url, intro), curOrd: st.tgCurOrd
+          eps: collectEps(url, intro), curOrd: st.tgCurOrd,
+          curMid: (st.tgIntent && st.tgIntent.albumMids
+            && st.tgCurOrd >= 0)
+            ? String(st.tgIntent.albumMids[st.tgCurOrd] || '') : ''
         };
         st.notified = st.notified || {};
         var t = now(), prevN = st.notified[url];
@@ -1545,6 +1615,10 @@
       if (!_main && !userWants() && !st.auto) return false;
       var url = pick(v);
       if (!url) return false;
+      // sniff-eps-flow-fix1: same old-doc block on handoff path.
+      if (st.epSwitch && (now() - st.epSwitch.at) < 120000
+          && tgDocId(url) && tgDocId(url) === st.epSwitch.oldDoc)
+        return false;
       if (tgBlobWait(url)) return false; // tg-takeover-fix2
       if (!isTg && /^(blob|data|file|about):/i.test(url)) return false;
       if (url === location.href) return false;
@@ -1573,7 +1647,10 @@
         poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
         tg: isTg ? 1 : 0,
-        eps: collectEps(url, intro), curOrd: st.tgCurOrd
+        eps: collectEps(url, intro), curOrd: st.tgCurOrd,
+          curMid: (st.tgIntent && st.tgIntent.albumMids
+            && st.tgCurOrd >= 0)
+            ? String(st.tgIntent.albumMids[st.tgCurOrd] || '') : ''
       };
 
       payload.score = Math.round(mainScore(v));

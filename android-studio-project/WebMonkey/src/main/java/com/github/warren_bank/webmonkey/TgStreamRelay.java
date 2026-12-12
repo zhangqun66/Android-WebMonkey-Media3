@@ -160,6 +160,21 @@ public final class TgStreamRelay {
     return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";
   }
 
+  // sniff-episodes-fix1: player switches episode in place and has
+  // no WebView; reuse the page reference a live session already
+  // holds to register the next TG stream through the same page.
+  public static String registerFromActive(String url) {
+    for (Session s : SESSIONS.values()) {
+      WebView page = s.pageRef == null ? null : s.pageRef.get();
+      if (page != null) {
+        SpiderLog.log("sniff-episodes-fix1 register next episode via active page");
+        return register(page, url);
+      }
+    }
+    SpiderLog.log("sniff-episodes-fix1 register fail no active page");
+    return null;
+  }
+
   public static boolean isActive() {
     long now = System.currentTimeMillis();
     for (Session s : SESSIONS.values()) {

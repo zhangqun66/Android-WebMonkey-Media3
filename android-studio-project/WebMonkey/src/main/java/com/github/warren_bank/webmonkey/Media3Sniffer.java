@@ -222,6 +222,51 @@ public final class Media3Sniffer {
     }
   }
 
+  // sniff-episodes-fix1: same-page sniffed videos as episodes.
+  // Snapshot rows are [url,title,desc,source,durMs,poster] in
+  // sniff-list order; current video is guaranteed present (its
+  // fresh meta wins) so the player can mark/switch episodes.
+  public static ArrayList<String[]> episodeSnapshot(WebView view,
+      String currentUrl, String title, String desc, String source,
+      long durMs, String poster) {
+    ArrayList<String[]> out = new ArrayList<String[]>();
+    if (currentUrl == null || currentUrl.isEmpty()) return out;
+    boolean seenCurrent = false;
+    for (String u : list(view)) {
+      String[] m = metaFor(view, u);
+      String[] row = new String[]{u,
+          m != null && m.length > 0 ? m[0] : "",
+          m != null && m.length > 1 ? m[1] : "",
+          m != null && m.length > 2 ? m[2] : "",
+          m != null && m.length > 3 ? m[3] : "0",
+          m != null && m.length > 4 ? m[4] : ""};
+      if (u.equals(currentUrl)) {
+        seenCurrent = true;
+        if (title != null && !title.isEmpty()) row[1] = title;
+        if (desc != null && !desc.isEmpty()) row[2] = desc;
+        if (source != null && !source.isEmpty()) row[3] = source;
+        if (durMs > 0L) row[4] = String.valueOf(durMs);
+        if (poster != null && !poster.isEmpty()) row[5] = poster;
+      }
+      out.add(row);
+    }
+    if (!seenCurrent) {
+      out.add(0, new String[]{currentUrl,
+          title == null ? "" : title, desc == null ? "" : desc,
+          source == null ? "" : source, String.valueOf(durMs),
+          poster == null ? "" : poster});
+    }
+    return out;
+  }
+
+  public static int episodeIndex(ArrayList<String[]> eps, String url) {
+    if (eps == null || url == null) return 0;
+    for (int i = 0; i < eps.size(); i++) {
+      if (url.equals(eps.get(i)[0])) return i;
+    }
+    return 0;
+  }
+
   /** newest usable media URL for this tab, manifests first */
   public static String recent(WebView view) {
     synchronized (states) {

@@ -1,0 +1,264 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 27fed60..627c21b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -193,8 +193,6 @@ public class Media3PlayerActivity extends Activity {
+   private volatile boolean cdrmUdrmCancelled = false;
+   // sniff-cdrm-js: descrambled audio fMP4 proxy URL for mpv audio-add.
+   private String cdrmAudioUrl = null;
+-  private Button btnMpv;
+-  private Button btnQuality;
+ 
+   // 全屏状态：默认 false = 原始比例（FIT），不拉伸。点控制条的全屏按钮后
+   // 才进智能全屏：按视频宽高比横屏或竖屏 + 铺满（FILL）。
+@@ -207,12 +205,8 @@ public class Media3PlayerActivity extends Activity {
+   private LinearLayout infoArea;
+   private ScrollView infoScroll;
+   private TextView titleView;
+-  private Button btnBgPlay;   // 后台播放开关
+-  private Button btnPip;      // 小窗
+-  private Button btnSpeed;    // 倍速
+-  private Button btnSettings; // 设置（对齐影视页）
+-  private Button btnAspect;   // 比例
+-  private Button btnInfo;     // 视频信息
++  private Button btnPip;      // 小窗（播放器内图标，对齐影视页）
++  private Button btnSettings; // ⚙ 设置（播放器内图标，其余功能都在弹窗里）
+   private TextView infoLineView; // 分辨率/时长/引擎一行
+   private float playbackSpeed = 1.0f;
+   private boolean inPip = false;
+@@ -383,54 +377,18 @@ public class Media3PlayerActivity extends Activity {
+       }
+     });
+ 
+-    // “用 mpv 播放”：蜘蛛来的交回集信息重解析；浏览器嗅探来的直接把
+-    // 媒体地址 + headers 交给 mpv 页直播（sniff-live-mpvfallback）。
+-    {
+-      btnMpv = new Button(this);
+-      btnMpv.setText("用 mpv 播放");
+-      btnMpv.setTextSize(13f);
+-      btnMpv.setTextColor(Color.WHITE);
+-      btnMpv.setBackgroundColor(0xCC000000);
+-      btnMpv.setPadding(24, 12, 24, 12);
+-      FrameLayout.LayoutParams mpvParams = new FrameLayout.LayoutParams(
+-        ViewGroup.LayoutParams.WRAP_CONTENT,
+-        ViewGroup.LayoutParams.WRAP_CONTENT,
+-        Gravity.TOP | Gravity.END
+-      );
+-      mpvParams.topMargin = 24;
+-      mpvParams.rightMargin = 24;
+-      videoContainer.addView(btnMpv, mpvParams);
+-      btnMpv.setOnClickListener(new View.OnClickListener() {
+-        @Override
+-        public void onClick(View v) {
+-          switchToMpv();
+-        }
+-      });
+-    }
+-
+-    // “画质”按钮：点开选分辨率 / 声道 / 字幕。左上角，什么时候都在。
+-    // 单个 MP4 只有一个音视频轨时，里面只有当前那个轨；多码率 HLS/DASH
+-    // 才有多个分辨率，多个音轨才有声道可选——这是片源决定的，不是播放器藏起来了。
+-    btnQuality = new Button(this);
+-    btnQuality.setText("画质");
+-    btnQuality.setTextSize(13f);
+-    btnQuality.setTextColor(Color.WHITE);
+-    btnQuality.setBackgroundColor(0xCC000000);
+-    btnQuality.setPadding(24, 12, 24, 12);
+-    FrameLayout.LayoutParams qualityParams = new FrameLayout.LayoutParams(
+-      ViewGroup.LayoutParams.WRAP_CONTENT,
+-      ViewGroup.LayoutParams.WRAP_CONTENT,
+-      Gravity.TOP | Gravity.START
+-    );
+-    qualityParams.topMargin = 24;
+-    qualityParams.leftMargin = 24;
+-    videoContainer.addView(btnQuality, qualityParams);
+-    btnQuality.setOnClickListener(new View.OnClickListener() {
+-      @Override
+-      public void onClick(View v) {
+-        showTrackMenu();
+-      }
++    // sniff-player-align-fix1: like spider player, only icon buttons
++    // inside the player (settings top-left, pip top-right); quality,
++    // speed, aspect, background, info and mpv live in settings dialog.
++    btnSettings = makeOverlayIcon("⚙", Gravity.TOP | Gravity.START);
++    btnSettings.setOnClickListener(new View.OnClickListener() {
++      @Override public void onClick(View v) { showSettingsDialog(); }
++    });
++    btnPip = makeOverlayIcon("❐", Gravity.TOP | Gravity.END);
++    btnPip.setOnClickListener(new View.OnClickListener() {
++      @Override public void onClick(View v) { enterPip(); }
+     });
++    SpiderLog.log("sniff-player-align-fix1 overlay settings+pip, rest in settings");
+ 
+     // --- 下：信息区（标题 + 功能按钮行）---
+     infoArea = new LinearLayout(this);
+@@ -508,56 +466,6 @@ public class Media3PlayerActivity extends Activity {
+     infoArea.addView(header);
+     SpiderLog.log("sniff-no-poster-fix1 header titleLen=" + title.length());
+ 
+-    LinearLayout btnRow = new LinearLayout(this);
+-    btnRow.setOrientation(LinearLayout.HORIZONTAL);
+-    btnRow.setPadding(16, 8, 16, 8);
+-    infoArea.addView(btnRow);
+-
+-    btnBgPlay = makeFeatureButton(btnRow, "后台播放：关");
+-    btnBgPlay.setOnClickListener(new View.OnClickListener() {
+-      @Override
+-      public void onClick(View v) {
+-        toggleBackgroundPlay();
+-      }
+-    });
+-
+-    btnPip = makeFeatureButton(btnRow, "小窗");
+-    btnPip.setOnClickListener(new View.OnClickListener() {
+-      @Override
+-      public void onClick(View v) {
+-        enterPip();
+-      }
+-    });
+-
+-    btnSpeed = makeFeatureButton(btnRow, "倍速 1x");
+-    btnSpeed.setOnClickListener(new View.OnClickListener() {
+-      @Override
+-      public void onClick(View v) {
+-        showSpeedDialog();
+-      }
+-    });
+-
+-    // sniff-player-ui-fix1：第二行对齐影视播放页（设置/比例/信息/画质）
+-    LinearLayout btnRow2 = new LinearLayout(this);
+-    btnRow2.setOrientation(LinearLayout.HORIZONTAL);
+-    btnRow2.setPadding(16, 0, 16, 8);
+-    infoArea.addView(btnRow2);
+-    btnSettings = makeFeatureButton(btnRow2, "⚙ 设置");
+-    btnSettings.setOnClickListener(new View.OnClickListener() {
+-      @Override public void onClick(View v) { showSettingsDialog(); }
+-    });
+-    btnAspect = makeFeatureButton(btnRow2, "比例：适应");
+-    btnAspect.setOnClickListener(new View.OnClickListener() {
+-      @Override public void onClick(View v) { cycleResizeMode(); }
+-    });
+-    Button btnTracks = makeFeatureButton(btnRow2, "画质/音轨");
+-    btnTracks.setOnClickListener(new View.OnClickListener() {
+-      @Override public void onClick(View v) { showTrackMenu(); }
+-    });
+-    btnInfo = makeFeatureButton(btnRow2, "视频信息");
+-    btnInfo.setOnClickListener(new View.OnClickListener() {
+-      @Override public void onClick(View v) { showVideoInfoDialog(); }
+-    });
+     infoLineView = new TextView(this);
+     infoLineView.setTextColor(0xFFBBBBBB);
+     infoLineView.setTextSize(13f);
+@@ -679,28 +587,25 @@ public class Media3PlayerActivity extends Activity {
+       }
+     });
+ 
+-    updateBgPlayButton();
+   }
+ 
+-  /** 功能区里的小按钮：黑底白字，等宽排开。 */
+-
+-
+-  private Button makeFeatureButton(LinearLayout row, String text) {
++  /** 播放器内图标按钮（对齐影视页控制条图标，无按钮框文字行）。 */
++  private Button makeOverlayIcon(String text, int gravity) {
+     Button b = new Button(this);
+     b.setText(text);
+-    b.setTextSize(13f);
++    b.setTextSize(18f);
+     b.setTextColor(Color.WHITE);
+-    GradientDrawable btnBg = new GradientDrawable();
+-    btnBg.setColor(0xFF222222);
+-    btnBg.setCornerRadius(dp(10));
+-    btnBg.setStroke(1, 0xFF3A3A3A);
+-    b.setBackground(btnBg);
+-    b.setPadding(28, 12, 28, 12);
+-    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+-      0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+-    lp.setMargins(8, 0, 8, 0);
+-    b.setLayoutParams(lp);
+-    row.addView(b);
++    b.setBackgroundColor(0x66000000);
++    b.setPadding(dp(12), dp(4), dp(12), dp(4));
++    b.setMinWidth(0);
++    b.setMinimumWidth(0);
++    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
++      ViewGroup.LayoutParams.WRAP_CONTENT,
++      ViewGroup.LayoutParams.WRAP_CONTENT, gravity);
++    lp.topMargin = dp(8);
++    lp.leftMargin = dp(8);
++    lp.rightMargin = dp(8);
++    videoContainer.addView(b, lp);
+     return b;
+   }
+ 
+@@ -738,15 +643,10 @@ public class Media3PlayerActivity extends Activity {
+     videoContainer.setLayoutParams(lp);
+   }
+ 
+-  private void updateBgPlayButton() {
+-    if (btnBgPlay == null) return;
+-    btnBgPlay.setText(SpiderPlayerPrefs.isBackgroundPlay(this) ? "后台播放：开" : "后台播放：关");
+-  }
+ 
+   private void toggleBackgroundPlay() {
+     boolean on = !SpiderPlayerPrefs.isBackgroundPlay(this);
+     SpiderPlayerPrefs.setBackgroundPlay(this, on);
+-    updateBgPlayButton();
+     Toast.makeText(this,
+         on ? "后台播放已开：按 Home 或锁屏，声音继续播" : "后台播放已关",
+         Toast.LENGTH_SHORT).show();
+@@ -795,8 +695,8 @@ public class Media3PlayerActivity extends Activity {
+     if (isInPictureInPictureMode) {
+       // 小窗里只留视频：信息区和浮动按钮都藏，控制条也藏，视频窗口铺满小窗。
+       if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
+-      if (btnQuality != null) btnQuality.setVisibility(View.GONE);
+-      if (btnMpv != null) btnMpv.setVisibility(View.GONE);
++      if (btnSettings != null) btnSettings.setVisibility(View.GONE);
++      if (btnPip != null) btnPip.setVisibility(View.GONE);
+       if (videoContainer != null) {
+         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
+         lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+@@ -806,8 +706,8 @@ public class Media3PlayerActivity extends Activity {
+       if (playerView != null) playerView.hideController();
+     } else {
+       // 出小窗：按钮回来；全屏就保持全屏，窗口就恢复窗口高度和信息区。
+-      if (btnQuality != null) btnQuality.setVisibility(View.VISIBLE);
+-      if (btnMpv != null) btnMpv.setVisibility(View.VISIBLE);
++      if (btnSettings != null) btnSettings.setVisibility(View.VISIBLE);
++      if (btnPip != null) btnPip.setVisibility(View.VISIBLE);
+       if (isFullscreen) {
+         if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
+         if (videoContainer != null) {
+@@ -848,7 +748,6 @@ public class Media3PlayerActivity extends Activity {
+             player.setPlaybackSpeed(playbackSpeed);
+           } catch (Throwable ignored) {
+           }
+-          if (btnSpeed != null) btnSpeed.setText("倍速 " + labels[which]);
+           dialog.dismiss();
+         }
+       })
+@@ -873,7 +772,6 @@ public class Media3PlayerActivity extends Activity {
+     } else {
+       label = "适应";
+     }
+-    if (btnAspect != null) btnAspect.setText("比例：" + label);
+     Toast.makeText(this, "画面：" + label, Toast.LENGTH_SHORT).show();
+   }
+ 
+@@ -934,8 +832,14 @@ public class Media3PlayerActivity extends Activity {
+ 
+   // sniff-player-ui-fix1：设置弹窗对齐影视页 ⚙（清晰度/倍速/比例/后台/小窗/信息/mpv）
+   private void showSettingsDialog() {
++    String aspect = resizeMode == RESIZE_FILL ? "铺满"
++        : resizeMode == RESIZE_ZOOM ? "裁剪放大" : "适应";
+     final String[] items = new String[] {
+-      "清晰度 / 音轨 / 字幕", "倍速", "画面比例", "后台播放开关", "小窗", "视频信息", "用 mpv 播放"
++      "清晰度 / 音轨 / 字幕",
++      "倍速（" + playbackSpeed + "x）",
++      "画面比例（" + aspect + "）",
++      "后台播放（" + (SpiderPlayerPrefs.isBackgroundPlay(this) ? "开" : "关") + "）",
++      "小窗", "视频信息", "用 mpv 播放"
+     };
+     new AlertDialog.Builder(this)
+       .setTitle("⚙ 设置")

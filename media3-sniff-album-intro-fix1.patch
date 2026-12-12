@@ -1,0 +1,87 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 1f08526..41c9fe9 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -173,7 +173,11 @@
+               if (_album && typeof _album.tap === 'number'
+                   && _album.tap >= 0 && _album.durs
+                   && _album.durs[_album.tap])
+-                _durMs = _album.durs[_album.tap] * 1000;
++                // sniff-album-intro-fix1: album durs are
++                // already ms (48:38 = 2918000); multiplying
++                // again gave intentDur=2918000000 and every
++                // takeover held bad against the same episode.
++                _durMs = _album.durs[_album.tap];
+               if (!_durMs && raw && raw.length < 40) {
+                 var _dm = raw.match(/(\d+):(\d{2})(?::(\d{2}))?/);
+                 if (_dm) _durMs = (((+_dm[1]) * 60 + (+_dm[2]))
+@@ -1360,6 +1364,19 @@
+         if (labels[i].test(t)) n++;
+       return n;
+     }
++    // sniff-album-intro-fix1: album caption below the grid
++    // can be only 名称:罪恶清除工 + 演员:... (2 fields);
++    // the >=3 gate rejected it, descLen=0 titleLen=1 while
++    // 分集(2) was right. A title field plus one more strong
++    // field is same-meta caption evidence; adjacency/mid/
++    // duration/title guards in albumCaptionNear still apply,
++    // so another meta's intro cannot串 in.
++    function captionStrong(t) {
++      var n = captionFieldCount(t);
++      if (n >= 3) return true;
++      return n >= 2
++        && /(?:片名|名称|剧名|标题)\s*[:：]/.test(t);
++    }
+     // sniff-intro-identity-fix1: intro identity is bound to
+     // the tapped video. Screenshot: title #设计师 but intro
+     // from another meta (寻找1999的月老) -- a neighbouring
+@@ -1418,7 +1435,7 @@
+             var _wx = String(_w.innerText || _w.textContent || '')
+               .slice(0, 4000);
+             if (_wt.length === 1 && stripViewerText(_wx).length >= 40
+-                && (captionFieldCount(_wx) >= 3
++                && (captionStrong(_wx)
+                     || (/《[^》]{2,60}》/.test(_wx)
+                         && /(简介|类型|主演|导演)/.test(_wx)))
+                 && introTextMatchesTitle(_wx, _ownTitle))
+@@ -1454,7 +1471,7 @@
+           // video is another meta; a poster photo is fine and
+           // still never becomes an episode).
+           if (stripViewerText(nt).length >= 40
+-              && captionFieldCount(nt) >= 3) {
++              && captionStrong(nt)) {
+             var _ownMid = parseInt(msgEl && msgEl.getAttribute
+               ? (msgEl.getAttribute('data-mid') || '') : '', 10);
+             var _nbMid = parseInt(nb.getAttribute
+@@ -1633,7 +1650,30 @@
+           .split('\n').filter(function (l) {
+             return !/^\s*\d{1,2}:\d{2}(:\d{2})?\s*$/.test(l);
+           }).join('\n').slice(0, 4000);
+-        if (!/《[^》]{2,60}》/.test(raw)) {
++        if (!captionStrong(raw)) {
++          // sniff-album-intro-fix1: caption (名称/演员) sits
++          // in the album bubble OUTSIDE the grid; root stopped
++          // at the grid (durations only, descLen=0 log) and
++          // the caption is not a separate [data-mid] neighbour.
++          // Climb ancestors while the video tile count is
++          // unchanged: same tiles = same meta, caption text
++          // found there belongs to this album. Tile count
++          // growing means another post entered: stop, no串.
++          try {
++            var _ap = root;
++            for (var _ai = 0; _ai < 5 && _ap; _ai++) {
++              _ap = _ap.parentElement;
++              if (!_ap || !_ap.querySelectorAll) break;
++              if (albumTiles(_ap).length !== tiles.length) break;
++              var _atx = String(_ap.innerText
++                || _ap.textContent || '').slice(0, 4000);
++              if (_atx.length >= 2500) break;
++              if (captionStrong(_atx)) { raw = _atx; break; }
++            }
++          } catch (e) {}
++        }
++        if (!captionStrong(raw)
++            && !/《[^》]{2,60}》/.test(raw)) {
+           var cap2 = albumCaptionNear(msgEl);
+           if (cap2) raw = (raw + '\n' + cap2).slice(0, 4000);
+         }

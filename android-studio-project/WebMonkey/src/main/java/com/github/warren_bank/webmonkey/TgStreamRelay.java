@@ -266,6 +266,48 @@ public final class TgStreamRelay {
     return false;
   }
 
+
+  // sniff-back-fix1: exit cleanup. Called only when the media3
+  // player page itself is closing from the original window
+  // (system back), never during playback: closing the viewer
+  // cuts the relay stream, but playback has ended, so close the
+  // original web player page and return the page to the channel
+  // list. No live session (non-TG sniff) is a no-op. Other exits
+  // deliberately do NOT call this: switch-to-mpv keeps playing
+  // the same stream, episode sim-click closes the viewer inside
+  // clickAlbumMid, cdrm back-to-page needs the web player alive.
+  public static void closeViewerOnExit() {
+    for (Session s : SESSIONS.values()) {
+      final WebView page = s.pageRef == null ? null : s.pageRef.get();
+      if (page == null) continue;
+      page.post(new Runnable() {
+        @Override public void run() {
+          try {
+            page.evaluateJavascript(
+              "(function(){try{"
+              + "var vw=document.querySelector("
+              + "'[class*=\"media-viewer\"],[class*=\"MediaViewer\"]');"
+              + "var vs=document.querySelectorAll('video');"
+              + "for(var i=0;i<vs.length;i++){try{vs[i].muted=true;"
+              + "vs[i].pause();}catch(e){}}"
+              + "if(vw){var btn=vw.querySelector("
+              + "'[aria-label*=\"close\" i],[title*=\"close\" i],"
+              + "[class*=\"close\" i]');"
+              + "if(btn){try{btn.click();}catch(e){}}"
+              + "['keydown','keyup'].forEach(function(n){try{"
+              + "document.dispatchEvent(new KeyboardEvent(n,"
+              + "{key:'Escape',code:'Escape',keyCode:27,"
+              + "bubbles:true,cancelable:true}));}catch(e){}});}"
+              + "}catch(e){}})();", null);
+          } catch (Throwable ignored) {}
+        }
+      });
+      SpiderLog.log("sniff-back-fix1 viewer closed on exit");
+      return;
+    }
+    SpiderLog.log("sniff-back-fix1 exit no active page, viewer untouched");
+  }
+
   public static boolean isActive() {
     long now = System.currentTimeMillis();
     for (Session s : SESSIONS.values()) {

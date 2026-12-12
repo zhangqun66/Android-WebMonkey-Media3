@@ -102,6 +102,7 @@
 
     <activity
       android:name=".Media3PlayerActivity"
+      android:enableOnBackInvokedCallback="true"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
       android:screenOrientation="fullSensor"
       android:supportsPictureInPicture="true"

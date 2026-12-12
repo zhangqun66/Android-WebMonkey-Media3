@@ -18,6 +18,7 @@ import android.util.Log;
 import android.util.Rational;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -30,6 +31,8 @@ import android.widget.ScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import com.github.warren_bank.webmonkey.spider.SpiderHelper;
 import com.github.warren_bank.webmonkey.spider.SpiderLog;
@@ -208,6 +211,11 @@ public class Media3PlayerActivity extends Activity {
   // 全屏状态：默认 false = 原始比例（FIT），不拉伸。点控制条的全屏按钮后
   // 才进智能全屏：按视频宽高比横屏或竖屏 + 铺满（FILL）。
   private boolean isFullscreen = false;
+  // sniff-back-fix1: predictive-back callback + dedupe stamp so
+  // callback / onBackPressed / virtual KEYCODE_BACK for one press
+  // are handled exactly once.
+  private OnBackInvokedCallback backCallback = null;
+  private long lastBackHandledAt = 0L;
 
   // 播放页布局：上面是视频窗口（videoContainer），下面是信息区
   //（infoArea：标题 + 功能按钮行）。默认视频只占一个窗口（按视频比例
@@ -248,6 +256,7 @@ public class Media3PlayerActivity extends Activity {
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    registerBackCallback();
 
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     // 注意：这里不再强制全屏沉浸。播放页默认是“窗口模式”（视频在上面的
@@ -2078,9 +2087,70 @@ public class Media3PlayerActivity extends Activity {
     }
   }
 
+
+  // sniff-back-fix1: system back, two layers only.
+  // Fullscreen (max window): back exits fullscreen to the
+  // original tall window, playback keeps going, media3 stays.
+  // Original window: back closes media3 AND closes the original
+  // web player page (viewer back to channel list). Closing the
+  // viewer cuts the relay stream, but playback has ended here,
+  // so it is cleanup only. Predictive back (API 33+ callback),
+  // onBackPressed and the virtual three-button KEYCODE_BACK all
+  // funnel into handleBackPressed with a 250ms dedupe window
+  // (same proven pattern as SpiderHomeActivity search-back-fix3).
+  private void registerBackCallback() {
+    if (Build.VERSION.SDK_INT < 33 || backCallback != null) return;
+    backCallback = new OnBackInvokedCallback() {
+      @Override public void onBackInvoked() {
+        handleBackPressed();
+      }
+    };
+    try {
+      getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+          OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+    } catch (Throwable ignored) {
+      backCallback = null;
+    }
+  }
+
+  private void handleBackPressed() {
+    long now = System.currentTimeMillis();
+    if (now - lastBackHandledAt < 250L) {
+      SpiderLog.log("sniff-back-fix1 dedup");
+      return;
+    }
+    lastBackHandledAt = now;
+    if (isFullscreen) {
+      SpiderLog.log("sniff-back-fix1 fullscreen back to window");
+      setFullscreen(false);
+      return;
+    }
+    SpiderLog.log("sniff-back-fix1 window back close player and viewer");
+    TgStreamRelay.closeViewerOnExit();
+    finish();
+  }
+
+  @Override
+  public void onBackPressed() {
+    handleBackPressed();
+  }
+
+  @Override
+  public boolean dispatchKeyEvent(KeyEvent event) {
+    if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+      if (event.getAction() == KeyEvent.ACTION_UP
+          && event.getRepeatCount() == 0) {
+        handleBackPressed();
+      }
+      return true;
+    }
+    return super.dispatchKeyEvent(event);
+  }
+
   @Override
   protected void onResume() {
     super.onResume();
+    if (backCallback == null) registerBackCallback();
     applyUiMode();
   }
 
@@ -2148,6 +2218,14 @@ public class Media3PlayerActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
+      try {
+        getOnBackInvokedDispatcher()
+            .unregisterOnBackInvokedCallback(backCallback);
+      } catch (Throwable ignored) {
+      }
+      backCallback = null;
+    }
     cdrmUdrmCancelled = true;
     releasePlayer();
     super.onDestroy();

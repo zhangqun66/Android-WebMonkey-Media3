@@ -120,13 +120,37 @@ public final class Media3Bridge {
     Media3Sniffer.noteEpisodeOrd(webView, url, curOrd);
     // sniff-eps-display-fix1: snapshot the sniff list as-is for
     // the player 分集 row display; notify/sniff logic untouched.
-    final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
+    final java.util.ArrayList<String[]> epsAll = Media3Sniffer.episodeSnapshot(
             webView, url, title, desc, source, duration, poster);
     // sniff-album-fix6: album siblings with no stream address yet
     // arrive as placeholder rows (url empty, tile mid set). Merge
     // them by grid index so 分集 shows the whole album; tapping
     // one clicks that tile in the page to load its address.
-    mergePlaceholders(eps, epsJson);
+    mergePlaceholders(epsAll, epsJson);
+    // sniff-eps-current-fix1: 分集只留当前 meta（当前行 +
+    // payload 点名的兄弟/占位行），旧嗅探行不进分集显示。
+    // 只过滤显示，嗅探/直达/relay 不动；点占位集仍模拟
+    // 点击页面格子，再走原有嗅探播放。
+    java.util.HashSet<String> siblingUrls =
+        new java.util.HashSet<String>();
+    java.util.HashSet<Integer> placeholderOrds =
+        new java.util.HashSet<Integer>();
+    try {
+      if (epsJson != null && !epsJson.isEmpty()) {
+        JSONArray arr = new JSONArray(epsJson);
+        for (int i = 0; i < arr.length() && i < 11; i++) {
+          JSONObject e = arr.optJSONObject(i);
+          if (e == null) continue;
+          String u = e.optString("url", "");
+          if (!u.isEmpty()) siblingUrls.add(u);
+          else if (e.optInt("ord", -1) >= 0)
+            placeholderOrds.add(Integer.valueOf(e.optInt("ord", -1)));
+        }
+      }
+    } catch (Exception ignored) {}
+    final java.util.ArrayList<String[]> eps =
+        Media3Sniffer.filterCurrentMeta(epsAll, url, siblingUrls,
+            placeholderOrds, true);
     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
     // sniff-intro-eps-fix3: direct payload may carry empty desc
     // while sniff meta/eps row already has the caption; never

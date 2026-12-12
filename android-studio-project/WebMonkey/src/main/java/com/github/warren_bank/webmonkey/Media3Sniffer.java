@@ -374,6 +374,78 @@ public final class Media3Sniffer {
     return -1;
   }
 
+  // sniff-eps-current-fix1: 分集只显示当前点击的这个 meta 的
+  // 视频，不再把整个嗅探列表抄进分集（一个视频曾出 4 个
+  // 分集，全是以前嗅到的旧视频）。只过滤显示行：嗅探列表
+  // 本身、候选、notify、直达、relay 取流一行不动。
+  // payloadKnown=true（直达/点播 payload 带 eps）时只留当前
+  // 行 + payload 点名的兄弟行（真实地址按 url、占位行按
+  // 格序号，点占位仍模拟点击页面格子再走原嗅探播放）；
+  // payload 为空就是单视频，只留当前行，播放器不显示分集。
+  // payloadKnown=false（嗅探列表点播，无 payload）时当前行
+  // 无格序号只留当前行，有格序号只留带格序号的行。
+  // 同格序号只留一行，当前行优先。
+  public static ArrayList<String[]> filterCurrentMeta(
+      ArrayList<String[]> eps, String currentUrl,
+      java.util.Set<String> siblingUrls,
+      java.util.Set<Integer> placeholderOrds,
+      boolean payloadKnown) {
+    ArrayList<String[]> out = new ArrayList<String[]>();
+    if (eps == null) return out;
+    int curOrd = -1;
+    for (String[] r : eps) {
+      if (r != null && r.length > 0 && currentUrl != null
+          && currentUrl.equals(r[0])) {
+        curOrd = rowOrd(r);
+        break;
+      }
+    }
+    HashMap<Integer, String[]> byOrd = new HashMap<Integer, String[]>();
+    for (String[] r : eps) {
+      if (r == null || r.length == 0) continue;
+      String u = r[0] == null ? "" : r[0];
+      boolean isCurrent = currentUrl != null && currentUrl.equals(u);
+      int ord = rowOrd(r);
+      boolean keep;
+      if (isCurrent) {
+        keep = true;
+      } else if (payloadKnown) {
+        keep = (!u.isEmpty() && siblingUrls != null
+                && siblingUrls.contains(u))
+            || (u.isEmpty() && ord >= 0 && placeholderOrds != null
+                && placeholderOrds.contains(Integer.valueOf(ord)));
+      } else {
+        keep = curOrd >= 0 && ord >= 0;
+      }
+      if (!keep) continue;
+      if (ord >= 0) {
+        String[] prev = byOrd.get(Integer.valueOf(ord));
+        if (prev != null) {
+          boolean prevCurrent = currentUrl != null
+              && currentUrl.equals(prev[0]);
+          if (prevCurrent || !isCurrent) continue;
+          out.set(out.indexOf(prev), r);
+          byOrd.put(Integer.valueOf(ord), r);
+          continue;
+        }
+        byOrd.put(Integer.valueOf(ord), r);
+      }
+      out.add(r);
+    }
+    SpiderLog.log("sniff-eps-current-fix1 eps=" + out.size()
+        + " dropped=" + (eps.size() - out.size())
+        + " curOrd=" + curOrd);
+    return out;
+  }
+
+  private static int rowOrd(String[] r) {
+    try {
+      if (r != null && r.length > 6 && r[6] != null)
+        return Integer.parseInt(r[6]);
+    } catch (Exception ignored) {}
+    return -1;
+  }
+
   /** newest usable media URL for this tab, manifests first */
   public static String recent(WebView view) {
     synchronized (states) {

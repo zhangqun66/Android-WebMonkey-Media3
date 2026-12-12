@@ -1,0 +1,147 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 6dca155..1abe924 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2424,8 +2424,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     }
+     // sniff-eps-display-fix1: sniff list as-is becomes the player
+     // 分集 row display; list/sniff logic itself untouched.
+-    java.util.ArrayList<String[]> sniffEps = Media3Sniffer.episodeSnapshot(
+-            cur == null ? null : cur.webView, mediaUrl, title, desc, source, durMs, poster);
++    // sniff-eps-current-fix1: 列表点播无 payload，分集只留
++    // 当前视频（相册视频只留带格序号的行），旧嗅探行不进
++    // 分集显示；嗅探列表本身不动。
++    java.util.ArrayList<String[]> sniffEps = Media3Sniffer.filterCurrentMeta(
++            Media3Sniffer.episodeSnapshot(
++                cur == null ? null : cur.webView, mediaUrl, title, desc, source, durMs, poster),
++            mediaUrl, null, null, false);
+     boolean started = Media3Launcher.launch(this, playUrl, pageUrl, ua, cookie,
+             title, poster, 0L, desc, source, durMs,
+             sniffEps, Media3Sniffer.episodeIndex(sniffEps, mediaUrl));
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index d57b22a..c9cd543 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -120,13 +120,37 @@ public final class Media3Bridge {
+     Media3Sniffer.noteEpisodeOrd(webView, url, curOrd);
+     // sniff-eps-display-fix1: snapshot the sniff list as-is for
+     // the player 分集 row display; notify/sniff logic untouched.
+-    final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
++    final java.util.ArrayList<String[]> epsAll = Media3Sniffer.episodeSnapshot(
+             webView, url, title, desc, source, duration, poster);
+     // sniff-album-fix6: album siblings with no stream address yet
+     // arrive as placeholder rows (url empty, tile mid set). Merge
+     // them by grid index so 分集 shows the whole album; tapping
+     // one clicks that tile in the page to load its address.
+-    mergePlaceholders(eps, epsJson);
++    mergePlaceholders(epsAll, epsJson);
++    // sniff-eps-current-fix1: 分集只留当前 meta（当前行 +
++    // payload 点名的兄弟/占位行），旧嗅探行不进分集显示。
++    // 只过滤显示，嗅探/直达/relay 不动；点占位集仍模拟
++    // 点击页面格子，再走原有嗅探播放。
++    java.util.HashSet<String> siblingUrls =
++        new java.util.HashSet<String>();
++    java.util.HashSet<Integer> placeholderOrds =
++        new java.util.HashSet<Integer>();
++    try {
++      if (epsJson != null && !epsJson.isEmpty()) {
++        JSONArray arr = new JSONArray(epsJson);
++        for (int i = 0; i < arr.length() && i < 11; i++) {
++          JSONObject e = arr.optJSONObject(i);
++          if (e == null) continue;
++          String u = e.optString("url", "");
++          if (!u.isEmpty()) siblingUrls.add(u);
++          else if (e.optInt("ord", -1) >= 0)
++            placeholderOrds.add(Integer.valueOf(e.optInt("ord", -1)));
++        }
++      }
++    } catch (Exception ignored) {}
++    final java.util.ArrayList<String[]> eps =
++        Media3Sniffer.filterCurrentMeta(epsAll, url, siblingUrls,
++            placeholderOrds, true);
+     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
+     // sniff-intro-eps-fix3: direct payload may carry empty desc
+     // while sniff meta/eps row already has the caption; never
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 2904b32..9f3810e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -374,6 +374,78 @@ public final class Media3Sniffer {
+     return -1;
+   }
+ 
++  // sniff-eps-current-fix1: 分集只显示当前点击的这个 meta 的
++  // 视频，不再把整个嗅探列表抄进分集（一个视频曾出 4 个
++  // 分集，全是以前嗅到的旧视频）。只过滤显示行：嗅探列表
++  // 本身、候选、notify、直达、relay 取流一行不动。
++  // payloadKnown=true（直达/点播 payload 带 eps）时只留当前
++  // 行 + payload 点名的兄弟行（真实地址按 url、占位行按
++  // 格序号，点占位仍模拟点击页面格子再走原嗅探播放）；
++  // payload 为空就是单视频，只留当前行，播放器不显示分集。
++  // payloadKnown=false（嗅探列表点播，无 payload）时当前行
++  // 无格序号只留当前行，有格序号只留带格序号的行。
++  // 同格序号只留一行，当前行优先。
++  public static ArrayList<String[]> filterCurrentMeta(
++      ArrayList<String[]> eps, String currentUrl,
++      java.util.Set<String> siblingUrls,
++      java.util.Set<Integer> placeholderOrds,
++      boolean payloadKnown) {
++    ArrayList<String[]> out = new ArrayList<String[]>();
++    if (eps == null) return out;
++    int curOrd = -1;
++    for (String[] r : eps) {
++      if (r != null && r.length > 0 && currentUrl != null
++          && currentUrl.equals(r[0])) {
++        curOrd = rowOrd(r);
++        break;
++      }
++    }
++    HashMap<Integer, String[]> byOrd = new HashMap<Integer, String[]>();
++    for (String[] r : eps) {
++      if (r == null || r.length == 0) continue;
++      String u = r[0] == null ? "" : r[0];
++      boolean isCurrent = currentUrl != null && currentUrl.equals(u);
++      int ord = rowOrd(r);
++      boolean keep;
++      if (isCurrent) {
++        keep = true;
++      } else if (payloadKnown) {
++        keep = (!u.isEmpty() && siblingUrls != null
++                && siblingUrls.contains(u))
++            || (u.isEmpty() && ord >= 0 && placeholderOrds != null
++                && placeholderOrds.contains(Integer.valueOf(ord)));
++      } else {
++        keep = curOrd >= 0 && ord >= 0;
++      }
++      if (!keep) continue;
++      if (ord >= 0) {
++        String[] prev = byOrd.get(Integer.valueOf(ord));
++        if (prev != null) {
++          boolean prevCurrent = currentUrl != null
++              && currentUrl.equals(prev[0]);
++          if (prevCurrent || !isCurrent) continue;
++          out.set(out.indexOf(prev), r);
++          byOrd.put(Integer.valueOf(ord), r);
++          continue;
++        }
++        byOrd.put(Integer.valueOf(ord), r);
++      }
++      out.add(r);
++    }
++    SpiderLog.log("sniff-eps-current-fix1 eps=" + out.size()
++        + " dropped=" + (eps.size() - out.size())
++        + " curOrd=" + curOrd);
++    return out;
++  }
++
++  private static int rowOrd(String[] r) {
++    try {
++      if (r != null && r.length > 6 && r[6] != null)
++        return Integer.parseInt(r[6]);
++    } catch (Exception ignored) {}
++    return -1;
++  }
++
+   /** newest usable media URL for this tab, manifests first */
+   public static String recent(WebView view) {
+     synchronized (states) {

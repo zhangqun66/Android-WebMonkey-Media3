@@ -2424,8 +2424,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     }
     // sniff-eps-display-fix1: sniff list as-is becomes the player
     // 分集 row display; list/sniff logic itself untouched.
-    java.util.ArrayList<String[]> sniffEps = Media3Sniffer.episodeSnapshot(
-            cur == null ? null : cur.webView, mediaUrl, title, desc, source, durMs, poster);
+    // sniff-eps-current-fix1: 列表点播无 payload，分集只留
+    // 当前视频（相册视频只留带格序号的行），旧嗅探行不进
+    // 分集显示；嗅探列表本身不动。
+    java.util.ArrayList<String[]> sniffEps = Media3Sniffer.filterCurrentMeta(
+            Media3Sniffer.episodeSnapshot(
+                cur == null ? null : cur.webView, mediaUrl, title, desc, source, durMs, poster),
+            mediaUrl, null, null, false);
     boolean started = Media3Launcher.launch(this, playUrl, pageUrl, ua, cookie,
             title, poster, 0L, desc, source, durMs,
             sniffEps, Media3Sniffer.episodeIndex(sniffEps, mediaUrl));

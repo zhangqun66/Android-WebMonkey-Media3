@@ -35,7 +35,7 @@
             var t = ev.target;
             if (!t || !t.closest) return;
             var msg = t.closest('[data-mid], .bubble, .Message, .message');
-            var viewer = t.closest('[class*="media-viewer"], [class*="MediaViewer"]');
+            var viewer = t.closest('[class*="media-viewer"], [class*="MediaViewer"], [class*="mediaViewer"], [class*="Media-viewer"]');
             if (!msg && !viewer) return;
             var scope = msg || viewer;
             var hasMedia = !!(scope.querySelector && scope.querySelector('video, img, [class*="media"], [class*="Media"]'));
@@ -56,8 +56,12 @@
             if (_prev && (now() - _prev.at) < 2000 && _prev.raw === raw) return;
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
                             raw: raw, poster: collectPoster(null, msg) || '' };
+            // sniff-clicked-fix3: keep tapped video element; if
+            // viewer never opens (viewer=false in log) playing it
+            // is what makes WebK request stream/hls_stream at all.
+            try { st.tgIntentVideo = scope.querySelector ? scope.querySelector('video') : null; } catch (e) { st.tgIntentVideo = null; }
             try { if (api.sniffDiag) api.sniffDiag('intent titleLen=' + (cat.title || '').length + ' rawLen=' + raw.length + ' hasStream=' + !!st.tgUrl); } catch (e) {}
-            try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+            try { [300,1000,2500,5000].forEach(function (ms) { setTimeout(function () { tgTakeover(); }, ms); }); } catch (e) {}
           } catch (e) {}
         };
         window.addEventListener('pointerdown', _intentHandler, true);
@@ -121,6 +125,14 @@
         if (_new) { try { setTimeout(function () { tgTakeover(); }, 0); } catch (e) {} }
         return true;
       }
+      // sniff-clicked-fix3: HLS videos fetch hls/<enc> playlist
+      // and hls_quality_file/<id> BEFORE any hls_stream segment;
+      // while web spins only the playlist may exist. Capture it
+      // and resolve the segment URL from its text.
+      if (isTg && (u.indexOf('/hls/') >= 0 || u.indexOf('/hls_quality_file/') >= 0)) {
+        if (st.tgHlsUrl !== u) { st.tgHlsUrl = u; try { setTimeout(function () { tgResolveHls(u); }, 0); } catch (e) {} }
+        return true;
+      }
       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
       while (st.net.length > 16) st.net.shift();
@@ -141,12 +153,29 @@
         // keep trying until one is actually claimed.
         for (var i = es.length - 1; i >= 0; i--) {
           var u = es[i] && es[i].name;
-          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) continue;
+          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0 && u.indexOf('/hls/') < 0 && u.indexOf('/hls_quality_file/') < 0)) continue;
           if (st.tgIntent && performance.timeOrigin
               && (performance.timeOrigin + (es[i].startTime || 0)) < st.tgIntent.at - 2000) continue;
           if (remember(u)) return;
         }
       } catch (e) {}
+    }
+    // sniff-clicked-fix3: fetch HLS playlist in page context and
+    // pull the hls_stream/stream segment URL out of it; that
+    // segment is the whole-file Range URL relay can play.
+    function tgResolveHls(u) {
+      try {
+        if (!u || st.tgHlsBusy === u) return;
+        st.tgHlsBusy = u;
+        var f = window.__wmOrigFetch || window.fetch;
+        f(u, { credentials: 'include' }).then(function (r) { return r.text(); }).then(function (txt) {
+          st.tgHlsBusy = '';
+          var m = String(txt || '').match(/[^\s"']*(?:hls_stream|stream)\/[^\s"']+/g) || [];
+          for (var i = 0; i < m.length; i++) { if (remember(m[i])) return; }
+          var q = String(txt || '').match(/[^\s"']*hls_quality_file\/[^\s"']+/g) || [];
+          for (var j = 0; j < q.length; j++) tgResolveHls(new URL(q[j], location.href).href);
+        }).catch(function () { st.tgHlsBusy = ''; });
+      } catch (e) { st.tgHlsBusy = ''; }
     }
     // tg-takeover-fix2: hold a blob-only candidate for up to 10s
     // waiting for the stream address (1s poll retries); only fall
@@ -162,7 +191,7 @@
     }
 
     try {
-      var _fetch = window.fetch;
+      var _fetch = window.fetch; window.__wmOrigFetch = _fetch;
       if (_fetch) {
         window.fetch = function (input) {
           try { remember(typeof input === 'string' ? input : (input && input.url)); } catch (e) {}
@@ -681,7 +710,7 @@
         // tapped. Viewer open / page autoplay alone no longer
         // notifies; a fresh tapped-message intent is required.
         if (!intent || (now() - intent.at) > 120000) return false;
-        var viewer = document.querySelector('[class*="media-viewer"], [class*="MediaViewer"]');
+        var viewer = document.querySelector('[class*="media-viewer"], [class*="MediaViewer"], [class*="mediaViewer"], [class*="Media-viewer"]');
         var vs = viewer ? viewer.querySelectorAll('video') : document.querySelectorAll('video');
         if (!vs.length) vs = document.querySelectorAll('video');
         var v = null, bestArea = -1;
@@ -695,9 +724,25 @@
         // no stream address yet: log once per tap so the next
         // spider-debug shows intent-without-stream vs no intent.
         if (!url || tgBlobWait(url)) {
+          // sniff-clicked-fix3: viewer=false + no stream means
+          // WebK never started loading (tap on caption / viewer
+          // not opened / spinning before request). Kick the
+          // tapped video itself so stream/hls request fires.
+          try {
+            var iv = st.tgIntentVideo;
+            if (iv && iv.paused && (!st.tgKickAt || st.tgKickAt < intent.at)) {
+              st.tgKickAt = now();
+              var pr = iv.play && iv.play();
+              if (pr && pr.catch) pr.catch(function () {});
+            }
+          } catch (e) {}
+          if (st.tgHlsUrl) tgResolveHls(st.tgHlsUrl);
           if (!st.tgDiagAt || st.tgDiagAt < intent.at) {
             st.tgDiagAt = now();
-            try { if (api.sniffDiag) api.sniffDiag('waiting-stream blob=' + /^blob:/i.test(url || '') + ' viewer=' + !!viewer); } catch (e) {}
+            var _vc = 0, _pc = 0;
+            try { _vc = document.querySelectorAll('video').length; } catch (e) {}
+            try { _pc = performance.getEntriesByType('resource').filter(function (e) { return /stream\/|hls/.test(e.name || ''); }).length; } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('waiting-stream blob=' + /^blob:/i.test(url || '') + ' viewer=' + !!viewer + ' videos=' + _vc + ' perfStream=' + _pc + ' hls=' + !!st.tgHlsUrl); } catch (e) {}
           }
           return false;
         }

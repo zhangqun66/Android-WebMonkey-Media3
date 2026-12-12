@@ -1,0 +1,21 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java	2026-12-12 03:13:07.283793938 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java	2026-12-12 03:13:09.602344854 +0000
+@@ -137,8 +137,6 @@
+   private static int lastNotifyDescLen;
+   private static long lastNotifyDur;
+ 
+-  /** sniff-main-fix1: hint only, never auto-launch media3. */
+-  @JavascriptInterface
+   // sniff-newclick-fix2: JS sniff diagnostics into spider-debug
+   @JavascriptInterface
+   public void sniffDiag(String msg) {
+@@ -149,6 +147,8 @@
+     } catch (Throwable ignored) {}
+   }
+ 
++  /** sniff-main-fix1: hint only, never auto-launch media3. */
++  @JavascriptInterface
+   public String notify(String json) {
+     try {
+       JSONObject o = new JSONObject(json == null ? "{}" : json);

@@ -137,8 +137,6 @@ public final class Media3Bridge {
   private static int lastNotifyDescLen;
   private static long lastNotifyDur;
 
-  /** sniff-main-fix1: hint only, never auto-launch media3. */
-  @JavascriptInterface
   // sniff-newclick-fix2: JS sniff diagnostics into spider-debug
   @JavascriptInterface
   public void sniffDiag(String msg) {
@@ -149,6 +147,8 @@ public final class Media3Bridge {
     } catch (Throwable ignored) {}
   }
 
+  /** sniff-main-fix1: hint only, never auto-launch media3. */
+  @JavascriptInterface
   public String notify(String json) {
     try {
       JSONObject o = new JSONObject(json == null ? "{}" : json);

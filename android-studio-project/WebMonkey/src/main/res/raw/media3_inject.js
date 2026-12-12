@@ -476,10 +476,26 @@
         st.directLaunched = st.directLaunched || {};
         var t = now(), prev = st.directLaunched[payload.url];
         if (prev && (t - prev) < 120000) return false;
-        var r = api.play ? api.play(JSON.stringify(payload)) : '';
-        if (r !== 'ok') return false;
-        st.directLaunched[payload.url] = t;
-        try { if (v && v.pause) v.pause(); } catch (e) {}
+        // sniff-direct-fix2: early notify fires before the TG
+        // service worker is serving ranges; launching at once
+        // (and pausing the page video) starved the relay fetch.
+        // Coalesce rapid taps, give the page a moment to start
+        // downloading, and mute instead of pausing so the SW
+        // keeps fetching. One launch per burst, latest tap wins.
+        if (st.directLastAt && (t - st.directLastAt) < 20000) return false;
+        st.directPending = { payload: payload, v: v };
+        if (st.directTimer) return true;
+        st.directTimer = setTimeout(function () {
+          st.directTimer = null;
+          var pend = st.directPending; st.directPending = null;
+          if (!pend || !directOn()) return;
+          var r = '';
+          try { r = api.play ? api.play(JSON.stringify(pend.payload)) : ''; } catch (e) {}
+          if (r !== 'ok') return;
+          st.directLaunched[pend.payload.url] = now();
+          st.directLastAt = now();
+          try { if (pend.v) pend.v.muted = true; } catch (e) {}
+        }, 2500);
         return true;
       } catch (e) { return false; }
     }

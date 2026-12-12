@@ -169,7 +169,7 @@ public final class Media3Bridge {
       if (update) {
         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
                 o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
-        SpiderLog.log("tg-early-fix1 notify update durMs=" + dur
+        SpiderLog.log("sniff-clicked-fix1 notify update durMs=" + dur
                 + " descLen=" + descLen);
         return "ok";
       }
@@ -185,7 +185,7 @@ public final class Media3Bridge {
         });
       }
       SpiderLog.log((o.optInt("early", 0) == 1
-              ? "tg-takeover-fix1 notify early score=" : "tg-early-fix1 notify score=")
+              ? "sniff-clicked-fix1 notify early score=" : "sniff-clicked-fix1 notify score=")
               + o.optInt("score", 0) + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }

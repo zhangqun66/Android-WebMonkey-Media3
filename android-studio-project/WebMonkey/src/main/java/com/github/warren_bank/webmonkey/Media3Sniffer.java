@@ -2,8 +2,6 @@ package com.github.warren_bank.webmonkey;
 
 import android.webkit.WebView;
 
-import com.github.warren_bank.webmonkey.spider.SpiderLog;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.WeakHashMap;
@@ -138,13 +136,7 @@ public final class Media3Sniffer {
         state.lastFileUrl = url;
         state.lastFileTs = now;
       }
-      // sniff-episodes-fix3: sniffed list is the CURRENT video
-      // (and its same-meta episodes) only. Once a main candidate
-      // exists, bare network-noted urls -- preloads, variants,
-      // earlier videos -- must not pile back into the list.
-      if (state.candidateUrl == null || url.equals(state.candidateUrl)) {
-        noteList(state, url);
-      }
+      noteList(state, url);
     }
   }
 
@@ -194,36 +186,6 @@ public final class Media3Sniffer {
       state.meta.put(url, new String[]{title == null ? "" : title,
               keepDesc, source == null ? "" : source,
               String.valueOf(durMs), keepPoster});
-      // sniff-episodes-fix3: a newly sniffed video replaces the
-      // old ones -- prune list+meta to the current meta only, so
-      // earlier sniffed videos neither stay in the sniff list
-      // nor leak into 分集. Same-meta episodes are kept.
-      String[] cur = new String[]{url, title == null ? "" : title,
-              keepDesc, source == null ? "" : source,
-              String.valueOf(durMs), keepPoster};
-      int droppedOld = 0;
-      java.util.Iterator<String> pit = state.list.iterator();
-      while (pit.hasNext()) {
-        String u = pit.next();
-        if (u.equals(url)) continue;
-        String[] m = state.meta.get(u);
-        String[] row = new String[]{u,
-            m != null && m.length > 0 ? m[0] : "",
-            m != null && m.length > 1 ? m[1] : "",
-            m != null && m.length > 2 ? m[2] : "",
-            m != null && m.length > 3 ? m[3] : "0",
-            m != null && m.length > 4 ? m[4] : ""};
-        if (!sameEpisodeMeta(row, cur)) {
-          pit.remove();
-          state.meta.remove(u);
-          droppedOld++;
-        }
-      }
-      if (droppedOld > 0) {
-        SpiderLog.log("sniff-episodes-fix3 prune old sniffed dropped="
-                + droppedOld + " keep=" + (state.list.size()
-                + (state.list.contains(url) ? 0 : 1)));
-      }
     }
     noteCandidate(view, url);
   }
@@ -258,156 +220,6 @@ public final class Media3Sniffer {
         state.list.remove(url); state.list.add(0, url);
       }
     }
-  }
-
-  // sniff-episodes-fix2: episodes are only the videos under the
-  // CURRENT meta (page og meta / tapped TG message caption).
-  // The sniff list itself keeps earlier entries for list play,
-  // but previously sniffed videos from another meta, and bare
-  // network-noted urls with no meta at all, must not leak into
-  // 分集. Same meta = same desc, or (one desc missing) same
-  // title, with no conflicting source; different desc = other
-  // meta even when the title line happens to match.
-  private static String normMeta(String s) {
-    return (s == null) ? "" : s.trim().replaceAll("\\s+", " ");
-  }
-
-  private static int commonPrefix(String a, String b) {
-    int n = Math.min(a.length(), b.length());
-    int i = 0;
-    while (i < n && a.charAt(i) == b.charAt(i)) i++;
-    return i;
-  }
-
-  public static boolean sameEpisodeMeta(String[] a, String[] b) {
-    if (a == null || b == null) return false;
-    String aTitle = normMeta(a.length > 1 ? a[1] : "");
-    String bTitle = normMeta(b.length > 1 ? b[1] : "");
-    String aDesc = normMeta(a.length > 2 ? a[2] : "");
-    String bDesc = normMeta(b.length > 2 ? b[2] : "");
-    String aSource = normMeta(a.length > 3 ? a[3] : "");
-    String bSource = normMeta(b.length > 3 ? b[3] : "");
-    if (!aSource.isEmpty() && !bSource.isEmpty()
-            && !aSource.equals(bSource)) return false;
-    if (!aDesc.isEmpty() && !bDesc.isEmpty()) {
-      if (aDesc.equals(bDesc)) return true;
-      // Same show, caption captured with slightly different
-      // fields/tags per episode: same title base (episode label
-      // stripped) plus overlapping desc still counts as one meta.
-      String aBase = aTitle.replaceAll("第[0-9]+[集话話]", "").trim();
-      String bBase = bTitle.replaceAll("第[0-9]+[集话話]", "").trim();
-      if (!aBase.isEmpty() && aBase.equals(bBase)
-              && (aDesc.contains(bDesc) || bDesc.contains(aDesc)
-                  || commonPrefix(aDesc, bDesc) >= 40)) return true;
-      return false;
-    }
-    String aBase2 = aTitle.replaceAll("第[0-9]+[集话話]", "").trim();
-    String bBase2 = bTitle.replaceAll("第[0-9]+[集话話]", "").trim();
-    if (!aBase2.isEmpty() && aBase2.equals(bBase2)) return true;
-    // sniff-episodes-fix4: page episodes noted together share
-    // the current meta; when title/desc are both empty the
-    // shared non-empty source is the meta link. Bare network
-    // urls have no source, so they still cannot leak in.
-    return aTitle.isEmpty() && bTitle.isEmpty()
-            && !aSource.isEmpty() && aSource.equals(bSource);
-  }
-
-  // sniff-episodes-fix1: same-page sniffed videos as episodes.
-  // Snapshot rows are [url,title,desc,source,durMs,poster] in
-  // sniff-list order; current video is guaranteed present (its
-  // fresh meta wins) so the player can mark/switch episodes.
-  // sniff-episodes-fix2: only rows sharing the current meta.
-  public static ArrayList<String[]> episodeSnapshot(WebView view,
-      String currentUrl, String title, String desc, String source,
-      long durMs, String poster) {
-    ArrayList<String[]> out = new ArrayList<String[]>();
-    if (currentUrl == null || currentUrl.isEmpty()) return out;
-    // Current meta: fresh payload wins, stored meta fills gaps.
-    String[] stored = metaFor(view, currentUrl);
-    String[] current = new String[]{currentUrl,
-        (title != null && !title.isEmpty()) ? title
-            : (stored != null && stored.length > 0 ? stored[0] : ""),
-        (desc != null && !desc.isEmpty()) ? desc
-            : (stored != null && stored.length > 1 ? stored[1] : ""),
-        (source != null && !source.isEmpty()) ? source
-            : (stored != null && stored.length > 2 ? stored[2] : ""),
-        durMs > 0L ? String.valueOf(durMs)
-            : (stored != null && stored.length > 3 ? stored[3] : "0"),
-        (poster != null && !poster.isEmpty()) ? poster
-            : (stored != null && stored.length > 4 ? stored[4] : "")};
-    boolean seenCurrent = false;
-    int dropped = 0;
-    for (String u : list(view)) {
-      if (u.equals(currentUrl)) {
-        seenCurrent = true;
-        out.add(current);
-        continue;
-      }
-      String[] m = metaFor(view, u);
-      String[] row = new String[]{u,
-          m != null && m.length > 0 ? m[0] : "",
-          m != null && m.length > 1 ? m[1] : "",
-          m != null && m.length > 2 ? m[2] : "",
-          m != null && m.length > 3 ? m[3] : "0",
-          m != null && m.length > 4 ? m[4] : ""};
-      if (sameEpisodeMeta(row, current)) out.add(row);
-      else dropped++;
-    }
-    if (!seenCurrent) out.add(0, current);
-    SpiderLog.log("sniff-episodes-fix2 current-meta episodes=" + out.size()
-            + " dropped-other-meta=" + dropped);
-    return out;
-  }
-
-  // sniff-episodes-fix4: other videos already seen on this
-  // page/album (JS stream registry) join 分集 under the current
-  // meta. They are not candidates: no toast, no direct launch,
-  // no prune of the current video; dedupe by TG docId as usual.
-  public static void noteEpisodes(WebView view, String currentUrl,
-                                  ArrayList<String[]> rows) {
-    if (view == null || rows == null || rows.isEmpty()) return;
-    synchronized (states) {
-      State state = stateFor(view, true);
-      int added = 0;
-      for (String[] row : rows) {
-        if (row == null || row.length < 1) continue;
-        String url = row[0];
-        if (url == null || url.isEmpty() || url.startsWith("blob:")) continue;
-        if (!url.equals(currentUrl) && sameDocUrl(state, url) != null) continue;
-        if (!state.list.contains(url)) {
-          state.list.add(url);
-          added++;
-        }
-        String[] old = state.meta.get(url);
-        String desc = row.length > 2 && row[2] != null ? row[2] : "";
-        if (old == null || (old.length > 1 && desc.length() > old[1].length())) {
-          state.meta.put(url, new String[]{
-              row.length > 1 && row[1] != null ? row[1] : "",
-              desc,
-              row.length > 3 && row[3] != null ? row[3] : "",
-              row.length > 4 && row[4] != null ? row[4] : "0",
-              row.length > 5 && row[5] != null ? row[5] : ""});
-        }
-      }
-      while (state.list.size() > MAX_LIST) {
-        String tail = state.list.get(state.list.size() - 1);
-        if (tail.equals(currentUrl) || tail.equals(state.candidateUrl)) break;
-        state.list.remove(state.list.size() - 1);
-        state.meta.remove(tail);
-      }
-      if (added > 0) {
-        SpiderLog.log("sniff-episodes-fix4 page episodes added=" + added
-                + " list=" + state.list.size());
-      }
-    }
-  }
-
-  public static int episodeIndex(ArrayList<String[]> eps, String url) {
-    if (eps == null || url == null) return 0;
-    for (int i = 0; i < eps.size(); i++) {
-      if (url.equals(eps.get(i)[0])) return i;
-    }
-    return 0;
   }
 
   /** newest usable media URL for this tab, manifests first */

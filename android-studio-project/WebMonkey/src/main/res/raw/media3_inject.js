@@ -70,14 +70,6 @@
             } else if (!_different && _same) {
               st.tgExcludeDoc = '';
             }
-            // sniff-fix5: user taps the meta post (rawLen hundreds)
-            // then the bare video (rawLen=6); intent was overwritten
-            // by the bare tap and intro came out empty. Keep the
-            // strongest recent meta text on this page as fallback.
-            if (raw.length >= 60 && (/(片名|简介|剧情|主演|导演|类型|地区|年份)\s*[:：]/.test(raw)
-                || /《[^》]{2,60}》/.test(raw))) {
-              st.tgMetaRaw = raw; st.tgMetaAt = now();
-            }
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
                             raw: raw, mid: _mid,
                             poster: collectPoster(null, msg) || '' };
@@ -112,77 +104,6 @@
         return m ? m[1] : '';
       } catch (e) { return ''; }
     }
-    // sniff-episodes-fix4: a page/album with 10 videos only ever
-    // notified the tapped one -- remember() kept a single tgUrl
-    // and scanPerfStream took one entry, so the other videos on
-    // the page never reached 分集 (log episodes=1). Keep every
-    // distinct docId stream seen on this page (preload/fetch/
-    // perf) so they can ride the notify payload as episodes
-    // under the current meta. Candidate logic is unchanged.
-    function recordStream(u) {
-      try {
-        if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) return;
-        var doc = tgDocId(u) || u;
-        st.tgStreams = st.tgStreams || {};
-        st.tgStreamOrder = st.tgStreamOrder || [];
-        if (!st.tgStreams[doc]) {
-          st.tgStreams[doc] = u;
-          st.tgStreamsAt = st.tgStreamsAt || {};
-          st.tgStreamsAt[doc] = now();
-          st.tgStreamOrder.push(doc);
-          while (st.tgStreamOrder.length > 30) {
-            var _old = st.tgStreamOrder.shift();
-            delete st.tgStreams[_old];
-            if (st.tgStreamsAt) delete st.tgStreamsAt[_old];
-          }
-        }
-      } catch (e) {}
-    }
-    function collectEpisodes(currentUrl, intro) {
-      var eps = [], seen = {};
-      try {
-        var pushEp = function (u) {
-          if (!u || seen[u] || /^blob:/i.test(u) || eps.length >= 20) return;
-          seen[u] = 1;
-          eps.push({ url: u, title: (intro && intro.title) || '',
-            desc: (intro && intro.desc) || '',
-            source: (intro && intro.source) || '', dur: 0, poster: '' });
-        };
-        if (isTg) {
-          scanPerfStream();
-          // sniff-fix5: sibling videos already loaded in DOM carry
-          // their stream src even if perf buffer was cleared.
-          try {
-            var dvs = document.querySelectorAll('video');
-            for (var di = 0; di < dvs.length; di++) {
-              var du = dvs[di].currentSrc || dvs[di].src || '';
-              try { if (du) du = new URL(du, location.href).href; } catch (e) {}
-              recordStream(du);
-            }
-          } catch (e) {}
-          var order = st.tgStreamOrder || [];
-          // Only streams seen around this tap belong to the
-          // current page/album; an earlier series tapped minutes
-          // ago must not ride along as episodes.
-          var since = (st.tgIntent && (now() - st.tgIntent.at) < 120000)
-            ? st.tgIntent.at - 180000 : now() - 300000;
-          for (var i = 0; i < order.length; i++) {
-            var at = st.tgStreamsAt ? (st.tgStreamsAt[order[i]] || 0) : 0;
-            if (at && at < since && st.tgStreams[order[i]] !== currentUrl) continue;
-            pushEp(st.tgStreams[order[i]]);
-          }
-          pushEp(currentUrl);
-        } else {
-          var vs = document.querySelectorAll('video');
-          for (var j = 0; j < vs.length; j++) {
-            var u = vs[j].currentSrc || vs[j].src || '';
-            if (isHttp(u) && (RE_MANIFEST.test(u) || RE_FILE.test(u))) pushEp(u);
-          }
-          pushEp(currentUrl);
-        }
-      } catch (e) {}
-      return eps;
-    }
     function remember(u) {
       // tg-takeover-fix3: WebK getFileURL returns RELATIVE
       // 'stream/<encoded>' / 'hls/<encoded>' (no leading slash,
@@ -205,7 +126,6 @@
             && st.tgIntent && (now() - st.tgIntent.at) < 120000
             && (!st.tgIntent.doc || st.tgIntent.doc !== _doc)) return;
         if (_doc && st.tgExcludeDoc && _doc !== st.tgExcludeDoc) st.tgExcludeDoc = '';
-        recordStream(u); // sniff-episodes-fix4: sibling episodes
         if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
           st.tgUrlAt = now(); return;
         }
@@ -218,53 +138,9 @@
         if (_new) { try { setTimeout(function () { tgTakeover(); }, 0); } catch (e) {} }
         return;
       }
-      // sniff-fix6: HLS-type TG video spinning in web: only the
-      // hls/<enc> playlist request ever appears, no /stream/ and
-      // no hls_stream segment until hls.js parses it, so waiting
-      // url=false forever. Fetch the playlist in page context
-      // (SW serves it), pull the hls_stream whole-file address
-      // out and remember that; relay range-fetches it as before.
-      if (isTg && u.indexOf('/hls/') >= 0) { resolveHls(u); return; }
       if (!RE_MANIFEST.test(u) && !RE_FILE.test(u)) return;
       st.net.push({ u: u, t: now(), m: RE_MANIFEST.test(u) ? 1 : 0 });
       while (st.net.length > 16) st.net.shift();
-    }
-
-    // sniff-fix6: see remember() hls/ branch. Async, deduped per
-    // playlist for 15s, never blocks stream-type sniffing.
-    function resolveHls(u) {
-      try {
-        st.tgHlsAt = st.tgHlsAt || {};
-        if (st.tgHlsAt[u] && (now() - st.tgHlsAt[u]) < 15000) return;
-        st.tgHlsAt[u] = now();
-        var ctl = null, timer = 0;
-        try { ctl = new AbortController(); timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 20000); } catch (e) {}
-        fetch(u, ctl ? { signal: ctl.signal } : undefined).then(function (r) {
-          return r && r.ok ? r.text() : '';
-        }).then(function (txt) {
-          try { if (timer) clearTimeout(timer); } catch (e) {}
-          if (!txt) return;
-          var lines = String(txt).split(/\r?\n/);
-          for (var i = 0; i < lines.length; i++) {
-            var ln = lines[i].trim();
-            if (!ln || ln.charAt(0) === '#') continue;
-            var seg = ln;
-            try { seg = new URL(ln, u).href; } catch (e) {}
-            if (seg.indexOf('/hls_stream/') >= 0 || seg.indexOf('/stream/') >= 0) {
-              try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 hls resolved seg=true'); } catch (e) {}
-              remember(seg);
-              return;
-            }
-            if (seg.indexOf('/hls/') >= 0 || seg.indexOf('hls_quality') >= 0) {
-              resolveHls(seg); return;
-            }
-          }
-          try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 hls resolved seg=false lines=' + lines.length); } catch (e) {}
-        }).catch(function (e) {
-          try { if (timer) clearTimeout(timer); } catch (e2) {}
-          try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 hls resolve fail'); } catch (e2) {}
-        });
-      } catch (e) {}
     }
 
     // tg-takeover-fix2: early takeover grabbed the blob: src before
@@ -284,24 +160,9 @@
         // the excluded old docId and anything started before the
         // fresh tap, take the newest qualifying stream.
         var _fresh = st.tgIntent && (now() - st.tgIntent.at) < 120000;
-        // sniff-episodes-fix4: page preloads of the other videos
-        // in this album/page are already in the perf buffer;
-        // collect every distinct docId (except the excluded
-        // previous video) for 分集, candidate pick below as before.
-        for (var k = 0; k < es.length; k++) {
-          var ku = es[k] && es[k].name;
-          if (!ku || (ku.indexOf('/stream/') < 0 && ku.indexOf('/hls_stream/') < 0)) continue;
-          if (_fresh && st.tgExcludeDoc && tgDocId(ku) === st.tgExcludeDoc) continue;
-          recordStream(ku);
-        }
         for (var i = es.length - 1; i >= 0; i--) {
           var u = es[i] && es[i].name;
-          // sniff-fix6: hls/ playlist entry counts too (remember
-          // resolves it to the hls_stream address); without this
-          // an HLS video whose playlist bypassed fetch/XHR hooks
-          // was never seen while the web viewer spun.
-          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0
-              && u.indexOf('/hls/') < 0)) continue;
+          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) continue;
           if (_fresh && st.tgExcludeDoc && tgDocId(u) === st.tgExcludeDoc) continue;
           if (_fresh && es[i].startTime && performance.timeOrigin
               && (performance.timeOrigin + es[i].startTime) < st.tgIntent.at - 2000) continue;
@@ -665,41 +526,11 @@
               }
             } catch (e) {}
           }
-          // sniff-fix5: 15s cap launched at notify+17s (log
-          // 16:10:49 -> 16:11:06) after page/SW went quiet and
-          // relay never served. Cap ~6.5s total; relay foreground
-          // fetch drives the SW like list play does.
-          if (!ready && (st.directTries = (st.directTries || 0) + 1) < 4) {
+          if (!ready && (st.directTries = (st.directTries || 0) + 1) < 15) {
             st.directTimer = setTimeout(directTick, 1000);
             return;
           }
           st.directPending = null;
-          // sniff-fix5: payload was frozen at notify time (eps=1,
-          // descLen=1, dur=0). Refresh intro/episodes/duration
-          // from the page as it is NOW, and mute-play page videos
-          // so the SW keeps downloading for the relay.
-          try {
-            var bv = pend.v, bvs = document.querySelectorAll('video'), ba = 0;
-            for (var bi = 0; bi < bvs.length; bi++) {
-              var br = bvs[bi].getBoundingClientRect ? bvs[bi].getBoundingClientRect() : {width:0,height:0};
-              if (br.width * br.height > ba) { ba = br.width * br.height; bv = bvs[bi]; }
-              try { bvs[bi].muted = true; } catch (e) {}
-            }
-            if (bv) {
-              try { bv.muted = true; var pp = bv.play && bv.play(); if (pp && pp.catch) pp.catch(function(){}); } catch (e) {}
-              var ri = collectIntro(bv, pend.payload.url);
-              if ((ri.desc || '').length > (pend.payload.desc || '').length) pend.payload.desc = ri.desc;
-              if (ri.title && (!pend.payload.title || pend.payload.title.length < 5)) pend.payload.title = ri.title;
-              if (ri.source && !pend.payload.source) pend.payload.source = ri.source;
-              if (!pend.payload.dur && isFinite(bv.duration) && bv.duration > 0)
-                pend.payload.dur = Math.round(bv.duration * 1000);
-              var reps = collectEpisodes(pend.payload.url,
-                { title: pend.payload.title, desc: pend.payload.desc, source: pend.payload.source });
-              if (reps && reps.length > ((pend.payload.eps || []).length)) pend.payload.eps = reps;
-            }
-            try { if (api.sniffDiag) api.sniffDiag('direct launch eps=' + ((pend.payload.eps || []).length)
-              + ' descLen=' + ((pend.payload.desc || '').length) + ' tries=' + (st.directTries || 0)); } catch (e) {}
-          } catch (e) {}
           var r = '';
           try { r = api.play ? api.play(JSON.stringify(pend.payload)) : ''; } catch (e) {}
           if (r !== 'ok') return;
@@ -947,66 +778,6 @@
               mt = ctxt; curText = ctxt;
             }
           } catch (e) {}
-          // sniff-episodes-fix4: tapped video message often has
-          // no caption at all (log rawLen=6, descLen=0); the meta
-          // (片名/简介/主演...) is the album caption or the post
-          // right before/after the videos. Only adjacent messages
-          // with strong catalog markers may fill the intro -- no
-          // whole-chat search, so another series cannot leak in.
-          if (stripViewerText(mt).length < 30) {
-            try {
-              var anchor = msg || (st.tgIntent && st.tgIntent.mid
-                ? document.querySelector('[data-mid="' + st.tgIntent.mid + '"]') : null);
-              var strongMeta = function (raw) {
-                var c = stripViewerText(raw);
-                return c.length >= 30 && (/(片名|简介|剧情|主演|导演|类型|地区|年份)\s*[:：]/.test(c)
-                  || /《[^》]{2,60}》/.test(c)
-                  || (c.length >= 60 && /#\S+/.test(c)));
-              };
-              var tryMeta = function (el) {
-                if (!el) return false;
-                var raw = String(el.innerText || el.textContent || '').slice(0, 4000);
-                if (!strongMeta(raw)) return false;
-                mt = raw; curText = raw;
-                return true;
-              };
-              var album = anchor && anchor.closest
-                ? anchor.closest('[class*="album"], [class*="Album"], [class*="grouped"], [class*="Grouped"]') : null;
-              // sniff-fix5: album meta is often not a DOM sibling
-              // (grouped media wrappers); search messages in
-              // document order around the anchor instead.
-              if (stripViewerText(mt).length < 30 && anchor && anchor.getAttribute) {
-                try {
-                  var all = document.querySelectorAll('[data-mid]');
-                  var ai = -1, amid = anchor.getAttribute('data-mid');
-                  for (var qi = 0; qi < all.length; qi++)
-                    if (all[qi].getAttribute('data-mid') === amid) { ai = qi; break; }
-                  if (ai >= 0) {
-                    for (var off = 1; off <= 6 && stripViewerText(mt).length < 30; off++) {
-                      if (tryMeta(all[ai - off])) break;
-                      tryMeta(all[ai + off]);
-                    }
-                  }
-                } catch (e) {}
-              }
-              if (stripViewerText(mt).length < 30 && st.tgMetaRaw
-                  && (now() - (st.tgMetaAt || 0)) < 300000) {
-                mt = st.tgMetaRaw; curText = mt;
-              }
-              if (stripViewerText(mt).length < 30 && !tryMeta(album) && anchor) {
-                var sib = anchor.previousElementSibling, hops = 0;
-                while (sib && hops < 3 && !tryMeta(sib)) {
-                  sib = sib.previousElementSibling; hops++;
-                }
-                if (stripViewerText(mt).length < 30) {
-                  sib = anchor.nextElementSibling; hops = 0;
-                  while (sib && hops < 2 && !tryMeta(sib)) {
-                    sib = sib.nextElementSibling; hops++;
-                  }
-                }
-              }
-            } catch (e) {}
-          }
           // sniff-intro-only-fix1: no whole-chat tgMessageText()
           // fallback -- it picks the highest-scored caption in
           // the page, which is routinely a different video.
@@ -1087,30 +858,7 @@
           if (intent && (now() - intent.at) < 120000
               && (now() - (st._diagAt || 0)) > 5000) {
             st._diagAt = now();
-            try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 waiting url=' + !!url + ' excl=' + !!st.tgExcludeDoc + ' viewer=' + !!viewer + ' videos=' + vs.length); } catch (e) {}
-          }
-          // sniff-fix6: web spinning, no stream address yet and
-          // no viewer: nudge the tapped message's own video to
-          // start (muted, not paused) so TG/SW issues the stream
-          // request we sniff. At most once per 6s per tap; page
-          // playback itself is not stopped or replaced here.
-          if (intent && (now() - intent.at) < 120000
-              && (now() - (st._kickAt || 0)) > 6000) {
-            st._kickAt = now();
-            try {
-              var kv = null;
-              if (intent.mid) {
-                var km = document.querySelector('[data-mid="' + intent.mid + '"]');
-                if (km && km.querySelector) kv = km.querySelector('video');
-              }
-              if (!kv) kv = v;
-              if (kv && kv.paused) {
-                kv.muted = true;
-                var kp = kv.play && kv.play();
-                if (kp && kp.catch) kp.catch(function () {});
-                try { if (api.sniffDiag) api.sniffDiag('sniff-fix6 kick page video'); } catch (e) {}
-              }
-            } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('waiting url=' + !!url + ' excl=' + !!st.tgExcludeDoc + ' viewer=' + !!viewer); } catch (e) {}
           }
           return false;
         }
@@ -1145,8 +893,7 @@
           source: intro.source || '', vw: v ? (v.videoWidth || 0) : 0,
           vh: v ? (v.videoHeight || 0) : 0,
           pos: 0, dur: d ? Math.round(d * 1000) : 0,
-          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160,
-          eps: collectEpisodes(url, intro)
+          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160
         };
         st.notified = st.notified || {};
         var t = now(), prevN = st.notified[url];
@@ -1221,8 +968,7 @@
         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
         poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
-        tg: isTg ? 1 : 0,
-        eps: collectEpisodes(url, intro)
+        tg: isTg ? 1 : 0
       };
 
       payload.score = Math.round(mainScore(v));

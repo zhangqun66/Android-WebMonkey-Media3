@@ -2422,13 +2422,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     if (title == null || title.isEmpty()) {
       try { title = webViewGm.getTitle(); } catch (Exception ignored) {}
     }
-    // sniff-episodes-fix1: same-page sniffed list becomes 分集
-    // in the player; tapped one is the current episode.
-    java.util.ArrayList<String[]> sniffEps = Media3Sniffer.episodeSnapshot(
-            cur == null ? null : cur.webView, mediaUrl, title, desc, source, durMs, poster);
     boolean started = Media3Launcher.launch(this, playUrl, pageUrl, ua, cookie,
-            title, poster, 0L, desc, source, durMs,
-            sniffEps, Media3Sniffer.episodeIndex(sniffEps, mediaUrl));
+            title, poster, 0L, desc, source, durMs);
     if (!started) {
       android.widget.Toast.makeText(this, R.string.menu_media3_play_failed, android.widget.Toast.LENGTH_SHORT).show();
     }

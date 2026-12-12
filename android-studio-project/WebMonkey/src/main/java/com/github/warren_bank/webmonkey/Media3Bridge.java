@@ -11,7 +11,6 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.Toast;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -109,16 +108,6 @@ public final class Media3Bridge {
       return "bad-payload";
     }
 
-    // sniff-episodes-fix4: page/album sibling videos ride the
-    // payload; note them before the snapshot so direct play
-    // already lists all of them as 分集.
-    noteEpisodesFrom(json, url);
-    // sniff-episodes-fix1: other videos sniffed on this page go
-    // to the player as 分集, current one marked.
-    final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
-            webView, url, title, desc, source, duration, poster);
-    final int epIndex = Media3Sniffer.episodeIndex(eps, url);
-
     // tg-stream-fix1: TG src is blob:/service-worker only the page
     // can read; relay Range fetches through the local proxy.
     if (TgStreamRelay.isTelegramPage(page)) {
@@ -127,7 +116,7 @@ public final class Media3Bridge {
       activity.runOnUiThread(new Runnable() {
         @Override
         public void run() {
-          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
+          boolean started = Media3Launcher.launch(activity, relayUrl, page, ua, cookie, title, poster, position, desc, source, duration);
           if (!started) {
             Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
           }
@@ -143,7 +132,7 @@ public final class Media3Bridge {
     activity.runOnUiThread(new Runnable() {
       @Override
       public void run() {
-        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration, eps, epIndex);
+        boolean started = Media3Launcher.launch(activity, url, page, ua, cookie, title, poster, position, desc, source, duration);
         if (!started) {
           Toast.makeText(activity, "Media3 播放器启动失败", Toast.LENGTH_LONG).show();
         }
@@ -183,9 +172,6 @@ public final class Media3Bridge {
         Media3Sniffer.removeCandidate(webView, url);
         return "short";
       }
-      // sniff-episodes-fix4: sibling page videos into 分集,
-      // even when this notify itself is an update/dup.
-      noteEpisodesFrom(json, url);
       long nowMs = System.currentTimeMillis();
       // tg-early-fix1: early hint (dur/desc not ready) then an
       // update with real duration/description must refresh meta,
@@ -247,29 +233,6 @@ public final class Media3Bridge {
   @JavascriptInterface
   public void mseDiag(String msg) {
     CdrmMseStream.onDiag(msg);
-  }
-
-  // sniff-episodes-fix4: eps rows from JS page registry.
-  private void noteEpisodesFrom(String json, String currentUrl) {
-    try {
-      JSONObject o = new JSONObject(json == null ? "{}" : json);
-      JSONArray eps = o.optJSONArray("eps");
-      if (eps == null || eps.length() < 2) return;
-      java.util.ArrayList<String[]> rows = new java.util.ArrayList<String[]>();
-      for (int i = 0; i < eps.length() && rows.size() < 20; i++) {
-        JSONObject e = eps.optJSONObject(i);
-        if (e == null) continue;
-        String u = e.optString("url", "");
-        if (u.isEmpty()) continue;
-        rows.add(new String[]{u, e.optString("title", ""),
-                e.optString("desc", ""), e.optString("source", ""),
-                String.valueOf(e.optLong("dur", 0L)),
-                e.optString("poster", "")});
-      }
-      if (rows.size() > 1) {
-        Media3Sniffer.noteEpisodes(webView, currentUrl, rows);
-      }
-    } catch (Exception ignored) {}
   }
 
   private String mergeCookie(String url, String jsCookie) {

@@ -92,14 +92,6 @@ public class Media3PlayerActivity extends Activity {
   public static final String EXTRA_DURATION       = "media3.duration";
   public static final String EXTRA_DESC           = "media3.desc";
   public static final String EXTRA_SOURCE         = "media3.source";
-  // sniff-episodes-fix1: same-page sniffed videos as 分集 rows
-  public static final String EXTRA_EP_URLS        = "media3.ep_urls";
-  public static final String EXTRA_EP_TITLES      = "media3.ep_titles";
-  public static final String EXTRA_EP_DESCS       = "media3.ep_descs";
-  public static final String EXTRA_EP_SOURCES     = "media3.ep_sources";
-  public static final String EXTRA_EP_POSTERS     = "media3.ep_posters";
-  public static final String EXTRA_EP_DURS        = "media3.ep_durs";
-  public static final String EXTRA_EP_INDEX       = "media3.ep_index";
 
   // 蜘蛛播放页交过来时带的集信息（和 SpiderMpvPlayerActivity 收的 key 同名），
   // 用来在“用 mpv 播放”时原样交回去。不是从蜘蛛来的就没有这些 extra。
@@ -230,14 +222,6 @@ public class Media3PlayerActivity extends Activity {
   private HorizontalScrollView epsScroll;
   private LinearLayout epsRow;
   private ArrayList<SpiderHelper.Episode> epsList;
-  // sniff-episodes-fix1: sniffed 分集 rows [url,title,desc,source,durMs,poster]
-  private ArrayList<String[]> sniffEps;
-  private int sniffEpIndex = 0;
-  private LinearLayout sniffEpsSection;
-  private TextView sniffEpsTitle;
-  private HorizontalScrollView sniffEpsScroll;
-  private LinearLayout sniffEpsRow;
-  private TextView introView;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -262,13 +246,6 @@ public class Media3PlayerActivity extends Activity {
     String spiderEpUrl = getIntent().getStringExtra(EXTRA_SPIDER_EPURL);
     fromSpider = spiderSiteKey != null && !spiderSiteKey.isEmpty()
             && spiderEpUrl != null && !spiderEpUrl.isEmpty();
-    sniffEps = parseSniffEps(getIntent());
-    sniffEpIndex = getIntent().getIntExtra(EXTRA_EP_INDEX, 0);
-    if (sniffEpIndex < 0 || sniffEpIndex >= sniffEps.size()) sniffEpIndex = 0;
-    if (!fromSpider && sniffEps.size() > 1) {
-      SpiderLog.log("sniff-episodes-fix1 episodes=" + sniffEps.size()
-              + " index=" + sniffEpIndex);
-    }
 
     if (savedInstanceState != null) {
       startPositionMs = Math.max(startPositionMs, savedInstanceState.getLong(STATE_POSITION, 0L));
@@ -497,31 +474,6 @@ public class Media3PlayerActivity extends Activity {
     infoLineView.setText("Media3 · 等待起播");
     infoArea.addView(infoLineView);
 
-    // sniff-episodes-fix1: 分集 row for same-page sniffed videos,
-    // above intro like spider player. Built even with one episode
-    // (hidden) so later merges via onNewIntent can reveal it.
-    if (!fromSpider) {
-      sniffEpsSection = new LinearLayout(this);
-      sniffEpsSection.setOrientation(LinearLayout.VERTICAL);
-      sniffEpsSection.setPadding(dp(16), dp(10), dp(16), dp(4));
-      sniffEpsTitle = new TextView(this);
-      sniffEpsTitle.setTextColor(Color.WHITE);
-      sniffEpsTitle.setTextSize(15f);
-      sniffEpsTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-      sniffEpsTitle.setPadding(0, 0, 0, dp(8));
-      sniffEpsSection.addView(sniffEpsTitle);
-      sniffEpsScroll = new HorizontalScrollView(this);
-      sniffEpsScroll.setHorizontalScrollBarEnabled(false);
-      sniffEpsRow = new LinearLayout(this);
-      sniffEpsRow.setOrientation(LinearLayout.HORIZONTAL);
-      sniffEpsScroll.addView(sniffEpsRow, new ViewGroup.LayoutParams(
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT));
-      sniffEpsSection.addView(sniffEpsScroll);
-      infoArea.addView(sniffEpsSection);
-      renderSniffEpsRow();
-    }
-
     // sniff-detail-ui-fix1: intro card like spider detail synopsis
     if (!fromSpider) {
       TextView introHead = new TextView(this);
@@ -532,7 +484,7 @@ public class Media3PlayerActivity extends Activity {
       introHead.setPadding(dp(16), dp(14), dp(16), dp(6));
       infoArea.addView(introHead);
       String introDesc = getIntent().getStringExtra(EXTRA_DESC);
-      introView = new TextView(this);
+      final TextView introView = new TextView(this);
       introView.setText(introDesc != null && !introDesc.trim().isEmpty()
           ? introDesc.trim() : "暂无简介");
       introView.setTextColor(0xFFCCCCCC);
@@ -1235,225 +1187,6 @@ public class Media3PlayerActivity extends Activity {
     sb.append(v);
   }
 
-  // sniff-episodes-fix1: parse 分集 extras into rows.
-  private ArrayList<String[]> parseSniffEps(Intent in) {
-    ArrayList<String[]> out = new ArrayList<String[]>();
-    try {
-      ArrayList<String> urls = in.getStringArrayListExtra(EXTRA_EP_URLS);
-      if (urls == null) return out;
-      ArrayList<String> titles = in.getStringArrayListExtra(EXTRA_EP_TITLES);
-      ArrayList<String> descs = in.getStringArrayListExtra(EXTRA_EP_DESCS);
-      ArrayList<String> sources = in.getStringArrayListExtra(EXTRA_EP_SOURCES);
-      ArrayList<String> posters = in.getStringArrayListExtra(EXTRA_EP_POSTERS);
-      long[] durs = in.getLongArrayExtra(EXTRA_EP_DURS);
-      for (int i = 0; i < urls.size(); i++) {
-        String u = urls.get(i);
-        if (u == null || u.isEmpty()) continue;
-        out.add(new String[]{u,
-            titles != null && i < titles.size() && titles.get(i) != null ? titles.get(i) : "",
-            descs != null && i < descs.size() && descs.get(i) != null ? descs.get(i) : "",
-            sources != null && i < sources.size() && sources.get(i) != null ? sources.get(i) : "",
-            String.valueOf(durs != null && i < durs.length ? durs[i] : 0L),
-            posters != null && i < posters.size() && posters.get(i) != null ? posters.get(i) : ""});
-      }
-    } catch (Throwable ignored) {}
-    return out;
-  }
-
-  // sniff-episodes-fix1: while this player is on top, a newly
-  // sniffed video on the page merges into 分集 instead of
-  // hijacking playback / stacking another player (rotation).
-  @Override
-  protected void onNewIntent(Intent intent) {
-    super.onNewIntent(intent);
-    if (fromSpider || intent == null) return;
-    ArrayList<String[]> incoming = parseSniffEps(intent);
-    if (incoming.isEmpty()) return;
-    if (sniffEps == null) sniffEps = new ArrayList<String[]>();
-    // sniff-episodes-fix3: the sniffed video is the CURRENT one.
-    // A launch whose current row is a different video replaces
-    // the whole 分集 row with that video's current-meta group
-    // and switches to it; earlier episodes do not stay behind.
-    int inIndex = intent.getIntExtra(EXTRA_EP_INDEX, 0);
-    if (inIndex < 0 || inIndex >= incoming.size()) inIndex = 0;
-    String[] inCurrent = incoming.get(inIndex);
-    String[] playingRow = (sniffEpIndex >= 0
-            && sniffEpIndex < sniffEps.size())
-            ? sniffEps.get(sniffEpIndex) : null;
-    if ((playingRow == null || !inCurrent[0].equals(playingRow[0]))
-            && !isCdrmUrl(inCurrent[0])) {
-      sniffEps = incoming;
-      sniffEpIndex = -1;
-      SpiderLog.log("sniff-episodes-fix3 replace current episodes="
-              + sniffEps.size() + " index=" + inIndex);
-      renderSniffEpsRow();
-      playSniffEpisode(inIndex);
-      return;
-    }
-    // sniff-episodes-fix2: merge only videos under the meta of
-    // the episode now playing; a sniff from another meta (or an
-    // earlier one) never joins this 分集 row.
-    // sniff-episodes-fix3: also drop any stale other-meta rows
-    // this player was opened with.
-    String[] currentRow = playingRow;
-    if (currentRow != null) {
-      int scan = 0;
-      java.util.Iterator<String[]> sit = sniffEps.iterator();
-      while (sit.hasNext()) {
-        String[] oldRow = sit.next();
-        if (!oldRow[0].equals(currentRow[0])
-                && !Media3Sniffer.sameEpisodeMeta(oldRow, currentRow)) {
-          sit.remove();
-          if (scan < sniffEpIndex) sniffEpIndex--;
-        } else {
-          scan++;
-        }
-      }
-    }
-    int added = 0;
-    int dropped = 0;
-    for (String[] row : incoming) {
-      boolean alreadyHere = false;
-      for (String[] old : sniffEps) {
-        if (row[0].equals(old[0])) { alreadyHere = true; break; }
-      }
-      if (!alreadyHere && currentRow != null
-              && !Media3Sniffer.sameEpisodeMeta(row, currentRow)) {
-        dropped++;
-        continue;
-      }
-      boolean exists = false;
-      for (String[] old : sniffEps) {
-        if (row[0].equals(old[0])) {
-          exists = true;
-          if (old[1].isEmpty() && !row[1].isEmpty()) old[1] = row[1];
-          if (old[2].isEmpty() && !row[2].isEmpty()) old[2] = row[2];
-          break;
-        }
-      }
-      if (!exists) { sniffEps.add(row); added++; }
-    }
-    SpiderLog.log("sniff-episodes-fix2 merge added=" + added
-            + " dropped-other-meta=" + dropped
-            + " episodes=" + sniffEps.size() + " keep index=" + sniffEpIndex);
-    if (added > 0) {
-      Toast.makeText(this, "新嗅到视频，已加入分集 (" + sniffEps.size() + ")",
-              Toast.LENGTH_SHORT).show();
-    }
-    renderSniffEpsRow();
-  }
-
-  private void renderSniffEpsRow() {
-    if (sniffEpsSection == null || sniffEpsRow == null) return;
-    if (sniffEps == null || sniffEps.size() < 2) {
-      sniffEpsSection.setVisibility(View.GONE);
-      return;
-    }
-    sniffEpsSection.setVisibility(View.VISIBLE);
-    sniffEpsTitle.setText("分集 (" + sniffEps.size() + ")");
-    sniffEpsRow.removeAllViews();
-    for (int i = 0; i < sniffEps.size(); i++) {
-      final int idx = i;
-      String name = sniffEps.get(i)[1];
-      if (name == null || name.trim().isEmpty()) name = "视频" + (i + 1);
-      name = name.trim();
-      if (name.length() > 14) name = name.substring(0, 14) + "…";
-      Button b = new Button(this);
-      b.setText((i + 1) + ". " + name);
-      b.setTextSize(13f);
-      b.setAllCaps(false);
-      b.setMinWidth(dp(56));
-      b.setPadding(dp(10), dp(6), dp(10), dp(6));
-      b.setMaxLines(1);
-      b.setEllipsize(TextUtils.TruncateAt.END);
-      b.setBackgroundColor(idx == sniffEpIndex ? 0xFF2E6BFF : 0xFF222222);
-      b.setTextColor(Color.WHITE);
-      b.setOnClickListener(new View.OnClickListener() {
-        @Override public void onClick(View v) { playSniffEpisode(idx); }
-      });
-      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT);
-      if (i > 0) lp.leftMargin = dp(8);
-      sniffEpsRow.addView(b, lp);
-    }
-    if (sniffEpsScroll != null && sniffEpIndex >= 0
-            && sniffEpIndex < sniffEpsRow.getChildCount()) {
-      sniffEpsScroll.post(new Runnable() {
-        @Override public void run() {
-          View target = sniffEpsRow.getChildAt(sniffEpIndex);
-          if (target == null) return;
-          int left = target.getLeft();
-          int w = target.getWidth();
-          int sw = sniffEpsScroll.getWidth();
-          int curX = sniffEpsScroll.getScrollX();
-          if (left < curX) sniffEpsScroll.smoothScrollTo(left, 0);
-          else if (left + w > curX + sw) {
-            sniffEpsScroll.smoothScrollTo(left + w - sw, 0);
-          }
-        }
-      });
-    }
-  }
-
-  // sniff-episodes-fix1: switch episode in place. TG rows hold the
-  // raw stream/blob address, so re-register through the page the
-  // relay already holds; plain http rows play directly.
-  private void playSniffEpisode(int index) {
-    if (fromSpider || sniffEps == null) return;
-    if (index < 0 || index >= sniffEps.size() || index == sniffEpIndex) return;
-    String[] row = sniffEps.get(index);
-    String raw = row[0];
-    if (raw == null || raw.isEmpty()) return;
-    if (isCdrmUrl(raw)) {
-      Toast.makeText(this, "央视加密流，只能在网页里播放", Toast.LENGTH_LONG).show();
-      return;
-    }
-    String playUrl = raw;
-    String referer = getIntent().getStringExtra(EXTRA_REFERER);
-    if (raw.startsWith("blob:") || raw.contains("stream/")
-            || TgStreamRelay.isTelegramPage(referer)) {
-      playUrl = TgStreamRelay.registerFromActive(raw);
-      if (playUrl == null) {
-        Toast.makeText(this, "换集失败：网页已关闭，回网页重新点播",
-                Toast.LENGTH_LONG).show();
-        return;
-      }
-    } else if (!(raw.startsWith("http://") || raw.startsWith("https://"))) {
-      Toast.makeText(this, "换集失败：地址不支持", Toast.LENGTH_SHORT).show();
-      return;
-    }
-    sniffEpIndex = index;
-    mediaUrl = playUrl;
-    mimeType = null;
-    decoderRetried = false;
-    hardwareFallback = false;
-    preferSoftwareDecoder = false;
-    mpvFallbackDone = false;
-    firstFrameRendered = false;
-    tgRetryCount = 0;
-    String newTitle = row[1] != null && !row[1].trim().isEmpty()
-            ? row[1].trim() : "视频" + (index + 1);
-    if (titleView != null) titleView.setText(newTitle);
-    if (introView != null) {
-      introView.setText(row[2] != null && !row[2].trim().isEmpty()
-              ? row[2].trim() : "暂无简介");
-      introView.setMaxLines(6);
-      introView.setEllipsize(TextUtils.TruncateAt.END);
-    }
-    if (infoLineView != null) infoLineView.setText("Media3 · 等待起播");
-    getIntent().putExtra(EXTRA_TITLE, newTitle);
-    getIntent().putExtra(EXTRA_DESC, row[2]);
-    getIntent().putExtra(EXTRA_SOURCE, row[3]);
-    getIntent().putExtra(EXTRA_POSTER, row[5]);
-    SpiderLog.log("sniff-episodes-fix1 switch index=" + index
-            + " episodes=" + sniffEps.size());
-    renderSniffEpsRow();
-    releasePlayer();
-    startPositionMs = 0L;
-    initPlayer();
-  }
-
   /** 画选集那排按钮：当前集高亮（蓝底白字），别的集灰底白字；点一下换集。 */
   private void renderEpsRow() {
     if (epsRow == null || epsList == null || epsList.isEmpty()) return;
@@ -1615,13 +1348,6 @@ public class Media3PlayerActivity extends Activity {
         if (state == Player.STATE_READY) {
           hideStatus();
           armVideoWatchdog();
-        }
-        // sniff-episodes-fix1: finished episode rolls to the next
-        // sniffed one in the same player, like spider episodes.
-        if (state == Player.STATE_ENDED && !fromSpider
-                && sniffEps != null && sniffEpIndex + 1 < sniffEps.size()) {
-          SpiderLog.log("sniff-episodes-fix1 ended, next=" + (sniffEpIndex + 1));
-          playSniffEpisode(sniffEpIndex + 1);
         }
       }
 

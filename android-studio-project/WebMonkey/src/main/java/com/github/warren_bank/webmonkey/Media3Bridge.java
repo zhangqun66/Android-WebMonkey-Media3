@@ -126,7 +126,7 @@ public final class Media3Bridge {
     // arrive as placeholder rows (url empty, tile mid set). Merge
     // them by grid index so 分集 shows the whole album; tapping
     // one clicks that tile in the page to load its address.
-    mergePlaceholders(eps, epsJson);
+    mergePlaceholders(eps, epsJson, url, curOrd);
     final int epIndex = Media3Sniffer.episodeIndex(eps, url);
     // sniff-intro-eps-fix3: direct payload may carry empty desc
     // while sniff meta/eps row already has the caption; never
@@ -257,10 +257,12 @@ public final class Media3Bridge {
   // yet) into the snapshot in grid order. Display rows only:
   // sniff list/candidate/notify logic untouched.
   private void mergePlaceholders(java.util.ArrayList<String[]> eps,
-                                 String epsJson) {
+                                 String epsJson, String currentUrl,
+                                 int curOrd) {
     try {
-      if (eps == null || epsJson == null || epsJson.isEmpty()) return;
-      JSONArray arr = new JSONArray(epsJson);
+      if (eps == null) return;
+      JSONArray arr = (epsJson == null || epsJson.isEmpty())
+              ? new JSONArray() : new JSONArray(epsJson);
       int merged = 0;
       for (int i = 0; i < arr.length() && i < 11; i++) {
         JSONObject e = arr.optJSONObject(i);
@@ -298,6 +300,51 @@ public final class Media3Bridge {
       if (merged > 0) SpiderLog.log(
               "sniff-album-fix6 placeholders merged=" + merged
               + " eps=" + eps.size());
+      // sniff-album-fix8: display cap only. The snapshot copies
+      // the whole sniff list, so every simulated tile click adds
+      // a candidate row and old rows keep their grid index:
+      // 5 album videos grew to 11 分集 rows. Sniffing itself is
+      // untouched; for an album launch the 分集 row is rebuilt
+      // as exactly one row per grid slot named by this payload
+      // (plus the current slot), current/real rows winning over
+      // placeholders, everything else dropped from display.
+      if (curOrd >= 0) {
+        java.util.HashSet<Integer> slots =
+                new java.util.HashSet<Integer>();
+        slots.add(Integer.valueOf(curOrd));
+        for (int i = 0; i < arr.length(); i++) {
+          JSONObject e = arr.optJSONObject(i);
+          if (e == null) continue;
+          int ord = e.optInt("ord", -1);
+          if (ord >= 0) slots.add(Integer.valueOf(ord));
+        }
+        boolean payloadSlots = slots.size() > 1;
+        java.util.TreeMap<Integer, String[]> byOrd =
+                new java.util.TreeMap<Integer, String[]>();
+        for (String[] r : eps) {
+          int ord = -1;
+          try {
+            if (r.length > 6) ord = Integer.parseInt(r[6]);
+          } catch (Exception ignored) {}
+          if (ord < 0) continue;
+          if (payloadSlots && !slots.contains(Integer.valueOf(ord)))
+            continue;
+          String[] old = byOrd.get(Integer.valueOf(ord));
+          if (old == null
+                  || (currentUrl != null && currentUrl.equals(r[0]))
+                  || ((old[0] == null || old[0].isEmpty())
+                      && r[0] != null && !r[0].isEmpty())) {
+            byOrd.put(Integer.valueOf(ord), r);
+          }
+        }
+        if (!byOrd.isEmpty()) {
+          int before = eps.size();
+          eps.clear();
+          eps.addAll(byOrd.values());
+          SpiderLog.log("sniff-album-fix8 eps capped album="
+                  + eps.size() + " dropped=" + (before - eps.size()));
+        }
+      }
     } catch (Exception ignored) {}
   }
 

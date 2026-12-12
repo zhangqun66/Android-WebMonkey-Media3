@@ -1,0 +1,78 @@
+diff -ruN base/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js work/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-12 02:54:16.505909382 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-12 02:54:44.555657149 +0000
+@@ -41,8 +41,26 @@
+             var cat = raw ? parseCatalog(raw, '', raw) : { title: '', desc: '' };
+             // sniff-tags-fix1: raw is THIS tapped message only;
+             // keep it so tags/intro never come from another message.
++            var _mid = msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '';
++            var _prev = st.tgIntent;
++            // sniff-newclick-fix1: tapping a DIFFERENT message must
++            // replace the candidate. Old tgUrl stayed pinned, the
++            // takeover re-notified the old video (deduped), and
++            // scanPerfStream kept refreshing the old docId from
++            // still-downloading segments, so the new clicked video
++            // was never sniffed. Drop the old stream address and
++            // exclude its docId until the new stream appears.
++            var _different = !_prev || ((_mid && _prev.mid && _mid !== _prev.mid)
++              || (raw && _prev.raw && raw !== _prev.raw));
++            if (_different && st.tgUrl) {
++              st.tgExcludeDoc = tgDocId(st.tgUrl) || '';
++              st.tgUrl = ''; st.tgUrlAt = 0;
++              st.tgBlobUrl = ''; st.tgBlobAt = 0;
++            } else if (!_different) {
++              st.tgExcludeDoc = '';
++            }
+             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
+-                            raw: raw, mid: msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '',
++                            raw: raw, mid: _mid,
+                             poster: collectPoster(null, msg) || '' };
+             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+           } catch (e) {}
+@@ -82,6 +100,12 @@
+       // suffix; remember it, page fetch Range can read it.
+       if (isTg && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) {
+         var _doc = tgDocId(u);
++        // sniff-newclick-fix1: old video segments still downloading
++        // must not resurrect the replaced candidate.
++        if (_doc && st.tgExcludeDoc && _doc === st.tgExcludeDoc
++            && st.tgIntent && (now() - st.tgIntent.at) < 120000
++            && (!st.tgIntent.doc || st.tgIntent.doc !== _doc)) return;
++        if (_doc && st.tgExcludeDoc && _doc !== st.tgExcludeDoc) st.tgExcludeDoc = '';
+         if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
+           st.tgUrlAt = now(); return;
+         }
+@@ -109,9 +133,19 @@
+       if (!isTg) return;
+       try {
+         var es = performance.getEntriesByType('resource');
++        // sniff-newclick-fix1: newest entry is often a segment of
++        // the PREVIOUS video still downloading; returning on it
++        // starved the new clicked video. Walk all entries, skip
++        // the excluded old docId and anything started before the
++        // fresh tap, take the newest qualifying stream.
++        var _fresh = st.tgIntent && (now() - st.tgIntent.at) < 120000;
+         for (var i = es.length - 1; i >= 0; i--) {
+           var u = es[i] && es[i].name;
+-          if (u && (u.indexOf('/stream/') >= 0 || u.indexOf('/hls_stream/') >= 0)) { remember(u); return; }
++          if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) continue;
++          if (_fresh && st.tgExcludeDoc && tgDocId(u) === st.tgExcludeDoc) continue;
++          if (_fresh && es[i].startTime && performance.timeOrigin
++              && (performance.timeOrigin + es[i].startTime) < st.tgIntent.at - 2000) continue;
++          remember(u); return;
+         }
+       } catch (e) {}
+     }
+@@ -712,6 +746,12 @@
+         }
+         var url = st.tgUrl || (v ? (v.currentSrc || v.src || '') : '');
+         if (!url) return false;
++        // sniff-newclick-fix1: fresh tap, stream address predates
++        // it = previous video; wait for the new stream instead of
++        // re-notifying the old candidate.
++        if (intent && (now() - intent.at) < 120000 && url === st.tgUrl
++            && st.tgUrlAt && st.tgUrlAt < intent.at - 2000
++            && (!intent.doc || tgDocId(url) !== intent.doc)) return false;
+         if (tgBlobWait(url)) return false; // wait for /stream/
+         var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+         if (d > 0 && d < 15) return false; // known short preview

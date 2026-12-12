@@ -1,0 +1,176 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -110,7 +110,7 @@
+             // and scanPerfStream only ever sees the old stream.
+             // Clear it on a new tap so the new stream is recorded.
+             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
+-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length); } catch (e) {}
++            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4'); } catch (e) {}
+             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+           } catch (e) {}
+         };
+@@ -820,77 +820,115 @@
+     // caption text below the grid (screenshot: 3 videos + 综合简介
+     // under them). Capture that bubble's text and any sibling
+     // video addresses already in the DOM; nothing else changes.
++    // sniff-album-fix4: album=0 on every tap (17:27 log). The
++    // grid tiles are NOT <video> before playback (thumbnail
++    // img/canvas + play badge), each album item is its own
++    // [data-mid] bubble (rawLen=6 duration only) and the caption
++    // is a neighbouring bubble (rawLen=566), so counting <video>
++    // inside one bubble never reaches 2. Count large media
++    // tiles instead and accept the grouped wrapper holding the
++    // item bubbles plus at most one caption bubble. Sniff
++    // candidate/notify/direct/relay logic untouched.
++    function albumTiles(el) {
++      var out = [];
++      try {
++        var cand = el.querySelectorAll
++          ? el.querySelectorAll('video, img, canvas') : [];
++        for (var i = 0; i < cand.length; i++) {
++          var c = cand[i], cls = String(c.className || '');
++          if (/avatar|emoji|reaction|sticker/i.test(cls)) continue;
++          var r = c.getBoundingClientRect
++            ? c.getBoundingClientRect() : null;
++          var big = r && r.width >= 56 && r.height >= 56;
++          if (!big && !/media-photo|media-video/i.test(cls)) continue;
++          var nested = false;
++          for (var j = 0; j < out.length; j++)
++            if (out[j].contains && out[j].contains(c)) nested = true;
++          if (!nested) out.push(c);
++        }
++      } catch (e) {}
++      return out;
++    }
++    function albumCaptionNear(msgEl) {
++      try {
++        var all = document.querySelectorAll('[data-mid]');
++        var idx = -1;
++        for (var a = 0; a < all.length; a++)
++          if (all[a] === msgEl
++              || (all[a].contains && msgEl && all[a].contains(msgEl))) { idx = a; break; }
++        var offs = [1, -1, 2, -2, 3, -3];
++        for (var o = 0; o < offs.length && idx >= 0; o++) {
++          var nb = all[idx + offs[o]];
++          if (!nb || (nb.querySelector && nb.querySelector('video'))) continue;
++          if (albumTiles(nb).length) continue;
++          var nt = String(nb.innerText || nb.textContent || '').slice(0, 4000);
++          if (stripViewerText(nt).length >= 40
++              && /《[^》]{2,60}》/.test(nt)
++              && /(简介|类型|主演|状态|第\s*\d+\s*[-~到至]?\s*\d*\s*集)/.test(nt))
++            return nt;
++        }
++      } catch (e) {}
++      return '';
++    }
+     function albumContext(msgEl, ev) {
+       try {
+-        var root = null, el = msgEl;
++        var root = null, el = msgEl, tiles = [];
+         for (var i = 0; i < 8 && el; i++) {
+-          var vs = el.querySelectorAll ? el.querySelectorAll('video') : [];
+-          // sniff-intro-eps-fix3: WebK album wrapper class is not
+-          // reliably album/grouped; a small ancestor holding 2-12
+-          // videos and little text is the album bubble, the chat
+-          // list ancestor holds far more videos/text and is rejected.
++          tiles = albumTiles(el);
+           var _txt = String(el.innerText || el.textContent || '');
+-          if (vs.length >= 2 && vs.length <= 12
+-              && (i === 0 || /album|grouped|media-group/i.test(
+-                    String(el.className || ''))
+-                  || _txt.length < 2500)) { root = el; break; }
++          if (tiles.length >= 2 && tiles.length <= 12
++              && _txt.length < 2500) {
++            // Grouped wrapper = item bubbles + at most one
++            // caption bubble; a chat column holding unrelated
++            // posts has far more [data-mid] than tiles and is
++            // rejected, so old/other videos never join 分集.
++            var mids = el.querySelectorAll
++              ? el.querySelectorAll('[data-mid]') : [];
++            var ownMid = (el.getAttribute && el.getAttribute('data-mid')) ? 1 : 0;
++            if (mids.length + ownMid <= tiles.length + 1) {
++              root = el; break;
++            }
++          }
+           el = el.parentElement;
+         }
+         if (!root) {
+-          // sniff-intro-eps-fix3: caption is often the NEXT message
+-          // below the album grid (screenshot), not inside the tapped
+-          // video bubble. Only an adjacent no-video message with
+-          // strong catalog markers counts; no whole-chat search.
+-          try {
+-            var all = document.querySelectorAll('[data-mid]');
+-            var idx = -1;
+-            for (var a = 0; a < all.length; a++)
+-              if (all[a] === msgEl
+-                  || (all[a].contains && msgEl && all[a].contains(msgEl))) { idx = a; break; }
+-            var offs = [1, -1, 2, -2];
+-            for (var o = 0; o < offs.length && idx >= 0; o++) {
+-              var nb = all[idx + offs[o]];
+-              if (!nb || (nb.querySelector && nb.querySelector('video'))) continue;
+-              var nt = String(nb.innerText || nb.textContent || '').slice(0, 4000);
+-              if (stripViewerText(nt).length >= 40
+-                  && /《[^》]{2,60}》/.test(nt)
+-                  && /(简介|类型|主演|状态|第\s*\d+\s*[-~到至]?\s*\d*\s*集)/.test(nt))
+-                return { raw: nt, count: 0, tap: -1, eps: [] };
+-            }
+-          } catch (e) {}
++          var cap = albumCaptionNear(msgEl);
++          if (cap) return { raw: cap, count: 0, tap: -1, eps: [] };
+           return null;
+         }
+-        var vids = root.querySelectorAll('video'), eps = [], tap = -1;
+-        // sniff-album-fix2: grid order is the episode order. The
+-        // tapped item is the grid cell under the tap point; each
+-        // sibling carries its grid index so Java can sort 分集 by
+-        // album position instead of sniff-list insertion order
+-        // (current pinned at head, siblings appended at tail).
++        var eps = [], tap = -1;
+         if (ev && typeof ev.clientX === 'number') {
+-          for (var q = 0; q < vids.length; q++) {
+-            var r = vids[q].getBoundingClientRect
+-              ? vids[q].getBoundingClientRect() : null;
++          for (var q = 0; q < tiles.length; q++) {
++            var r = tiles[q].getBoundingClientRect
++              ? tiles[q].getBoundingClientRect() : null;
+             if (r && ev.clientX >= r.left && ev.clientX <= r.right
+                 && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+               tap = q; break;
+             }
+           }
+         }
+-        for (var k = 0; k < vids.length; k++) {
+-          var src = vids[k].currentSrc || vids[k].src || '';
++        for (var k = 0; k < tiles.length; k++) {
++          var v = tiles[k];
++          if (!v || String(v.tagName || '').toLowerCase() !== 'video')
++            continue;
++          var src = v.currentSrc || v.src || '';
+           try { if (src) src = new URL(src, location.href).href; } catch (e) {}
+           if (!src || /^blob:/i.test(src)) continue;
+           if (src.indexOf('/stream/') < 0
+               && src.indexOf('/hls_stream/') < 0
+               && !RE_FILE.test(src) && !RE_MANIFEST.test(src)) continue;
+-          var d = (isFinite(vids[k].duration) && vids[k].duration > 0)
+-            ? Math.round(vids[k].duration * 1000) : 0;
++          var d = (isFinite(v.duration) && v.duration > 0)
++            ? Math.round(v.duration * 1000) : 0;
+           eps.push({ url: src, dur: d, ord: k,
+-                     poster: isHttp(vids[k].poster) ? vids[k].poster : '' });
++                     poster: isHttp(v.poster) ? v.poster : '' });
++        }
++        var raw = String(root.innerText || root.textContent || '')
++          .slice(0, 4000);
++        if (!/《[^》]{2,60}》/.test(raw)) {
++          var cap2 = albumCaptionNear(msgEl);
++          if (cap2) raw = (raw + '\n' + cap2).slice(0, 4000);
+         }
+-        return { raw: String(root.innerText || root.textContent || '')
+-                   .slice(0, 4000),
+-                 count: vids.length, tap: tap, eps: eps };
++        return { raw: raw, count: tiles.length, tap: tap, eps: eps };
+       } catch (e) { return null; }
+     }
+     // sniff-album-fix1: 分集 rows for this album only: DOM album

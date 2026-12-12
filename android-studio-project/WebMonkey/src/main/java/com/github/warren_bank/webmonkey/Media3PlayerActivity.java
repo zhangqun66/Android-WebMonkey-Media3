@@ -6,8 +6,6 @@ import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -28,7 +26,6 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -450,27 +447,18 @@ public class Media3PlayerActivity extends Activity {
     infoScroll.addView(infoArea);
     root.addView(infoScroll);
 
-    // sniff-detail-ui-fix1: backdrop header like spider/TMDB detail:
-    // poster background + gradient + big title + source/duration pill
+    // sniff-no-poster-fix1: no poster image area (wastes space, often
+    // missing); header is just big title + source/duration pill.
     String title = getIntent().getStringExtra(EXTRA_TITLE);
     if (title == null || title.isEmpty()) {
       try { title = Uri.parse(mediaUrl).getHost(); } catch (Throwable ignored) {}
       if (title == null || title.isEmpty()) title = mediaUrl;
     }
-    // sniff-poster-clear-fix1: poster shown as clear original image,
-    // full width at natural aspect, no crop, no dark shade over it;
-    // title/pill sit below the image instead of on top of it.
     LinearLayout header = new LinearLayout(this);
     header.setOrientation(LinearLayout.VERTICAL);
     header.setBackgroundColor(Color.BLACK);
     header.setLayoutParams(new LinearLayout.LayoutParams(
       ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    final ImageView backdrop = new ImageView(this);
-    backdrop.setScaleType(ImageView.ScaleType.FIT_CENTER);
-    backdrop.setBackgroundColor(Color.BLACK);
-    backdrop.setLayoutParams(new LinearLayout.LayoutParams(
-      ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
-    header.addView(backdrop);
     LinearLayout headerText = new LinearLayout(this);
     headerText.setOrientation(LinearLayout.VERTICAL);
     headerText.setPadding(dp(16), dp(12), dp(16), dp(14));
@@ -518,9 +506,7 @@ public class Media3PlayerActivity extends Activity {
     }
     header.addView(headerText);
     infoArea.addView(header);
-    loadBackdrop(backdrop);
-    SpiderLog.log("sniff-poster-clear-fix1 header titleLen=" + title.length()
-        + " poster=" + (getIntent().getStringExtra(EXTRA_POSTER) != null));
+    SpiderLog.log("sniff-no-poster-fix1 header titleLen=" + title.length());
 
     LinearLayout btnRow = new LinearLayout(this);
     btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -698,50 +684,6 @@ public class Media3PlayerActivity extends Activity {
 
   /** 功能区里的小按钮：黑底白字，等宽排开。 */
 
-  // sniff-detail-ui-fix1: poster/backdrop for detail-style header
-  private void loadBackdrop(final ImageView target) {
-    final String poster = getIntent().getStringExtra(EXTRA_POSTER);
-    if (poster == null || !poster.startsWith("http")) return;
-    final String ua = getIntent().getStringExtra(EXTRA_USER_AGENT);
-    final String ref = getIntent().getStringExtra(EXTRA_REFERER);
-    new Thread(new Runnable() {
-      @Override public void run() {
-        HttpURLConnection conn = null;
-        try {
-          conn = (HttpURLConnection) new URL(poster).openConnection();
-          conn.setConnectTimeout(6000);
-          conn.setReadTimeout(6000);
-          if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
-          if (ref != null && !ref.isEmpty()) conn.setRequestProperty("Referer", ref);
-          InputStream in = conn.getInputStream();
-          final Bitmap bmp = BitmapFactory.decodeStream(in);
-          in.close();
-          if (bmp != null) {
-            target.post(new Runnable() {
-              @Override public void run() {
-                target.setImageBitmap(bmp);
-                // sniff-poster-clear-fix1: height follows natural aspect
-                // so the whole poster shows uncropped and unshaded.
-                int w = target.getWidth();
-                if (w > 0 && bmp.getWidth() > 0) {
-                  int h = (int) ((long) w * bmp.getHeight() / bmp.getWidth());
-                  h = Math.max(dp(120), Math.min(dp(300), h));
-                  ViewGroup.LayoutParams lp = target.getLayoutParams();
-                  lp.height = h;
-                  target.setLayoutParams(lp);
-                }
-                SpiderLog.log("sniff-poster-clear-fix1 poster "
-                    + bmp.getWidth() + "x" + bmp.getHeight() + " fit-center");
-              }
-            });
-          }
-        } catch (Throwable ignored) {
-        } finally {
-          if (conn != null) conn.disconnect();
-        }
-      }
-    }).start();
-  }
 
   private Button makeFeatureButton(LinearLayout row, String text) {
     Button b = new Button(this);

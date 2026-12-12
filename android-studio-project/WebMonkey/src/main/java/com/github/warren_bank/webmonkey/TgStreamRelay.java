@@ -53,6 +53,7 @@ public final class TgStreamRelay {
     // head and the tail (moov at end of a 1.7GB file) several times
     // before first frame; without cache every repeat re-fetched 1MB
     // through the page bridge and playback never started.
+    boolean prefetchRunning;
     final LinkedHashMap<Long, byte[]> cache =
             new LinkedHashMap<Long, byte[]>(16, 0.75f, true);
   }
@@ -79,6 +80,15 @@ public final class TgStreamRelay {
   // parallel without flooding the page.
   private static final java.util.concurrent.Semaphore FETCH_GATE =
           new java.util.concurrent.Semaphore(2, true);
+  // sniff-fetch-fix1: newest registered session wins. Log
+  // 2026-12-12 15:10-15:14: abandoned sessions kept prefetching
+  // and retrying far chunks (start=22020096 abort/retry loops)
+  // through the 2-wide gate and the TG service worker, so the
+  // newly tapped video starved at start=0 and never started,
+  // while cached/large videos played. Background work and
+  // retries of superseded sessions now stop; cache hits and a
+  // first foreground try still work for a stacked old player.
+  private static volatile String ACTIVE_ID = "";
 
   private TgStreamRelay() {}
 
@@ -106,6 +116,7 @@ public final class TgStreamRelay {
       if (url.equals(old.url) && old.pageRef.get() != null) {
         old.pageRef = new WeakReference<WebView>(page);
         old.at = System.currentTimeMillis();
+        ACTIVE_ID = old.id;
         SpiderLog.log("sniff-yunshui-fix1 reuse session cached="
                 + old.cache.size() + " total=" + old.total);
         return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id="
@@ -120,16 +131,17 @@ public final class TgStreamRelay {
     s.id = id;
     if (SESSIONS.size() > 8) SESSIONS.clear();
     SESSIONS.put(id, s);
+    ACTIVE_ID = id;
     // tg-early-fix1: warm head (ftyp) and tail (moov) chunks now,
     // while the player activity opens, instead of making the
     // extractor wait on two cold bridge fetches (spinning start).
     final Session warm = s;
     PREFETCH.execute(new Runnable() {
       @Override public void run() {
-        if (fetchChunk(warm, 0L) == null) return;
+        if (fetchChunk(warm, 0L, true) == null) return;
         if (warm.total > CHUNK) {
           long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
-          if (tail > 0L) fetchChunk(warm, tail);
+          if (tail > 0L) fetchChunk(warm, tail, true);
         }
         SpiderLog.log("tg-early-fix1 warm done total=" + warm.total
                 + " cached=" + warm.cache.size());
@@ -323,15 +335,28 @@ public final class TgStreamRelay {
   }
 
   private static void prefetch(final Session s, final long chunkStart) {
+    // sniff-fetch-fix1: coalesce read-ahead. Every serve/chunk
+    // read used to queue another prefetch task on an unbounded
+    // queue; stale tasks fetched far-ahead chunks nobody needed
+    // and held the gate. One read-ahead loop per session max.
+    synchronized (s.cache) {
+      if (s.prefetchRunning) return;
+      s.prefetchRunning = true;
+    }
     PREFETCH.execute(new Runnable() {
       @Override public void run() {
-        for (int i = 1; i <= 3; i++) {
-          long next = chunkStart + (long) i * CHUNK;
-          if (s.total > 0 && next >= s.total) return;
-          synchronized (s.cache) {
-            if (s.cache.containsKey(Long.valueOf(next))) continue;
+        try {
+          for (int i = 1; i <= 3; i++) {
+            if (!s.id.equals(ACTIVE_ID)) return;
+            long next = chunkStart + (long) i * CHUNK;
+            if (s.total > 0 && next >= s.total) return;
+            synchronized (s.cache) {
+              if (s.cache.containsKey(Long.valueOf(next))) continue;
+            }
+            if (fetchChunk(s, next, true) == null) return;
           }
-          if (fetchChunk(s, next) == null) return;
+        } finally {
+          synchronized (s.cache) { s.prefetchRunning = false; }
         }
       }
     });
@@ -344,6 +369,9 @@ public final class TgStreamRelay {
   // tries instead of failing the whole play on first miss.
   private static byte[] fetchChunkRetry(Session s, long chunkStart, int attempts) {
     for (int i = 1; i <= attempts; i++) {
+      // sniff-fetch-fix1: do not keep retrying a superseded
+      // session; its retries starve the current video.
+      if (i > 1 && !s.id.equals(ACTIVE_ID)) break;
       byte[] chunk = fetchChunk(s, chunkStart);
       if (chunk != null) return chunk;
       if (i >= attempts) break;
@@ -379,8 +407,13 @@ public final class TgStreamRelay {
     } catch (Throwable ignored) {}
   }
 
-  /** Cache-first chunk fetch; serialized per session (single-flight). */
   private static byte[] fetchChunk(Session s, long chunkStart) {
+    return fetchChunk(s, chunkStart, false);
+  }
+
+  /** Cache-first chunk fetch; serialized per session (single-flight). */
+  private static byte[] fetchChunk(Session s, long chunkStart,
+                                   boolean background) {
     synchronized (s.cache) {
       byte[] hit = s.cache.get(Long.valueOf(chunkStart));
       if (hit != null) {
@@ -405,12 +438,16 @@ public final class TgStreamRelay {
       }
       byte[] hit = s.cache.get(Long.valueOf(chunkStart));
       if (hit != null) return hit;
+      if (background && !s.id.equals(ACTIVE_ID)) return null;
       s.inFlight.add(Long.valueOf(chunkStart));
     }
     boolean gated = false;
     try {
       try {
-        gated = FETCH_GATE.tryAcquire(25, TimeUnit.SECONDS);
+        // sniff-fetch-fix1: background read-ahead must never
+        // queue ahead of the foreground start chunk.
+        gated = FETCH_GATE.tryAcquire(background ? 2 : 25,
+                TimeUnit.SECONDS);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         return null;
@@ -422,7 +459,8 @@ public final class TgStreamRelay {
       final int reqId = SEQ.getAndIncrement();
       final Pending pending = new Pending();
       PENDING.put(Integer.valueOf(reqId), pending);
-      final String js = buildFetchJs(s.url, chunkStart, fetchEnd, reqId);
+      final String js = buildFetchJs(s.url, chunkStart, fetchEnd, reqId,
+              background ? 12000 : 40000);
       final Session fs = s;
       page.post(new Runnable() {
         @Override public void run() {
@@ -436,7 +474,13 @@ public final class TgStreamRelay {
       });
       boolean done;
       try {
-        done = pending.latch.await(25, TimeUnit.SECONDS);
+        // sniff-fetch-fix1: foreground chunk may wait on the
+        // service worker downloading that part from TG; 18s
+        // abort killed fetches that would have completed and
+        // each retry restarted the download. Background keeps
+        // a short leash so read-ahead cannot hog the worker.
+        done = pending.latch.await(background ? 15 : 45,
+                TimeUnit.SECONDS);
       } catch (InterruptedException e) {
         done = false;
       }
@@ -506,7 +550,8 @@ public final class TgStreamRelay {
             new ByteArrayInputStream(msg.getBytes(StandardCharsets.UTF_8))};
   }
 
-  private static String buildFetchJs(String url, long start, long end, int reqId) {
+  private static String buildFetchJs(String url, long start, long end,
+                                     int reqId, int abortMs) {
     String quoted;
     try {
       quoted = JSONObject.quote(url);
@@ -519,7 +564,7 @@ public final class TgStreamRelay {
     // zombie fetch on the service worker.
     return "(function(){var api=window.WebMonkeyMedia3;if(!api||!api.tgChunk)return;"
             + "var ctl=(typeof AbortController!=='undefined')?new AbortController():null;"
-            + "var tm=ctl?setTimeout(function(){try{ctl.abort();}catch(_){}},18000):0;"
+            + "var tm=ctl?setTimeout(function(){try{ctl.abort();}catch(_){}}," + abortMs + "):0;"
             + "var opt={method:'GET',credentials:'include',"
             + "headers:{Range:'bytes=" + start + "-" + end + "'}};"
             + "if(ctl)opt.signal=ctl.signal;"

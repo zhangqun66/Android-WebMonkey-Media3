@@ -208,6 +208,7 @@ public class Media3PlayerActivity extends Activity {
   private TextView btnPip;      // ❐ 小窗（并进现有控制条，对齐影视页）
   private TextView btnSettings; // ⚙ 设置（并进现有控制条，其余功能都在弹窗里）
   private TextView btnAspect;   // 比例快捷图标（同影视页控制条末尾）
+  private TextView btnFullscreen; // ⛶ 全屏（自有按钮，不依赖 exo_fullscreen 是否可见）
   private TextView infoLineView; // 分辨率/时长/引擎一行
   private float playbackSpeed = 1.0f;
   private boolean inPip = false;
@@ -627,6 +628,14 @@ public class Media3PlayerActivity extends Activity {
     btnSettings.setOnClickListener(new View.OnClickListener() {
       @Override public void onClick(View v) { showSettingsDialog(); }
     });
+    // sniff-fullscreen-fix1: own fullscreen button. Log shows icons
+    // always take fallback overlay row, which covers media3's
+    // exo_fullscreen at bottom-right, so user sees no fullscreen
+    // button at all. Same setFullscreen() the exo button calls.
+    btnFullscreen = makeControllerIcon("⛶");
+    btnFullscreen.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) { setFullscreen(!isFullscreen); }
+    });
     btnPip = makeControllerIcon("❐");
     btnPip.setOnClickListener(new View.OnClickListener() {
       @Override public void onClick(View v) { enterPip(); }
@@ -665,7 +674,11 @@ public class Media3PlayerActivity extends Activity {
         bar.addView(btnSettings, fsIndex);
         bar.addView(btnPip, fsIndex + 2);
         bar.addView(btnAspect, fsIndex + 3);
-        SpiderLog.log("sniff-gear-fix1 icons merged, exo gear hidden");
+        // sniff-fullscreen-fix1: merged bar keeps exo fullscreen;
+        // force it visible (listener already set in buildUi).
+        View fsView = fsId > 0 ? bar.findViewById(fsId) : null;
+        if (fsView != null) fsView.setVisibility(View.VISIBLE);
+        SpiderLog.log("sniff-fullscreen-fix1 icons merged, exo fullscreen visible=" + (fsView != null));
         return;
       }
     } catch (Throwable e) {
@@ -676,12 +689,13 @@ public class Media3PlayerActivity extends Activity {
     row.setOrientation(LinearLayout.HORIZONTAL);
     row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
     row.addView(btnSettings);
+    row.addView(btnFullscreen);
     row.addView(btnPip);
     row.addView(btnAspect);
     videoContainer.addView(row, new FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-    SpiderLog.log("sniff-player-align-fix2 icons fallback overlay row");
+    SpiderLog.log("sniff-fullscreen-fix1 icons fallback overlay row with own fullscreen");
   }
 
   /** 默认窗口高度：16:9。拿到视频真实尺寸后按比例重算（updateVideoWindowHeight）。 */
@@ -773,6 +787,7 @@ public class Media3PlayerActivity extends Activity {
       if (btnSettings != null) btnSettings.setVisibility(View.GONE);
       if (btnPip != null) btnPip.setVisibility(View.GONE);
       if (btnAspect != null) btnAspect.setVisibility(View.GONE);
+      if (btnFullscreen != null) btnFullscreen.setVisibility(View.GONE);
       if (videoContainer != null) {
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) videoContainer.getLayoutParams();
         lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -785,6 +800,7 @@ public class Media3PlayerActivity extends Activity {
       if (btnSettings != null) btnSettings.setVisibility(View.VISIBLE);
       if (btnPip != null) btnPip.setVisibility(View.VISIBLE);
       if (btnAspect != null) btnAspect.setVisibility(View.VISIBLE);
+      if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
       if (isFullscreen) {
         if (infoArea != null) (infoScroll != null ? infoScroll : infoArea).setVisibility(View.GONE);
         if (videoContainer != null) {

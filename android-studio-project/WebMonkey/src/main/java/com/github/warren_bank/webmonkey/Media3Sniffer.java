@@ -415,7 +415,10 @@ public final class Media3Sniffer {
             || (u.isEmpty() && ord >= 0 && placeholderOrds != null
                 && placeholderOrds.contains(Integer.valueOf(ord)));
       } else {
-        keep = curOrd >= 0 && ord >= 0;
+        // sniff-eps-current-fix2: list play has no payload naming
+        // siblings, so old album rows (ord>=0) must not pile in
+        // either; only the clicked video itself is shown.
+        keep = false;
       }
       if (!keep) continue;
       if (ord >= 0) {
@@ -432,7 +435,7 @@ public final class Media3Sniffer {
       }
       out.add(r);
     }
-    SpiderLog.log("sniff-eps-current-fix1 eps=" + out.size()
+    SpiderLog.log("sniff-eps-current-fix2 eps=" + out.size()
         + " dropped=" + (eps.size() - out.size())
         + " curOrd=" + curOrd);
     return out;

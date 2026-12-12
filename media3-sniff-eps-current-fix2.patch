@@ -1,0 +1,160 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index 9f3810e..d4971d0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -415,7 +415,10 @@ public final class Media3Sniffer {
+             || (u.isEmpty() && ord >= 0 && placeholderOrds != null
+                 && placeholderOrds.contains(Integer.valueOf(ord)));
+       } else {
+-        keep = curOrd >= 0 && ord >= 0;
++        // sniff-eps-current-fix2: list play has no payload naming
++        // siblings, so old album rows (ord>=0) must not pile in
++        // either; only the clicked video itself is shown.
++        keep = false;
+       }
+       if (!keep) continue;
+       if (ord >= 0) {
+@@ -432,7 +435,7 @@ public final class Media3Sniffer {
+       }
+       out.add(r);
+     }
+-    SpiderLog.log("sniff-eps-current-fix1 eps=" + out.size()
++    SpiderLog.log("sniff-eps-current-fix2 eps=" + out.size()
+         + " dropped=" + (eps.size() - out.size())
+         + " curOrd=" + curOrd);
+     return out;
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 6171a74..12d7159 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -1081,11 +1081,50 @@
+               it.albumDurs = fresh.durs;
+           }
+         } catch (e) {}
++        // sniff-eps-current-fix2: one video must not gain 分集.
++        // albumContext climbing can group a neighbouring post's
++        // tile with the tapped single video (album=2 ph=1 log on
++        // a single-video meta), and registry/placeholder rows
++        // then invent an episode. A real TG album's tile message
++        // ids are distinct and near-consecutive, and tile bubbles
++        // carry only a duration (at most one caption bubble may
++        // carry text). Anything else is not an album for 分集:
++        // no registry sibling, no placeholder, no curOrd. This
++        // only gates episode rows; sniff candidate/notify/
++        // direct/relay and placeholder simulate-click unchanged.
++        var albumOk = false;
++        try {
++          if (it && it.albumCount >= 2 && it.albumMids
++              && it.albumMids.length >= it.albumCount) {
++            var _seen = {}, _min = 0, _max = 0, _long = 0;
++            albumOk = true;
++            for (var q4 = 0; q4 < it.albumCount; q4++) {
++              var _mid4 = String(it.albumMids[q4] || '');
++              var _num = parseInt(_mid4, 10);
++              if (!_mid4 || _seen[_mid4] || !isFinite(_num)) {
++                albumOk = false; break;
++              }
++              _seen[_mid4] = 1;
++              if (!_min || _num < _min) _min = _num;
++              if (_num > _max) _max = _num;
++              var _el4 = document.querySelector(
++                '[data-mid="' + _mid4 + '"]');
++              var _tx4 = _el4 ? String(_el4.innerText
++                || _el4.textContent || '')
++                .replace(/\d{1,2}:\d{2}(:\d{2})?/g, '')
++                .replace(/\s+/g, '') : '';
++              if (_tx4.length > 24) _long++;
++            }
++            if (albumOk && (_max - _min > it.albumCount + 2
++                || _long > 1)) albumOk = false;
++          }
++        } catch (e) { albumOk = false; }
++        var albumCount = albumOk ? it.albumCount : 0;
+         // sniff-album-fix2: current video's album position. The
+         // tapped grid index, unless the current docId is itself a
+         // DOM album item (viewer swiped to another album video).
+         st.tgCurOrd = -1;
+-        if (it && it.albumCount > 0) {
++        if (it && albumCount > 0) {
+           st.tgCurOrd = (typeof it.albumTap === 'number')
+             ? it.albumTap : -1;
+           if (it.albumEps) {
+@@ -1098,14 +1137,14 @@
+         }
+         var knownOrd = {};
+         if (st.tgCurOrd >= 0) knownOrd[st.tgCurOrd] = 1;
+-        for (var f = 0; f < freshEps.length; f++) {
++        for (var f = 0; albumOk && f < freshEps.length; f++) {
+           var fo = (typeof freshEps[f].ord === 'number')
+             ? freshEps[f].ord : -1;
+           if (fo >= 0) knownOrd[fo] = 1;
+           add(freshEps[f].url, freshEps[f].dur,
+               freshEps[f].poster, fo);
+         }
+-        if (it && it.albumEps) {
++        if (albumOk && it && it.albumEps) {
+           for (var i = 0; i < it.albumEps.length; i++) {
+             var ao = (typeof it.albumEps[i].ord === 'number')
+               ? it.albumEps[i].ord : -1;
+@@ -1119,7 +1158,7 @@
+         // entries after the last scanPerfStream(); register them
+         // here (registry only, candidate tgUrl untouched).
+         try {
+-          if (isTg && it && it.albumCount >= 2) {
++          if (isTg && it && albumCount >= 2) {
+             st.tgStreams = st.tgStreams || {};
+             var _es = performance.getEntriesByType('resource');
+             for (var j2 = 0; j2 < _es.length; j2++) {
+@@ -1146,7 +1185,7 @@
+           // BEFORE the tap, so since-tap-only registry missed them
+           // (eps=1 log). Album only: look back 10min, newest first,
+           // capped below to albumCount-1 slots; non-album unchanged.
+-          var _win = (it.albumCount >= 2) ? 600000 : 2000;
++          var _win = (albumCount >= 2) ? 600000 : 2000;
+           for (var k = 0; k < keys.length; k++) {
+             var e = st.tgStreams[keys[k]];
+             // sniff-album-fix5: exclude current/excluded/already
+@@ -1158,19 +1197,19 @@
+                 && keys[k] !== st.tgExcludeDoc
+                 && !seen[keys[k]] && !seen[e.url]) reg.push(e);
+           }
+-          st._epsDiag = 'album=' + (it.albumCount || 0)
++          st._epsDiag = 'sniff-eps-current-fix2 albumOk=' + albumOk + ' album=' + albumCount
+             + ' reg=' + reg.length;
+           reg.sort(function (a, b) { return b.at - a.at; });
+           var slots = [];
+-          if (it.albumCount > 0) {
+-            for (var s2 = 0; s2 < it.albumCount; s2++)
++          if (albumCount > 0) {
++            for (var s2 = 0; s2 < albumCount; s2++)
+               if (!knownOrd[s2]) slots.push(s2);
+           }
+-          if (it.albumCount >= 2 && reg.length > slots.length)
++          if (albumCount >= 2 && reg.length > slots.length)
+             reg = reg.slice(0, slots.length);
+           reg.sort(function (a, b) { return a.at - b.at; });
+           for (var n = 0; n < reg.length; n++) {
+-            if (it.albumCount > 0 && !slots.length) break;
++            if (albumCount > 0 && !slots.length) break;
+             add(reg[n].url, 0, '', slots.length ? slots.shift() : -1);
+           }
+         }
+@@ -1180,7 +1219,7 @@
+         // sharing one bubble mid cannot be clicked apart).
+         var _ph = 0;
+         try {
+-          if (it && it.albumCount >= 2 && it.albumMids
++          if (albumOk && it && it.albumMids
+               && it.albumMids.length >= it.albumCount) {
+             var _seenMid = {}, _distinct = true;
+             for (var q2 = 0; q2 < it.albumCount; q2++) {
+@@ -1202,8 +1241,7 @@
+             }
+           }
+         } catch (e) {}
+-        st._epsDiag = (st._epsDiag || ('album='
+-          + ((it && it.albumCount) || 0) + ' reg=0')) + ' ph=' + _ph;
++        st._epsDiag = (st._epsDiag || ('sniff-eps-current-fix2 albumOk=' + albumOk + ' album=' + albumCount + ' reg=0')) + ' ph=' + _ph;
+         out.sort(function (a, b) {
+           var x = a.ord < 0 ? 99 : a.ord, y = b.ord < 0 ? 99 : b.ord;
+           return x - y;

@@ -11,6 +11,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -76,6 +77,7 @@ public final class Media3Bridge {
     final String source;
     final long duration;
     final long position;
+    final String epsJson;
 
     try {
       JSONObject o = new JSONObject(json == null ? "{}" : json);
@@ -95,6 +97,8 @@ public final class Media3Bridge {
       source = o.optString("source", "");
       duration = o.optLong("dur", 0L);
       position = o.optLong("pos", 0L);
+      epsJson = o.optJSONArray("eps") == null ? ""
+              : o.optJSONArray("eps").toString();
 
       if (uaValue.isEmpty() && webView != null) {
         try {
@@ -108,6 +112,9 @@ public final class Media3Bridge {
       return "bad-payload";
     }
 
+    // sniff-album-fix1: album sibling rows only append to the
+    // sniff list (no candidate change), then snapshot as before.
+    noteEps(epsJson);
     // sniff-eps-display-fix1: snapshot the sniff list as-is for
     // the player 分集 row display; notify/sniff logic untouched.
     final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
@@ -193,6 +200,8 @@ public final class Media3Bridge {
       lastNotifyKeyTs = nowMs;
       lastNotifyDescLen = descLen;
       lastNotifyDur = dur;
+      noteEps(o.optJSONArray("eps") == null ? ""
+              : o.optJSONArray("eps").toString());
       if (update) {
         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
                 o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
@@ -216,6 +225,28 @@ public final class Media3Bridge {
               + o.optInt("score", 0) + " durMs=" + dur);
       return "ok";
     } catch (Exception e) { return "bad-payload"; }
+  }
+
+  // sniff-album-fix1: append album sibling episodes carried in
+  // the payload; sniff candidate/notify/direct logic untouched.
+  private void noteEps(String epsJson) {
+    try {
+      if (epsJson == null || epsJson.isEmpty()) return;
+      JSONArray arr = new JSONArray(epsJson);
+      int noted = 0;
+      for (int i = 0; i < arr.length() && i < 11; i++) {
+        JSONObject e = arr.optJSONObject(i);
+        if (e == null) continue;
+        String u = e.optString("url", "");
+        if (u.isEmpty() || u.startsWith("blob:")) continue;
+        Media3Sniffer.noteEpisode(webView, u,
+                e.optString("title", ""), e.optString("desc", ""),
+                e.optString("source", ""), e.optLong("dur", 0L),
+                e.optString("poster", ""));
+        noted++;
+      }
+      if (noted > 0) SpiderLog.log("sniff-album-fix1 eps noted=" + noted);
+    } catch (Exception ignored) {}
   }
 
   /** sniff-cdrm-js: descrambled fMP4 chunk from the page MSE hook. */

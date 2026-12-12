@@ -222,6 +222,41 @@ public final class Media3Sniffer {
     }
   }
 
+  // sniff-album-fix1: append one album sibling episode row.
+  // Append-only: candidate, list order of existing rows and meta
+  // already stored are never changed; same docId is one video.
+  public static void noteEpisode(WebView view, String url, String title,
+                                 String desc, String source, long durMs,
+                                 String poster) {
+    if (view == null || url == null || url.isEmpty()
+            || url.startsWith("blob:")) return;
+    synchronized (states) {
+      State state = stateFor(view, true);
+      String sameDoc = sameDocUrl(state, url);
+      String key = (sameDoc != null) ? sameDoc : url;
+      if (sameDoc == null && !state.list.contains(url)) {
+        state.list.add(url);
+        while (state.list.size() > MAX_LIST) {
+          String last = state.list.get(state.list.size() - 1);
+          if (last.equals(state.candidateUrl)) break;
+          state.list.remove(state.list.size() - 1);
+          state.meta.remove(last);
+        }
+      }
+      String[] old = state.meta.get(key);
+      if (old == null) {
+        state.meta.put(key, new String[]{title == null ? "" : title,
+                desc == null ? "" : desc, source == null ? "" : source,
+                String.valueOf(durMs), poster == null ? "" : poster});
+      } else if ((old.length <= 1 || old[1] == null || old[1].isEmpty())
+              && desc != null && !desc.isEmpty()) {
+        String[] filled = old.clone();
+        if (filled.length > 1) filled[1] = desc;
+        state.meta.put(key, filled);
+      }
+    }
+  }
+
   // sniff-eps-display-fix1: read-only snapshot of the sniff list
   // exactly as it stands, for the player 分集 row display only.
   // No add/remove/prune/filter here: what the sniff list shows is

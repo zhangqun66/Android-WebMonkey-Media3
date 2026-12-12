@@ -43,6 +43,20 @@
             // keep it so tags/intro never come from another message.
             var _mid = msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '';
             var _prev = st.tgIntent;
+            // sniff-album-fix1: album caption lives in the tapped
+            // bubble below the grid; tapping play inside the media
+            // viewer has no bubble, so raw='' used to overwrite the
+            // album intent and the intro vanished. Viewer taps keep
+            // the fresh tapped-message intent instead.
+            if (!msg && viewer && _prev && (now() - _prev.at) < 120000
+                && _prev.raw) {
+              raw = _prev.raw; _mid = _prev.mid || '';
+              cat = parseCatalog(raw, '', raw);
+            }
+            var _album = msg ? albumContext(msg)
+              : ((_prev && (now() - _prev.at) < 120000)
+                  ? { raw: _prev.albumRaw || '', count: _prev.albumCount || 0,
+                      eps: _prev.albumEps || [] } : null);
             // sniff-newclick-fix1: tapping a DIFFERENT message must
             // replace the candidate. Old tgUrl stayed pinned, the
             // takeover re-notified the old video (deduped), and
@@ -72,14 +86,18 @@
             }
             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
                             raw: raw, mid: _mid,
-                            poster: collectPoster(null, msg) || '' };
+                            albumRaw: _album ? (_album.raw || '') : '',
+                            albumCount: _album ? (_album.count || 0) : 0,
+                            albumEps: _album ? (_album.eps || []) : [],
+                            poster: collectPoster(null, msg)
+                              || (_prev && !msg ? (_prev.poster || '') : '') };
             // sniff-newclick-fix2: performance resource buffer
             // (default 150) fills during the first video; entries
             // for the second clicked video are then never recorded
             // and scanPerfStream only ever sees the old stream.
             // Clear it on a new tap so the new stream is recorded.
             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc); } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
         };
@@ -126,6 +144,13 @@
             && st.tgIntent && (now() - st.tgIntent.at) < 120000
             && (!st.tgIntent.doc || st.tgIntent.doc !== _doc)) return;
         if (_doc && st.tgExcludeDoc && _doc !== st.tgExcludeDoc) st.tgExcludeDoc = '';
+        // sniff-album-fix1: remember every stream docId seen, not
+        // only the pinned candidate, so album siblings the viewer
+        // preloads can join 分集. tgUrl selection unchanged.
+        if (_doc) {
+          st.tgStreams = st.tgStreams || {};
+          st.tgStreams[_doc] = { url: u, at: now() };
+        }
         if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
           st.tgUrlAt = now(); return;
         }
@@ -160,6 +185,22 @@
         // the excluded old docId and anything started before the
         // fresh tap, take the newest qualifying stream.
         var _fresh = st.tgIntent && (now() - st.tgIntent.at) < 120000;
+        // sniff-album-fix1: registry-only pass over all entries
+        // (entry time kept, so pre-tap streams stay out of 分集).
+        try {
+          st.tgStreams = st.tgStreams || {};
+          for (var j = 0; j < es.length; j++) {
+            var ju = es[j] && es[j].name;
+            if (!ju || (ju.indexOf('/stream/') < 0
+                && ju.indexOf('/hls_stream/') < 0)) continue;
+            var jd = tgDocId(ju);
+            if (!jd || jd === st.tgExcludeDoc) continue;
+            var jat = (performance.timeOrigin && es[j].startTime)
+              ? performance.timeOrigin + es[j].startTime : now();
+            if (!st.tgStreams[jd] || jat > st.tgStreams[jd].at)
+              st.tgStreams[jd] = { url: ju, at: jat };
+          }
+        } catch (e) {}
         for (var i = es.length - 1; i >= 0; i--) {
           var u = es[i] && es[i].name;
           if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) continue;
@@ -722,6 +763,78 @@
       var doc = tgDocId(urlHint || st.tgUrl || '');
       return !doc || doc === it.doc;
     }
+    // sniff-album-fix1: TG album = one bubble, grid of videos,
+    // caption text below the grid (screenshot: 3 videos + 综合简介
+    // under them). Capture that bubble's text and any sibling
+    // video addresses already in the DOM; nothing else changes.
+    function albumContext(msgEl) {
+      try {
+        var root = null, el = msgEl;
+        for (var i = 0; i < 5 && el; i++) {
+          var vs = el.querySelectorAll ? el.querySelectorAll('video') : [];
+          if (vs.length >= 2 && vs.length <= 12
+              && (i === 0 || /album|grouped|media-group/i.test(
+                    String(el.className || '')))) { root = el; break; }
+          el = el.parentElement;
+        }
+        if (!root) return null;
+        var vids = root.querySelectorAll('video'), eps = [];
+        for (var k = 0; k < vids.length; k++) {
+          var src = vids[k].currentSrc || vids[k].src || '';
+          try { if (src) src = new URL(src, location.href).href; } catch (e) {}
+          if (!src || /^blob:/i.test(src)) continue;
+          if (src.indexOf('/stream/') < 0
+              && src.indexOf('/hls_stream/') < 0
+              && !RE_FILE.test(src) && !RE_MANIFEST.test(src)) continue;
+          var d = (isFinite(vids[k].duration) && vids[k].duration > 0)
+            ? Math.round(vids[k].duration * 1000) : 0;
+          eps.push({ url: src, dur: d,
+                     poster: isHttp(vids[k].poster) ? vids[k].poster : '' });
+        }
+        return { raw: String(root.innerText || root.textContent || '')
+                   .slice(0, 4000),
+                 count: vids.length, eps: eps };
+      } catch (e) { return null; }
+    }
+    // sniff-album-fix1: 分集 rows for this album only: DOM album
+    // siblings first (grid order), then stream docIds first seen
+    // since the tap (viewer preload of the other album items).
+    // Current video and the replaced previous video are excluded.
+    function collectEps(curUrl, intro) {
+      var out = [], seen = {};
+      try {
+        var curDoc = tgDocId(curUrl);
+        if (curDoc) seen[curDoc] = 1;
+        if (curUrl) seen[curUrl] = 1;
+        var add = function (u, dur, poster) {
+          try { if (u) u = new URL(u, location.href).href; } catch (e) {}
+          if (!u || seen[u] || /^blob:/i.test(u)) return;
+          var doc = tgDocId(u);
+          if (doc && (seen[doc] || doc === st.tgExcludeDoc)) return;
+          if (isTg && u.indexOf('/stream/') < 0
+              && u.indexOf('/hls_stream/') < 0) return;
+          seen[u] = 1; if (doc) seen[doc] = 1;
+          out.push({ url: u, title: (intro && intro.title) || '',
+                     desc: (intro && intro.desc) || '',
+                     source: (intro && intro.source) || '',
+                     dur: dur || 0, poster: poster || '' });
+        };
+        var it = st.tgIntent;
+        if (it && it.albumEps) {
+          for (var i = 0; i < it.albumEps.length; i++)
+            add(it.albumEps[i].url, it.albumEps[i].dur,
+                it.albumEps[i].poster);
+        }
+        if (it && st.tgStreams) {
+          var keys = Object.keys(st.tgStreams);
+          for (var k = 0; k < keys.length; k++) {
+            var e = st.tgStreams[keys[k]];
+            if (e && e.at >= it.at - 2000) add(e.url, 0, '');
+          }
+        }
+      } catch (e) {}
+      return out.slice(0, 11);
+    }
     function collectIntro(v, urlHint) {
       var title = metaVal('meta[property="og:title"]') || metaVal('meta[name="twitter:title"]');
       var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
@@ -765,6 +878,15 @@
                 if (_mdoc && !st.tgIntent.doc) st.tgIntent.doc = _mdoc;
               }
             } catch (e) {}
+          }
+          // sniff-album-fix1: own bubble/viewer text short but the
+          // tapped album bubble carries the caption below the grid;
+          // use that same-album text (never another message).
+          if (stripViewerText(mt).length < 30 && st.tgIntent
+              && st.tgIntent.albumRaw && intentDocOk(urlHint)
+              && stripViewerText(st.tgIntent.albumRaw).length
+                   > stripViewerText(mt).length) {
+            mt = st.tgIntent.albumRaw; curText = mt;
           }
           // sniff-gear-fix1: viewer caption belongs to the video
           // the page is playing now; it wins over a tapped/old
@@ -893,7 +1015,8 @@
           source: intro.source || '', vw: v ? (v.videoWidth || 0) : 0,
           vh: v ? (v.videoHeight || 0) : 0,
           pos: 0, dur: d ? Math.round(d * 1000) : 0,
-          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160
+          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160,
+          eps: collectEps(url, intro)
         };
         st.notified = st.notified || {};
         var t = now(), prevN = st.notified[url];
@@ -968,7 +1091,8 @@
         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
         poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
-        tg: isTg ? 1 : 0
+        tg: isTg ? 1 : 0,
+        eps: collectEps(url, intro)
       };
 
       payload.score = Math.round(mainScore(v));

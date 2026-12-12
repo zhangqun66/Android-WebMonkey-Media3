@@ -1,0 +1,321 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+index a1f6339..28fac62 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Bridge.java
+@@ -11,6 +11,7 @@ import android.webkit.JavascriptInterface;
+ import android.webkit.WebView;
+ import android.widget.Toast;
+ 
++import org.json.JSONArray;
+ import org.json.JSONObject;
+ 
+ /**
+@@ -76,6 +77,7 @@ public final class Media3Bridge {
+     final String source;
+     final long duration;
+     final long position;
++    final String epsJson;
+ 
+     try {
+       JSONObject o = new JSONObject(json == null ? "{}" : json);
+@@ -95,6 +97,8 @@ public final class Media3Bridge {
+       source = o.optString("source", "");
+       duration = o.optLong("dur", 0L);
+       position = o.optLong("pos", 0L);
++      epsJson = o.optJSONArray("eps") == null ? ""
++              : o.optJSONArray("eps").toString();
+ 
+       if (uaValue.isEmpty() && webView != null) {
+         try {
+@@ -108,6 +112,9 @@ public final class Media3Bridge {
+       return "bad-payload";
+     }
+ 
++    // sniff-album-fix1: album sibling rows only append to the
++    // sniff list (no candidate change), then snapshot as before.
++    noteEps(epsJson);
+     // sniff-eps-display-fix1: snapshot the sniff list as-is for
+     // the player 分集 row display; notify/sniff logic untouched.
+     final java.util.ArrayList<String[]> eps = Media3Sniffer.episodeSnapshot(
+@@ -193,6 +200,8 @@ public final class Media3Bridge {
+       lastNotifyKeyTs = nowMs;
+       lastNotifyDescLen = descLen;
+       lastNotifyDur = dur;
++      noteEps(o.optJSONArray("eps") == null ? ""
++              : o.optJSONArray("eps").toString());
+       if (update) {
+         Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
+                 o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
+@@ -218,6 +227,28 @@ public final class Media3Bridge {
+     } catch (Exception e) { return "bad-payload"; }
+   }
+ 
++  // sniff-album-fix1: append album sibling episodes carried in
++  // the payload; sniff candidate/notify/direct logic untouched.
++  private void noteEps(String epsJson) {
++    try {
++      if (epsJson == null || epsJson.isEmpty()) return;
++      JSONArray arr = new JSONArray(epsJson);
++      int noted = 0;
++      for (int i = 0; i < arr.length() && i < 11; i++) {
++        JSONObject e = arr.optJSONObject(i);
++        if (e == null) continue;
++        String u = e.optString("url", "");
++        if (u.isEmpty() || u.startsWith("blob:")) continue;
++        Media3Sniffer.noteEpisode(webView, u,
++                e.optString("title", ""), e.optString("desc", ""),
++                e.optString("source", ""), e.optLong("dur", 0L),
++                e.optString("poster", ""));
++        noted++;
++      }
++      if (noted > 0) SpiderLog.log("sniff-album-fix1 eps noted=" + noted);
++    } catch (Exception ignored) {}
++  }
++
+   /** sniff-cdrm-js: descrambled fMP4 chunk from the page MSE hook. */
+   @JavascriptInterface
+   public void mseChunk(String mime, int seq, String base64) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index b73dee6..e995b16 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -222,6 +222,41 @@ public final class Media3Sniffer {
+     }
+   }
+ 
++  // sniff-album-fix1: append one album sibling episode row.
++  // Append-only: candidate, list order of existing rows and meta
++  // already stored are never changed; same docId is one video.
++  public static void noteEpisode(WebView view, String url, String title,
++                                 String desc, String source, long durMs,
++                                 String poster) {
++    if (view == null || url == null || url.isEmpty()
++            || url.startsWith("blob:")) return;
++    synchronized (states) {
++      State state = stateFor(view, true);
++      String sameDoc = sameDocUrl(state, url);
++      String key = (sameDoc != null) ? sameDoc : url;
++      if (sameDoc == null && !state.list.contains(url)) {
++        state.list.add(url);
++        while (state.list.size() > MAX_LIST) {
++          String last = state.list.get(state.list.size() - 1);
++          if (last.equals(state.candidateUrl)) break;
++          state.list.remove(state.list.size() - 1);
++          state.meta.remove(last);
++        }
++      }
++      String[] old = state.meta.get(key);
++      if (old == null) {
++        state.meta.put(key, new String[]{title == null ? "" : title,
++                desc == null ? "" : desc, source == null ? "" : source,
++                String.valueOf(durMs), poster == null ? "" : poster});
++      } else if ((old.length <= 1 || old[1] == null || old[1].isEmpty())
++              && desc != null && !desc.isEmpty()) {
++        String[] filled = old.clone();
++        if (filled.length > 1) filled[1] = desc;
++        state.meta.put(key, filled);
++      }
++    }
++  }
++
+   // sniff-eps-display-fix1: read-only snapshot of the sniff list
+   // exactly as it stands, for the player 分集 row display only.
+   // No add/remove/prune/filter here: what the sniff list shows is
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 05ee993..932c2f3 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -43,6 +43,20 @@
+             // keep it so tags/intro never come from another message.
+             var _mid = msg && msg.getAttribute ? (msg.getAttribute('data-mid') || '') : '';
+             var _prev = st.tgIntent;
++            // sniff-album-fix1: album caption lives in the tapped
++            // bubble below the grid; tapping play inside the media
++            // viewer has no bubble, so raw='' used to overwrite the
++            // album intent and the intro vanished. Viewer taps keep
++            // the fresh tapped-message intent instead.
++            if (!msg && viewer && _prev && (now() - _prev.at) < 120000
++                && _prev.raw) {
++              raw = _prev.raw; _mid = _prev.mid || '';
++              cat = parseCatalog(raw, '', raw);
++            }
++            var _album = msg ? albumContext(msg)
++              : ((_prev && (now() - _prev.at) < 120000)
++                  ? { raw: _prev.albumRaw || '', count: _prev.albumCount || 0,
++                      eps: _prev.albumEps || [] } : null);
+             // sniff-newclick-fix1: tapping a DIFFERENT message must
+             // replace the candidate. Old tgUrl stayed pinned, the
+             // takeover re-notified the old video (deduped), and
+@@ -72,14 +86,18 @@
+             }
+             st.tgIntent = { at: now(), title: cat.title || '', desc: cat.desc || '',
+                             raw: raw, mid: _mid,
+-                            poster: collectPoster(null, msg) || '' };
++                            albumRaw: _album ? (_album.raw || '') : '',
++                            albumCount: _album ? (_album.count || 0) : 0,
++                            albumEps: _album ? (_album.eps || []) : [],
++                            poster: collectPoster(null, msg)
++                              || (_prev && !msg ? (_prev.poster || '') : '') };
+             // sniff-newclick-fix2: performance resource buffer
+             // (default 150) fills during the first video; entries
+             // for the second clicked video are then never recorded
+             // and scanPerfStream only ever sees the old stream.
+             // Clear it on a new tap so the new stream is recorded.
+             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
+-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc); } catch (e) {}
++            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length); } catch (e) {}
+             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
+           } catch (e) {}
+         };
+@@ -126,6 +144,13 @@
+             && st.tgIntent && (now() - st.tgIntent.at) < 120000
+             && (!st.tgIntent.doc || st.tgIntent.doc !== _doc)) return;
+         if (_doc && st.tgExcludeDoc && _doc !== st.tgExcludeDoc) st.tgExcludeDoc = '';
++        // sniff-album-fix1: remember every stream docId seen, not
++        // only the pinned candidate, so album siblings the viewer
++        // preloads can join 分集. tgUrl selection unchanged.
++        if (_doc) {
++          st.tgStreams = st.tgStreams || {};
++          st.tgStreams[_doc] = { url: u, at: now() };
++        }
+         if (_doc && st.tgUrl && tgDocId(st.tgUrl) === _doc) {
+           st.tgUrlAt = now(); return;
+         }
+@@ -160,6 +185,22 @@
+         // the excluded old docId and anything started before the
+         // fresh tap, take the newest qualifying stream.
+         var _fresh = st.tgIntent && (now() - st.tgIntent.at) < 120000;
++        // sniff-album-fix1: registry-only pass over all entries
++        // (entry time kept, so pre-tap streams stay out of 分集).
++        try {
++          st.tgStreams = st.tgStreams || {};
++          for (var j = 0; j < es.length; j++) {
++            var ju = es[j] && es[j].name;
++            if (!ju || (ju.indexOf('/stream/') < 0
++                && ju.indexOf('/hls_stream/') < 0)) continue;
++            var jd = tgDocId(ju);
++            if (!jd || jd === st.tgExcludeDoc) continue;
++            var jat = (performance.timeOrigin && es[j].startTime)
++              ? performance.timeOrigin + es[j].startTime : now();
++            if (!st.tgStreams[jd] || jat > st.tgStreams[jd].at)
++              st.tgStreams[jd] = { url: ju, at: jat };
++          }
++        } catch (e) {}
+         for (var i = es.length - 1; i >= 0; i--) {
+           var u = es[i] && es[i].name;
+           if (!u || (u.indexOf('/stream/') < 0 && u.indexOf('/hls_stream/') < 0)) continue;
+@@ -722,6 +763,78 @@
+       var doc = tgDocId(urlHint || st.tgUrl || '');
+       return !doc || doc === it.doc;
+     }
++    // sniff-album-fix1: TG album = one bubble, grid of videos,
++    // caption text below the grid (screenshot: 3 videos + 综合简介
++    // under them). Capture that bubble's text and any sibling
++    // video addresses already in the DOM; nothing else changes.
++    function albumContext(msgEl) {
++      try {
++        var root = null, el = msgEl;
++        for (var i = 0; i < 5 && el; i++) {
++          var vs = el.querySelectorAll ? el.querySelectorAll('video') : [];
++          if (vs.length >= 2 && vs.length <= 12
++              && (i === 0 || /album|grouped|media-group/i.test(
++                    String(el.className || '')))) { root = el; break; }
++          el = el.parentElement;
++        }
++        if (!root) return null;
++        var vids = root.querySelectorAll('video'), eps = [];
++        for (var k = 0; k < vids.length; k++) {
++          var src = vids[k].currentSrc || vids[k].src || '';
++          try { if (src) src = new URL(src, location.href).href; } catch (e) {}
++          if (!src || /^blob:/i.test(src)) continue;
++          if (src.indexOf('/stream/') < 0
++              && src.indexOf('/hls_stream/') < 0
++              && !RE_FILE.test(src) && !RE_MANIFEST.test(src)) continue;
++          var d = (isFinite(vids[k].duration) && vids[k].duration > 0)
++            ? Math.round(vids[k].duration * 1000) : 0;
++          eps.push({ url: src, dur: d,
++                     poster: isHttp(vids[k].poster) ? vids[k].poster : '' });
++        }
++        return { raw: String(root.innerText || root.textContent || '')
++                   .slice(0, 4000),
++                 count: vids.length, eps: eps };
++      } catch (e) { return null; }
++    }
++    // sniff-album-fix1: 分集 rows for this album only: DOM album
++    // siblings first (grid order), then stream docIds first seen
++    // since the tap (viewer preload of the other album items).
++    // Current video and the replaced previous video are excluded.
++    function collectEps(curUrl, intro) {
++      var out = [], seen = {};
++      try {
++        var curDoc = tgDocId(curUrl);
++        if (curDoc) seen[curDoc] = 1;
++        if (curUrl) seen[curUrl] = 1;
++        var add = function (u, dur, poster) {
++          try { if (u) u = new URL(u, location.href).href; } catch (e) {}
++          if (!u || seen[u] || /^blob:/i.test(u)) return;
++          var doc = tgDocId(u);
++          if (doc && (seen[doc] || doc === st.tgExcludeDoc)) return;
++          if (isTg && u.indexOf('/stream/') < 0
++              && u.indexOf('/hls_stream/') < 0) return;
++          seen[u] = 1; if (doc) seen[doc] = 1;
++          out.push({ url: u, title: (intro && intro.title) || '',
++                     desc: (intro && intro.desc) || '',
++                     source: (intro && intro.source) || '',
++                     dur: dur || 0, poster: poster || '' });
++        };
++        var it = st.tgIntent;
++        if (it && it.albumEps) {
++          for (var i = 0; i < it.albumEps.length; i++)
++            add(it.albumEps[i].url, it.albumEps[i].dur,
++                it.albumEps[i].poster);
++        }
++        if (it && st.tgStreams) {
++          var keys = Object.keys(st.tgStreams);
++          for (var k = 0; k < keys.length; k++) {
++            var e = st.tgStreams[keys[k]];
++            if (e && e.at >= it.at - 2000) add(e.url, 0, '');
++          }
++        }
++      } catch (e) {}
++      return out.slice(0, 11);
++    }
+     function collectIntro(v, urlHint) {
+       var title = metaVal('meta[property="og:title"]') || metaVal('meta[name="twitter:title"]');
+       var desc = metaVal('meta[property="og:description"]') || metaVal('meta[name="description"]')
+@@ -766,6 +879,15 @@
+               }
+             } catch (e) {}
+           }
++          // sniff-album-fix1: own bubble/viewer text short but the
++          // tapped album bubble carries the caption below the grid;
++          // use that same-album text (never another message).
++          if (stripViewerText(mt).length < 30 && st.tgIntent
++              && st.tgIntent.albumRaw && intentDocOk(urlHint)
++              && stripViewerText(st.tgIntent.albumRaw).length
++                   > stripViewerText(mt).length) {
++            mt = st.tgIntent.albumRaw; curText = mt;
++          }
+           // sniff-gear-fix1: viewer caption belongs to the video
+           // the page is playing now; it wins over a tapped/old
+           // intent caption even when the old one is longer.
+@@ -893,7 +1015,8 @@
+           source: intro.source || '', vw: v ? (v.videoWidth || 0) : 0,
+           vh: v ? (v.videoHeight || 0) : 0,
+           pos: 0, dur: d ? Math.round(d * 1000) : 0,
+-          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160
++          poster: intro.poster || '', mime: '', tg: 1, early: 1, score: 160,
++          eps: collectEps(url, intro)
+         };
+         st.notified = st.notified || {};
+         var t = now(), prevN = st.notified[url];
+@@ -968,7 +1091,8 @@
+         dur: (isFinite(v.duration) && v.duration > 0) ? Math.round(v.duration * 1000) : 0,
+         poster: isHttp(v.poster) ? v.poster : (intro.poster || ''),
+         mime: (v.getAttribute ? (v.getAttribute('type') || '') : ''),
+-        tg: isTg ? 1 : 0
++        tg: isTg ? 1 : 0,
++        eps: collectEps(url, intro)
+       };
+ 
+       payload.score = Math.round(mainScore(v));

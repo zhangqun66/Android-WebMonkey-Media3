@@ -1,0 +1,163 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index af86f32..231e1d6 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -781,6 +781,31 @@
+           var ready = !pv || (pv.readyState >= 2)
+             || ((pv.currentTime || 0) > 0.5)
+             || (pend.payload.dur > 0);
++          // sniff-intro-fast-fix1: log 06:51 notify at once,
++          // viewer=true, stream registered, identity ok, yet
++          // ready waited tries=15 (~17s) then fallback launched
++          // and played fine. Page-video data is not the proof
++          // needed: a visible viewer loading THIS tapped video
++          // plus identity ok means the SW is serving it; relay
++          // retry + keepalive cover warm-up. Identity gate
++          // above still blocks wrong-video launches.
++          if (!ready && isTg && _idState === 'ok') {
++            try {
++              var _vws2 = document.querySelectorAll(
++                '[class*="media-viewer"], [class*="MediaViewer"]');
++              for (var _vj = 0; _vj < _vws2.length; _vj++) {
++                var _vr2 = _vws2[_vj].getBoundingClientRect
++                  ? _vws2[_vj].getBoundingClientRect() : null;
++                if (_vr2 && _vr2.width > 200 && _vr2.height > 200) {
++                  ready = true;
++                  if (api.sniffDiag) api.sniffDiag(
++                    'sniff-intro-fast-fix1 early launch viewer open'
++                    + ' tries=' + (st.directTries || 0));
++                  break;
++                }
++              }
++            } catch (e) {}
++          }
+           if (!ready) {
+             try {
+               var vs = document.querySelectorAll('video');
+@@ -824,8 +849,8 @@
+                 }
+               }
+             } catch (e) {}
+-            if (isTg && (st.directTries === 2
+-                || st.directTries === 8 || st.directTries === 14)
++            if (isTg && (st.directTries === 1
++                || st.directTries === 4 || st.directTries === 7)
+                 && !_viewerOpen) {
+               st._simClickFor = pend.payload.url;
+               try {
+@@ -861,9 +886,9 @@
+               } catch (e) {}
+             }
+             var _cap = (st._simClickFor === pend.payload.url)
+-              ? 20 : 15;
++              ? 10 : 8;
+             if (st.directTries < _cap) {
+-              st.directTimer = setTimeout(directTick, 1000);
++              st.directTimer = setTimeout(directTick, 700);
+               return;
+             }
+             // Still not ready at the cap: do not launch a dead
+@@ -971,7 +996,7 @@
+             for (var mi = 0; mi < mvs.length; mi++) mvs[mi].muted = true;
+           } catch (e) {}
+         };
+-        st.directTimer = setTimeout(directTick, 2500);
++        st.directTimer = setTimeout(directTick, 1500);
+         return true;
+       } catch (e) { return false; }
+     }
+@@ -1053,6 +1078,9 @@
+           if (!line || line[0] === '@' || /^(主演|导演|类型|地区|语言|年份|简介)\s*[:：]/.test(line)) continue;
+           var tm = line.match(/^(?:AI短剧|AI漫剧|短剧|电影|电视剧|剧集|纪录片|影视)\s*[:：]\s*(.+)$/);
+           title = cleanTitle(tm ? tm[1] : line.replace(/#\S+/g, ''));
++          // sniff-intro-fast-fix1: a bare duration line
++          // (2:02:42 screenshot) is not a title.
++          if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(title)) title = '';
+           if (title && title.length <= 60 && !/https?:|t\.me\/|telegram/i.test(title)) break;
+           title = '';
+         }
+@@ -1288,12 +1316,37 @@
+                 || /《[^》]{2,60}》/.test(_ownRaw)))
+           return '';
+         var _ownTitle = introTitleOf(_ownRaw);
++        // sniff-intro-fast-fix1: log 06:51 rawLen=9 album=0
++        // descLen=1 title=duration. Neighbour scan missed the
++        // caption, but poster+video+caption grouped in one
++        // wrapper is structural same-meta proof: climb while
++        // the wrapper holds exactly this one video tile and
++        // few mids; a chat column (many tiles) stops the climb.
++        try {
++          var _w = msgEl;
++          for (var _wi = 0; _wi < 6 && _w; _wi++) {
++            _w = _w.parentElement;
++            if (!_w || !_w.querySelectorAll) break;
++            var _wt = albumTiles(_w);
++            if (_wt.length > 1) break;
++            var _wm = _w.querySelectorAll('[data-mid]');
++            if (_wm.length > 4) break;
++            var _wx = String(_w.innerText || _w.textContent || '')
++              .slice(0, 4000);
++            if (_wt.length === 1 && stripViewerText(_wx).length >= 40
++                && (captionFieldCount(_wx) >= 3
++                    || (/《[^》]{2,60}》/.test(_wx)
++                        && /(简介|类型|主演|导演)/.test(_wx)))
++                && introTextMatchesTitle(_wx, _ownTitle))
++              return _wx;
++          }
++        } catch (e) {}
+         var all = document.querySelectorAll('[data-mid]');
+         var idx = -1;
+         for (var a = 0; a < all.length; a++)
+           if (all[a] === msgEl
+               || (all[a].contains && msgEl && all[a].contains(msgEl))) { idx = a; break; }
+-        var offs = [1, -1, 2, -2, 3, -3];
++        var offs = [1, -1, 2, -2, 3, -3, 4, -4, 5, -5];
+         for (var o = 0; o < offs.length && idx >= 0; o++) {
+           var nb = all[idx + offs[o]];
+           if (!nb) continue;
+@@ -1323,8 +1376,29 @@
+             var _nbMid = parseInt(nb.getAttribute
+               ? (nb.getAttribute('data-mid') || '') : '', 10);
+             var _midOk = !(isFinite(_ownMid) && isFinite(_nbMid))
+-              || Math.abs(_nbMid - _ownMid) <= 4;
+-            if (_midOk && albumTiles(nb).length === 0
++              || Math.abs(_nbMid - _ownMid) <= 8;
++            // Neighbour carrying a video tile was rejected
++            // outright; caption bubbles can hold a poster/
++            // thumb tile. Identity guard instead: reject
++            // only a neighbour whose own duration differs
++            // from the tapped tile duration.
++            var _nbTiles = albumTiles(nb).length;
++            var _durOk = true;
++            try {
++              // Own duration from the tapped bubble text;
++              // st.tgIntent here may still be the previous tap.
++              var _ownDur = 0;
++              var _odm = _ownRaw.match(/(\d{1,2}):(\d{2}):(\d{2})/);
++              if (_odm) _ownDur = ((+_odm[1]) * 3600
++                + (+_odm[2]) * 60 + (+_odm[3])) * 1000;
++              var _dm2 = nt.match(/(\d{1,2}):(\d{2}):(\d{2})/);
++              if (_nbTiles > 0 && _ownDur > 0 && _dm2) {
++                var _nbDur = ((+_dm2[1]) * 3600 + (+_dm2[2]) * 60
++                  + (+_dm2[3])) * 1000;
++                if (Math.abs(_nbDur - _ownDur) > 6000) _durOk = false;
++              }
++            } catch (e) {}
++            if (_midOk && _durOk
+                 && introTextMatchesTitle(nt, _ownTitle))
+               return nt;
+           }
+@@ -1842,7 +1916,12 @@
+         st._curTagText == null ? desc : st._curTagText);
+       var finalDesc = cat.desc || cleanText(desc, 800);
+       if (stripViewerText(finalDesc).length < 10) finalDesc = '';
+-      return { title: cat.title || cleanText(title, 160), desc: finalDesc, source: cleanText(source, 80), poster: collectPoster(v, null) };
++      var _ft = cat.title || cleanText(title, 160);
++      if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(_ft.trim())) _ft = '';
++      if (!_ft && st.tgIntent && st.tgIntent.title
++          && !/^\d{1,2}:\d{2}(:\d{2})?$/.test(st.tgIntent.title.trim()))
++        _ft = st.tgIntent.title;
++      return { title: _ft, desc: finalDesc, source: cleanText(source, 80), poster: collectPoster(v, null) };
+     }
+ 
+     // sniff-main-fix1: ads are short/muted/small or ad-hosted;

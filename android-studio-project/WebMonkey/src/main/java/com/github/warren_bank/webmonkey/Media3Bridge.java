@@ -207,11 +207,16 @@ public final class Media3Bridge {
           && row.length > 1 && row[1] != null) playTitle = row[1];
     }
     // sniff-meta-intro-fix1: one meta = one intro. eps here is
-    // only the current meta's set, so the longest row desc is
-    // this meta's caption; use it when the payload/current row
-    // lost it on an episode switch, and stamp it on every row
-    // so first play and every switch show the same intro.
-    if (eps.size() > 1) {
+    // only the current meta's set; use a row desc when the
+    // payload/current row lost it on an episode switch, and
+    // stamp it on every row so first play and every switch
+    // show the same intro.
+    // sniff-intro-identity-fix1: longest-wins let another
+    // meta's longer intro override this video's own intro
+    // (title 设计师, intro 寻找1999的月老). Row desc only
+    // fills an empty playDesc, never replaces a present one.
+    if (eps.size() > 1
+        && (playDesc == null || playDesc.isEmpty())) {
       for (String[] row : eps) {
         if (row.length > 2 && row[2] != null
             && (playDesc == null

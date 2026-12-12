@@ -103,8 +103,15 @@
                 && stripViewerText(_album.raw).length
                      > stripViewerText(raw).length) {
               var _acat = parseCatalog(_album.raw, '', _album.raw);
-              if ((_acat.desc || '').length > (cat.desc || '').length)
-                cat = _acat;
+              // sniff-intro-identity-fix1: longer neighbouring
+              // text never overrides the tapped post's own
+              // intro; only fill when own desc is empty, or
+              // titles positively match (same meta).
+              if (!(cat.desc || '')
+                  || introTitlesMatch(_acat.title, cat.title)) {
+                if ((_acat.desc || '').length > (cat.desc || '').length)
+                  cat = _acat;
+              }
             }
             // sniff-meta-intro-fix1: one meta = one intro. A
             // sim-clicked tile bubble carries only a duration
@@ -123,13 +130,19 @@
                   || (_swMids && _swMids.indexOf(String(_mid)) >= 0)));
               if (_sameMeta && !(cat.desc || '')) {
                 var _mi = st._metaIntro;
-                if (_prev && _prev.desc) {
+                // Cached intro must title-match this tap; an
+                // old meta's cache never串 into a new video.
+                if (_prev && _prev.desc
+                    && (!cat.title || !_prev.title
+                        || introTitlesMatch(_prev.title, cat.title))) {
                   cat.desc = _prev.desc;
                   if (!cat.title) cat.title = _prev.title || '';
                   if (_album && !_album.raw && _prev.albumRaw)
                     _album.raw = _prev.albumRaw;
                 } else if (_mi && _mi.desc && _swMids
-                    && _mi.key === _swMids.join(',')) {
+                    && _mi.key === _swMids.join(',')
+                    && (!cat.title || !_mi.title
+                        || introTitlesMatch(_mi.title, cat.title))) {
                   cat.desc = _mi.desc;
                   if (!cat.title) cat.title = _mi.title || '';
                   if (_album && !_album.raw && _mi.albumRaw)
@@ -177,7 +190,7 @@
               }
             } catch (e) {}
             if (_different) { try { performance.clearResourceTimings(); } catch (e) {} }
-            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 capLen=' + (st.tgIntent.albumRaw || '').length); } catch (e) {}
+            try { if (api.sniffDiag) api.sniffDiag('intent diff=' + _different + ' mid=' + !!_mid + ' rawLen=' + raw.length + ' excl=' + !!st.tgExcludeDoc + ' sniff-album-fix1 album=' + st.tgIntent.albumCount + ' albumEps=' + st.tgIntent.albumEps.length + ' sniff-album-fix4 sniff-eps-video-only-fix1 photos=' + (st.tgIntent.albumPhotos || 0) + ' sniff-single-intro-fix1 sniff-intro-identity-fix1 capLen=' + (st.tgIntent.albumRaw || '').length); } catch (e) {}
             try { setTimeout(function () { tgTakeover(); }, 300); } catch (e) {}
           } catch (e) {}
         };
@@ -1138,8 +1151,46 @@
         if (labels[i].test(t)) n++;
       return n;
     }
+    // sniff-intro-identity-fix1: intro identity is bound to
+    // the tapped video. Screenshot: title #设计师 but intro
+    // from another meta (寻找1999的月老) -- a neighbouring
+    // caption / longer text won over the tapped post's own
+    // caption. Title mismatch = reject, empty intro beats
+    // a wrong intro.
+    function normIntroTitle(t) {
+      return String(t || '').replace(/[#《》\s]/g, '')
+        .replace(/(高清|超清|蓝光|HD|4K|1080P|720P)$/i, '')
+        .toLowerCase();
+    }
+    function introTitlesMatch(a, b) {
+      a = normIntroTitle(a); b = normIntroTitle(b);
+      if (!a || !b) return false;
+      return a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0;
+    }
+    function introTitleOf(text) {
+      var t = parseCatalog(text || '', '', text || '').title || '';
+      if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(t.trim())) return '';
+      return t;
+    }
+    function introTextMatchesTitle(text, title) {
+      var core = normIntroTitle(title);
+      if (!core) return true;
+      var ct = introTitleOf(text);
+      if (ct) return introTitlesMatch(ct, title);
+      return normIntroTitle(text).indexOf(core) >= 0;
+    }
     function albumCaptionNear(msgEl) {
       try {
+        // Own bubble already carries its caption (video +
+        // 说明 in one post, e.g. 设计师): never borrow a
+        // neighbouring meta's caption.
+        var _ownRaw = msgEl ? String(msgEl.innerText
+          || msgEl.textContent || '').slice(0, 4000) : '';
+        if (stripViewerText(_ownRaw).length >= 40
+            && (captionFieldCount(_ownRaw) >= 2
+                || /《[^》]{2,60}》/.test(_ownRaw)))
+          return '';
+        var _ownTitle = introTitleOf(_ownRaw);
         var all = document.querySelectorAll('[data-mid]');
         var idx = -1;
         for (var a = 0; a < all.length; a++)
@@ -1156,7 +1207,8 @@
           var nt = String(nb.innerText || nb.textContent || '').slice(0, 4000);
           if (stripViewerText(nt).length >= 40
               && /《[^》]{2,60}》/.test(nt)
-              && /(简介|类型|主演|状态|第\s*\d+\s*[-~到至]?\s*\d*\s*集)/.test(nt))
+              && /(简介|类型|主演|状态|第\s*\d+\s*[-~到至]?\s*\d*\s*集)/.test(nt)
+              && introTextMatchesTitle(nt, _ownTitle))
             return nt;
           // sniff-single-intro-fix1: field-style caption in an
           // adjacent bubble of the SAME meta (poster + video +
@@ -1175,7 +1227,8 @@
               ? (nb.getAttribute('data-mid') || '') : '', 10);
             var _midOk = !(isFinite(_ownMid) && isFinite(_nbMid))
               || Math.abs(_nbMid - _ownMid) <= 4;
-            if (_midOk && albumTiles(nb).length === 0)
+            if (_midOk && albumTiles(nb).length === 0
+                && introTextMatchesTitle(nt, _ownTitle))
               return nt;
           }
         }
@@ -1614,6 +1667,8 @@
           // use that same-album text (never another message).
           if (stripViewerText(mt).length < 30 && st.tgIntent
               && st.tgIntent.albumRaw && intentDocOk(urlHint)
+              && introTextMatchesTitle(st.tgIntent.albumRaw,
+                   st.tgIntent.title)
               && stripViewerText(st.tgIntent.albumRaw).length
                    > stripViewerText(mt).length) {
             mt = st.tgIntent.albumRaw; curText = mt;
@@ -1661,6 +1716,8 @@
           // duration. intentDocOk keeps another meta's intro out.
           if (stripViewerText(mt).length < 30 && st.tgIntent
               && st.tgIntent.desc && intentDocOk(urlHint)
+              && introTextMatchesTitle(st.tgIntent.desc,
+                   st.tgIntent.title)
               && stripViewerText(st.tgIntent.desc).length
                    > stripViewerText(mt).length) {
             mt = st.tgIntent.desc; curText = mt;

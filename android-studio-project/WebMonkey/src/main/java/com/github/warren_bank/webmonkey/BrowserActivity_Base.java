@@ -2745,6 +2745,19 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       WebViewClientGm webViewClient = (WebViewClientGm) new WmScriptBrowserWebViewClient_Base(BrowserActivity_Base.this, webViewGm);
 
       webViewGm.setWebViewClient(webViewClient);
+      // browser-tg-mem-fix2: 渲染进程优先级设为重要且不可见时
+      // 不降级。默认策略下 TG 重页面渲染进程每约 11 秒被系统
+      // 回收（didCrash=false、应用堆仅 5-9MB），恢复后又回收
+      // 循环。IMPORTANT + waived=false 让系统优先保前台页面。
+      try {
+        webViewGm.setRendererPriorityPolicy(
+            WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        SpiderLog.log("browser-tg-mem-fix2 renderer priority=important"
+            + " waived=false cacheMode="
+            + webViewGm.getSettings().getCacheMode()
+            + " safeBrowsing="
+            + webViewGm.getSettings().getSafeBrowsingEnabled());
+      } catch (Throwable ignored) {}
     }
     catch(Exception e) {}
   }

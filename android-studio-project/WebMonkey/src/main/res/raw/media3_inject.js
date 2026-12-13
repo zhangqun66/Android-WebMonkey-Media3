@@ -2602,19 +2602,32 @@
     // comes until buffering ends. Poll visible videos 1/s; handoff
     // dedupes, short previews stay blocked by isAdVideo/bridge.
     try {
+      // browser-tg-mem-fix2: 轮询 1s->2.5s 节流，TG 重 DOM 每秒
+      // querySelectorAll + getBoundingClientRect 强制布局吃渲染
+      // 进程；宽度改 clientWidth。TG 未播视频停预加载，频道流
+      // 多个视频同时缓冲是渲染内存大头。点击接管身份不变，
+      // 事件路径仍即时，轮询只是兜底。
+      var _pollN = 0;
       setInterval(function () {
         try {
-          // tg-takeover-fix1: poll takeover while web spins;
-          // paused/readyState-0 TG viewer video still counts.
+          if (document.hidden) return;
+          _pollN++;
           if (isTg) tgTakeover();
           var vs = document.querySelectorAll('video');
+          var _pre = 0;
           for (var i = 0; i < vs.length; i++) {
             var v = vs[i];
-            var _pr = v.getBoundingClientRect ? v.getBoundingClientRect() : {width:0};
-            if (!v.paused || (isTg && _pr.width >= 300)) { watch(v); handoff(v); }
+            if (isTg && v.paused && v.preload !== 'none') {
+              try { v.preload = 'none'; _pre++; } catch (e) {}
+            }
+            if (!v.paused || (isTg && v.clientWidth >= 300)) { watch(v); handoff(v); }
+          }
+          if (_pollN % 12 === 0) {
+            try { console.log('browser-tg-mem-fix2 poll n=' + _pollN
+              + ' videos=' + vs.length + ' preloadNone=' + _pre); } catch (e) {}
           }
         } catch (e) {}
-      }, 1000);
+      }, 2500);
     } catch (e) {}
   } catch (e) {}
 })();

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="app_name">WebMonkey</string>
+  <string name="app_name">lzweb</string>
   <string name="menu_update_scripts">更新脚本</string>
   <string name="menu_remove_cookies">除去 cookie</string>
   <string name="menu_settings">设置</string>

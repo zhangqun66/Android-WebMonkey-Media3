@@ -1,0 +1,46 @@
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+index 629af14..5b2d7d5 100644
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -44,7 +44,7 @@
+ 
+   <application
+     android:name=".App"
+-    android:label="@string/app_name"
++    android:label="lzweb"
+     android:icon="@mipmap/ic_launcher"
+     android:roundIcon="@mipmap/ic_launcher"
+     android:networkSecurityConfig="@xml/network_security_config"
+@@ -56,7 +56,7 @@
+     <activity
+       android:name=".BrowserActivity"
+       android:enableOnBackInvokedCallback="true"
+-      android:label="@string/app_name"
++      android:label="lzweb"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:supportsPictureInPicture="true"
+       android:windowSoftInputMode="stateHidden|adjustResize"
+diff --git a/android-studio-project/WebMonkey/src/withAllLanguageTranslations/res/values-zh-rTW/strings.xml b/android-studio-project/WebMonkey/src/withAllLanguageTranslations/res/values-zh-rTW/strings.xml
+index 8560282..ba0274a 100644
+--- a/android-studio-project/WebMonkey/src/withAllLanguageTranslations/res/values-zh-rTW/strings.xml
++++ b/android-studio-project/WebMonkey/src/withAllLanguageTranslations/res/values-zh-rTW/strings.xml
+@@ -1,6 +1,6 @@
+ ﻿<?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-  <string name="app_name">WebMonkey</string>
++  <string name="app_name">lzweb</string>
+   <string name="menu_update_scripts">更新 Script</string>
+   <string name="menu_remove_cookies">移除 Cookie</string>
+   <string name="menu_settings">設定</string>
+diff --git a/android-studio-project/WebMonkey/src/withAllLanguageTranslations/res/values-zh/strings.xml b/android-studio-project/WebMonkey/src/withAllLanguageTranslations/res/values-zh/strings.xml
+index dc9d209..f824f5b 100644
+--- a/android-studio-project/WebMonkey/src/withAllLanguageTranslations/res/values-zh/strings.xml
++++ b/android-studio-project/WebMonkey/src/withAllLanguageTranslations/res/values-zh/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-  <string name="app_name">WebMonkey</string>
++  <string name="app_name">lzweb</string>
+   <string name="menu_update_scripts">更新脚本</string>
+   <string name="menu_remove_cookies">除去 cookie</string>
+   <string name="menu_settings">设置</string>

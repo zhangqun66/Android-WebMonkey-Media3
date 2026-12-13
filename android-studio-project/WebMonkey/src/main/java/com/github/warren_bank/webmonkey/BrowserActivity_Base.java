@@ -167,6 +167,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 分不清没装新版还是没调用；此处 logSync 必落盘。
     SpiderLog.logSync("browser-tg-mem-fix3 start heap=" + heapMb()
         + " tabs=" + tabs.size());
+    // browser-render-fix7: abc 与 TG 同秒回收证明系统级回收，
+    // 应用堆仅 5-11MB 不是元凶。启动即记系统内存内容证据：
+    // 可用/总内存、低内存标志、进程重要性、native heap、
+    // WebView provider 版本，下次日志直接判断是手机整体内存
+    // 压力还是 WebView 本体占用，不靠猜。
+    SpiderLog.logSync("browser-render-fix7 sysmem where=start "
+        + sysMemEvidence());
 
     // 文件选择回调路由：静态监听只注册这一个路由器，转发给当前
     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
@@ -680,6 +687,51 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     return used + "/" + (rt.maxMemory() / 1048576) + "MB";
   }
 
+  // browser-render-fix7: 系统内存内容证据。availMem 接近
+  // threshold 且 lowMemory=true 说明手机整体内存压力（其他
+  // 应用/系统占用），渲染进程被系统回收与本站无关；avail
+  // 充足但 nativeHeap/PSS 高才是 WebView 本体占用。
+  private String sysMemEvidence() {
+    try {
+      android.app.ActivityManager am =
+          (android.app.ActivityManager)
+              getSystemService(android.content.Context.ACTIVITY_SERVICE);
+      android.app.ActivityManager.MemoryInfo mi =
+          new android.app.ActivityManager.MemoryInfo();
+      if (am != null) am.getMemoryInfo(mi);
+      int importance = -1;
+      if (am != null) {
+        java.util.List<android.app.ActivityManager.RunningAppProcessInfo>
+            procs = am.getRunningAppProcesses();
+        if (procs != null) {
+          int myPid = android.os.Process.myPid();
+          for (android.app.ActivityManager.RunningAppProcessInfo pi
+              : procs) {
+            if (pi.pid == myPid) { importance = pi.importance; break; }
+          }
+        }
+      }
+      String provider = "?";
+      try {
+        android.content.pm.PackageInfo wp =
+            WebView.getCurrentWebViewPackage();
+        if (wp != null) provider = wp.packageName + "/" + wp.versionName;
+      } catch (Throwable ignored) {}
+      return "availMB=" + (mi.availMem / 1048576)
+          + " totalMB=" + (mi.totalMem / 1048576)
+          + " thresholdMB=" + (mi.threshold / 1048576)
+          + " lowMemory=" + mi.lowMemory
+          + " importance=" + importance
+          + " nativeHeapMB="
+          + (android.os.Debug.getNativeHeapAllocatedSize() / 1048576)
+          + "/" + (android.os.Debug.getNativeHeapSize() / 1048576)
+          + " pssMB=" + (android.os.Debug.getPss() / 1024)
+          + " webview=" + provider;
+    } catch (Throwable e) {
+      return "sysmemFail=" + e;
+    }
+  }
+
   // browser-tg-mem-fix1: 内存压力释放后台标签缓存，严重时关后台标签
   @Override
   public void onTrimMemory(int level) {
@@ -697,9 +749,14 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
         for (BrowserTab tab : bg) if (tabs.contains(tab)) closeTab(tab);
       }
-      SpiderLog.log("browser-tg-mem-fix1 trim level=" + level
+      // browser-render-fix7: trim 时释放 WebView native 缓存，
+      // 降渲染进程被回收概率；日志带系统内存证据判断压力来源。
+      try { WebView.freeMemory(); } catch (Throwable ignored) {}
+      SpiderLog.logSync("browser-tg-mem-fix1 trim level=" + level
           + " heap=" + heapMb() + " tabs=" + tabs.size()
           + " bgReleased=" + released);
+      SpiderLog.logSync("browser-render-fix7 sysmem where=trim"
+          + level + " " + sysMemEvidence());
     } catch (Throwable ignored) {}
   }
 
@@ -767,6 +824,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
               + " count=" + renderCrashCount + " intervalMs=" + interval
               + " delayMs=" + delayMs + " heap=" + heapMb()
               + " tabs=" + tabs.size());
+          // browser-render-fix7: 回收瞬间系统内存证据，与启动
+          // 行对比：avail 骤降/lowMemory=true 是手机整体压力。
+          SpiderLog.logSync("browser-render-fix7 sysmem where=gone "
+              + sysMemEvidence());
           final boolean wasCurrent = crashed == currentTab();
           final boolean incognito = crashed.incognito;
           final String targetUrl = target;

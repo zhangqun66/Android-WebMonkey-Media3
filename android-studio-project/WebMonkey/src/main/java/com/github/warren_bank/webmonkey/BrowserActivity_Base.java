@@ -751,7 +751,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       }
       // browser-render-fix7: trim 时释放 WebView native 缓存，
       // 降渲染进程被回收概率；日志带系统内存证据判断压力来源。
-      try { WebView.freeMemory(); } catch (Throwable ignored) {}
+      // browser-render-fix8: freeMemory 是实例方法不能静态调用
+      // （构建347编译错误），改当前标签 WebView 实例调用。
+      try {
+        if (current != null && current.webView != null)
+          current.webView.freeMemory();
+      } catch (Throwable ignored) {}
       SpiderLog.logSync("browser-tg-mem-fix1 trim level=" + level
           + " heap=" + heapMb() + " tabs=" + tabs.size()
           + " bgReleased=" + released);

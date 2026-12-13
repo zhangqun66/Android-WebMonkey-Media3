@@ -1773,6 +1773,7 @@ public class Media3PlayerActivity extends Activity {
 
       @Override
       public void onRenderedFirstFrame() {
+        if (tgRelay && !firstFrameRendered) TgStreamRelay.onFirstFrame(mediaUrl);
         firstFrameRendered = true;
         tgRetryCount = 0;
         videoHandler.removeCallbacks(videoWatchdog);
@@ -2255,7 +2256,7 @@ public class Media3PlayerActivity extends Activity {
       return;
     }
     SpiderLog.log("sniff-back-fix1 window back close player and viewer");
-    TgStreamRelay.closeViewerOnExit();
+    TgStreamRelay.closeViewerOnExit(mediaUrl);
     finish();
   }
 

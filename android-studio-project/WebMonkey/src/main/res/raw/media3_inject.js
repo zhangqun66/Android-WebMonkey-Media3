@@ -1110,7 +1110,14 @@
             for (var mi = 0; mi < mvs.length; mi++) mvs[mi].muted = true;
           } catch (e) {}
         };
-        st.directTimer = setTimeout(directTick, 1500);
+        // Only shorten the debounce for a confirmed, ready TG video.
+        // directTick still checks the latest tap and stream identity.
+        var fastTg = isTg && _pdoc && st.tgIntent
+          && t - st.tgIntent.at < 120000 && st.tgIntent.doc === _pdoc
+          && tappedIdentity(_pdoc, payload.dur || 0) === 'ok'
+          && /\/(?:hls_)?stream\//.test(payload.url)
+          && v && v.readyState >= 2;
+        st.directTimer = setTimeout(directTick, fastTg ? 250 : 1500);
         return true;
       } catch (e) { return false; }
     }

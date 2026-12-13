@@ -11,6 +11,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -31,8 +32,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class TgStreamRelay {
 
-  // tg-early-fix1: 1MB chunks = first bytes sooner through the
-  // base64 page bridge; cache keeps the same 64MB budget.
+  // Small reads at both edges for MP4 headers and trailing metadata.
+  // Keep the existing 1 MiB alignment for the rest of the file.
+  private static final int EDGE_CHUNK = 256 * 1024;
   private static final int CHUNK = 1024 * 1024;
   private static final int CACHE_CHUNKS = 64; // 64MB LRU per session
   private static final java.util.concurrent.ExecutorService PREFETCH =
@@ -44,9 +46,12 @@ public final class TgStreamRelay {
     String id;
     String url;
     final java.util.Set<Long> inFlight = new java.util.HashSet<Long>();
-    long at;
-    long total = -1;
-    String mime = "";
+    volatile long at;
+    volatile long total = -1;
+    volatile long tailBase = Long.MAX_VALUE;
+    volatile String mime = "";
+    volatile long registeredNs = System.nanoTime();
+    volatile boolean firstFrame;
     int lastStatus;
     String lastError = "";
     // tg-stream-fix2: chunk cache. The MP4 extractor re-requests the
@@ -62,6 +67,8 @@ public final class TgStreamRelay {
   }
 
   private static final class Pending {
+    final Session owner;
+    Pending(Session owner) { this.owner = owner; }
     final CountDownLatch latch = new CountDownLatch(1);
     int status;
     String contentRange = "";
@@ -120,6 +127,8 @@ public final class TgStreamRelay {
         old.pageRef = new WeakReference<WebView>(page);
         old.at = System.currentTimeMillis();
         old.stopped = false;
+        old.registeredNs = System.nanoTime();
+        old.firstFrame = false;
         ACTIVE_ID = old.id;
         startKeepalive(old);
         SpiderLog.log("sniff-yunshui-fix1 reuse session cached="
@@ -149,7 +158,9 @@ public final class TgStreamRelay {
         // single-flight-waited on that same in-flight chunk,
         // so start=0 aborted at 12s (log 15:23:00 register ->
         // 15:23:12 abort) and the retry hit a quiet SW.
-        if (fetchChunk(warm, 0L, false) == null) return;
+        if (warm.stopped || !warm.id.equals(ACTIVE_ID)) return;
+        byte[] head = fetchChunk(warm, 0L, false);
+        if (head == null || warm.stopped || !warm.id.equals(ACTIVE_ID)) return;
         // sniff-viewer-switch-fix1: do NOT close the web media
         // viewer while this episode plays. Device test proved
         // closing it cuts the relay stream (SW stops serving
@@ -160,12 +171,10 @@ public final class TgStreamRelay {
         // The viewer is closed only at switch time, inside
         // clickAlbumMid, right before sim-clicking the next
         // tile.
-        if (warm.total > CHUNK) {
-          long tail = ((warm.total - 1L) / CHUNK) * CHUNK;
-          if (tail > 0L) fetchChunk(warm, tail, true);
-        }
-        SpiderLog.log("tg-early-fix1 warm done total=" + warm.total
-                + " cached=" + warm.cache.size());
+        long metadata = metadataOffset(head, warm.total);
+        SpiderLog.log("tg-start headMs=" + elapsedMs(warm) + " bytes=" + head.length
+                + " total=" + warm.total + " metadata=" + metadata);
+        if (metadata >= head.length) fetchChunk(warm, chunkBase(warm, metadata), true);
       }
     });
     // sniff-fetch-fix2: keep the page video muted-playing so
@@ -174,6 +183,52 @@ public final class TgStreamRelay {
     SpiderLog.log("sniff-fetch-fix2 registered id=" + id
             + " blob=" + url.startsWith("blob:"));
     return "http://127.0.0.1:" + port + "/proxy?do=tgstream&id=" + id + "&type=mp4";
+  }
+
+  private static long elapsedMs(Session s) {
+    return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - s.registeredNs);
+  }
+
+  static void onFirstFrame(String relayUrl) {
+    Session s = SESSIONS.get(ACTIVE_ID);
+    if (s == null || s.firstFrame || relayUrl == null || !relayUrl.contains("&id=" + s.id + "&")) return;
+    s.firstFrame = true;
+    SpiderLog.log("tg-start firstFrameMs=" + elapsedMs(s));
+  }
+
+  private static int chunkLength(Session s, long start) {
+    return start < CHUNK || start >= s.tailBase ? EDGE_CHUNK : CHUNK;
+  }
+
+  private static long chunkBase(Session s, long pos) {
+    int step = chunkLength(s, pos);
+    return (pos / step) * step;
+  }
+
+  // Walk only top-level MP4 boxes. A leading moov needs no tail read.
+  // For a large mdat, the next box may start well before the last MiB.
+  // If the layout is unknown, retain the original last-chunk hint.
+  static long metadataOffset(byte[] head, long total) {
+    if (total <= head.length) return -1;
+    ByteBuffer buf = ByteBuffer.wrap(head);
+    while (buf.remaining() >= 8) {
+      int offset = buf.position();
+      long size = buf.getInt() & 0xffffffffL;
+      int type = buf.getInt();
+      if (size == 1) {
+        if (buf.remaining() < 8) break;
+        size = buf.getLong();
+      }
+      if (size < buf.position() - offset || size > total - offset) break;
+      if (type == 0x6d6f6f76) return -1; // moov
+      long next = offset + size;
+      if (next >= head.length) {
+        if (type == 0x6d646174 && next < total) return next; // mdat
+        break;
+      }
+      buf.position((int) next);
+    }
+    return total - 1;
   }
 
   // sniff-eps-display-fix1: player tapping a 分集 row has no
@@ -282,11 +337,16 @@ public final class TgStreamRelay {
   // deliberately do NOT call this: switch-to-mpv keeps playing
   // the same stream, episode sim-click closes the viewer inside
   // clickAlbumMid, cdrm back-to-page needs the web player alive.
-  public static void closeViewerOnExit() {
-    for (Session s : SESSIONS.values()) {
-      s.stopped = true; // sniff-relay-keepalive-fix1: exit ends keepalive
-      final WebView page = s.pageRef == null ? null : s.pageRef.get();
-      if (page == null) continue;
+  public static void closeViewerOnExit(String relayUrl) {
+    Session s = SESSIONS.get(ACTIVE_ID);
+    if (s == null || relayUrl == null || !relayUrl.contains("&id=" + s.id + "&")) return;
+    s.stopped = true;
+    // Release the bridge slots immediately, including a blocked head fetch.
+    for (Map.Entry<Integer, Pending> entry : PENDING.entrySet()) {
+      if (entry.getValue().owner == s) onError(entry.getKey(), "player closed");
+    }
+    final WebView page = s.pageRef.get();
+    if (page != null) {
       page.post(new Runnable() {
         @Override public void run() {
           try {
@@ -318,7 +378,7 @@ public final class TgStreamRelay {
   public static boolean isActive() {
     long now = System.currentTimeMillis();
     for (Session s : SESSIONS.values()) {
-      if (now - s.at < SESSION_TTL_MS && s.pageRef.get() != null) return true;
+      if (!s.stopped && now - s.at < SESSION_TTL_MS && s.pageRef.get() != null) return true;
     }
     return false;
   }
@@ -390,14 +450,14 @@ public final class TgStreamRelay {
     // progressive loader reopen at the next offset.
     long probeStart = suffix > 0 && s.total > 0
             ? Math.max(0, s.total - suffix) : start;
-    long chunkStart = (probeStart / CHUNK) * CHUNK;
+    long chunkStart = chunkBase(s, probeStart);
     byte[] chunk = fetchChunkRetry(s, chunkStart, 5);
     if (chunk == null) return fail(503, "tg fetch fail");
     if (suffix > 0 && s.total > 0) {
       start = Math.max(0, s.total - suffix);
       end = s.total - 1;
-      chunkStart = (start / CHUNK) * CHUNK;
-      if (chunkStart != (probeStart / CHUNK) * CHUNK) {
+      chunkStart = chunkBase(s, start);
+      if (chunkStart != chunkBase(s, probeStart)) {
         chunk = fetchChunkRetry(s, chunkStart, 5);
         if (chunk == null) return fail(503, "tg fetch fail");
       }
@@ -464,8 +524,8 @@ public final class TgStreamRelay {
       if (len == 0) return 0;
       if (end >= 0 && pos > end) return -1;
       while (chunk == null || pos - chunkStart >= chunk.length) {
-        long next = chunk == null ? (pos / CHUNK) * CHUNK
-                : chunkStart + CHUNK;
+        long next = chunkBase(session, pos);
+        if (next == chunkStart) return -1; // short final chunk, unknown total
         if (end >= 0 && next > end) return -1;
         if (session.total > 0 && next >= session.total) return -1;
         byte[] fetched = fetchChunkRetry(session, next, 3);
@@ -498,47 +558,44 @@ public final class TgStreamRelay {
   }
 
   private static void prefetch(final Session s, final long chunkStart) {
-    // sniff-fetch-fix1: coalesce read-ahead. Every serve/chunk
-    // read used to queue another prefetch task on an unbounded
-    // queue; stale tasks fetched far-ahead chunks nobody needed
-    // and held the gate. One read-ahead loop per session max.
+    // A tail probe followed by a seek back to the start must move the
+    // window backwards as well. Only one worker follows the latest read.
     synchronized (s.cache) {
-      // sniff-relay-keepalive-fix1: remember the newest
-      // playback position even when a loop is already
-      // running; the old loop was anchored to a stale
-      // chunk and its 3MB read-ahead (~11s at this file's
-      // bitrate) drained during one 45s supply stall.
-      if (chunkStart > s.prefetchTarget) s.prefetchTarget = chunkStart;
+      s.prefetchTarget = chunkStart;
       if (s.prefetchRunning) return;
       s.prefetchRunning = true;
     }
     PREFETCH.execute(new Runnable() {
       @Override public void run() {
+        long target = chunkStart;
         try {
-          long next = chunkStart + CHUNK;
           while (!s.stopped && s.id.equals(ACTIVE_ID)) {
-            long target;
-            synchronized (s.cache) { target = s.prefetchTarget; }
-            if (next > target + 10L * CHUNK) break;
-            if (s.total > 0 && next >= s.total) return;
-            boolean cached;
+            long next;
             synchronized (s.cache) {
-              cached = s.cache.containsKey(Long.valueOf(next));
+              target = s.prefetchTarget;
+              // Reserve bandwidth for metadata until the first frame.
+              long limit = target + (s.firstFrame ? 10L * CHUNK : chunkLength(s, target));
+              next = target + chunkLength(s, target);
+              while (next <= limit && s.cache.containsKey(next)) next += chunkLength(s, next);
+              if (next > limit || (s.total > 0 && next >= s.total)) return;
             }
-            if (!cached && fetchChunk(s, next, true) == null) {
-              // One stall must not kill read-ahead for good;
-              // wake the page and retry the same chunk once
-              // after a short pause, then give up this loop
-              // (next chunk read re-triggers prefetch).
+            if (fetchChunk(s, next, true) == null) {
+              if (s.stopped || !s.id.equals(ACTIVE_ID)) return;
+              synchronized (s.cache) { if (target != s.prefetchTarget) continue; }
               wakePage(s);
               try { Thread.sleep(3000L); }
               catch (InterruptedException e) { return; }
+              synchronized (s.cache) { if (target != s.prefetchTarget) continue; }
               if (fetchChunk(s, next, true) == null) return;
             }
-            next += CHUNK;
           }
         } finally {
-          synchronized (s.cache) { s.prefetchRunning = false; }
+          synchronized (s.cache) {
+            s.prefetchRunning = false;
+            if (!s.stopped && s.id.equals(ACTIVE_ID) && target != s.prefetchTarget) {
+              prefetch(s, s.prefetchTarget);
+            }
+          }
         }
       }
     });
@@ -553,10 +610,10 @@ public final class TgStreamRelay {
     for (int i = 1; i <= attempts; i++) {
       // sniff-fetch-fix1: do not keep retrying a superseded
       // session; its retries starve the current video.
-      if (i > 1 && !s.id.equals(ACTIVE_ID)) break;
+      if (s.stopped || (i > 1 && !s.id.equals(ACTIVE_ID))) break;
       byte[] chunk = fetchChunk(s, chunkStart);
       if (chunk != null) return chunk;
-      if (i >= attempts) break;
+      if (s.stopped || i >= attempts || !s.id.equals(ACTIVE_ID)) break;
       SpiderLog.log("tg-takeover-fix2 fetch retry start=" + chunkStart
               + " attempt=" + i + "/" + attempts
               + " status=" + s.lastStatus + " err=" + s.lastError
@@ -657,7 +714,7 @@ public final class TgStreamRelay {
       }
       byte[] hit = s.cache.get(Long.valueOf(chunkStart));
       if (hit != null) return hit;
-      if (background && !s.id.equals(ACTIVE_ID)) return null;
+      if (s.stopped || (background && !s.id.equals(ACTIVE_ID))) return null;
       s.inFlight.add(Long.valueOf(chunkStart));
     }
     boolean gated = false;
@@ -671,65 +728,52 @@ public final class TgStreamRelay {
         Thread.currentThread().interrupt();
         return null;
       }
-      if (!gated) return null;
+      if (!gated || s.stopped || (background && !s.id.equals(ACTIVE_ID))) return null;
       WebView page = s.pageRef.get();
       if (page == null) return null;
-      long fetchEnd = chunkStart + CHUNK - 1;
-      final int reqId = SEQ.getAndIncrement();
-      final Pending pending = new Pending();
-      PENDING.put(Integer.valueOf(reqId), pending);
-      final String js = buildFetchJs(s.url, chunkStart, fetchEnd, reqId,
-              background ? 20000 : 30000);
-      final Session fs = s;
-      page.post(new Runnable() {
-        @Override public void run() {
-          try {
-            WebView p = fs.pageRef.get();
-            if (p != null) p.evaluateJavascript(js, null);
-          } catch (Throwable e) {
-            onError(reqId, "eval " + e);
-          }
+      int length = chunkLength(s, chunkStart);
+      long fetchEnd = chunkStart + length - 1;
+      // A page may cap each range below our cache block size. Continue
+      // from the first missing byte instead of re-requesting the prefix.
+      byte[] body = null;
+      int filled = 0;
+      for (int part = 0; part < 16 && filled < length; part++) {
+        long cursor = chunkStart + filled;
+        Pending pending = requestRange(s, page, cursor, fetchEnd, background);
+        if (pending == null || pending.body.length == 0) return null;
+        byte[] data = pending.body;
+        long total = parseTotal(pending.contentRange);
+        if (pending.status == 200 && total <= 0) total = data.length;
+        if (total > 0) {
+          if (cursor >= total) return null;
+          // Change alignment only after a head probe. A seek made before
+          // size discovery must retain its original block boundaries.
+          if (chunkStart == 0 && s.total < 0) s.tailBase = ((total - 1) / CHUNK) * CHUNK;
+          s.total = total;
+          length = (int) Math.min(length, total - chunkStart);
         }
-      });
-      boolean done;
-      try {
-        // sniff-fetch-fix1: foreground chunk may wait on the
-        // service worker downloading that part from TG; 18s
-        // abort killed fetches that would have completed and
-        // each retry restarted the download. Background keeps
-        // a short leash so read-ahead cannot hog the worker.
-        done = pending.latch.await(background ? 25 : 35,
-                TimeUnit.SECONDS);
-      } catch (InterruptedException e) {
-        done = false;
+        if (!pending.mime.isEmpty()) s.mime = pending.mime;
+        long dataStart = pending.status == 200 ? 0 : cursor;
+        int dash = pending.contentRange.indexOf('-');
+        if (dash > 0) {
+          try {
+            dataStart = Long.parseLong(pending.contentRange.substring(
+                    pending.contentRange.indexOf(' ') + 1, dash).trim());
+          } catch (NumberFormatException ignored) { return null; }
+        }
+        if (dataStart < 0 || dataStart > cursor || cursor - dataStart >= data.length) return null;
+        int off = (int) (cursor - dataStart);
+        int count = Math.min(length - filled, data.length - off);
+        if (filled == 0 && count < length && s.total < 0) length = count;
+        if (filled == 0 && off == 0 && data.length == length) {
+          body = data;
+        } else {
+          if (body == null) body = new byte[length];
+          System.arraycopy(data, off, body, filled, count);
+        }
+        filled += count;
       }
-      PENDING.remove(Integer.valueOf(reqId));
-      if (!done || !pending.error.isEmpty() || pending.body == null
-              || (pending.status != 200 && pending.status != 206)) {
-        s.lastStatus = pending.status;
-        s.lastError = pending.error;
-        SpiderLog.log("tg-stream-fix2 fetch fail start=" + chunkStart
-                + " status=" + pending.status + " err=" + pending.error
-                + " sniff-relay-keepalive-fix1 bg=" + background);
-        return null;
-      }
-      byte[] body = pending.body;
-      long total = parseTotal(pending.contentRange);
-      if (total > 0) s.total = total;
-      if (!pending.mime.isEmpty()) s.mime = pending.mime;
-      if (pending.status == 200 && chunkStart > 0) {
-        // Range ignored (blob:): whole file came back, slice chunk.
-        s.total = body.length;
-        if (chunkStart >= body.length) return null;
-        int to = (int) Math.min(body.length, chunkStart + CHUNK);
-        byte[] slice = new byte[to - (int) chunkStart];
-        System.arraycopy(body, (int) chunkStart, slice, 0, slice.length);
-        body = slice;
-      } else if (body.length > CHUNK) {
-        byte[] slice = new byte[CHUNK];
-        System.arraycopy(body, 0, slice, 0, CHUNK);
-        body = slice;
-      }
+      if (body == null || filled != length) return null;
       synchronized (s.cache) {
         s.cache.put(Long.valueOf(chunkStart), body);
         while (s.cache.size() > CACHE_CHUNKS) {
@@ -745,6 +789,53 @@ public final class TgStreamRelay {
         s.cache.notifyAll();
       }
     }
+  }
+
+  private static Pending requestRange(Session s, WebView page, long chunkStart,
+                                      long fetchEnd, boolean background) {
+    final int reqId = SEQ.getAndIncrement();
+    final Pending pending = new Pending(s);
+    PENDING.put(Integer.valueOf(reqId), pending);
+    if (s.stopped) { PENDING.remove(reqId); return null; }
+    final String js = buildFetchJs(s.url, chunkStart, fetchEnd, reqId,
+            background ? 20000 : 30000);
+    final Session fs = s;
+    boolean posted = page.post(new Runnable() {
+      @Override public void run() {
+        try {
+          WebView p = fs.pageRef.get();
+          if (p != null && !fs.stopped && PENDING.containsKey(reqId)) p.evaluateJavascript(js, null);
+          else onError(reqId, "page gone");
+        } catch (Throwable e) {
+          onError(reqId, "eval " + e);
+        }
+      }
+    });
+    if (!posted) onError(reqId, "page unavailable");
+    boolean done;
+    try {
+      // sniff-fetch-fix1: foreground chunk may wait on the
+      // service worker downloading that part from TG; 18s
+      // abort killed fetches that would have completed and
+      // each retry restarted the download. Background keeps
+      // a short leash so read-ahead cannot hog the worker.
+      done = pending.latch.await(background ? 25 : 35,
+              TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      done = false;
+    }
+    PENDING.remove(Integer.valueOf(reqId));
+    if (!done || !pending.error.isEmpty() || pending.body == null
+            || (pending.status != 200 && pending.status != 206)) {
+      s.lastStatus = pending.status;
+      s.lastError = pending.error;
+      SpiderLog.log("tg-stream-fix2 fetch fail start=" + chunkStart
+              + " status=" + pending.status + " err=" + pending.error
+              + " sniff-relay-keepalive-fix1 bg=" + background);
+      return null;
+    }
+    return pending;
   }
 
   private static long parseTotal(String contentRange) {

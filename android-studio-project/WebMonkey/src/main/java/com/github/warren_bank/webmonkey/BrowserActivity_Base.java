@@ -3014,7 +3014,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       // 同时回收证明系统级回收，软件层没断循环还拖慢滚动，
       // 恢复硬件加速层；优先级 important 保留。
       view.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null);
-      SpiderLog.logSync("browser-render-fix6 renderer where=" + where
+      // browser-render-fix11: 保活 importance=100、avail 约
+      // 2.8GB 仍约 12 秒 gone，排除内存/降级/profile/cookie。
+      // WebView 无公开 Chromium flags API（disable-gpu/site
+      // isolation 只能系统 webview-command-line，应用设不了），
+      // 本轮关安全浏览（渲染进程额外服务）并要求手势才播媒体，
+      // 降 GPU/watchdog 负担；旧登录/保活/止闪保留。
+      try { view.getSettings().setSafeBrowsingEnabled(false); } catch (Throwable ignored) {}
+      try { view.getSettings().setMediaPlaybackRequiresUserGesture(true); } catch (Throwable ignored) {}
+      SpiderLog.logSync("browser-render-fix11 renderer where=" + where
           + " layer=hardware layerType=" + view.getLayerType()
           + " priority=important waived=false cacheMode="
           + view.getSettings().getCacheMode()
@@ -3022,7 +3030,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           + view.getSettings().getSafeBrowsingEnabled()
           + " heap=" + heapMb() + " tabs=" + tabs.size());
     } catch (Throwable e) {
-      SpiderLog.logSync("browser-render-fix6 renderer fail where="
+      SpiderLog.logSync("browser-render-fix11 renderer fail where="
           + where + " err=" + e);
     }
   }

@@ -2764,14 +2764,21 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     try {
       view.setRendererPriorityPolicy(
           WebView.RENDERER_PRIORITY_IMPORTANT, false);
-      SpiderLog.logSync("browser-tg-mem-fix3 renderer where=" + where
+      // browser-tg-mem-fix4: 只改渲染层一个变量。mem-fix3 已证
+      // 优先级 important 生效、heap 8/512、tabs=1，TG 渲染进程
+      // 仍约 11 秒被回收（didCrash=false）。嫌疑转到 GPU 硬件
+      // 加速层，改软件层验证；安全浏览/ServiceWorker 本轮不动，
+      // 便于判断。嗅探播放器是独立 Activity，不受影响。
+      view.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null);
+      SpiderLog.logSync("browser-tg-mem-fix4 renderer where=" + where
+          + " layer=software layerType=" + view.getLayerType()
           + " priority=important waived=false cacheMode="
           + view.getSettings().getCacheMode()
           + " safeBrowsing="
           + view.getSettings().getSafeBrowsingEnabled()
           + " heap=" + heapMb() + " tabs=" + tabs.size());
     } catch (Throwable e) {
-      SpiderLog.logSync("browser-tg-mem-fix3 renderer fail where="
+      SpiderLog.logSync("browser-tg-mem-fix4 renderer fail where="
           + where + " err=" + e);
     }
   }

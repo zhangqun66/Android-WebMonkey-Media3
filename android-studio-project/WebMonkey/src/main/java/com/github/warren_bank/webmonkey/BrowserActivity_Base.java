@@ -158,6 +158,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     requestWindowFeature(Window.FEATURE_NO_TITLE);
     super.onCreate(savedInstanceState);
 
+    // browser-tg-crash-fix1: 崩溃捕获日志，闪退前把异常类/
+    // 消息/栈头同步写进 spider-debug，下次贴日志能直接定位，
+    // 不再只有启动行靠猜。
+    installCrashLogger();
+
     // 文件选择回调路由：静态监听只注册这一个路由器，转发给当前
     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
     registerFileUriRouter();
@@ -601,6 +606,104 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } catch (Throwable ignored) {}
     saveTabSession();
     return true;
+  }
+
+  // browser-tg-crash-fix1: 崩溃日志只装一次，链回原处理器
+  // （系统崩溃弹窗/进程退出行为不变，只是先落盘）。
+  private static boolean crashLoggerInstalled;
+
+  private void installCrashLogger() {
+    if (crashLoggerInstalled) return;
+    crashLoggerInstalled = true;
+    final Thread.UncaughtExceptionHandler previous =
+        Thread.getDefaultUncaughtExceptionHandler();
+    Thread.setDefaultUncaughtExceptionHandler(
+        new Thread.UncaughtExceptionHandler() {
+          @Override
+          public void uncaughtException(Thread thread, Throwable e) {
+            try {
+              StringBuilder sb = new StringBuilder();
+              sb.append("browser-tg-crash-fix1 uncaught thread=")
+                  .append(thread == null ? "?" : thread.getName())
+                  .append(" err=").append(e);
+              if (e != null) {
+                StackTraceElement[] frames = e.getStackTrace();
+                for (int i = 0; i < frames.length && i < 8; i++) {
+                  sb.append(" | ").append(frames[i]);
+                }
+                Throwable cause = e.getCause();
+                if (cause != null && cause != e) {
+                  sb.append(" cause=").append(cause);
+                }
+              }
+              SpiderLog.logSync(sb.toString());
+            } catch (Throwable ignored) {}
+            if (previous != null) {
+              previous.uncaughtException(thread, e);
+            }
+          }
+        });
+  }
+
+  // browser-tg-crash-fix1: 同一 host 60 秒内第二次渲染崩溃
+  // 就不再自动重开原址（防崩溃循环），改开主页并提示。
+  private String lastRenderCrashHost;
+  private long lastRenderCrashAt;
+
+  /**
+   * 渲染进程 gone 恢复（Client 转发）：崩溃的标签 WebView 已
+   * 不可用，开新标签按原址重载（无痕继承），再关旧标签；
+   * 应用不退、其他标签不受影响。原址依次取记录 URL/地址栏/
+   * WebView URL，跟刷新恢复同一套取法。
+   */
+  public void handleRenderProcessGone(final WebView view,
+      final boolean didCrash) {
+    runOnUiThread(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          BrowserTab crashed = tabForWebView(view);
+          if (crashed == null) return;
+          String recorded = null;
+          String address = null;
+          String webUrl = null;
+          try { recorded = crashed.scriptBrowser.getCurrentUrl(); }
+          catch (Throwable ignored) {}
+          try {
+            EditText field = crashed.scriptBrowser.getAddressField();
+            if (field != null) address = field.getText().toString().trim();
+          } catch (Throwable ignored) {}
+          try { webUrl = view.getUrl(); } catch (Throwable ignored) {}
+          String target = isHttpUrl(recorded) ? recorded
+              : isHttpUrl(address) ? address
+              : isHttpUrl(webUrl) ? webUrl : null;
+          String host = hostOf(target);
+          long now = System.currentTimeMillis();
+          boolean repeat = host.equals(lastRenderCrashHost)
+              && now - lastRenderCrashAt < 60000;
+          lastRenderCrashHost = host;
+          lastRenderCrashAt = now;
+          SpiderLog.logSync("browser-tg-crash-fix1 recover didCrash="
+              + didCrash + " host=" + host + " repeat=" + repeat
+              + " tabs=" + tabs.size());
+          boolean wasCurrent = crashed == currentTab();
+          boolean incognito = crashed.incognito;
+          if (repeat) target = null;
+          // 标签满时先关崩溃标签腾位，再开恢复标签。
+          if (tabs.size() >= MAX_TABS) closeTab(crashed);
+          boolean opened = openNewTab(target, wasCurrent, incognito);
+          if (tabs.contains(crashed)) closeTab(crashed);
+          Toast.makeText(BrowserActivity_Base.this,
+              repeat ? "页面反复崩溃，已回主页"
+                     : "页面已恢复",
+              Toast.LENGTH_SHORT).show();
+          SpiderLog.logSync("browser-tg-crash-fix1 recovered opened="
+              + opened + " host=" + host);
+        } catch (Throwable e) {
+          SpiderLog.logSync("browser-tg-crash-fix1 recover fail err=" + e);
+        }
+      }
+    });
   }
 
   /** window.close()：关对应标签（只剩一个时变主页新标签）。 */

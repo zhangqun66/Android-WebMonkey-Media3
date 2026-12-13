@@ -21,6 +21,7 @@ import android.os.Build;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 
 import java.io.InputStream;
@@ -96,8 +97,15 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
     // sniff-cdrm-js-fix2: 同步注 + 400ms 再注，document 还没建好
     // 时第一次会丢，第二次补上（脚本幂等）。
-    Media3Injector.inject(view);
-    Media3Injector.inject(view, 400);
+    // browser-tg-crash-fix1: 注入异常隔离，注不上只记日志，
+    // 绝不拖垮页面加载（TG 重页面闪退排查）。
+    try {
+      Media3Injector.inject(view);
+      Media3Injector.inject(view, 400);
+    } catch (Throwable e) {
+      SpiderLog.logSync("browser-tg-crash-fix1 inject started fail host="
+          + hostOf(url) + " err=" + e);
+    }
     // 导航栏：新页开始加载，刷后退/前进置灰和锁图标（只刷当前标签）。
     notifyNavBar(view);
   }
@@ -110,13 +118,55 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     // sniff-cdrm-js-fix3: cctv/cntv 只在 onPageStarted 注 hook，
     // 加载完不再注，免得打扰页面自己的播放器；其他站照旧。
     if (!isCctvUrl(url)) {
-      Media3Injector.inject(view, 150);
+      try {
+        Media3Injector.inject(view, 150);
+      } catch (Throwable e) {
+        SpiderLog.logSync("browser-tg-crash-fix1 inject finished fail host="
+            + hostOf(url) + " err=" + e);
+      }
     }
     // 导航栏：页面加载完，刷后退/前进置灰和锁图标（只刷当前标签）。
     notifyNavBar(view);
     // 历史记录：页面加载完记一条，标题这时一般已经到了。
     recordHistory(view, url, true);
     injectPluginLibraryInstallButton(view, url);
+  }
+
+  /**
+   * browser-tg-crash-fix1: WebView 渲染进程崩溃/被系统回收
+   * （TG 这类重页面内存吃紧时常见）。不重写这个回调，系统
+   * 默认直接杀掉整个应用——用户看到的就是进 TG 闪退、日志
+   * 只剩启动行。返回 true 表示我们自己处理：记内容证据日志
+   * 后交 Activity 重建标签恢复原址，应用不退。
+   */
+  @Override
+  public boolean onRenderProcessGone(WebView view,
+      RenderProcessGoneDetail detail) {
+    boolean didCrash = false;
+    try { didCrash = detail != null && detail.didCrash(); }
+    catch (Throwable ignored) {}
+    String url = null;
+    try { url = view.getUrl(); } catch (Throwable ignored) {}
+    SpiderLog.logSync("browser-tg-crash-fix1 render gone didCrash="
+        + didCrash + " host=" + hostOf(url));
+    try {
+      if (context instanceof BrowserActivity_Base) {
+        ((BrowserActivity_Base) context).handleRenderProcessGone(view, didCrash);
+      }
+    } catch (Throwable e) {
+      SpiderLog.logSync("browser-tg-crash-fix1 render recover fail err=" + e);
+    }
+    return true;
+  }
+
+  private static String hostOf(String url) {
+    try {
+      if (url == null) return "null";
+      String host = android.net.Uri.parse(url).getHost();
+      return host == null ? url.split(":")[0] : host;
+    } catch (Throwable ignored) {
+      return "?";
+    }
   }
 
   @Override

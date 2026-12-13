@@ -1,0 +1,205 @@
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -158,6 +158,11 @@
+     requestWindowFeature(Window.FEATURE_NO_TITLE);
+     super.onCreate(savedInstanceState);
+ 
++    // browser-tg-crash-fix1: 崩溃捕获日志，闪退前把异常类/
++    // 消息/栈头同步写进 spider-debug，下次贴日志能直接定位，
++    // 不再只有启动行靠猜。
++    installCrashLogger();
++
+     // 文件选择回调路由：静态监听只注册这一个路由器，转发给当前
+     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
+     registerFileUriRouter();
+@@ -603,6 +608,104 @@
+     return true;
+   }
+ 
++  // browser-tg-crash-fix1: 崩溃日志只装一次，链回原处理器
++  // （系统崩溃弹窗/进程退出行为不变，只是先落盘）。
++  private static boolean crashLoggerInstalled;
++
++  private void installCrashLogger() {
++    if (crashLoggerInstalled) return;
++    crashLoggerInstalled = true;
++    final Thread.UncaughtExceptionHandler previous =
++        Thread.getDefaultUncaughtExceptionHandler();
++    Thread.setDefaultUncaughtExceptionHandler(
++        new Thread.UncaughtExceptionHandler() {
++          @Override
++          public void uncaughtException(Thread thread, Throwable e) {
++            try {
++              StringBuilder sb = new StringBuilder();
++              sb.append("browser-tg-crash-fix1 uncaught thread=")
++                  .append(thread == null ? "?" : thread.getName())
++                  .append(" err=").append(e);
++              if (e != null) {
++                StackTraceElement[] frames = e.getStackTrace();
++                for (int i = 0; i < frames.length && i < 8; i++) {
++                  sb.append(" | ").append(frames[i]);
++                }
++                Throwable cause = e.getCause();
++                if (cause != null && cause != e) {
++                  sb.append(" cause=").append(cause);
++                }
++              }
++              SpiderLog.logSync(sb.toString());
++            } catch (Throwable ignored) {}
++            if (previous != null) {
++              previous.uncaughtException(thread, e);
++            }
++          }
++        });
++  }
++
++  // browser-tg-crash-fix1: 同一 host 60 秒内第二次渲染崩溃
++  // 就不再自动重开原址（防崩溃循环），改开主页并提示。
++  private String lastRenderCrashHost;
++  private long lastRenderCrashAt;
++
++  /**
++   * 渲染进程 gone 恢复（Client 转发）：崩溃的标签 WebView 已
++   * 不可用，开新标签按原址重载（无痕继承），再关旧标签；
++   * 应用不退、其他标签不受影响。原址依次取记录 URL/地址栏/
++   * WebView URL，跟刷新恢复同一套取法。
++   */
++  public void handleRenderProcessGone(final WebView view,
++      final boolean didCrash) {
++    runOnUiThread(new Runnable() {
++      @Override
++      public void run() {
++        try {
++          BrowserTab crashed = tabForWebView(view);
++          if (crashed == null) return;
++          String recorded = null;
++          String address = null;
++          String webUrl = null;
++          try { recorded = crashed.scriptBrowser.getCurrentUrl(); }
++          catch (Throwable ignored) {}
++          try {
++            EditText field = crashed.scriptBrowser.getAddressField();
++            if (field != null) address = field.getText().toString().trim();
++          } catch (Throwable ignored) {}
++          try { webUrl = view.getUrl(); } catch (Throwable ignored) {}
++          String target = isHttpUrl(recorded) ? recorded
++              : isHttpUrl(address) ? address
++              : isHttpUrl(webUrl) ? webUrl : null;
++          String host = hostOf(target);
++          long now = System.currentTimeMillis();
++          boolean repeat = host.equals(lastRenderCrashHost)
++              && now - lastRenderCrashAt < 60000;
++          lastRenderCrashHost = host;
++          lastRenderCrashAt = now;
++          SpiderLog.logSync("browser-tg-crash-fix1 recover didCrash="
++              + didCrash + " host=" + host + " repeat=" + repeat
++              + " tabs=" + tabs.size());
++          boolean wasCurrent = crashed == currentTab();
++          boolean incognito = crashed.incognito;
++          if (repeat) target = null;
++          // 标签满时先关崩溃标签腾位，再开恢复标签。
++          if (tabs.size() >= MAX_TABS) closeTab(crashed);
++          boolean opened = openNewTab(target, wasCurrent, incognito);
++          if (tabs.contains(crashed)) closeTab(crashed);
++          Toast.makeText(BrowserActivity_Base.this,
++              repeat ? "页面反复崩溃，已回主页"
++                     : "页面已恢复",
++              Toast.LENGTH_SHORT).show();
++          SpiderLog.logSync("browser-tg-crash-fix1 recovered opened="
++              + opened + " host=" + host);
++        } catch (Throwable e) {
++          SpiderLog.logSync("browser-tg-crash-fix1 recover fail err=" + e);
++        }
++      }
++    });
++  }
++
+   /** window.close()：关对应标签（只剩一个时变主页新标签）。 */
+   public void onCloseWindow(WebView window) {
+     try {
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -21,6 +21,7 @@
+ import android.webkit.SslErrorHandler;
+ import android.webkit.WebResourceRequest;
+ import android.webkit.WebResourceResponse;
++import android.webkit.RenderProcessGoneDetail;
+ import android.webkit.WebView;
+ 
+ import java.io.InputStream;
+@@ -96,8 +97,15 @@
+     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
+     // sniff-cdrm-js-fix2: 同步注 + 400ms 再注，document 还没建好
+     // 时第一次会丢，第二次补上（脚本幂等）。
+-    Media3Injector.inject(view);
+-    Media3Injector.inject(view, 400);
++    // browser-tg-crash-fix1: 注入异常隔离，注不上只记日志，
++    // 绝不拖垮页面加载（TG 重页面闪退排查）。
++    try {
++      Media3Injector.inject(view);
++      Media3Injector.inject(view, 400);
++    } catch (Throwable e) {
++      SpiderLog.logSync("browser-tg-crash-fix1 inject started fail host="
++          + hostOf(url) + " err=" + e);
++    }
+     // 导航栏：新页开始加载，刷后退/前进置灰和锁图标（只刷当前标签）。
+     notifyNavBar(view);
+   }
+@@ -110,7 +118,12 @@
+     // sniff-cdrm-js-fix3: cctv/cntv 只在 onPageStarted 注 hook，
+     // 加载完不再注，免得打扰页面自己的播放器；其他站照旧。
+     if (!isCctvUrl(url)) {
+-      Media3Injector.inject(view, 150);
++      try {
++        Media3Injector.inject(view, 150);
++      } catch (Throwable e) {
++        SpiderLog.logSync("browser-tg-crash-fix1 inject finished fail host="
++            + hostOf(url) + " err=" + e);
++      }
+     }
+     // 导航栏：页面加载完，刷后退/前进置灰和锁图标（只刷当前标签）。
+     notifyNavBar(view);
+@@ -119,6 +132,43 @@
+     injectPluginLibraryInstallButton(view, url);
+   }
+ 
++  /**
++   * browser-tg-crash-fix1: WebView 渲染进程崩溃/被系统回收
++   * （TG 这类重页面内存吃紧时常见）。不重写这个回调，系统
++   * 默认直接杀掉整个应用——用户看到的就是进 TG 闪退、日志
++   * 只剩启动行。返回 true 表示我们自己处理：记内容证据日志
++   * 后交 Activity 重建标签恢复原址，应用不退。
++   */
++  @Override
++  public boolean onRenderProcessGone(WebView view,
++      RenderProcessGoneDetail detail) {
++    boolean didCrash = false;
++    try { didCrash = detail != null && detail.didCrash(); }
++    catch (Throwable ignored) {}
++    String url = null;
++    try { url = view.getUrl(); } catch (Throwable ignored) {}
++    SpiderLog.logSync("browser-tg-crash-fix1 render gone didCrash="
++        + didCrash + " host=" + hostOf(url));
++    try {
++      if (context instanceof BrowserActivity_Base) {
++        ((BrowserActivity_Base) context).handleRenderProcessGone(view, didCrash);
++      }
++    } catch (Throwable e) {
++      SpiderLog.logSync("browser-tg-crash-fix1 render recover fail err=" + e);
++    }
++    return true;
++  }
++
++  private static String hostOf(String url) {
++    try {
++      if (url == null) return "null";
++      String host = android.net.Uri.parse(url).getHost();
++      return host == null ? url.split(":")[0] : host;
++    } catch (Throwable ignored) {
++      return "?";
++    }
++  }
++
+   @Override
+   public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+     super.doUpdateVisitedHistory(view, url, isReload);

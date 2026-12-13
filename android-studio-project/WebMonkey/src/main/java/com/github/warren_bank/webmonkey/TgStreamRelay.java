@@ -109,6 +109,30 @@ public final class TgStreamRelay {
             || p.contains("://webz.telegram.org/");
   }
 
+  // tg339-rollback-fix1: 339 closeViewerOnExit only stopped the
+  // active session; older sessions kept 64MB caches and could
+  // restart prefetch/keepalive against the TG page renderer.
+  // Stop and clear every non-active session on register/exit.
+  private static void stopOtherSessions(String keepId, String where) {
+    int stopped = 0; long freed = 0;
+    for (Session s : SESSIONS.values()) {
+      if (s.id.equals(keepId)) continue;
+      if (!s.stopped) stopped++;
+      s.stopped = true;
+      synchronized (s.cache) {
+        for (byte[] chunk : s.cache.values()) freed += chunk.length;
+        s.cache.clear();
+      }
+      for (Map.Entry<Integer, Pending> e : PENDING.entrySet()) {
+        if (e.getValue().owner == s) onError(e.getKey(), "session superseded");
+      }
+    }
+    if (stopped > 0 || freed > 0) SpiderLog.log(
+      "tg339-rollback-fix1 stopOthers where=" + where
+      + " stopped=" + stopped + " freedMB=" + (freed / 1048576L)
+      + " sessions=" + SESSIONS.size());
+  }
+
   /** Register a TG stream; returns local proxy URL or null. */
   public static String register(WebView page, String url) {
     if (page == null || url == null || url.isEmpty()) return null;
@@ -130,6 +154,7 @@ public final class TgStreamRelay {
         old.registeredNs = System.nanoTime();
         old.firstFrame = false;
         ACTIVE_ID = old.id;
+        stopOtherSessions(old.id, "reuse");
         startKeepalive(old);
         SpiderLog.log("sniff-yunshui-fix1 reuse session cached="
                 + old.cache.size() + " total=" + old.total);
@@ -146,6 +171,7 @@ public final class TgStreamRelay {
     if (SESSIONS.size() > 8) SESSIONS.clear();
     SESSIONS.put(id, s);
     ACTIVE_ID = id;
+    stopOtherSessions(id, "register");
     startKeepalive(s);
     // tg-early-fix1: warm head (ftyp) and tail (moov) chunks now,
     // while the player activity opens, instead of making the
@@ -341,6 +367,8 @@ public final class TgStreamRelay {
     Session s = SESSIONS.get(ACTIVE_ID);
     if (s == null || relayUrl == null || !relayUrl.contains("&id=" + s.id + "&")) return;
     s.stopped = true;
+    stopOtherSessions(null, "exit");
+    synchronized (s.cache) { s.cache.clear(); }
     // Release the bridge slots immediately, including a blocked head fetch.
     for (Map.Entry<Integer, Pending> entry : PENDING.entrySet()) {
       if (entry.getValue().owner == s) onError(entry.getKey(), "player closed");

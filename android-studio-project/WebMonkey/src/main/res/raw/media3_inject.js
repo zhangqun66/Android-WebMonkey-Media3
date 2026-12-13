@@ -2618,7 +2618,7 @@
           for (var i = 0; i < vs.length; i++) {
             var v = vs[i];
             if (isTg && v.paused && v.preload !== 'none') {
-              try { v.preload = 'none'; _pre++; } catch (e) {}
+              try { v.preload = 'none'; v.removeAttribute('autoplay'); _pre++; } catch (e) {}
             }
             if (!v.paused || (isTg && v.clientWidth >= 300)) { watch(v); handoff(v); }
           }

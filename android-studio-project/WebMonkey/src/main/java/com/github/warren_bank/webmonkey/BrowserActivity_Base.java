@@ -162,6 +162,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 消息/栈头同步写进 spider-debug，下次贴日志能直接定位，
     // 不再只有启动行靠猜。
     installCrashLogger();
+    // browser-tg-mem-fix3: 启动必经同步标记。fix2 标记在
+    // customizeWebView 内用异步 log 且异常被吞，日志缺失时
+    // 分不清没装新版还是没调用；此处 logSync 必落盘。
+    SpiderLog.logSync("browser-tg-mem-fix3 start heap=" + heapMb()
+        + " tabs=" + tabs.size());
 
     // 文件选择回调路由：静态监听只注册这一个路由器，转发给当前
     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
@@ -742,6 +747,19 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             if (tab == current || tab == crashedTab) continue;
             try { tab.webView.onPause(); } catch (Throwable ignored) {}
             try { tab.webView.clearCache(false); } catch (Throwable ignored) {}
+          }
+          // browser-tg-mem-fix3: TG 回收后清缓存与站点存储降
+          // 渲染负担（不动 Cookie 登录态），再退避重开
+          if (host != null && host.contains("telegram.org")) {
+            try { crashedTab.webView.clearCache(true); }
+            catch (Throwable ignored) {}
+            try {
+              WebStorage.getInstance().deleteOrigin(
+                  "https://webk.telegram.org");
+            } catch (Throwable ignored) {}
+            SpiderLog.logSync("browser-tg-mem-fix3 tg cache cleared"
+                + " host=" + host + " intervalMs=" + interval
+                + " heap=" + heapMb());
           }
           Toast.makeText(BrowserActivity_Base.this,
               "页面内存回收，" + (delayMs / 1000) + "秒后恢复",
@@ -1367,6 +1385,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 父类已开脚本库 + resumeTimers（进程级）；只恢复当前标签的
     // WebView，后台标签保持 onPause 状态（省电、不出声）。
     BrowserTab current = currentTab();
+    for (BrowserTab tab : tabs) applyRendererPolicy(tab.webView, "resume");
     if (current != null) {
       try { current.webView.onResume(); } catch (Throwable ignored) {}
     }
@@ -2740,6 +2759,23 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     return getString(R.string.app_name) + ".db";
   }
 
+  // browser-tg-mem-fix3: 全标签统一渲染设置，同步日志带设置值
+  private void applyRendererPolicy(WebView view, String where) {
+    try {
+      view.setRendererPriorityPolicy(
+          WebView.RENDERER_PRIORITY_IMPORTANT, false);
+      SpiderLog.logSync("browser-tg-mem-fix3 renderer where=" + where
+          + " priority=important waived=false cacheMode="
+          + view.getSettings().getCacheMode()
+          + " safeBrowsing="
+          + view.getSettings().getSafeBrowsingEnabled()
+          + " heap=" + heapMb() + " tabs=" + tabs.size());
+    } catch (Throwable e) {
+      SpiderLog.logSync("browser-tg-mem-fix3 renderer fail where="
+          + where + " err=" + e);
+    }
+  }
+
   protected void customizeWebView(WebViewGm webViewGm) {
     try {
       WebViewClientGm webViewClient = (WebViewClientGm) new WmScriptBrowserWebViewClient_Base(BrowserActivity_Base.this, webViewGm);
@@ -2749,17 +2785,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       // 不降级。默认策略下 TG 重页面渲染进程每约 11 秒被系统
       // 回收（didCrash=false、应用堆仅 5-9MB），恢复后又回收
       // 循环。IMPORTANT + waived=false 让系统优先保前台页面。
-      try {
-        webViewGm.setRendererPriorityPolicy(
-            WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        SpiderLog.log("browser-tg-mem-fix2 renderer priority=important"
-            + " waived=false cacheMode="
-            + webViewGm.getSettings().getCacheMode()
-            + " safeBrowsing="
-            + webViewGm.getSettings().getSafeBrowsingEnabled());
-      } catch (Throwable ignored) {}
+      applyRendererPolicy(webViewGm, "wire");
     }
-    catch(Exception e) {}
+    catch(Exception e) {
+      SpiderLog.logSync("browser-tg-mem-fix3 customize fail err=" + e);
+    }
   }
 
   protected void exit() {

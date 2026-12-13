@@ -1732,7 +1732,10 @@ public class Media3PlayerActivity extends Activity {
       .build();
 
     player.setAudioAttributes(AudioAttributes.DEFAULT, true);
-    player.setPlayWhenReady(true);
+    // dlna-cast-pause-fix1: casting (incl. handover new window)
+    // phone stays paused, only TV plays.
+    if (DlnaCast.isCasting()) pauseForCast = true;
+    player.setPlayWhenReady(!pauseForCast);
     // 之前选过的倍速要带回来（播放器在 onStop 被释放过、onStart 又重建时）。
     if (playbackSpeed != 1.0f) {
       try {
@@ -1826,7 +1829,8 @@ public class Media3PlayerActivity extends Activity {
                 if (player == null) return;
                 player.setMediaItem(buildMediaItem(), startPositionMs);
                 player.prepare();
-                player.play();
+                if (pauseForCast || DlnaCast.isCasting()) player.pause();
+                else player.play();
               } catch (Throwable ignored) {}
             }
           }, 2000L);
@@ -1870,7 +1874,14 @@ public class Media3PlayerActivity extends Activity {
     MediaItem item = buildMediaItem();
     player.setMediaItem(item, startPositionMs);
     player.prepare();
-    player.play();
+    if (pauseForCast || DlnaCast.isCasting()) {
+      pauseForCast = true;
+      player.pause();
+      SpiderLog.log("dlna-cast-pause-fix1 sniff init phone paused epIndex="
+              + sniffEpIndex);
+    } else {
+      player.play();
+    }
   }
 
   private void armVideoWatchdog() {
@@ -2182,7 +2193,7 @@ public class Media3PlayerActivity extends Activity {
     }
     try {
       player.prepare();
-      player.setPlayWhenReady(true);
+      player.setPlayWhenReady(!(pauseForCast || DlnaCast.isCasting()));
     } catch (Exception e) {
       Log.w(TAG, "retry failed: " + e.getMessage());
     }

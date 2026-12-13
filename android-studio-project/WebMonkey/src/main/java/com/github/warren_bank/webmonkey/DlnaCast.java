@@ -297,23 +297,32 @@ public final class DlnaCast {
         if (device == null || act == null) return false;
         if (url == null || url.trim().length() == 0
                 || url.startsWith("data:") || url.startsWith("blob:")) {
-            SpiderLog.log("dlna-cast-next-fix1 pushNext unsupported label=["
+            SpiderLog.log("dlna-cast-pause-fix1 pushNext unsupported phone plays label=["
                     + label + "] urlHead="
                     + (url == null ? "" : url.substring(0,
                             Math.min(12, url.length()))));
+            if (listener != null) listener.onCastingStopped(-1L);
             return false;
         }
         final String castUrl = rewriteLocalUrl(url.trim());
         if (castUrl.equals(castingUrl)) {
-            SpiderLog.log("dlna-cast-next-fix1 pushNext same url skip label=["
+            SpiderLog.log("dlna-cast-pause-fix1 pushNext same url phone paused label=["
                     + label + "] url=" + hostPath(castUrl));
-            return false;
+            if (listener != null) listener.onCastingStarted();
+            return true;
         }
         SpiderLog.log("dlna-cast-next-fix1 pushNext device=[" + device.name
                 + "] ip=" + device.host + " label=[" + label
                 + "] title=[" + (title == null ? "" : title)
                 + "] url=" + hostPath(castUrl));
         Toast.makeText(act, "投屏下一集：" + label, Toast.LENGTH_SHORT).show();
+        // dlna-cast-pause-fix1: hold phone paused from push start,
+        // not only after async SOAP success; new episode must not
+        // play on phone while TV push is in flight. Failure below
+        // resumes phone via onCastingStopped(-1).
+        if (listener != null) listener.onCastingStarted();
+        SpiderLog.log("dlna-cast-pause-fix1 pushNext phone pause hold label=["
+                + label + "] device=[" + device.name + "]");
         new Thread(new Runnable() {
             @Override public void run() {
                 boolean ok = setUri(device, castUrl, title);
@@ -329,10 +338,10 @@ public final class DlnaCast {
                             updateButton(btn);
                             if (listener != null) listener.onCastingStarted();
                             startMonitor(act, btn, listener, hooks);
-                            SpiderLog.log("dlna-cast-next-fix1 pushNext ok label=["
+                            SpiderLog.log("dlna-cast-pause-fix1 pushNext ok phonePaused=true label=["
                                     + label + "] device=[" + device.name + "]");
                         } else {
-                            SpiderLog.log("dlna-cast-next-fix1 pushNext fail label=["
+                            SpiderLog.log("dlna-cast-pause-fix1 pushNext fail phone resumes label=["
                                     + label + "] device=[" + device.name
                                     + "] url=" + hostPath(castUrl)
                                     + " phone keeps playing");

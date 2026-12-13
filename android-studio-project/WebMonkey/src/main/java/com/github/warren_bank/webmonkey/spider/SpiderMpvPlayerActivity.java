@@ -1399,7 +1399,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         applyAspectMode();
         fileLoaded = false;
         exoReadySinceMs = 0;
-        paused = false;
+        // dlna-cast-pause-fix1: casting switch, phone paused.
+        paused = DlnaCast.isCasting();
         exoErrorHandled = false;
         updatePlayBtn();
         showSpinner();
@@ -1409,7 +1410,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 exoPlayer.setPlaybackSpeed((float) SPEEDS[speedIdx]);
             }
             exoPlayer.prepare();
-            exoPlayer.setPlayWhenReady(true);
+            exoPlayer.setPlayWhenReady(!DlnaCast.isCasting());
+            if (DlnaCast.isCasting()) SpiderLog.log(
+                    "dlna-cast-pause-fix1 spider exo phone paused epIndex="
+                    + epIndex + " ep=[" + epName + "]");
             String hostLog = "";
             try {
                 Uri u = Uri.parse(loadUrl);
@@ -2773,10 +2777,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 applyPlayHeaders();
                 try {
                     fileLoaded = false;
-                    paused = false;
+                    paused = DlnaCast.isCasting();
                     updatePlayBtn();
                     mpv.command(new String[]{"loadfile", currentLoadUrl});
-                    if (bgMode) {
+                    if (paused) {
+                        try { mpv.setPropertyBoolean("pause", true); }
+                        catch (Throwable ignored) { }
+                        SpiderLog.log("dlna-cast-pause-fix1 spider mpv phone paused epIndex="
+                                + epIndex + " ep=[" + epName + "]");
+                    }
+                    if (bgMode && !DlnaCast.isCasting()) {
                         try { mpv.setPropertyBoolean("pause", false); }
                         catch (Throwable ignored) { }
                     }
@@ -8392,7 +8402,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             SpiderLog.log("player-bg-next-fix1 background off, resumed ep="
                     + epName + " idx=" + epIndex);
         }
-        if (pausedByLifecycle) {
+        if (pausedByLifecycle && !DlnaCast.isCasting()) {
             if (isExoActive()) {
                 try {
                     exoPlayer.setPlayWhenReady(true);

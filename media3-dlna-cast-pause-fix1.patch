@@ -1,0 +1,158 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
+index 0bd5755..a55ad6c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
+@@ -297,23 +297,32 @@ public final class DlnaCast {
+         if (device == null || act == null) return false;
+         if (url == null || url.trim().length() == 0
+                 || url.startsWith("data:") || url.startsWith("blob:")) {
+-            SpiderLog.log("dlna-cast-next-fix1 pushNext unsupported label=["
++            SpiderLog.log("dlna-cast-pause-fix1 pushNext unsupported phone plays label=["
+                     + label + "] urlHead="
+                     + (url == null ? "" : url.substring(0,
+                             Math.min(12, url.length()))));
++            if (listener != null) listener.onCastingStopped(-1L);
+             return false;
+         }
+         final String castUrl = rewriteLocalUrl(url.trim());
+         if (castUrl.equals(castingUrl)) {
+-            SpiderLog.log("dlna-cast-next-fix1 pushNext same url skip label=["
++            SpiderLog.log("dlna-cast-pause-fix1 pushNext same url phone paused label=["
+                     + label + "] url=" + hostPath(castUrl));
+-            return false;
++            if (listener != null) listener.onCastingStarted();
++            return true;
+         }
+         SpiderLog.log("dlna-cast-next-fix1 pushNext device=[" + device.name
+                 + "] ip=" + device.host + " label=[" + label
+                 + "] title=[" + (title == null ? "" : title)
+                 + "] url=" + hostPath(castUrl));
+         Toast.makeText(act, "投屏下一集：" + label, Toast.LENGTH_SHORT).show();
++        // dlna-cast-pause-fix1: hold phone paused from push start,
++        // not only after async SOAP success; new episode must not
++        // play on phone while TV push is in flight. Failure below
++        // resumes phone via onCastingStopped(-1).
++        if (listener != null) listener.onCastingStarted();
++        SpiderLog.log("dlna-cast-pause-fix1 pushNext phone pause hold label=["
++                + label + "] device=[" + device.name + "]");
+         new Thread(new Runnable() {
+             @Override public void run() {
+                 boolean ok = setUri(device, castUrl, title);
+@@ -329,10 +338,10 @@ public final class DlnaCast {
+                             updateButton(btn);
+                             if (listener != null) listener.onCastingStarted();
+                             startMonitor(act, btn, listener, hooks);
+-                            SpiderLog.log("dlna-cast-next-fix1 pushNext ok label=["
++                            SpiderLog.log("dlna-cast-pause-fix1 pushNext ok phonePaused=true label=["
+                                     + label + "] device=[" + device.name + "]");
+                         } else {
+-                            SpiderLog.log("dlna-cast-next-fix1 pushNext fail label=["
++                            SpiderLog.log("dlna-cast-pause-fix1 pushNext fail phone resumes label=["
+                                     + label + "] device=[" + device.name
+                                     + "] url=" + hostPath(castUrl)
+                                     + " phone keeps playing");
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 6562f29..ef4f548 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -1732,7 +1732,10 @@ public class Media3PlayerActivity extends Activity {
+       .build();
+ 
+     player.setAudioAttributes(AudioAttributes.DEFAULT, true);
+-    player.setPlayWhenReady(true);
++    // dlna-cast-pause-fix1: casting (incl. handover new window)
++    // phone stays paused, only TV plays.
++    if (DlnaCast.isCasting()) pauseForCast = true;
++    player.setPlayWhenReady(!pauseForCast);
+     // 之前选过的倍速要带回来（播放器在 onStop 被释放过、onStart 又重建时）。
+     if (playbackSpeed != 1.0f) {
+       try {
+@@ -1826,7 +1829,8 @@ public class Media3PlayerActivity extends Activity {
+                 if (player == null) return;
+                 player.setMediaItem(buildMediaItem(), startPositionMs);
+                 player.prepare();
+-                player.play();
++                if (pauseForCast || DlnaCast.isCasting()) player.pause();
++                else player.play();
+               } catch (Throwable ignored) {}
+             }
+           }, 2000L);
+@@ -1870,7 +1874,14 @@ public class Media3PlayerActivity extends Activity {
+     MediaItem item = buildMediaItem();
+     player.setMediaItem(item, startPositionMs);
+     player.prepare();
+-    player.play();
++    if (pauseForCast || DlnaCast.isCasting()) {
++      pauseForCast = true;
++      player.pause();
++      SpiderLog.log("dlna-cast-pause-fix1 sniff init phone paused epIndex="
++              + sniffEpIndex);
++    } else {
++      player.play();
++    }
+   }
+ 
+   private void armVideoWatchdog() {
+@@ -2182,7 +2193,7 @@ public class Media3PlayerActivity extends Activity {
+     }
+     try {
+       player.prepare();
+-      player.setPlayWhenReady(true);
++      player.setPlayWhenReady(!(pauseForCast || DlnaCast.isCasting()));
+     } catch (Exception e) {
+       Log.w(TAG, "retry failed: " + e.getMessage());
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index cfd4dbb..cd195a8 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1399,7 +1399,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         applyAspectMode();
+         fileLoaded = false;
+         exoReadySinceMs = 0;
+-        paused = false;
++        // dlna-cast-pause-fix1: casting switch, phone paused.
++        paused = DlnaCast.isCasting();
+         exoErrorHandled = false;
+         updatePlayBtn();
+         showSpinner();
+@@ -1409,7 +1410,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 exoPlayer.setPlaybackSpeed((float) SPEEDS[speedIdx]);
+             }
+             exoPlayer.prepare();
+-            exoPlayer.setPlayWhenReady(true);
++            exoPlayer.setPlayWhenReady(!DlnaCast.isCasting());
++            if (DlnaCast.isCasting()) SpiderLog.log(
++                    "dlna-cast-pause-fix1 spider exo phone paused epIndex="
++                    + epIndex + " ep=[" + epName + "]");
+             String hostLog = "";
+             try {
+                 Uri u = Uri.parse(loadUrl);
+@@ -2773,10 +2777,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 applyPlayHeaders();
+                 try {
+                     fileLoaded = false;
+-                    paused = false;
++                    paused = DlnaCast.isCasting();
+                     updatePlayBtn();
+                     mpv.command(new String[]{"loadfile", currentLoadUrl});
+-                    if (bgMode) {
++                    if (paused) {
++                        try { mpv.setPropertyBoolean("pause", true); }
++                        catch (Throwable ignored) { }
++                        SpiderLog.log("dlna-cast-pause-fix1 spider mpv phone paused epIndex="
++                                + epIndex + " ep=[" + epName + "]");
++                    }
++                    if (bgMode && !DlnaCast.isCasting()) {
+                         try { mpv.setPropertyBoolean("pause", false); }
+                         catch (Throwable ignored) { }
+                     }
+@@ -8392,7 +8402,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             SpiderLog.log("player-bg-next-fix1 background off, resumed ep="
+                     + epName + " idx=" + epIndex);
+         }
+-        if (pausedByLifecycle) {
++        if (pausedByLifecycle && !DlnaCast.isCasting()) {
+             if (isExoActive()) {
+                 try {
+                     exoPlayer.setPlayWhenReady(true);

@@ -174,6 +174,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 压力还是 WebView 本体占用，不靠猜。
     SpiderLog.logSync("browser-render-fix7 sysmem where=start "
         + sysMemEvidence());
+    // browser-render-fix9: profile 名随启动日志，回收间隔在
+    // gone 行 intervalMs 对比：换干净 profile 后若不再回收，
+    // 旧 profile 损坏坐实；仍回收则排除 profile 层。
+    SpiderLog.logSync("browser-render-fix9 profile=lzweb2 start");
 
     // 文件选择回调路由：静态监听只注册这一个路由器，转发给当前
     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
@@ -851,19 +855,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           // 只清缓存保登录；5 分钟内第二次起连 telegram
           // cookie 一起清（需重新登录），验证是否数据问题。
           if (host != null && host.contains("telegram.org")) {
+            // browser-render-fix9: TG 数据已清 cookieNames=0 仍
+            // 回收，重复清数据无意义且逼用户反复重登，停掉
+            // fix5 重复清 cookie/站点存储。只清缓存，登录态
+            // 保留；profile 已在 App 层换干净目录验证。
             try { crashedTab.webView.clearCache(true); }
             catch (Throwable ignored) {}
-            if (renderCrashCount >= 2) {
-              clearTelegramSiteData(host, interval);
-            } else {
-              try {
-                WebStorage.getInstance().deleteOrigin(
-                    "https://webk.telegram.org");
-              } catch (Throwable ignored) {}
-              SpiderLog.logSync("browser-tg-mem-fix3 tg cache cleared"
-                  + " host=" + host + " intervalMs=" + interval
-                  + " heap=" + heapMb());
-            }
+            SpiderLog.logSync("browser-render-fix9 tg cache only"
+                + " host=" + host + " intervalMs=" + interval
+                + " profile=lzweb2 heap=" + heapMb());
           }
           // browser-render-fix6: 后台标签只标记待恢复，不
           // 重开、不弹提示；切过去时 switchToTab 原位重建。
@@ -886,11 +886,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           }
           renderRecoverScheduled = true;
           Toast.makeText(BrowserActivity_Base.this,
-              host != null && host.contains("telegram.org")
-                  && renderCrashCount >= 2
-                  ? "TG数据已清除，需重新登录，"
-                      + (delayMs / 1000) + "秒后恢复"
-                  : "页面内存回收，" + (delayMs / 1000) + "秒后恢复",
+              "页面渲染回收，" + (delayMs / 1000) + "秒后恢复",
               Toast.LENGTH_LONG).show();
           new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override

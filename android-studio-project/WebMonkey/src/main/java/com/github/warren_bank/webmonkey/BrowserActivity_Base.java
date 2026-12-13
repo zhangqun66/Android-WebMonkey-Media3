@@ -649,6 +649,38 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // 就不再自动重开原址（防崩溃循环），改开主页并提示。
   private String lastRenderCrashHost;
   private long lastRenderCrashAt;
+  // browser-tg-mem-fix1: 恢复退避计数，防渲染回收循环
+  private int renderCrashCount;
+  private long renderCrashWindowAt;
+
+  private String heapMb() {
+    Runtime rt = Runtime.getRuntime();
+    long used = (rt.totalMemory() - rt.freeMemory()) / 1048576;
+    return used + "/" + (rt.maxMemory() / 1048576) + "MB";
+  }
+
+  // browser-tg-mem-fix1: 内存压力释放后台标签缓存，严重时关后台标签
+  @Override
+  public void onTrimMemory(int level) {
+    super.onTrimMemory(level);
+    try {
+      int released = 0;
+      BrowserTab current = currentTab();
+      java.util.List<BrowserTab> bg = new java.util.ArrayList<BrowserTab>();
+      for (BrowserTab tab : tabs) if (tab != current) bg.add(tab);
+      for (BrowserTab tab : bg) {
+        try { tab.webView.onPause(); } catch (Throwable ignored) {}
+        try { tab.webView.clearCache(false); } catch (Throwable ignored) {}
+        released++;
+      }
+      if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
+        for (BrowserTab tab : bg) if (tabs.contains(tab)) closeTab(tab);
+      }
+      SpiderLog.log("browser-tg-mem-fix1 trim level=" + level
+          + " heap=" + heapMb() + " tabs=" + tabs.size()
+          + " bgReleased=" + released);
+    } catch (Throwable ignored) {}
+  }
 
   /**
    * 渲染进程 gone 恢复（Client 转发）：崩溃的标签 WebView 已
@@ -679,26 +711,57 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
               : isHttpUrl(webUrl) ? webUrl : null;
           String host = hostOf(target);
           long now = System.currentTimeMillis();
+          long interval = lastRenderCrashAt == 0 ? -1 : now - lastRenderCrashAt;
           boolean repeat = host.equals(lastRenderCrashHost)
               && now - lastRenderCrashAt < 60000;
+          if (!host.equals(lastRenderCrashHost)
+              || now - renderCrashWindowAt > 300000) {
+            renderCrashCount = 0;
+            renderCrashWindowAt = now;
+          }
+          renderCrashCount++;
           lastRenderCrashHost = host;
           lastRenderCrashAt = now;
-          SpiderLog.logSync("browser-tg-crash-fix1 recover didCrash="
+          // browser-tg-mem-fix1: 退避恢复，间隔越短等越久，
+          // 给系统回收内存的时间，不立即重载重页面形成循环
+          final long delayMs = renderCrashCount <= 1 ? 3000
+              : renderCrashCount == 2 ? 10000
+              : renderCrashCount == 3 ? 30000 : 60000;
+          SpiderLog.logSync("browser-tg-mem-fix1 recover didCrash="
               + didCrash + " host=" + host + " repeat=" + repeat
+              + " count=" + renderCrashCount + " intervalMs=" + interval
+              + " delayMs=" + delayMs + " heap=" + heapMb()
               + " tabs=" + tabs.size());
-          boolean wasCurrent = crashed == currentTab();
-          boolean incognito = crashed.incognito;
-          if (repeat) target = null;
-          // 标签满时先关崩溃标签腾位，再开恢复标签。
-          if (tabs.size() >= MAX_TABS) closeTab(crashed);
-          boolean opened = openNewTab(target, wasCurrent, incognito);
-          if (tabs.contains(crashed)) closeTab(crashed);
+          final boolean wasCurrent = crashed == currentTab();
+          final boolean incognito = crashed.incognito;
+          final String targetUrl = target;
+          final BrowserTab crashedTab = crashed;
+          // 先释放后台标签缓存降内存，再延迟重开
+          BrowserTab current = currentTab();
+          for (BrowserTab tab : tabs) {
+            if (tab == current || tab == crashedTab) continue;
+            try { tab.webView.onPause(); } catch (Throwable ignored) {}
+            try { tab.webView.clearCache(false); } catch (Throwable ignored) {}
+          }
           Toast.makeText(BrowserActivity_Base.this,
-              repeat ? "页面反复崩溃，已回主页"
-                     : "页面已恢复",
+              "页面内存回收，" + (delayMs / 1000) + "秒后恢复",
               Toast.LENGTH_SHORT).show();
-          SpiderLog.logSync("browser-tg-crash-fix1 recovered opened="
-              + opened + " host=" + host);
+          new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+              try {
+                if (tabs.size() >= MAX_TABS && tabs.contains(crashedTab))
+                  closeTab(crashedTab);
+                boolean opened = openNewTab(targetUrl, wasCurrent, incognito);
+                if (tabs.contains(crashedTab)) closeTab(crashedTab);
+                SpiderLog.logSync("browser-tg-mem-fix1 recovered opened="
+                    + opened + " host=" + hostOf(targetUrl)
+                    + " heap=" + heapMb() + " tabs=" + tabs.size());
+              } catch (Throwable e) {
+                SpiderLog.logSync("browser-tg-mem-fix1 recover fail err=" + e);
+              }
+            }
+          }, delayMs);
         } catch (Throwable e) {
           SpiderLog.logSync("browser-tg-crash-fix1 recover fail err=" + e);
         }

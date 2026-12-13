@@ -43,6 +43,11 @@ public class BrowserTab {
   // 同站才用，免得新站没图标时用上一个站的图标。
   public String faviconHost;
 
+  // browser-render-fix6: 渲染进程回收后待恢复原址。后台
+  // 标签回收只记这里不重开，切过去时原位重建加载；
+  // null 表示 WebView 正常可用。
+  public String renderGoneUrl;
+
   public final long createdAt;
   public long lastActiveAt;
 

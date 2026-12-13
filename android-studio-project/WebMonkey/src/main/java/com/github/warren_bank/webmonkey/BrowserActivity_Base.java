@@ -449,6 +449,16 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   private void switchToTab(int index) {
     if (index < 0 || index >= tabs.size()) return;
     BrowserTab target = tabs.get(index);
+    // browser-render-fix6: 后台标签渲染回收后只标记不重开，
+    // 用户切过去时才原位重建加载，免多标签同时恢复闪动。
+    if (target.renderGoneUrl != null) {
+      BrowserTab fresh = replaceTabInPlace(target, target.renderGoneUrl);
+      if (fresh != null && fresh != target) {
+        switchToTab(index);
+        return;
+      }
+      target.renderGoneUrl = null;
+    }
     BrowserTab current = currentTab();
     target.lastActiveAt = System.currentTimeMillis();
     // 激活栈：目标挪到栈顶（最近用过的）。关当前标签时按这个
@@ -657,6 +667,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // browser-tg-mem-fix1: 恢复退避计数，防渲染回收循环
   private int renderCrashCount;
   private long renderCrashWindowAt;
+  // browser-render-fix6: abc 与 TG 同时 render gone 证明是
+  // 系统级共享渲染进程回收，非单站 cookie。当前/后台分别
+  // 计数写日志；当前恢复只排一次，后台不重开防闪动。
+  private int renderGoneCurrentCount;
+  private int renderGoneBgCount;
+  private boolean renderRecoverScheduled;
 
   private String heapMb() {
     Runtime rt = Runtime.getRuntime();
@@ -719,12 +735,22 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           long interval = lastRenderCrashAt == 0 ? -1 : now - lastRenderCrashAt;
           boolean repeat = host.equals(lastRenderCrashHost)
               && now - lastRenderCrashAt < 60000;
-          if (!host.equals(lastRenderCrashHost)
-              || now - renderCrashWindowAt > 300000) {
-            renderCrashCount = 0;
-            renderCrashWindowAt = now;
+          // browser-render-fix6: 2 秒内多个标签同时 gone 是
+          // 同一次系统回收（共享渲染进程），不重复计数，
+          // 免退避被同批事件推高、TG 清数据被误触发。
+          boolean sameBatch = interval >= 0 && interval < 2000;
+          if (!sameBatch) {
+            if (now - renderCrashWindowAt > 300000) {
+              renderCrashCount = 0;
+              renderCrashWindowAt = now;
+              renderGoneCurrentCount = 0;
+              renderGoneBgCount = 0;
+            }
+            renderCrashCount++;
           }
-          renderCrashCount++;
+          boolean wasCurrentTab = crashed == currentTab();
+          if (wasCurrentTab) renderGoneCurrentCount++;
+          else renderGoneBgCount++;
           lastRenderCrashHost = host;
           lastRenderCrashAt = now;
           // browser-tg-mem-fix1: 退避恢复，间隔越短等越久，
@@ -732,8 +758,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           final long delayMs = renderCrashCount <= 1 ? 3000
               : renderCrashCount == 2 ? 10000
               : renderCrashCount == 3 ? 30000 : 60000;
-          SpiderLog.logSync("browser-tg-mem-fix1 recover didCrash="
+          SpiderLog.logSync("browser-render-fix6 gone didCrash="
               + didCrash + " host=" + host + " repeat=" + repeat
+              + " sameBatch=" + sameBatch
+              + " wasCurrent=" + wasCurrentTab
+              + " currentGone=" + renderGoneCurrentCount
+              + " bgGone=" + renderGoneBgCount
               + " count=" + renderCrashCount + " intervalMs=" + interval
               + " delayMs=" + delayMs + " heap=" + heapMb()
               + " tabs=" + tabs.size());
@@ -769,6 +799,26 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                   + " heap=" + heapMb());
             }
           }
+          // browser-render-fix6: 后台标签只标记待恢复，不
+          // 重开、不弹提示；切过去时 switchToTab 原位重建。
+          // 多标签同时回收时只有当前标签恢复，页面不闪动。
+          if (!wasCurrentTab) {
+            crashedTab.renderGoneUrl = targetUrl;
+            SpiderLog.logSync("browser-render-fix6 bg marked host="
+                + host + " currentGone=" + renderGoneCurrentCount
+                + " bgGone=" + renderGoneBgCount
+                + " tabs=" + tabs.size());
+            return;
+          }
+          if (renderRecoverScheduled) {
+            crashedTab.renderGoneUrl = targetUrl;
+            SpiderLog.logSync("browser-render-fix6 current already"
+                + " scheduled host=" + host
+                + " currentGone=" + renderGoneCurrentCount
+                + " bgGone=" + renderGoneBgCount);
+            return;
+          }
+          renderRecoverScheduled = true;
           Toast.makeText(BrowserActivity_Base.this,
               host != null && host.contains("telegram.org")
                   && renderCrashCount >= 2
@@ -780,15 +830,24 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             @Override
             public void run() {
               try {
-                if (tabs.size() >= MAX_TABS && tabs.contains(crashedTab))
-                  closeTab(crashedTab);
-                boolean opened = openNewTab(targetUrl, wasCurrent, incognito);
-                if (tabs.contains(crashedTab)) closeTab(crashedTab);
-                SpiderLog.logSync("browser-tg-mem-fix1 recovered opened="
-                    + opened + " host=" + hostOf(targetUrl)
+                renderRecoverScheduled = false;
+                // browser-render-fix6: 原位重载——同位置换新
+                // WebView 加载原址，不新建标签、不切标签，
+                // 标签数和顺序不变，免恢复闪动。死 WebView
+                // 按 Android 合同必须销毁，不能直接 loadUrl。
+                BrowserTab fresh = tabs.contains(crashedTab)
+                    ? replaceTabInPlace(crashedTab, targetUrl) : null;
+                if (fresh != null && crashedTab == currentTab()) {
+                  switchToTab(tabs.indexOf(fresh));
+                }
+                SpiderLog.logSync("browser-render-fix6 recovered inPlace="
+                    + (fresh != null) + " host=" + hostOf(targetUrl)
+                    + " currentGone=" + renderGoneCurrentCount
+                    + " bgGone=" + renderGoneBgCount
                     + " heap=" + heapMb() + " tabs=" + tabs.size());
               } catch (Throwable e) {
-                SpiderLog.logSync("browser-tg-mem-fix1 recover fail err=" + e);
+                renderRecoverScheduled = false;
+                SpiderLog.logSync("browser-render-fix6 recover fail err=" + e);
               }
             }
           }, delayMs);
@@ -797,6 +856,49 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         }
       }
     });
+  }
+
+  /**
+   * browser-render-fix6: 原位替换标签——同下标建新
+   * ScriptBrowser/WebView 加载原址并全套接线，旧标签销毁，
+   * 标签数、顺序、无痕标志不变；若旧标签是当前标签，视图
+   * 和父类字段同步换到新标签。失败返回旧标签不丢页。
+   */
+  private BrowserTab replaceTabInPlace(BrowserTab old, String url) {
+    int index = tabs.indexOf(old);
+    if (index < 0 || scriptStore == null) return null;
+    try {
+      String startUrl = isHttpUrl(url) ? url
+          : SettingsUtils.getHomePage(this);
+      ScriptBrowser sb = new ScriptBrowser(this, scriptStore, startUrl);
+      BrowserTab fresh = new BrowserTab(nextTabId++, sb);
+      fresh.incognito = old.incognito;
+      boolean wasCurrent = index == currentTabIndex;
+      tabs.set(index, fresh);
+      int act = activationOrder.indexOf(old);
+      if (act >= 0) activationOrder.set(act, fresh);
+      wireTab(fresh);
+      if (wasCurrent) {
+        scriptBrowser = fresh.scriptBrowser;
+        showBrowserView(fresh.scriptBrowser.getBrowser());
+        WebViewSettingsMgr.setCurrentWebView(fresh.webView);
+        try { fresh.webView.onResume(); } catch (Throwable ignored) {}
+        refreshNavBar(fresh);
+        applyCookieMode();
+      } else {
+        try { fresh.webView.onPause(); } catch (Throwable ignored) {}
+      }
+      destroyTab(old);
+      updateTabCountButtons();
+      saveTabSession();
+      SpiderLog.logSync("browser-render-fix6 replaced index=" + index
+          + " wasCurrent=" + wasCurrent + " host=" + hostOf(startUrl)
+          + " tabs=" + tabs.size());
+      return fresh;
+    } catch (Throwable e) {
+      SpiderLog.logSync("browser-render-fix6 replace fail err=" + e);
+      return null;
+    }
   }
 
   /**
@@ -2825,21 +2927,19 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     try {
       view.setRendererPriorityPolicy(
           WebView.RENDERER_PRIORITY_IMPORTANT, false);
-      // browser-tg-mem-fix4: 只改渲染层一个变量。mem-fix3 已证
-      // 优先级 important 生效、heap 8/512、tabs=1，TG 渲染进程
-      // 仍约 11 秒被回收（didCrash=false）。嫌疑转到 GPU 硬件
-      // 加速层，改软件层验证；安全浏览/ServiceWorker 本轮不动，
-      // 便于判断。嗅探播放器是独立 Activity，不受影响。
-      view.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null);
-      SpiderLog.logSync("browser-tg-mem-fix4 renderer where=" + where
-          + " layer=software layerType=" + view.getLayerType()
+      // browser-render-fix6: 回退 fix4 软件渲染层。abc 与 TG
+      // 同时回收证明系统级回收，软件层没断循环还拖慢滚动，
+      // 恢复硬件加速层；优先级 important 保留。
+      view.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null);
+      SpiderLog.logSync("browser-render-fix6 renderer where=" + where
+          + " layer=hardware layerType=" + view.getLayerType()
           + " priority=important waived=false cacheMode="
           + view.getSettings().getCacheMode()
           + " safeBrowsing="
           + view.getSettings().getSafeBrowsingEnabled()
           + " heap=" + heapMb() + " tabs=" + tabs.size());
     } catch (Throwable e) {
-      SpiderLog.logSync("browser-tg-mem-fix4 renderer fail where="
+      SpiderLog.logSync("browser-render-fix6 renderer fail where="
           + where + " err=" + e);
     }
   }

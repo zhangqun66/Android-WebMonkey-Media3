@@ -52,7 +52,13 @@ jobs:
           done
         working-directory: android-studio-project
 
+      - name: Rename APK to lzweb.apk
+        run: |
+          apk=$(find android-studio-project/WebMonkey/build/outputs/apk -name '*.apk' | head -n 1)
+          cp "$apk" lzweb.apk
+          ls -l lzweb.apk
+
       - uses: actions/upload-artifact@v4
         with:
-          name: apk
-          path: android-studio-project/WebMonkey/build/outputs/apk/withAllLanguageTranslationsWithAdBlock/debug/*.apk
+          name: lzweb
+          path: lzweb.apk

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="app_name">WebMonkey</string>
+  <string name="app_name">lzweb</string>
 
   <!-- menu/impl_menu -->
   <string name="menu_update_scripts">Update Scripts</string>

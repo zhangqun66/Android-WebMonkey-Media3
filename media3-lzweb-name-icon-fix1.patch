@@ -1,0 +1,127 @@
+diff --git a/.github/workflows/android-build.yml b/.github/workflows/android-build.yml
+index 1e20231..3752d3c 100644
+--- a/.github/workflows/android-build.yml
++++ b/.github/workflows/android-build.yml
+@@ -30,9 +30,15 @@ jobs:
+           chmod +x gradlew
+           ./gradlew :WebMonkey:assembleWithAllLanguageTranslationsNoAdBlockDebug --stacktrace
+ 
++      - name: Rename APK to lzweb.apk
++        run: |
++          apk=$(find android-studio-project/WebMonkey/build/outputs/apk -name '*.apk' | head -n 1)
++          cp "$apk" lzweb.apk
++          ls -l lzweb.apk
++
+       - name: Upload APK
+         uses: actions/upload-artifact@v4
+         with:
+-          name: WebMonkey-Media3-debug-apk
+-          path: android-studio-project/WebMonkey/build/outputs/apk/**/*.apk
++          name: lzweb
++          path: lzweb.apk
+           if-no-files-found: error
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b7eeba6..f99e891 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -52,7 +52,13 @@ jobs:
+           done
+         working-directory: android-studio-project
+ 
++      - name: Rename APK to lzweb.apk
++        run: |
++          apk=$(find android-studio-project/WebMonkey/build/outputs/apk -name '*.apk' | head -n 1)
++          cp "$apk" lzweb.apk
++          ls -l lzweb.apk
++
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: apk
+-          path: android-studio-project/WebMonkey/build/outputs/apk/withAllLanguageTranslationsWithAdBlock/debug/*.apk
++          name: lzweb
++          path: lzweb.apk
+diff --git a/android-studio-project/WebMonkey/build.gradle b/android-studio-project/WebMonkey/build.gradle
+index dfaa934..9729436 100644
+--- a/android-studio-project/WebMonkey/build.gradle
++++ b/android-studio-project/WebMonkey/build.gradle
+@@ -5,6 +5,11 @@ apply plugin: 'com.android.application'
+ // 注意：Chaquopy 只能用在一个 module 里，就放在 WebMonkey 这个 app module。
+ apply plugin: 'com.chaquo.python'
+ 
++// lzweb-name-fix1: 产物名简短化，applicationId 不动保覆盖安装
++base {
++  archivesName = 'lzweb'
++}
++
+ android {
+   namespace project.ext.applicationId
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+index d18fbbe..629af14 100644
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -45,7 +45,8 @@
+   <application
+     android:name=".App"
+     android:label="@string/app_name"
+-    android:icon="@drawable/launcher"
++    android:icon="@mipmap/ic_launcher"
++    android:roundIcon="@mipmap/ic_launcher"
+     android:networkSecurityConfig="@xml/network_security_config"
+     android:usesCleartextTraffic="true"
+     android:largeHeap="true"
+diff --git a/android-studio-project/WebMonkey/src/main/res/drawable/ic_launcher_background.xml b/android-studio-project/WebMonkey/src/main/res/drawable/ic_launcher_background.xml
+new file mode 100644
+index 0000000..83a7a06
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/res/drawable/ic_launcher_background.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp"
++    android:viewportWidth="108" android:viewportHeight="108">
++    <path android:fillColor="#0B3D2E" android:pathData="M0,0h108v108h-108z" />
++</vector>
+diff --git a/android-studio-project/WebMonkey/src/main/res/drawable/ic_launcher_foreground.xml b/android-studio-project/WebMonkey/src/main/res/drawable/ic_launcher_foreground.xml
+new file mode 100644
+index 0000000..ebc4316
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/res/drawable/ic_launcher_foreground.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- 白色 LZ 字母加薄荷色播放三角，全部落在自适应图标安全区(中心66dp)内 -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp"
++    android:viewportWidth="108" android:viewportHeight="108">
++    <path android:fillColor="#FFFFFF"
++        android:pathData="M30,32h8v20h10v6H30z" />
++    <path android:fillColor="#FFFFFF"
++        android:pathData="M52,32h24v6L62,52h14v6H52v-6l14,-14H52z" />
++    <path android:fillColor="#2EE6A8"
++        android:pathData="M48,64v16l14,-8z" />
++</vector>
+diff --git a/android-studio-project/WebMonkey/src/main/res/mipmap-anydpi-v26/ic_launcher.xml b/android-studio-project/WebMonkey/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+new file mode 100644
+index 0000000..c65d9b7
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- lzweb-icon-fix1: 自适应图标，深绿底白色 LZ 加播放三角，内容在安全区内各形状不裁坏 -->
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@drawable/ic_launcher_background" />
++    <foreground android:drawable="@drawable/ic_launcher_foreground" />
++    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
++</adaptive-icon>
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index a817f09..64a25c7 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-  <string name="app_name">WebMonkey</string>
++  <string name="app_name">lzweb</string>
+ 
+   <!-- menu/impl_menu -->
+   <string name="menu_update_scripts">Update Scripts</string>

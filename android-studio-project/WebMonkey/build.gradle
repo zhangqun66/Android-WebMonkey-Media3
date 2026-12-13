@@ -5,6 +5,11 @@ apply plugin: 'com.android.application'
 // 注意：Chaquopy 只能用在一个 module 里，就放在 WebMonkey 这个 app module。
 apply plugin: 'com.chaquo.python'
 
+// lzweb-name-fix1: 产物名简短化，applicationId 不动保覆盖安装
+base {
+  archivesName = 'lzweb'
+}
+
 android {
   namespace project.ext.applicationId
 

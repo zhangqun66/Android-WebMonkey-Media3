@@ -30,9 +30,15 @@ jobs:
           chmod +x gradlew
           ./gradlew :WebMonkey:assembleWithAllLanguageTranslationsNoAdBlockDebug --stacktrace
 
+      - name: Rename APK to lzweb.apk
+        run: |
+          apk=$(find android-studio-project/WebMonkey/build/outputs/apk -name '*.apk' | head -n 1)
+          cp "$apk" lzweb.apk
+          ls -l lzweb.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: WebMonkey-Media3-debug-apk
-          path: android-studio-project/WebMonkey/build/outputs/apk/**/*.apk
+          name: lzweb
+          path: lzweb.apk
           if-no-files-found: error

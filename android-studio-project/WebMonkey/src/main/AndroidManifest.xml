@@ -13,6 +13,7 @@
        Android 14+ 还要求 FOREGROUND_SERVICE_MEDIA_PLAYBACK） -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
 
   <!-- 第 1 期：读 /storage/emulated/0/lz/sojar.jar 需要所有文件访问权限（Android 11+） -->
@@ -117,6 +118,12 @@
     <!-- Media3 播放器的后台保活服务：开了后台播放时，播放页退到后台
          就以前台服务跑着（通知栏挂一条，点一下回到播放器），让声音继续播。
          播放器本身还在 Activity 里，Service 只保活、不碰播放逻辑。 -->
+    <!-- browser-render-fix10: 浏览器前台保活，防 importance 降级回收渲染进程 -->
+    <service
+      android:name=".BrowserKeepAliveService"
+      android:foregroundServiceType="dataSync"
+      android:exported="false" />
+
     <service
       android:name=".Media3BackgroundService"
       android:foregroundServiceType="mediaPlayback"

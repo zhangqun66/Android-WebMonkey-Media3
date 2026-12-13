@@ -174,10 +174,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 压力还是 WebView 本体占用，不靠猜。
     SpiderLog.logSync("browser-render-fix7 sysmem where=start "
         + sysMemEvidence());
-    // browser-render-fix9: profile 名随启动日志，回收间隔在
-    // gone 行 intervalMs 对比：换干净 profile 后若不再回收，
-    // 旧 profile 损坏坐实；仍回收则排除 profile 层。
-    SpiderLog.logSync("browser-render-fix9 profile=lzweb2 start");
+    // browser-render-fix10: 干净 profile 仍 gone 已排除 profile
+    // 层，回退旧 profile 恢复登录态；trim 时 importance=400
+    // （缓存级）后 gone，前台进程被系统降级是新嫌疑，浏览器
+    // 打开期间起前台保活服务防降级，日志记 importance 变化。
+    SpiderLog.logSync("browser-render-fix10 profile=old start "
+        + sysMemEvidence());
 
     // 文件选择回调路由：静态监听只注册这一个路由器，转发给当前
     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
@@ -861,9 +863,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             // 保留；profile 已在 App 层换干净目录验证。
             try { crashedTab.webView.clearCache(true); }
             catch (Throwable ignored) {}
-            SpiderLog.logSync("browser-render-fix9 tg cache only"
+            SpiderLog.logSync("browser-render-fix10 tg cache only"
                 + " host=" + host + " intervalMs=" + interval
-                + " profile=lzweb2 heap=" + heapMb());
+                + " profile=old heap=" + heapMb());
           }
           // browser-render-fix6: 后台标签只标记待恢复，不
           // 重开、不弹提示；切过去时 switchToTab 原位重建。
@@ -1607,6 +1609,17 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   @Override
   protected void onResume() {
     super.onResume();
+    // browser-render-fix10: 前台保活防 importance 降到 400
+    // 被系统回收渲染进程；服务随浏览器存活，onDestroy 才停。
+    BrowserKeepAliveService.start(this);
+    SpiderLog.logSync("browser-render-fix10 keepalive start "
+        + sysMemEvidence());
+    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+      @Override public void run() {
+        SpiderLog.logSync("browser-render-fix10 keepalive after2s "
+            + sysMemEvidence());
+      }
+    }, 2000);
     // 父类已开脚本库 + resumeTimers（进程级）；只恢复当前标签的
     // WebView，后台标签保持 onPause 状态（省电、不出声）。
     BrowserTab current = currentTab();
@@ -1616,6 +1629,14 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     }
     // Cookie 开关按当前标签重申（别的页面如 AI 写源可能改过它）。
     applyCookieMode();
+  }
+
+  @Override
+  protected void onDestroy() {
+    try { BrowserKeepAliveService.stop(this); } catch (Throwable ignored) {}
+    SpiderLog.logSync("browser-render-fix10 keepalive stop "
+        + sysMemEvidence());
+    super.onDestroy();
   }
 
   @Override

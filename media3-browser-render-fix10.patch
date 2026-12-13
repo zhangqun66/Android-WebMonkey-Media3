@@ -1,0 +1,233 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml	2026-12-13 20:35:36.656025964 +0000
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml	2026-12-13 20:35:41.810683875 +0000
+@@ -13,6 +13,7 @@
+        Android 14+ 还要求 FOREGROUND_SERVICE_MEDIA_PLAYBACK） -->
+   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
++  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+   <uses-permission android:name="android.permission.WAKE_LOCK" />
+ 
+   <!-- 第 1 期：读 /storage/emulated/0/lz/sojar.jar 需要所有文件访问权限（Android 11+） -->
+@@ -117,6 +118,12 @@
+     <!-- Media3 播放器的后台保活服务：开了后台播放时，播放页退到后台
+          就以前台服务跑着（通知栏挂一条，点一下回到播放器），让声音继续播。
+          播放器本身还在 Activity 里，Service 只保活、不碰播放逻辑。 -->
++    <!-- browser-render-fix10: 浏览器前台保活，防 importance 降级回收渲染进程 -->
++    <service
++      android:name=".BrowserKeepAliveService"
++      android:foregroundServiceType="dataSync"
++      android:exported="false" />
++
+     <service
+       android:name=".Media3BackgroundService"
+       android:foregroundServiceType="mediaPlayback"
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/App.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/App.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/App.java	2026-12-13 20:35:19.003016921 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/App.java	2026-12-13 20:35:41.805081034 +0000
+@@ -18,10 +18,6 @@
+ import android.database.CursorWindow;
+ import android.os.Build;
+ import android.os.Bundle;
+-import android.webkit.WebView;
+-
+-import com.github.warren_bank.webmonkey.spider.SpiderLog;
+-
+ import java.lang.reflect.Field;
+ import javax.net.ssl.HttpsURLConnection;
+ 
+@@ -30,25 +26,9 @@
+   public void onCreate() {
+     super.onCreate();
+ 
+-    // browser-render-fix9: 定量证据排除内存压力（avail 2.6-3.0GB/
+-    // total 7.6GB、lowMemory=false、importance=100、pss 213MB），
+-    // TG 数据已清 cookieNames=0 仍约 13-26 秒回收，abc 与 TG
+-    // 同秒 gone 证明共享渲染进程。嫌疑转到旧 WebView profile
+-    // 本体损坏（手机重启后出现）。换干净 data directory suffix，
+-    // 必须在本进程任何 WebView 创建前调用，故放 App.onCreate
+-    // 最前。代价：所有站点登录态在旧 profile，需重新登录；
+-    // 书签/历史/插件是应用侧存储，不受影响。manifest 无
+-    // android:process，单应用进程，suffix 全局一份即可；
+-    // 渲染进程是 Chromium 沙箱子进程（multiprocess 默认开）。
+-    try {
+-      WebView.setDataDirectorySuffix("lzweb2");
+-      SpiderLog.logSync("browser-render-fix9 profile=lzweb2"
+-          + " suffixSet=true");
+-    } catch (Throwable e) {
+-      SpiderLog.logSync("browser-render-fix9 profile=lzweb2"
+-          + " suffixSet=false err=" + e);
+-    }
+-
++    // browser-render-fix10: 干净 profile 仍 gone，排除 profile
++    // 损坏；回退 setDataDirectorySuffix，恢复旧 profile 登录态，
++    // 用户不用再登录。
+     if (
+       (Build.VERSION.SDK_INT >= 16) &&
+       (Build.VERSION.SDK_INT <  20)
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-13 20:35:21.083698159 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-13 20:35:41.809851745 +0000
+@@ -174,10 +174,12 @@
+     // 压力还是 WebView 本体占用，不靠猜。
+     SpiderLog.logSync("browser-render-fix7 sysmem where=start "
+         + sysMemEvidence());
+-    // browser-render-fix9: profile 名随启动日志，回收间隔在
+-    // gone 行 intervalMs 对比：换干净 profile 后若不再回收，
+-    // 旧 profile 损坏坐实；仍回收则排除 profile 层。
+-    SpiderLog.logSync("browser-render-fix9 profile=lzweb2 start");
++    // browser-render-fix10: 干净 profile 仍 gone 已排除 profile
++    // 层，回退旧 profile 恢复登录态；trim 时 importance=400
++    // （缓存级）后 gone，前台进程被系统降级是新嫌疑，浏览器
++    // 打开期间起前台保活服务防降级，日志记 importance 变化。
++    SpiderLog.logSync("browser-render-fix10 profile=old start "
++        + sysMemEvidence());
+ 
+     // 文件选择回调路由：静态监听只注册这一个路由器，转发给当前
+     // 标签的 WmWebChromeClient（见 registerFileUriRouter）。
+@@ -861,9 +863,9 @@
+             // 保留；profile 已在 App 层换干净目录验证。
+             try { crashedTab.webView.clearCache(true); }
+             catch (Throwable ignored) {}
+-            SpiderLog.logSync("browser-render-fix9 tg cache only"
++            SpiderLog.logSync("browser-render-fix10 tg cache only"
+                 + " host=" + host + " intervalMs=" + interval
+-                + " profile=lzweb2 heap=" + heapMb());
++                + " profile=old heap=" + heapMb());
+           }
+           // browser-render-fix6: 后台标签只标记待恢复，不
+           // 重开、不弹提示；切过去时 switchToTab 原位重建。
+@@ -1607,6 +1609,17 @@
+   @Override
+   protected void onResume() {
+     super.onResume();
++    // browser-render-fix10: 前台保活防 importance 降到 400
++    // 被系统回收渲染进程；服务随浏览器存活，onDestroy 才停。
++    BrowserKeepAliveService.start(this);
++    SpiderLog.logSync("browser-render-fix10 keepalive start "
++        + sysMemEvidence());
++    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
++      @Override public void run() {
++        SpiderLog.logSync("browser-render-fix10 keepalive after2s "
++            + sysMemEvidence());
++      }
++    }, 2000);
+     // 父类已开脚本库 + resumeTimers（进程级）；只恢复当前标签的
+     // WebView，后台标签保持 onPause 状态（省电、不出声）。
+     BrowserTab current = currentTab();
+@@ -1619,6 +1632,14 @@
+   }
+ 
+   @Override
++  protected void onDestroy() {
++    try { BrowserKeepAliveService.stop(this); } catch (Throwable ignored) {}
++    SpiderLog.logSync("browser-render-fix10 keepalive stop "
++        + sysMemEvidence());
++    super.onDestroy();
++  }
++
++  @Override
+   public boolean onCreateOptionsMenu(Menu menu) {
+     super.onCreateOptionsMenu(menu);
+ 
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserKeepAliveService.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserKeepAliveService.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserKeepAliveService.java	1970-01-01 00:00:00.000000000 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserKeepAliveService.java	2026-12-13 20:35:46.393851906 +0000
+@@ -0,0 +1,97 @@
++package com.github.warren_bank.webmonkey;
++
++import android.app.Notification;
++import android.app.NotificationChannel;
++import android.app.NotificationManager;
++import android.app.Service;
++import android.content.Context;
++import android.content.Intent;
++import android.os.Build;
++import android.os.IBinder;
++
++import com.github.warren_bank.webmonkey.spider.SpiderLog;
++
++/**
++ * browser-render-fix10: 浏览器前台保活服务。
++ * 日志证据：avail 约 3GB、lowMemory=false，trim 时
++ * importance=400（缓存级）后渲染进程 gone；干净 profile
++ * 仍 gone 排除 profile 损坏。浏览器打开期间以前台服务
++ * 身份跑着，防进程被系统降级回收渲染进程；浏览器关闭
++ * （onDestroy）即停，不常驻后台。只保活，不碰页面逻辑。
++ */
++public class BrowserKeepAliveService extends Service {
++
++  private static final String CHANNEL_ID = "browser_keepalive";
++  private static final int NOTIF_ID = 1002;
++
++  public static void start(Context context) {
++    try {
++      Intent intent = new Intent(context, BrowserKeepAliveService.class);
++      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++        context.startForegroundService(intent);
++      } else {
++        context.startService(intent);
++      }
++    } catch (Throwable e) {
++      SpiderLog.logSync("browser-render-fix10 keepalive startFail err=" + e);
++    }
++  }
++
++  public static void stop(Context context) {
++    try {
++      context.stopService(new Intent(context, BrowserKeepAliveService.class));
++    } catch (Throwable ignored) {}
++  }
++
++  @Override
++  public IBinder onBind(Intent intent) {
++    return null;
++  }
++
++  @Override
++  public int onStartCommand(Intent intent, int flags, int startId) {
++    NotificationManager nm =
++        (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
++    if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++      NotificationChannel channel = new NotificationChannel(
++          CHANNEL_ID, "浏览器保活", NotificationManager.IMPORTANCE_LOW);
++      channel.setDescription("浏览器打开期间防页面被系统回收");
++      nm.createNotificationChannel(channel);
++    }
++    Notification notification;
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++      notification = new Notification.Builder(this, CHANNEL_ID)
++          .setSmallIcon(android.R.drawable.ic_dialog_info)
++          .setContentTitle("lzweb 浏览器")
++          .setContentText("页面保活中，关闭浏览器即停止")
++          .setOngoing(true)
++          .build();
++    } else {
++      notification = new Notification.Builder(this)
++          .setSmallIcon(android.R.drawable.ic_dialog_info)
++          .setContentTitle("lzweb 浏览器")
++          .setContentText("页面保活中，关闭浏览器即停止")
++          .setOngoing(true)
++          .build();
++    }
++    try {
++      if (Build.VERSION.SDK_INT >= 29) {
++        startForeground(NOTIF_ID, notification,
++            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
++      } else {
++        startForeground(NOTIF_ID, notification);
++      }
++      SpiderLog.logSync("browser-render-fix10 keepalive foreground=true");
++    } catch (Throwable e) {
++      SpiderLog.logSync("browser-render-fix10 keepalive foreground=false err=" + e);
++      stopSelf();
++    }
++    return START_NOT_STICKY;
++  }
++
++  @Override
++  public void onDestroy() {
++    try { stopForeground(true); } catch (Throwable ignored) {}
++    super.onDestroy();
++  }
++}

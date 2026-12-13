@@ -18,10 +18,6 @@ import android.app.Application;
 import android.database.CursorWindow;
 import android.os.Build;
 import android.os.Bundle;
-import android.webkit.WebView;
-
-import com.github.warren_bank.webmonkey.spider.SpiderLog;
-
 import java.lang.reflect.Field;
 import javax.net.ssl.HttpsURLConnection;
 
@@ -30,25 +26,9 @@ public class App extends Application {
   public void onCreate() {
     super.onCreate();
 
-    // browser-render-fix9: 定量证据排除内存压力（avail 2.6-3.0GB/
-    // total 7.6GB、lowMemory=false、importance=100、pss 213MB），
-    // TG 数据已清 cookieNames=0 仍约 13-26 秒回收，abc 与 TG
-    // 同秒 gone 证明共享渲染进程。嫌疑转到旧 WebView profile
-    // 本体损坏（手机重启后出现）。换干净 data directory suffix，
-    // 必须在本进程任何 WebView 创建前调用，故放 App.onCreate
-    // 最前。代价：所有站点登录态在旧 profile，需重新登录；
-    // 书签/历史/插件是应用侧存储，不受影响。manifest 无
-    // android:process，单应用进程，suffix 全局一份即可；
-    // 渲染进程是 Chromium 沙箱子进程（multiprocess 默认开）。
-    try {
-      WebView.setDataDirectorySuffix("lzweb2");
-      SpiderLog.logSync("browser-render-fix9 profile=lzweb2"
-          + " suffixSet=true");
-    } catch (Throwable e) {
-      SpiderLog.logSync("browser-render-fix9 profile=lzweb2"
-          + " suffixSet=false err=" + e);
-    }
-
+    // browser-render-fix10: 干净 profile 仍 gone，排除 profile
+    // 损坏；回退 setDataDirectorySuffix，恢复旧 profile 登录态，
+    // 用户不用再登录。
     if (
       (Build.VERSION.SDK_INT >= 16) &&
       (Build.VERSION.SDK_INT <  20)

@@ -1703,12 +1703,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           public void onClick(View v) {
             try {
               if (tab.loading) {
+                SpiderLog.log("browser-reload-fix1 stop host="
+                    + hostOf(tab.webView.getUrl())
+                    + " progress=" + tab.progress);
                 tab.webView.stopLoading();
                 // 停了之后进度回调不一定再来，手动收尾：
                 // 进度条隐藏、按钮变回刷新图标。
                 onBrowserProgress(tab.webView, 100);
               } else {
-                tab.webView.reload();
+                reloadCurrentTab(tab);
               }
             } catch (Throwable ignored) {}
           }
@@ -1716,6 +1719,73 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       }
       refreshNavBar(tab);
     } catch (Throwable ignored) {}
+  }
+
+  /** URL 的 host（日志内容证据，只记 host 不记全址）。 */
+  private static String hostOf(String url) {
+    try {
+      if (url == null) return "null";
+      String host = Uri.parse(url).getHost();
+      return host == null ? url.split(":")[0] : host;
+    } catch (Throwable ignored) {
+      return "?";
+    }
+  }
+
+  private static boolean isHttpUrl(String url) {
+    return url != null && (url.startsWith("http://")
+        || url.startsWith("https://"));
+  }
+
+  /**
+   * 真正刷新当前标签（browser-reload-fix1）。白屏/加载失败时
+   * webView.getUrl() 常是 about:blank 或空（地址栏还显示原址、
+   * 锁图标变警告三角），这时 reload() 只刷空白页、点了没反应；
+   * 改按记录 URL/地址栏文本重新 loadUrl。正常页保持原 reload()
+   * 行为兼容。刷新前 onResume 唤醒可能被切标签暂停的渲染，
+   * 并手动同步加载状态/进度条/停止图标，进度回调随后接管。
+   */
+  private void reloadCurrentTab(BrowserTab tab) {
+    String webUrl = null;
+    String recorded = null;
+    String address = null;
+    try { webUrl = tab.webView.getUrl(); } catch (Throwable ignored) {}
+    try { recorded = tab.scriptBrowser.getCurrentUrl(); }
+    catch (Throwable ignored) {}
+    try {
+      EditText field = tab.scriptBrowser.getAddressField();
+      if (field != null) address = field.getText().toString().trim();
+    } catch (Throwable ignored) {}
+    String target = isHttpUrl(webUrl) ? webUrl
+        : isHttpUrl(recorded) ? recorded
+        : isHttpUrl(address) ? address : null;
+    SpiderLog.log("browser-reload-fix1 refresh webHost=" + hostOf(webUrl)
+        + " recordedHost=" + hostOf(recorded)
+        + " addressHost=" + hostOf(address)
+        + " targetHost=" + hostOf(target)
+        + " loading=" + tab.loading + " progress=" + tab.progress);
+    try { tab.webView.onResume(); } catch (Throwable ignored) {}
+    if (target == null) {
+      tab.webView.reload();
+    } else if (target.equals(webUrl)) {
+      tab.webView.reload();
+    } else {
+      // 白屏恢复：绕过库 loadUrl 的同址去重，直接载入原址。
+      tab.webView.loadUrl(target);
+    }
+    // 手动同步状态：进度条显示、按钮变停止图标；进度回调到
+    // 100 时 onBrowserProgress 收尾。回调不来也不会卡死图标，
+    // 再点一次走停止分支。
+    tab.loading = true;
+    tab.progress = 0;
+    try {
+      ProgressBar bar = (ProgressBar) tab.scriptBrowser.getProgressBar();
+      if (bar != null) {
+        bar.setProgress(0);
+        bar.setVisibility(View.VISIBLE);
+      }
+    } catch (Throwable ignored) {}
+    refreshNavBar(tab);
   }
 
   /**
@@ -3187,7 +3257,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                 collapsePullIndicator(tab);
                 if (event.getActionMasked() == MotionEvent.ACTION_UP
                         && height >= triggerPx && !tab.loading) {
-                  webView.reload();
+                  reloadCurrentTab(tab);
                 }
                 return true;
               }

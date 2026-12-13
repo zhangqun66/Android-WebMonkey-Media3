@@ -749,21 +749,33 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             try { tab.webView.clearCache(false); } catch (Throwable ignored) {}
           }
           // browser-tg-mem-fix3: TG 回收后清缓存与站点存储降
-          // 渲染负担（不动 Cookie 登录态），再退避重开
+          // 渲染负担，再退避重开。browser-tg-mem-fix5: 原来
+          // 正常、手机重启后才反复回收，疑 TG cookie/站点
+          // 存储损坏或膨胀，加载时拖死渲染进程。第一次回收
+          // 只清缓存保登录；5 分钟内第二次起连 telegram
+          // cookie 一起清（需重新登录），验证是否数据问题。
           if (host != null && host.contains("telegram.org")) {
             try { crashedTab.webView.clearCache(true); }
             catch (Throwable ignored) {}
-            try {
-              WebStorage.getInstance().deleteOrigin(
-                  "https://webk.telegram.org");
-            } catch (Throwable ignored) {}
-            SpiderLog.logSync("browser-tg-mem-fix3 tg cache cleared"
-                + " host=" + host + " intervalMs=" + interval
-                + " heap=" + heapMb());
+            if (renderCrashCount >= 2) {
+              clearTelegramSiteData(host, interval);
+            } else {
+              try {
+                WebStorage.getInstance().deleteOrigin(
+                    "https://webk.telegram.org");
+              } catch (Throwable ignored) {}
+              SpiderLog.logSync("browser-tg-mem-fix3 tg cache cleared"
+                  + " host=" + host + " intervalMs=" + interval
+                  + " heap=" + heapMb());
+            }
           }
           Toast.makeText(BrowserActivity_Base.this,
-              "页面内存回收，" + (delayMs / 1000) + "秒后恢复",
-              Toast.LENGTH_SHORT).show();
+              host != null && host.contains("telegram.org")
+                  && renderCrashCount >= 2
+                  ? "TG数据已清除，需重新登录，"
+                      + (delayMs / 1000) + "秒后恢复"
+                  : "页面内存回收，" + (delayMs / 1000) + "秒后恢复",
+              Toast.LENGTH_LONG).show();
           new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -785,6 +797,55 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         }
       }
     });
+  }
+
+  /**
+   * browser-tg-mem-fix5: 清 telegram 全部站点数据。Cookie
+   * 无按域名删除 API，逐个 cookie 名写过期值（host-only 与
+   * .telegram.org 两种 Domain 都写）；站点存储按 origin 删
+   * （含 localStorage/IndexedDB/ServiceWorker 注册存储），
+   * 缓存由调用方 clearCache。日志只记域名与 cookie 名个数，
+   * 不记 cookie 值。清后 TG 需重新登录。
+   */
+  private void clearTelegramSiteData(String host, long interval) {
+    String[] origins = {
+        "https://webk.telegram.org",
+        "https://web.telegram.org",
+        "https://webz.telegram.org",
+        "https://telegram.org" };
+    int cookieNames = 0;
+    try {
+      CookieManager cm = CookieManager.getInstance();
+      for (String origin : origins) {
+        String cookie = null;
+        try { cookie = cm.getCookie(origin); }
+        catch (Throwable ignored) {}
+        if (cookie == null) continue;
+        for (String pair : cookie.split(";")) {
+          int eq = pair.indexOf('=');
+          String name = (eq > 0 ? pair.substring(0, eq) : pair).trim();
+          if (name.isEmpty()) continue;
+          cookieNames++;
+          String expired = name + "=; Expires=Thu, 01 Jan 1970 "
+              + "00:00:00 GMT; Path=/";
+          try { cm.setCookie(origin, expired); }
+          catch (Throwable ignored) {}
+          try {
+            cm.setCookie(origin, expired + "; Domain=.telegram.org");
+          } catch (Throwable ignored) {}
+        }
+      }
+      try { cm.flush(); } catch (Throwable ignored) {}
+    } catch (Throwable ignored) {}
+    for (String origin : origins) {
+      try { WebStorage.getInstance().deleteOrigin(origin); }
+      catch (Throwable ignored) {}
+    }
+    SpiderLog.logSync("browser-tg-mem-fix5 tg data cleared"
+        + " host=" + host + " intervalMs=" + interval
+        + " origins=webk,web,webz,telegram.org"
+        + " cookieNames=" + cookieNames
+        + " storage=deleted cache=cleared heap=" + heapMb());
   }
 
   /** window.close()：关对应标签（只剩一个时变主页新标签）。 */

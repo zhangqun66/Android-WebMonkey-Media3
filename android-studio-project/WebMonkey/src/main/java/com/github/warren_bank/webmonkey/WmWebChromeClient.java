@@ -13,6 +13,7 @@ import android.os.Message;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
@@ -23,6 +24,21 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 public class WmWebChromeClient extends WebChromeClient implements FileUriListener {
+  // browser-tg-chan-fix15: browser console.log had no bridge to
+  // spider-debug (only sniffer/webplayer had onConsoleMessage), so
+  // inject iso markers were invisible on device even if they ran.
+  @Override
+  public boolean onConsoleMessage(ConsoleMessage msg) {
+    try {
+      String m = msg == null ? null : msg.message();
+      if (m != null && (m.startsWith("browser-tg-") || m.startsWith("sniff-")
+          || m.startsWith("media3"))) {
+        com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(m);
+      }
+    } catch (Throwable ignored) {}
+    return true;
+  }
+
   private Activity activity;
   private WebView webView;
   private ValueCallback<Uri[]> currentFilePathCallback;

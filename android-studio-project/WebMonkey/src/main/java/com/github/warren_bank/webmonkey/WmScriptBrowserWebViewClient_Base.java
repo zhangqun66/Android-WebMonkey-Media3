@@ -255,6 +255,21 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   // 重写 shouldInterceptRequest，这里是唯一的一处，不会打断脚本注入
   //（脚本注入在 onPageFinished 里，不走这里）。
   private static final String HEADER_X_REQUESTED_WITH = "X-Requested-With";
+  private static int tgMediaBlocked;
+  private static boolean isTelegramPage(WebView view) {
+    try {
+      String u = view == null ? null : view.getUrl();
+      String h = u == null ? null : android.net.Uri.parse(u).getHost();
+      return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org"));
+    } catch (Throwable ignored) { return false; }
+  }
+  private static String headerIgnoreCase(Map<String, String> headers, String name) {
+    if (headers == null) return null;
+    for (Map.Entry<String, String> e : headers.entrySet()) {
+      if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) return e.getValue();
+    }
+    return null;
+  }
 
   @Override
   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -279,6 +294,24 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       // hook 只靠 onPageStarted 注入，注不上就只是没原生转发，
       // 网页播放不受影响。其他站仍只接手主文档去 X-Requested-With。
       if (isCctvHost(uri.getHost())) return null;
+      // browser-tg-chan-fix15: native-side TG media preload block.
+      // Page <video>/<audio> preloads carry Sec-Fetch-Dest video/audio;
+      // relay/sniff fetches are fetch() with empty dest and pass through,
+      // click takeover unchanged. Channel media wall stops loading
+      // unplayed streams into the renderer.
+      if (!request.isForMainFrame() && isTelegramPage(view)) {
+        String dest = headerIgnoreCase(request.getRequestHeaders(), "Sec-Fetch-Dest");
+        if ("video".equals(dest) || "audio".equals(dest)) {
+          tgMediaBlocked++;
+          if (tgMediaBlocked == 1 || tgMediaBlocked % 20 == 0) {
+            SpiderLog.logSync("browser-tg-chan-fix15 media-block n=" + tgMediaBlocked
+              + " dest=" + dest + " host=" + uri.getHost());
+          }
+          return new WebResourceResponse("video/mp4", null, 204, "No Content",
+            new HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
+        }
+        return null;
+      }
       if (!request.isForMainFrame()) return null;
       return fetchWithoutXRequestedWith(request);
     } catch (Throwable ignored) {

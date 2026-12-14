@@ -23,6 +23,7 @@ public final class Media3Injector {
   private static final String TAG = "Media3Injector";
   private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
+  private static int injectCount;
   private static String cachedScript;
   private static String cachedWrapped;
 
@@ -41,6 +42,15 @@ public final class Media3Injector {
         try {
           String js = getWrappedScript(view.getContext());
           if (js == null || js.isEmpty()) return;
+          injectCount++;
+          try {
+            String u = view.getUrl();
+            String host = u == null ? "null" : android.net.Uri.parse(u).getHost();
+            if (host != null && host.contains("telegram")) {
+              com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(
+                "browser-tg-chan-fix15 inject n=" + injectCount + " host=" + host);
+            }
+          } catch (Throwable ignored) {}
           if (Build.VERSION.SDK_INT >= 19) {
             view.evaluateJavascript(js, null);
           } else {

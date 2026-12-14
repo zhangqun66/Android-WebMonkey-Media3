@@ -1,0 +1,110 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java	2026-12-14 15:42:17.992044087 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Injector.java	2026-12-14 15:42:27.555222346 +0000
+@@ -23,6 +23,7 @@
+   private static final String TAG = "Media3Injector";
+   private static final Handler MAIN = new Handler(Looper.getMainLooper());
+ 
++  private static int injectCount;
+   private static String cachedScript;
+   private static String cachedWrapped;
+ 
+@@ -41,6 +42,15 @@
+         try {
+           String js = getWrappedScript(view.getContext());
+           if (js == null || js.isEmpty()) return;
++          injectCount++;
++          try {
++            String u = view.getUrl();
++            String host = u == null ? "null" : android.net.Uri.parse(u).getHost();
++            if (host != null && host.contains("telegram")) {
++              com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(
++                "browser-tg-chan-fix15 inject n=" + injectCount + " host=" + host);
++            }
++          } catch (Throwable ignored) {}
+           if (Build.VERSION.SDK_INT >= 19) {
+             view.evaluateJavascript(js, null);
+           } else {
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 15:42:15.424991241 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 15:42:27.555779932 +0000
+@@ -255,6 +255,21 @@
+   // 重写 shouldInterceptRequest，这里是唯一的一处，不会打断脚本注入
+   //（脚本注入在 onPageFinished 里，不走这里）。
+   private static final String HEADER_X_REQUESTED_WITH = "X-Requested-With";
++  private static int tgMediaBlocked;
++  private static boolean isTelegramPage(WebView view) {
++    try {
++      String u = view == null ? null : view.getUrl();
++      String h = u == null ? null : android.net.Uri.parse(u).getHost();
++      return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org"));
++    } catch (Throwable ignored) { return false; }
++  }
++  private static String headerIgnoreCase(Map<String, String> headers, String name) {
++    if (headers == null) return null;
++    for (Map.Entry<String, String> e : headers.entrySet()) {
++      if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) return e.getValue();
++    }
++    return null;
++  }
+ 
+   @Override
+   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+@@ -279,6 +294,24 @@
+       // hook 只靠 onPageStarted 注入，注不上就只是没原生转发，
+       // 网页播放不受影响。其他站仍只接手主文档去 X-Requested-With。
+       if (isCctvHost(uri.getHost())) return null;
++      // browser-tg-chan-fix15: native-side TG media preload block.
++      // Page <video>/<audio> preloads carry Sec-Fetch-Dest video/audio;
++      // relay/sniff fetches are fetch() with empty dest and pass through,
++      // click takeover unchanged. Channel media wall stops loading
++      // unplayed streams into the renderer.
++      if (!request.isForMainFrame() && isTelegramPage(view)) {
++        String dest = headerIgnoreCase(request.getRequestHeaders(), "Sec-Fetch-Dest");
++        if ("video".equals(dest) || "audio".equals(dest)) {
++          tgMediaBlocked++;
++          if (tgMediaBlocked == 1 || tgMediaBlocked % 20 == 0) {
++            SpiderLog.logSync("browser-tg-chan-fix15 media-block n=" + tgMediaBlocked
++              + " dest=" + dest + " host=" + uri.getHost());
++          }
++          return new WebResourceResponse("video/mp4", null, 204, "No Content",
++            new HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
++        }
++        return null;
++      }
+       if (!request.isForMainFrame()) return null;
+       return fetchWithoutXRequestedWith(request);
+     } catch (Throwable ignored) {
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java	2026-12-14 15:42:12.857458106 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java	2026-12-14 15:42:27.555036388 +0000
+@@ -13,6 +13,7 @@
+ import android.view.Gravity;
+ import android.view.View;
+ import android.view.ViewGroup;
++import android.webkit.ConsoleMessage;
+ import android.webkit.CookieManager;
+ import android.webkit.GeolocationPermissions;
+ import android.webkit.PermissionRequest;
+@@ -23,6 +24,21 @@
+ import android.widget.Toast;
+ 
+ public class WmWebChromeClient extends WebChromeClient implements FileUriListener {
++  // browser-tg-chan-fix15: browser console.log had no bridge to
++  // spider-debug (only sniffer/webplayer had onConsoleMessage), so
++  // inject iso markers were invisible on device even if they ran.
++  @Override
++  public boolean onConsoleMessage(ConsoleMessage msg) {
++    try {
++      String m = msg == null ? null : msg.message();
++      if (m != null && (m.startsWith("browser-tg-") || m.startsWith("sniff-")
++          || m.startsWith("media3"))) {
++        com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(m);
++      }
++    } catch (Throwable ignored) {}
++    return true;
++  }
++
+   private Activity activity;
+   private WebView webView;
+   private ValueCallback<Uri[]> currentFilePathCallback;

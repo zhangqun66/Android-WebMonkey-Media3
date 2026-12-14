@@ -3050,6 +3050,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // browser-tg-chan-fix23: single-tab did not stop reclaim;
     // stop auto-closing other tabs, keep them and old login.
     SpiderLog.logSync("browser-tg-chan-fix23 tabs-kept url=" + url);
+    // storage-swcap-fix2: TG SW cache hit 4GB; trim to 100MB on
+    // TG entry (async, login/IndexedDB untouched).
+    com.github.warren_bank.webmonkey.spider.StorageAudit.trimSwCacheAsync(this, "tg-entry");
     if (true) return;
     try {
       String host = android.net.Uri.parse(url).getHost();

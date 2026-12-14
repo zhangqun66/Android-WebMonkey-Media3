@@ -27,11 +27,13 @@ import java.util.List;
 public final class StorageAudit {
 
     private static final String TAG = "storage-audit-fix1";
+    private static final String TAG2 = "storage-swcap-fix2";
     private static volatile boolean started = false;
+    private static volatile long lastSwTrimMs = 0;
 
     // 可丢弃缓存上限（字节）
     private static final long CAP_WEBVIEW_CACHE = 300L * 1024 * 1024;
-    private static final long CAP_SW_CACHE = 500L * 1024 * 1024;
+    private static final long CAP_SW_CACHE = 100L * 1024 * 1024;
     private static final long CAP_JS_CACHE = 50L * 1024 * 1024;
     private static final long CAP_SANDBOX_CACHE = 100L * 1024 * 1024;
     private static final long CAP_LOG_FILE = 5L * 1024 * 1024;
@@ -52,6 +54,41 @@ public final class StorageAudit {
                 }
             }
         }, "storage-audit").start();
+    }
+
+    /**
+     * storage-swcap-fix2: TG Service Worker CacheStorage 实测 4001MB，
+     * fix1 清到 500MB 上限释放 3501MB 仍回收。现上限降 100MB，
+     * 启动审计已按新上限清；进 TG 时再后台清一次（10 分钟节流，
+     * 防回收重载反复触发）。只删 CacheStorage 最旧文件，绝不动
+     * Cookies/IndexedDB/Local Storage（登录态）。
+     */
+    public static void trimSwCacheAsync(Context ctx, final String where) {
+        if (ctx == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastSwTrimMs < 10L * 60 * 1000) return;
+        lastSwTrimMs = now;
+        final Context app = ctx.getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File files = app.getFilesDir();
+                    File data = files == null ? null : files.getParentFile();
+                    if (data == null) return;
+                    File sw = new File(data,
+                            "app_webview/Default/Service Worker/CacheStorage");
+                    long before = sizeOf(sw);
+                    SpiderLog.log(TAG2 + " where=" + where
+                            + " swMB=" + (before / 1048576) + " capMB=100");
+                    trimToCap(sw, CAP_SW_CACHE, "sw-cachestorage");
+                    SpiderLog.log(TAG2 + " done where=" + where
+                            + " swMB=" + (sizeOf(sw) / 1048576));
+                } catch (Throwable e) {
+                    SpiderLog.log(TAG2 + " failed " + e);
+                }
+            }
+        }, "storage-swcap").start();
     }
 
     private static void auditAndTrim(Context app) {

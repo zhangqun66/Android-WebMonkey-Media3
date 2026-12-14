@@ -2,6 +2,25 @@
   try {
     if (window.__wm3) return;
     var api = window.WebMonkeyMedia3;
+    // browser-tg-sw-disable-fix25: unregister TG service worker
+    // and block re-register; page runs direct. Login stays in
+    // IndexedDB/cookies, untouched.
+    try {
+      if (/(^|\.)telegram\.org$/i.test(location.hostname || '')
+          && navigator.serviceWorker) {
+        navigator.serviceWorker.register = function () {
+          return Promise.reject(new Error('sw-disabled'));
+        };
+        if (navigator.serviceWorker.getRegistrations) {
+          navigator.serviceWorker.getRegistrations().then(function (rs) {
+            var n = 0;
+            rs.forEach(function (r) { r.unregister(); n++; });
+            console.log('browser-tg-sw-disable-fix25 sw-disabled'
+              + ' host=' + location.hostname + ' unregistered=' + n);
+          }).catch(function () {});
+        }
+      }
+    } catch (e) {}
     if (!api) return;
 
     var st = { net: [], last: '', lastTs: 0, gestureAt: 0, tries: {}, auto: false, enabled: true };

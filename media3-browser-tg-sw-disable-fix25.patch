@@ -1,0 +1,105 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 17:02:10.156755576 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 17:02:10.159935720 +0000
+@@ -318,6 +318,11 @@
+   // browser-tg-chan-fix18: TG media mostly goes through its
+   // service worker, which bypasses WebViewClient entirely.
+   // BrowserActivity installs this via ServiceWorkerController.
++  private static boolean isTgSwScript(android.net.Uri uri) {
++    if (uri == null || !isTelegramHost(uri.getHost())) return false;
++    String p = uri.getPath() == null ? "" : uri.getPath();
++    return p.matches("(?i).*/sw[^/]*\\.js$");
++  }
+   public static WebResourceResponse interceptServiceWorker(
+       WebResourceRequest request) {
+     try {
+@@ -328,6 +333,18 @@
+       boolean tg = isTelegramHost(uri.getHost())
+           || (referer != null && referer.contains("telegram.org"));
+       if (!tg) return null;
++      // browser-tg-sw-disable-fix25: fix24 never landed in tip
++      // (only its .patch file was committed, log had no marker
++      // and SW cache stayed 99MB). Block the TG SW script itself
++      // here, where log already proved /sw-*.js requests pass.
++      if (isTgSwScript(uri)) {
++        SpiderLog.logSync("browser-tg-sw-disable-fix25 sw-disabled"
++          + " where=sw-client host=" + uri.getHost()
++          + " path=" + uri.getPath());
++        return new WebResourceResponse("application/javascript", null,
++          404, "Not Found", new HashMap<String, String>(),
++          new java.io.ByteArrayInputStream(new byte[0]));
++      }
+       String dest = headerIgnoreCase(
+           request.getRequestHeaders(), "Sec-Fetch-Dest");
+       tgSwReqSeen++;
+@@ -418,6 +435,19 @@
+           + " main=" + request.isForMainFrame()
+           + " method=" + request.getMethod()
+           + " pageHost=" + tgPageHost);
++        // browser-tg-sw-disable-fix25: unconditional first TG log,
++        // proves this build carries the SW-disable code even if
++        // the SW script is cached and never re-fetched.
++        SpiderLog.logSync("browser-tg-sw-disable-fix25 sw-disabled"
++          + " armed host=" + request.getUrl().getHost());
++      }
++      if (request.getUrl() != null && isTgSwScript(request.getUrl())) {
++        SpiderLog.logSync("browser-tg-sw-disable-fix25 sw-disabled"
++          + " where=client host=" + request.getUrl().getHost()
++          + " path=" + request.getUrl().getPath());
++        return new WebResourceResponse("application/javascript", null,
++          404, "Not Found", new HashMap<String, String>(),
++          new java.io.ByteArrayInputStream(new byte[0]));
+       }
+       if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
+       android.net.Uri uri = request.getUrl();
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/StorageAudit.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/StorageAudit.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/StorageAudit.java	2026-12-14 17:02:10.157232922 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/StorageAudit.java	2026-12-14 17:02:10.160259576 +0000
+@@ -33,7 +33,8 @@
+ 
+     // 可丢弃缓存上限（字节）
+     private static final long CAP_WEBVIEW_CACHE = 300L * 1024 * 1024;
+-    private static final long CAP_SW_CACHE = 100L * 1024 * 1024;
++    // browser-tg-sw-disable-fix25: SW disabled, cache cap zero.
++    private static final long CAP_SW_CACHE = 0L;
+     private static final long CAP_JS_CACHE = 50L * 1024 * 1024;
+     private static final long CAP_SANDBOX_CACHE = 100L * 1024 * 1024;
+     private static final long CAP_LOG_FILE = 5L * 1024 * 1024;
+@@ -80,7 +81,7 @@
+                             "app_webview/Default/Service Worker/CacheStorage");
+                     long before = sizeOf(sw);
+                     SpiderLog.log(TAG2 + " where=" + where
+-                            + " swMB=" + (before / 1048576) + " capMB=100");
++                            + " swMB=" + (before / 1048576) + " capMB=0");
+                     trimToCap(sw, CAP_SW_CACHE, "sw-cachestorage");
+                     SpiderLog.log(TAG2 + " done where=" + where
+                             + " swMB=" + (sizeOf(sw) / 1048576));
+diff -ruN a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 17:02:10.157477570 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 17:02:10.161237247 +0000
+@@ -2,6 +2,25 @@
+   try {
+     if (window.__wm3) return;
+     var api = window.WebMonkeyMedia3;
++    // browser-tg-sw-disable-fix25: unregister TG service worker
++    // and block re-register; page runs direct. Login stays in
++    // IndexedDB/cookies, untouched.
++    try {
++      if (/(^|\.)telegram\.org$/i.test(location.hostname || '')
++          && navigator.serviceWorker) {
++        navigator.serviceWorker.register = function () {
++          return Promise.reject(new Error('sw-disabled'));
++        };
++        if (navigator.serviceWorker.getRegistrations) {
++          navigator.serviceWorker.getRegistrations().then(function (rs) {
++            var n = 0;
++            rs.forEach(function (r) { r.unregister(); n++; });
++            console.log('browser-tg-sw-disable-fix25 sw-disabled'
++              + ' host=' + location.hostname + ' unregistered=' + n);
++          }).catch(function () {});
++        }
++      }
++    } catch (e) {}
+     if (!api) return;
+ 
+     var st = { net: [], last: '', lastTs: 0, gestureAt: 0, tries: {}, auto: false, enabled: true };

@@ -33,7 +33,8 @@ public final class StorageAudit {
 
     // 可丢弃缓存上限（字节）
     private static final long CAP_WEBVIEW_CACHE = 300L * 1024 * 1024;
-    private static final long CAP_SW_CACHE = 100L * 1024 * 1024;
+    // browser-tg-sw-disable-fix25: SW disabled, cache cap zero.
+    private static final long CAP_SW_CACHE = 0L;
     private static final long CAP_JS_CACHE = 50L * 1024 * 1024;
     private static final long CAP_SANDBOX_CACHE = 100L * 1024 * 1024;
     private static final long CAP_LOG_FILE = 5L * 1024 * 1024;
@@ -80,7 +81,7 @@ public final class StorageAudit {
                             "app_webview/Default/Service Worker/CacheStorage");
                     long before = sizeOf(sw);
                     SpiderLog.log(TAG2 + " where=" + where
-                            + " swMB=" + (before / 1048576) + " capMB=100");
+                            + " swMB=" + (before / 1048576) + " capMB=0");
                     trimToCap(sw, CAP_SW_CACHE, "sw-cachestorage");
                     SpiderLog.log(TAG2 + " done where=" + where
                             + " swMB=" + (sizeOf(sw) / 1048576));

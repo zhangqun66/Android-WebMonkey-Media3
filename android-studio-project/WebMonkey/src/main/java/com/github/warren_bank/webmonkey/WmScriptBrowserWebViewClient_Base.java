@@ -318,6 +318,11 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   // browser-tg-chan-fix18: TG media mostly goes through its
   // service worker, which bypasses WebViewClient entirely.
   // BrowserActivity installs this via ServiceWorkerController.
+  private static boolean isTgSwScript(android.net.Uri uri) {
+    if (uri == null || !isTelegramHost(uri.getHost())) return false;
+    String p = uri.getPath() == null ? "" : uri.getPath();
+    return p.matches("(?i).*/sw[^/]*\\.js$");
+  }
   public static WebResourceResponse interceptServiceWorker(
       WebResourceRequest request) {
     try {
@@ -328,6 +333,18 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       boolean tg = isTelegramHost(uri.getHost())
           || (referer != null && referer.contains("telegram.org"));
       if (!tg) return null;
+      // browser-tg-sw-disable-fix25: fix24 never landed in tip
+      // (only its .patch file was committed, log had no marker
+      // and SW cache stayed 99MB). Block the TG SW script itself
+      // here, where log already proved /sw-*.js requests pass.
+      if (isTgSwScript(uri)) {
+        SpiderLog.logSync("browser-tg-sw-disable-fix25 sw-disabled"
+          + " where=sw-client host=" + uri.getHost()
+          + " path=" + uri.getPath());
+        return new WebResourceResponse("application/javascript", null,
+          404, "Not Found", new HashMap<String, String>(),
+          new java.io.ByteArrayInputStream(new byte[0]));
+      }
       String dest = headerIgnoreCase(
           request.getRequestHeaders(), "Sec-Fetch-Dest");
       tgSwReqSeen++;
@@ -418,6 +435,19 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
           + " main=" + request.isForMainFrame()
           + " method=" + request.getMethod()
           + " pageHost=" + tgPageHost);
+        // browser-tg-sw-disable-fix25: unconditional first TG log,
+        // proves this build carries the SW-disable code even if
+        // the SW script is cached and never re-fetched.
+        SpiderLog.logSync("browser-tg-sw-disable-fix25 sw-disabled"
+          + " armed host=" + request.getUrl().getHost());
+      }
+      if (request.getUrl() != null && isTgSwScript(request.getUrl())) {
+        SpiderLog.logSync("browser-tg-sw-disable-fix25 sw-disabled"
+          + " where=client host=" + request.getUrl().getHost()
+          + " path=" + request.getUrl().getPath());
+        return new WebResourceResponse("application/javascript", null,
+          404, "Not Found", new HashMap<String, String>(),
+          new java.io.ByteArrayInputStream(new byte[0]));
       }
       if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
       android.net.Uri uri = request.getUrl();

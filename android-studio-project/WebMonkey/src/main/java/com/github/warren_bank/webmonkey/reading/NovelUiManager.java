@@ -124,6 +124,7 @@ public class NovelUiManager {
     private ProgressBar loadingBar;
     private TextView tvSpeedValue;
     private TextView tvVoiceValue;
+    private TextView tvEngineValue;
     private EditText searchBox;
     private TextView progressInfoView;
 
@@ -147,6 +148,10 @@ public class NovelUiManager {
     private int scrollSpeed = 5;
     private float ttsSpeed = 1.0f;
     private String ttsVoice = "";
+    private String ttsEngine = "system"; // system | edge
+    private String edgeVoice = "zh-CN-XiaoxiaoNeural";
+    private android.media.MediaPlayer edgePlayer;
+    private final java.util.Map<String, byte[]> edgeCache = new java.util.HashMap<>();
     private int fontSize = 24;
     private float lineSpacing = 1.5f;
     private int paragraphSpacing = 1; // 段间距：段与段之间的空行数（0/1/2），默认 1
@@ -1590,6 +1595,16 @@ public class NovelUiManager {
 
     private void startTTS(boolean syncToScreen) {
         if (ttsSegments.isEmpty()) return;
+        if ("edge".equals(ttsEngine)) {
+            pendingStartTTS = false;
+            try { if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire(4 * 60 * 60 * 1000L); } catch (Exception e) {}
+            isAutoReading = true;
+            hideMenus(); updateTTSUI();
+            if (syncToScreen) { syncTTSPositionToPageTop(); ttsSuppressFollowSeg = currentSegmentIndex; }
+            SpiderLog.log("reading-edge-tts-fix1 start engine=edge voice=" + edgeVoice + " seg=" + currentSegmentIndex);
+            readNextSegment();
+            return;
+        }
         if (!ttsInitialized) {
             // 首次点朗读时引擎还没初始化完：记下待启动，onInit 成功后自动开读，
             // 不能让用户再点一次。
@@ -1678,7 +1693,7 @@ public class NovelUiManager {
         ttsSyncRunnable = new Runnable() {
             @Override
             public void run() {
-                if (!isAutoReading || tts == null || !ttsManualScrollPending) return;
+                if (!isAutoReading || !ttsManualScrollPending) return;
                 if (ttsTouchDown) return; // 手指又按下，等抬起后重新判定
                 long idle = System.currentTimeMillis() - ttsLastScrollChangeMs;
                 if (idle < 120) {
@@ -1723,7 +1738,9 @@ public class NovelUiManager {
     }
 
     private void readNextSegment() {
-        if (!isAutoReading || tts == null) return;
+        if (!isAutoReading) return;
+        if ("edge".equals(ttsEngine)) { readEdgeSegment(); return; }
+        if (tts == null) return;
         if (currentSegmentIndex >= ttsSegments.size()) {
             if (isAutoLoadNextChapter && currentChapterIndex < chapterList.size() - 1) {
                 ttsGeneration++;
@@ -1762,6 +1779,115 @@ public class NovelUiManager {
         if (result == TextToSpeech.ERROR) advanceAfterUtterance(utteranceId, generation);
     }
 
+    private String edgeCacheKey(int idx) { return idx + "|" + edgeVoice + "|" + ttsSpeed; }
+
+    private void readEdgeSegment() {
+        if (currentSegmentIndex >= ttsSegments.size()) {
+            if (isAutoLoadNextChapter && currentChapterIndex < chapterList.size() - 1) {
+                ttsGeneration++; stopEdgePlayer();
+                mHandler.post(new Runnable() { @Override public void run() { nextChapter(); } });
+            } else stopTTS();
+            return;
+        }
+        final int generation = ++ttsGeneration;
+        final int segmentIndex = currentSegmentIndex;
+        final String seg = ttsSegments.get(segmentIndex);
+        highlightCurrentSegment();
+        byte[] cached;
+        synchronized (edgeCache) { cached = edgeCache.get(edgeCacheKey(segmentIndex)); }
+        if (cached != null) { playEdgeAudio(cached, generation, segmentIndex); prefetchEdge(segmentIndex + 1); return; }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    int rate = Math.round((ttsSpeed - 1.0f) * 100);
+                    byte[] mp3 = EdgeTtsClient.synthesize(seg, edgeVoice, rate);
+                    SpiderLog.log("reading-edge-tts-fix1 synth ok engine=edge seg=" + segmentIndex
+                            + " len=" + seg.length() + " voice=" + edgeVoice + " bytes=" + mp3.length);
+                    synchronized (edgeCache) { edgeCache.put(edgeCacheKey(segmentIndex), mp3); }
+                    mHandler.post(new Runnable() {
+                        @Override public void run() {
+                            if (!isAutoReading || generation != ttsGeneration) return;
+                            playEdgeAudio(mp3, generation, segmentIndex);
+                            prefetchEdge(segmentIndex + 1);
+                        }
+                    });
+                } catch (final Exception e) {
+                    SpiderLog.log("reading-edge-tts-fix1 synth fail engine=edge seg=" + segmentIndex
+                            + " len=" + seg.length() + " voice=" + edgeVoice + " err=" + e.getMessage());
+                    mHandler.post(new Runnable() {
+                        @Override public void run() {
+                            if (!isAutoReading || generation != ttsGeneration) return;
+                            Activity act = getActivity();
+                            if (act != null) Toast.makeText(act, "微软朗读失败，已切系统TTS", Toast.LENGTH_SHORT).show();
+                            ttsEngine = "system"; saveSettings(); updateTTSEngineText(); updateTTSVoiceText();
+                            pendingStartTTS = true; pendingStartSyncToScreen = false;
+                            if (ttsInitialized) { pendingStartTTS = false; readNextSegment(); }
+                            else initTTS(act);
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void prefetchEdge(final int idx) {
+        if (idx < 0 || idx >= ttsSegments.size()) return;
+        synchronized (edgeCache) { if (edgeCache.containsKey(edgeCacheKey(idx))) return; }
+        final String seg = ttsSegments.get(idx);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    int rate = Math.round((ttsSpeed - 1.0f) * 100);
+                    byte[] mp3 = EdgeTtsClient.synthesize(seg, edgeVoice, rate);
+                    synchronized (edgeCache) {
+                        if (edgeCache.size() > 8) edgeCache.clear();
+                        edgeCache.put(edgeCacheKey(idx), mp3);
+                    }
+                    SpiderLog.log("reading-edge-tts-fix1 prefetch ok seg=" + idx + " len=" + seg.length() + " bytes=" + mp3.length);
+                } catch (Exception e) {
+                    SpiderLog.log("reading-edge-tts-fix1 prefetch fail seg=" + idx + " err=" + e.getMessage());
+                }
+            }
+        }).start();
+    }
+
+    private void playEdgeAudio(byte[] mp3, final int generation, final int segmentIndex) {
+        try {
+            stopEdgePlayer();
+            File f = new File(mContext.getCacheDir(), "edge-tts-seg.mp3");
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+            fos.write(mp3); fos.close();
+            edgePlayer = new android.media.MediaPlayer();
+            edgePlayer.setDataSource(f.getAbsolutePath());
+            edgePlayer.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(android.media.MediaPlayer mp) {
+                    if (!isAutoReading || generation != ttsGeneration) return;
+                    ttsGeneration++; currentSegmentIndex++; readNextSegment();
+                }
+            });
+            edgePlayer.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
+                @Override public boolean onError(android.media.MediaPlayer mp, int what, int extra) {
+                    SpiderLog.log("reading-edge-tts-fix1 play error seg=" + segmentIndex + " what=" + what);
+                    if (isAutoReading && generation == ttsGeneration) { ttsGeneration++; currentSegmentIndex++; readNextSegment(); }
+                    return true;
+                }
+            });
+            edgePlayer.prepare();
+            edgePlayer.start();
+        } catch (Exception e) {
+            SpiderLog.log("reading-edge-tts-fix1 play fail seg=" + segmentIndex + " err=" + e.getMessage());
+            if (isAutoReading && generation == ttsGeneration) { ttsGeneration++; currentSegmentIndex++; readNextSegment(); }
+        }
+    }
+
+    private void stopEdgePlayer() {
+        if (edgePlayer != null) {
+            try { edgePlayer.stop(); } catch (Throwable ignored) {}
+            try { edgePlayer.release(); } catch (Throwable ignored) {}
+            edgePlayer = null;
+        }
+    }
+
     private void advanceAfterUtterance(final String utteranceId, final int generation) {
         mHandler.post(new Runnable() {
             @Override public void run() {
@@ -1794,8 +1920,9 @@ public class NovelUiManager {
         double luminance = (0.299 * Color.red(bg) + 0.587 * Color.green(bg)
                 + 0.114 * Color.blue(bg)) / 255.0;
         boolean darkBg = isNightMode || luminance < 0.45;
-        int highlightBg = darkBg ? 0xFFFFD54F : 0xFF263238;
-        int highlightFg = darkBg ? 0xFF000000 : 0xFFFFFFFF;
+        // 柔和浅色高亮：浅色底淡黄、深色底柔和墨绿，均配可读前景，不用黑底刺眼。
+        int highlightBg = darkBg ? 0xFF3E5641 : 0xFFFFE9A8;
+        int highlightFg = darkBg ? 0xFFF1F8E9 : 0xFF4E342E;
         currentHighlightSpan = new BackgroundColorSpan(highlightBg);
         currentHighlightTextSpan = new ForegroundColorSpan(highlightFg);
         readerSpannable.setSpan(currentHighlightSpan, r[0], r[1], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -1852,6 +1979,7 @@ public class NovelUiManager {
         ttsFollowScrolling = false;
         clearHighlight();
         if (tts != null) tts.stop();
+        stopEdgePlayer();
         try { if (wakeLock != null && wakeLock.isHeld()) { wakeLock.release(); } } catch (Exception e) {}
         updateTTSUI();
     }
@@ -2372,12 +2500,21 @@ public class NovelUiManager {
         updateTTSVoiceText();
         tvVoiceValue.setOnClickListener(v -> showVoicePicker(act));
 
+        tvEngineValue = new TextView(act);
+        tvEngineValue.setTextColor(darkOr(Color.BLACK, Color.WHITE));
+        tvEngineValue.setTextSize(16);
+        tvEngineValue.setGravity(Gravity.CENTER);
+        tvEngineValue.setPadding(0, 20, 0, 20);
+        updateTTSEngineText();
+        tvEngineValue.setOnClickListener(v -> showEnginePicker(act));
+
         Button btnStop = new Button(act);
         btnStop.setText("停止朗读");
         btnStop.setOnClickListener(v -> stopTTS());
 
         ttsPanel.addView(panelPlayPauseIcon);
         ttsPanel.addView(tvSpeedValue);
+        ttsPanel.addView(tvEngineValue);
         ttsPanel.addView(tvVoiceValue);
         ttsPanel.addView(btnStop);
     }
@@ -2388,8 +2525,32 @@ public class NovelUiManager {
         }
     }
 
+    private void updateTTSEngineText() {
+        if (tvEngineValue != null) tvEngineValue.setText("朗读引擎: " + ("edge".equals(ttsEngine) ? "微软Edge" : "系统TTS") + " (点击切换)");
+    }
+
+    private void showEnginePicker(final Activity act) {
+        final String[] names = new String[]{"微软Edge", "系统TTS"};
+        int checked = "edge".equals(ttsEngine) ? 0 : 1;
+        new AlertDialog.Builder(act).setTitle("选择朗读引擎")
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    boolean wasReading = isAutoReading;
+                    if (wasReading) stopTTS();
+                    ttsEngine = which == 0 ? "edge" : "system";
+                    saveSettings(); updateTTSEngineText(); updateTTSVoiceText();
+                    SpiderLog.log("reading-edge-tts-fix1 engine selected=" + ttsEngine);
+                    Toast.makeText(act, "已切换朗读引擎: " + names[which], Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                    if (wasReading) startTTS(false);
+                }).setNegativeButton("取消", null).show();
+    }
+
     private void updateTTSVoiceText() {
         if (tvVoiceValue == null) return;
+        if ("edge".equals(ttsEngine)) {
+            tvVoiceValue.setText("朗读语音: " + ("zh-CN-YunxiNeural".equals(edgeVoice) ? "微软云希" : "微软晓晓") + " (点击切换)");
+            return;
+        }
         String name = "";
         try {
             if (tts != null && tts.getVoice() != null) name = tts.getVoice().getName();
@@ -2403,6 +2564,20 @@ public class NovelUiManager {
      *  系统默认语音不一定是中文（手机系统语言是英文时默认语音就是英文），
      *  这时在这里手动选一个中文语音。 */
     private void showVoicePicker(final Activity act) {
+        if ("edge".equals(ttsEngine)) {
+            final String[] names = new String[]{"微软晓晓（女）", "微软云希（男）"};
+            final String[] ids = new String[]{"zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"};
+            int checked = ids[1].equals(edgeVoice) ? 1 : 0;
+            new AlertDialog.Builder(act).setTitle("选择微软语音")
+                    .setSingleChoiceItems(names, checked, (d, which) -> {
+                        edgeVoice = ids[which];
+                        synchronized (edgeCache) { edgeCache.clear(); }
+                        saveSettings(); updateTTSVoiceText();
+                        Toast.makeText(act, "已切换语音: " + names[which], Toast.LENGTH_SHORT).show();
+                        d.dismiss();
+                    }).setNegativeButton("取消", null).show();
+            return;
+        }
         if (tts == null) {
             initTTS(act);
             Toast.makeText(act, "正在初始化语音引擎，稍后再试", Toast.LENGTH_SHORT).show();
@@ -2882,7 +3057,7 @@ public class NovelUiManager {
         if(topBar!=null) topBar.setVisibility(View.GONE); if(ttsPanel!=null) ttsPanel.setVisibility(View.GONE); if(sideMenu!=null) sideMenu.setVisibility(View.GONE); }
     private void hideSideMenu() { sideMenu.setVisibility(View.GONE); }
     private void showSideMenu() { sideMenu.setVisibility(View.VISIBLE); }
-    private void showTTSPanel() { if(!ttsInitialized) initTTS(getActivity()); ttsPanel.setVisibility(View.VISIBLE); updateTTSVoiceText();
+    private void showTTSPanel() { if(!"edge".equals(ttsEngine) && !ttsInitialized) initTTS(getActivity()); ttsPanel.setVisibility(View.VISIBLE); updateTTSEngineText(); updateTTSVoiceText();
         if(!isAutoReading) startTTS(); }
 
     private GradientDrawable getTopRoundedBg(int color, int radiusDp) { GradientDrawable gd = new GradientDrawable();
@@ -2906,6 +3081,8 @@ public class NovelUiManager {
             json.put("bgImage", bgImagePath);
             json.put("ttsSpeed", (double)ttsSpeed);
             json.put("ttsVoice", ttsVoice);
+            json.put("ttsEngine", ttsEngine);
+            json.put("edgeVoice", edgeVoice);
             json.put("autoResume", autoResume);
             json.put("scrollSpeed", scrollSpeed);
             FileWriter fw = new FileWriter(new File(mContext.getFilesDir(), settingsFileName));
@@ -2929,6 +3106,8 @@ public class NovelUiManager {
                 bgImagePath = json.optString("bgImage", "");
                 ttsSpeed = (float)json.optDouble("ttsSpeed", 1.0);
                 ttsVoice = json.optString("ttsVoice", "");
+                ttsEngine = json.optString("ttsEngine", "system");
+                edgeVoice = json.optString("edgeVoice", "zh-CN-XiaoxiaoNeural");
                 autoResume = json.optBoolean("autoResume", true);
                 scrollSpeed = json.optInt("scrollSpeed", 5);
                 isPageAutoScroll = (scrollSpeed > 0);

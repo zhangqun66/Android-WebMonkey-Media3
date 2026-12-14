@@ -1,0 +1,36 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 15:20:05.596061800 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 15:20:05.648206476 +0000
+@@ -1,5 +1,6 @@
+       var _pollN = 0;
+       var _chanSkip = 0;
++      var _isoN = 0;
+       setInterval(function () {
+         try {
+           if (document.hidden) return;
+@@ -10,7 +11,24 @@
+           // none 保留并核生效数；图片懒加载限扫描 60 张。
+           var vs = document.querySelectorAll('video');
+           var _chan = isTg && vs.length > 3;
+-          if (_chan && (_pollN % 2 === 0)) { _chanSkip++; return; }
++          // browser-tg-chan-fix13 decisive isolation: channel page
++          // stops ALL injected polling scan (no tgTakeover, no
++          // watch/handoff, no img scan). Only click-event takeover
++          // remains. If reclaim persists, cause is page media
++          // itself, next step intercepts channel media requests.
++          if (_chan) {
++            _isoN++;
++            for (var k = 0; k < vs.length; k++) {
++              if (vs[k].paused && vs[k].preload !== 'none') {
++                try { vs[k].preload = 'none'; vs[k].removeAttribute('autoplay'); } catch (e) {}
++              }
++            }
++            if (_isoN % 4 === 1) {
++              try { console.log('browser-tg-chan-fix13 iso scan=off'
++                + ' videos=' + vs.length + ' isoN=' + _isoN); } catch (e) {}
++            }
++            return;
++          }
+           if (isTg) tgTakeover();
+           var _pre = 0, _preOk = 0, _img = 0;
+           for (var i = 0; i < vs.length; i++) {

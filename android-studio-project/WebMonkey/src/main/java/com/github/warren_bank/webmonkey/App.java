@@ -50,6 +50,10 @@ public class App extends Application {
 
     CacheFileHelper.deleteAll(this);
 
+    // storage-audit-fix1: 数据目录审计+可丢弃缓存上限，后台跑不卡启动，
+    // 登录/书签/历史/源不动。
+    com.github.warren_bank.webmonkey.spider.StorageAudit.runAsync(this);
+
     // 先装崩溃记录器：jar 里抛 Error 也能把堆栈留进 Download/crash.txt
     CrashHandler.install(this);
 

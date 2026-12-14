@@ -1,0 +1,117 @@
+diff --git a/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java b/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
+--- a/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
++++ b/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
+@@ -667,6 +667,25 @@
+       this.scriptBrowser = scriptBrowser;
+     }
+ 
++    // browser-tg-chan-fix16: ScriptBrowser installs this chrome
++    // client first; if it remains the active client, TG iso
++    // console markers never reach spider-debug. Bridge all
++    // TG/sniff/media3 console lines here too (reflection avoids
++    // a lib->app dependency on SpiderLog).
++    @Override
++    public boolean onConsoleMessage(android.webkit.ConsoleMessage msg) {
++      try {
++        String m = msg == null ? null : msg.message();
++        if (m != null && (m.contains("browser-tg-") || m.contains("sniff-")
++            || m.contains("media3") || m.contains("telegram"))) {
++          Class<?> c = Class.forName(
++            "com.github.warren_bank.webmonkey.spider.SpiderLog");
++          c.getMethod("logSync", String.class).invoke(null, m);
++        }
++      } catch (Throwable ignored) {}
++      return true;
++    }
++
+     @Override
+     public void onProgressChanged(WebView view, int progress) {
+       if ((scriptBrowser.activity == null) || scriptBrowser.activity.isDestroyed() || scriptBrowser.activity.isFinishing()) return;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+@@ -24,8 +24,11 @@
+   public boolean onConsoleMessage(ConsoleMessage msg) {
+     try {
+       String m = msg == null ? null : msg.message();
+-      if (m != null && (m.startsWith("browser-tg-") || m.startsWith("sniff-")
+-          || m.startsWith("media3"))) {
++      // browser-tg-chan-fix16: full TG-related bridge, not only
++      // exact prefixes (iso line may carry a page-side prefix).
++      if (m != null && (m.contains("browser-tg-") || m.contains("sniff-")
++          || m.contains("media3") || m.contains("telegram")
++          || m.contains("iso scan"))) {
+         com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(m);
+       }
+     } catch (Throwable ignored) {}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -266,6 +266,26 @@
+     }
+     return null;
+   }
++  // browser-tg-chan-fix16: TG channel media mostly arrives via
++  // fetch/service-worker, so Sec-Fetch-Dest is empty and the
++  // fix15 dest-only block never fired (no media-block log).
++  // Match by media extension or TG media CDN host instead.
++  // Relay/sniff fetches target /stream/ /hls_stream/ paths with
++  // no media extension and still pass; click takeover unchanged.
++  private static boolean isTgMediaPreload(android.net.Uri uri, String dest) {
++    if ("video".equals(dest) || "audio".equals(dest) || "image".equals(dest)) return true;
++    String host = uri == null ? null : uri.getHost();
++    String path = uri == null ? null : uri.getPath();
++    if (path != null) {
++      String p = path.toLowerCase(java.util.Locale.US);
++      if (p.endsWith(".mp4") || p.endsWith(".webm") || p.endsWith(".mov")
++          || p.endsWith(".m4v") || p.endsWith(".mp3") || p.endsWith(".ogg")
++          || p.endsWith(".m4s") || p.endsWith(".ts") || p.endsWith(".jpg")
++          || p.endsWith(".jpeg") || p.endsWith(".png") || p.endsWith(".webp")) return true;
++    }
++    return host != null && (host.contains("telegram-cdn") || host.startsWith("cdn")
++        && host.endsWith(".telegram.org"));
++  }
+ 
+   @Override
+   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+@@ -294,15 +310,16 @@
+       // click takeover unchanged. Channel media wall stops loading
+       // unplayed streams into the renderer.
+       if (!request.isForMainFrame() && isTelegramPage(view)) {
+         String dest = headerIgnoreCase(request.getRequestHeaders(), "Sec-Fetch-Dest");
+-        if ("video".equals(dest) || "audio".equals(dest)) {
++        if (isTgMediaPreload(uri, dest)) {
+           tgMediaBlocked++;
+           if (tgMediaBlocked == 1 || tgMediaBlocked % 20 == 0) {
+-            SpiderLog.logSync("browser-tg-chan-fix15 media-block n=" + tgMediaBlocked
+-              + " dest=" + dest + " host=" + uri.getHost());
++            SpiderLog.logSync("browser-tg-chan-fix16 media-block n=" + tgMediaBlocked
++              + " dest=" + dest + " host=" + uri.getHost()
++              + " path=" + uri.getPath());
+           }
+           return new WebResourceResponse("video/mp4", null, 204, "No Content",
+             new HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
+         }
+         return null;
+       }
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -3,7 +3,16 @@
+       var _isoN = 0;
+       setInterval(function () {
+         try {
+-          if (document.hidden) return;
++          // browser-tg-chan-fix16: iso log sat behind the hidden
++          // gate, so a hidden/recovering TG page never logged it.
++          // Log TG iso state before the hidden return.
++          if (isTg && (_isoN === 0 || _isoN % 4 === 0)) {
++            try { console.log('browser-tg-chan-fix16 iso scan=off host='
++              + location.hostname + ' hidden=' + document.hidden
++              + ' videos=' + document.querySelectorAll('video').length
++              + ' isoN=' + _isoN); } catch (e) {}
++          }
++          if (document.hidden) return;
+           _pollN++;
+           var vs = document.querySelectorAll('video');
+           // browser-tg-chan-fix14: fix13 iso never logged on device:

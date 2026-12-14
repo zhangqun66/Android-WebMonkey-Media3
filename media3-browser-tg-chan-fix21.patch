@@ -1,0 +1,116 @@
+diff -ruN base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+--- base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-14 16:19:09.042964731 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-14 16:19:47.517361172 +0000
+@@ -888,8 +888,15 @@
+             return;
+           }
+           renderRecoverScheduled = true;
++          // browser-tg-chan-fix21: the seconds shown are our own
++          // recovery backoff (3/10/30/60 by repeat count), not a
++          // TG-imposed wait. Say so in toast and log.
++          SpiderLog.logSync("browser-tg-chan-fix21 backoff count="
++              + renderCrashCount + " delayMs=" + delayMs
++              + " host=" + host + " note=recovery-backoff-not-tg-timer");
+           Toast.makeText(BrowserActivity_Base.this,
+-              "页面渲染回收，" + (delayMs / 1000) + "秒后恢复",
++              "页面渲染回收，" + (delayMs / 1000)
++                  + "秒后恢复（恢复退避）",
+               Toast.LENGTH_LONG).show();
+           new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+             @Override
+@@ -2007,6 +2014,13 @@
+     try {
+           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
+           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
++          // browser-tg-chan-fix21: webz contrast entry for the TG
++          // blocking hypothesis (webk vs webz same account/host
++          // family). Programmatic item, no new resource id.
++          try {
++            popup.getMenu().add(0, 902101, 1,
++                "TG webz 对照入口（封控验证）");
++          } catch (Throwable ignored) {}
+           SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
+           // sniff-entry-fix1: 一级菜单顶部嗅探项带本页已嗅探数量，第一眼可见
+           try {
+@@ -2064,6 +2078,18 @@
+             @Override
+             public boolean onMenuItemClick(MenuItem item) {
+               int id = item.getItemId();
++              if (id == 902101) {
++                SpiderLog.logSync("browser-tg-chan-fix21 webz open"
++                    + " url=https://web.telegram.org/a/");
++                try {
++                  BrowserTab cur = currentTab();
++                  if (cur != null) {
++                    cur.scriptBrowser.loadUrl(
++                        "https://web.telegram.org/a/");
++                  }
++                } catch (Throwable ignored) {}
++                return true;
++              }
+               if (id == R.id.menu_back_page || id == R.id.menu_back_privacy
+                       || id == R.id.menu_back_display || id == R.id.menu_back_tools) {
+                 SpiderLog.log("browser-menu-fix2 submenu back to main");
+diff -ruN base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 16:19:09.043085632 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 16:19:47.514465641 +0000
+@@ -90,6 +90,7 @@
+     try { tgPageHost = android.net.Uri.parse(url).getHost(); }
+     catch (Throwable ignored) { tgPageHost = null; }
+     applyPluginIncognitoGate(view);
++    applyTgDesktopUa(view, url, "page-started");
+     // browser-tg-chan-fix20: entering TG closes other tabs.
+     try {
+       if (context instanceof BrowserActivity_Base) {
+@@ -269,6 +270,35 @@
+   private static int tgReqSeen;
+   private static int tgSwReqSeen;
+   private volatile String tgPageHost;
++  // browser-tg-chan-fix21: user hypothesis TG throttles/blocks
++  // WebView clients. Test it: TG pages get desktop Chrome UA
++  // (no Mobile, no wv token) before subresources/API load.
++  private final java.util.Set<WebView> tgUaReloaded =
++      java.util.Collections.newSetFromMap(
++          new java.util.WeakHashMap<WebView, Boolean>());
++  private void applyTgDesktopUa(WebView view, String url, String where) {
++    try {
++      String host = android.net.Uri.parse(url).getHost();
++      if (!isTelegramHost(host)) return;
++      String ua = view.getSettings().getUserAgentString();
++      if (!WebViewSettingsMgr.UA_DESKTOP.equals(ua)) {
++        view.getSettings().setUserAgentString(
++            WebViewSettingsMgr.UA_DESKTOP);
++        SpiderLog.logSync("browser-tg-chan-fix21 ua-set where=" + where
++            + " host=" + host + " ua=" + WebViewSettingsMgr.UA_DESKTOP);
++        if ("page-started".equals(where) && tgUaReloaded.add(view)) {
++          SpiderLog.logSync("browser-tg-chan-fix21 ua reload host=" + host);
++          view.reload();
++        }
++      } else if ("page-started".equals(where)) {
++        SpiderLog.logSync("browser-tg-chan-fix21 ua already-desktop host="
++            + host + " ua=" + ua);
++      }
++    } catch (Throwable e) {
++      SpiderLog.logSync("browser-tg-chan-fix21 ua fail where=" + where
++          + " err=" + e);
++    }
++  }
+   private volatile boolean tgFirstLogged;
+   private static boolean isTelegramHost(String h) {
+     return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org")
+@@ -566,6 +596,7 @@
+ 
+   @Override
+   public boolean shouldOverrideUrlLoading(WebView view, String url) {
++    applyTgDesktopUa(view, url, "navigate");
+     if (interceptPluginInstall(url)) return true;
+     if (handOffNavigation(view, url)) return true;
+     return super.shouldOverrideUrlLoading(view, url);
+@@ -574,6 +605,7 @@
+   @Override
+   public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+     if (request != null && request.getUrl() != null) {
++      applyTgDesktopUa(view, request.getUrl().toString(), "navigate");
+       if (interceptPluginInstall(request.getUrl().toString())) return true;
+       if (handOffNavigation(view, request.getUrl().toString())) return true;
+     }

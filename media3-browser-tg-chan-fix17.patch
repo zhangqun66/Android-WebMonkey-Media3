@@ -1,0 +1,167 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 15:59:08.391070871 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 15:59:15.900362404 +0000
+@@ -256,13 +256,50 @@
+   //（脚本注入在 onPageFinished 里，不走这里）。
+   private static final String HEADER_X_REQUESTED_WITH = "X-Requested-With";
+   private static int tgMediaBlocked;
++  private static int tgReqSeen;
++  private static boolean isTelegramHost(String h) {
++    return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org")
++        || h.contains("telegram-cdn") || h.endsWith(".telesco.pe"));
++  }
+   private static boolean isTelegramPage(WebView view) {
+     try {
+       String u = view == null ? null : view.getUrl();
+       String h = u == null ? null : android.net.Uri.parse(u).getHost();
+-      return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org"));
++      return isTelegramHost(h);
+     } catch (Throwable ignored) { return false; }
+   }
++  // browser-tg-chan-fix17: fix12-fix16 inject/block changes never
++  // landed in tip (only .patch files were committed), so iso and
++  // media-block markers could never appear. Decisive native block:
++  // on a TG page every subresource that is media/image/video/fetch
++  // to a media host is 204'd; only main document, script, style,
++  // font and API/interface requests pass. Sniff relay paths
++  // /stream/ /hls_stream/ pass so click takeover is unchanged.
++  private static boolean isTgBlockedSubresource(android.net.Uri uri, String dest) {
++    String host = uri == null ? null : uri.getHost();
++    String path = uri == null ? null : uri.getPath();
++    String p = path == null ? "" : path.toLowerCase(java.util.Locale.US);
++    if (p.contains("/stream/") || p.contains("/hls_stream/")) return false;
++    if ("script".equals(dest) || "style".equals(dest) || "font".equals(dest)
++        || "document".equals(dest) || "iframe".equals(dest)) return false;
++    if ("video".equals(dest) || "audio".equals(dest) || "image".equals(dest)
++        || "track".equals(dest)) return true;
++    if (p.endsWith(".mp4") || p.endsWith(".webm") || p.endsWith(".mov")
++        || p.endsWith(".m4v") || p.endsWith(".mp3") || p.endsWith(".ogg")
++        || p.endsWith(".m4s") || p.endsWith(".ts") || p.endsWith(".jpg")
++        || p.endsWith(".jpeg") || p.endsWith(".png") || p.endsWith(".webp")
++        || p.endsWith(".gif") || p.endsWith(".avif")) return true;
++    if (host != null && (host.contains("telegram-cdn")
++        || host.endsWith(".telesco.pe")
++        || (host.startsWith("cdn") && host.endsWith(".telegram.org")))) return true;
++    // fetch/XHR to TG media endpoints (dest empty/empty-string):
++    // interface calls go to webk/api paths and pass; media file
++    // fetches carry file/photo/video/document markers in path.
++    if ((dest == null || dest.isEmpty() || "empty".equals(dest))
++        && (p.contains("/file/") || p.contains("/photo") || p.contains("/video")
++            || p.contains("/document") || p.contains("/media"))) return true;
++    return false;
++  }
+   private static String headerIgnoreCase(Map<String, String> headers, String name) {
+     if (headers == null) return null;
+     for (Map.Entry<String, String> e : headers.entrySet()) {
+@@ -299,16 +336,24 @@
+       // relay/sniff fetches are fetch() with empty dest and pass through,
+       // click takeover unchanged. Channel media wall stops loading
+       // unplayed streams into the renderer.
+-      if (!request.isForMainFrame() && isTelegramPage(view)) {
++      String referer = headerIgnoreCase(request.getRequestHeaders(), "Referer");
++      boolean tgPage = isTelegramPage(view) || isTelegramHost(uri.getHost())
++          || (referer != null && referer.contains("telegram.org"));
++      if (!request.isForMainFrame() && tgPage) {
+         String dest = headerIgnoreCase(request.getRequestHeaders(), "Sec-Fetch-Dest");
+-        if ("video".equals(dest) || "audio".equals(dest)) {
+-          tgMediaBlocked++;
+-          if (tgMediaBlocked == 1 || tgMediaBlocked % 20 == 0) {
+-            SpiderLog.logSync("browser-tg-chan-fix15 media-block n=" + tgMediaBlocked
+-              + " dest=" + dest + " host=" + uri.getHost());
+-          }
+-          return new WebResourceResponse("video/mp4", null, 204, "No Content",
+-            new HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
++        tgReqSeen++;
++        boolean blocked = isTgBlockedSubresource(uri, dest);
++        if (blocked) tgMediaBlocked++;
++        if (tgReqSeen <= 30 || tgReqSeen % 50 == 0) {
++          SpiderLog.logSync("browser-tg-chan-fix17 req n=" + tgReqSeen
++            + " blocked=" + blocked + " blockN=" + tgMediaBlocked
++            + " dest=" + dest + " host=" + uri.getHost()
++            + " path=" + uri.getPath());
++        }
++        if (blocked) {
++          return new WebResourceResponse("application/octet-stream", null, 204,
++            "No Content", new HashMap<String, String>(),
++            new java.io.ByteArrayInputStream(new byte[0]));
+         }
+         return null;
+       }
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java	2026-12-14 15:59:08.391131612 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmWebChromeClient.java	2026-12-14 15:59:15.900573841 +0000
+@@ -31,8 +31,8 @@
+   public boolean onConsoleMessage(ConsoleMessage msg) {
+     try {
+       String m = msg == null ? null : msg.message();
+-      if (m != null && (m.startsWith("browser-tg-") || m.startsWith("sniff-")
+-          || m.startsWith("media3"))) {
++      if (m != null && (m.contains("browser-tg-") || m.contains("sniff-")
++          || m.contains("media3") || m.contains("iso scan"))) {
+         com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(m);
+       }
+     } catch (Throwable ignored) {}
+diff -ruN a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 15:59:08.392953571 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 15:59:20.817324587 +0000
+@@ -2608,11 +2608,32 @@
+       // 多个视频同时缓冲是渲染内存大头。点击接管身份不变，
+       // 事件路径仍即时，轮询只是兜底。
+       var _pollN = 0;
++      var _isoN = 0;
+       setInterval(function () {
+         try {
++          // browser-tg-chan-fix17: fix12-fix14 iso/scan-stop never
++          // landed in tip, poll kept scanning TG channel. TG poll
++          // now stops scanning unconditionally (click events stay),
++          // iso logs before the hidden gate, first poll must write.
++          if (isTg) {
++            if (_isoN === 0 || _isoN % 4 === 0) {
++              try { console.log('browser-tg-chan-fix17 iso scan=off host='
++                + location.hostname + ' hidden=' + document.hidden
++                + ' videos=' + document.querySelectorAll('video').length
++                + ' isoN=' + _isoN); } catch (e) {}
++            }
++            _isoN++;
++            var _tvs = document.querySelectorAll('video');
++            for (var _ti = 0; _ti < _tvs.length; _ti++) {
++              if (_tvs[_ti].paused && _tvs[_ti].preload !== 'none') {
++                try { _tvs[_ti].preload = 'none';
++                  _tvs[_ti].removeAttribute('autoplay'); } catch (e) {}
++              }
++            }
++            return;
++          }
+           if (document.hidden) return;
+           _pollN++;
+-          if (isTg) tgTakeover();
+           var vs = document.querySelectorAll('video');
+           var _pre = 0;
+           for (var i = 0; i < vs.length; i++) {
+diff -ruN a/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java b/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java
+--- a/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java	2026-12-14 15:59:08.395036451 +0000
++++ b/android-studio-project/libs/webview-gm-ui/src/main/java/at/pardus/android/webview/gm/store/ui/ScriptBrowser.java	2026-12-14 15:59:20.815438311 +0000
+@@ -667,6 +667,23 @@
+       this.scriptBrowser = scriptBrowser;
+     }
+ 
++    // browser-tg-chan-fix17: this client may stay active, so TG
++    // iso console markers need bridging here too (reflection
++    // avoids a lib->app dependency on SpiderLog).
++    @Override
++    public boolean onConsoleMessage(android.webkit.ConsoleMessage msg) {
++      try {
++        String m = msg == null ? null : msg.message();
++        if (m != null && (m.contains("browser-tg-") || m.contains("sniff-")
++            || m.contains("media3") || m.contains("iso scan"))) {
++          Class<?> c = Class.forName(
++            "com.github.warren_bank.webmonkey.spider.SpiderLog");
++          c.getMethod("logSync", String.class).invoke(null, m);
++        }
++      } catch (Throwable ignored) {}
++      return true;
++    }
++
+     @Override
+     public void onProgressChanged(WebView view, int progress) {
+       if ((scriptBrowser.activity == null) || scriptBrowser.activity.isDestroyed() || scriptBrowser.activity.isFinishing()) return;

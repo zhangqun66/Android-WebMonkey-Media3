@@ -2608,11 +2608,32 @@
       // 多个视频同时缓冲是渲染内存大头。点击接管身份不变，
       // 事件路径仍即时，轮询只是兜底。
       var _pollN = 0;
+      var _isoN = 0;
       setInterval(function () {
         try {
+          // browser-tg-chan-fix17: fix12-fix14 iso/scan-stop never
+          // landed in tip, poll kept scanning TG channel. TG poll
+          // now stops scanning unconditionally (click events stay),
+          // iso logs before the hidden gate, first poll must write.
+          if (isTg) {
+            if (_isoN === 0 || _isoN % 4 === 0) {
+              try { console.log('browser-tg-chan-fix17 iso scan=off host='
+                + location.hostname + ' hidden=' + document.hidden
+                + ' videos=' + document.querySelectorAll('video').length
+                + ' isoN=' + _isoN); } catch (e) {}
+            }
+            _isoN++;
+            var _tvs = document.querySelectorAll('video');
+            for (var _ti = 0; _ti < _tvs.length; _ti++) {
+              if (_tvs[_ti].paused && _tvs[_ti].preload !== 'none') {
+                try { _tvs[_ti].preload = 'none';
+                  _tvs[_ti].removeAttribute('autoplay'); } catch (e) {}
+              }
+            }
+            return;
+          }
           if (document.hidden) return;
           _pollN++;
-          if (isTg) tgTakeover();
           var vs = document.querySelectorAll('video');
           var _pre = 0;
           for (var i = 0; i < vs.length; i++) {

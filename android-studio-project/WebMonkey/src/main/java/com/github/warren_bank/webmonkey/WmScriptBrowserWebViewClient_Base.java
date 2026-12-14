@@ -256,12 +256,49 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   //（脚本注入在 onPageFinished 里，不走这里）。
   private static final String HEADER_X_REQUESTED_WITH = "X-Requested-With";
   private static int tgMediaBlocked;
+  private static int tgReqSeen;
+  private static boolean isTelegramHost(String h) {
+    return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org")
+        || h.contains("telegram-cdn") || h.endsWith(".telesco.pe"));
+  }
   private static boolean isTelegramPage(WebView view) {
     try {
       String u = view == null ? null : view.getUrl();
       String h = u == null ? null : android.net.Uri.parse(u).getHost();
-      return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org"));
+      return isTelegramHost(h);
     } catch (Throwable ignored) { return false; }
+  }
+  // browser-tg-chan-fix17: fix12-fix16 inject/block changes never
+  // landed in tip (only .patch files were committed), so iso and
+  // media-block markers could never appear. Decisive native block:
+  // on a TG page every subresource that is media/image/video/fetch
+  // to a media host is 204'd; only main document, script, style,
+  // font and API/interface requests pass. Sniff relay paths
+  // /stream/ /hls_stream/ pass so click takeover is unchanged.
+  private static boolean isTgBlockedSubresource(android.net.Uri uri, String dest) {
+    String host = uri == null ? null : uri.getHost();
+    String path = uri == null ? null : uri.getPath();
+    String p = path == null ? "" : path.toLowerCase(java.util.Locale.US);
+    if (p.contains("/stream/") || p.contains("/hls_stream/")) return false;
+    if ("script".equals(dest) || "style".equals(dest) || "font".equals(dest)
+        || "document".equals(dest) || "iframe".equals(dest)) return false;
+    if ("video".equals(dest) || "audio".equals(dest) || "image".equals(dest)
+        || "track".equals(dest)) return true;
+    if (p.endsWith(".mp4") || p.endsWith(".webm") || p.endsWith(".mov")
+        || p.endsWith(".m4v") || p.endsWith(".mp3") || p.endsWith(".ogg")
+        || p.endsWith(".m4s") || p.endsWith(".ts") || p.endsWith(".jpg")
+        || p.endsWith(".jpeg") || p.endsWith(".png") || p.endsWith(".webp")
+        || p.endsWith(".gif") || p.endsWith(".avif")) return true;
+    if (host != null && (host.contains("telegram-cdn")
+        || host.endsWith(".telesco.pe")
+        || (host.startsWith("cdn") && host.endsWith(".telegram.org")))) return true;
+    // fetch/XHR to TG media endpoints (dest empty/empty-string):
+    // interface calls go to webk/api paths and pass; media file
+    // fetches carry file/photo/video/document markers in path.
+    if ((dest == null || dest.isEmpty() || "empty".equals(dest))
+        && (p.contains("/file/") || p.contains("/photo") || p.contains("/video")
+            || p.contains("/document") || p.contains("/media"))) return true;
+    return false;
   }
   private static String headerIgnoreCase(Map<String, String> headers, String name) {
     if (headers == null) return null;
@@ -299,16 +336,24 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       // relay/sniff fetches are fetch() with empty dest and pass through,
       // click takeover unchanged. Channel media wall stops loading
       // unplayed streams into the renderer.
-      if (!request.isForMainFrame() && isTelegramPage(view)) {
+      String referer = headerIgnoreCase(request.getRequestHeaders(), "Referer");
+      boolean tgPage = isTelegramPage(view) || isTelegramHost(uri.getHost())
+          || (referer != null && referer.contains("telegram.org"));
+      if (!request.isForMainFrame() && tgPage) {
         String dest = headerIgnoreCase(request.getRequestHeaders(), "Sec-Fetch-Dest");
-        if ("video".equals(dest) || "audio".equals(dest)) {
-          tgMediaBlocked++;
-          if (tgMediaBlocked == 1 || tgMediaBlocked % 20 == 0) {
-            SpiderLog.logSync("browser-tg-chan-fix15 media-block n=" + tgMediaBlocked
-              + " dest=" + dest + " host=" + uri.getHost());
-          }
-          return new WebResourceResponse("video/mp4", null, 204, "No Content",
-            new HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
+        tgReqSeen++;
+        boolean blocked = isTgBlockedSubresource(uri, dest);
+        if (blocked) tgMediaBlocked++;
+        if (tgReqSeen <= 30 || tgReqSeen % 50 == 0) {
+          SpiderLog.logSync("browser-tg-chan-fix17 req n=" + tgReqSeen
+            + " blocked=" + blocked + " blockN=" + tgMediaBlocked
+            + " dest=" + dest + " host=" + uri.getHost()
+            + " path=" + uri.getPath());
+        }
+        if (blocked) {
+          return new WebResourceResponse("application/octet-stream", null, 204,
+            "No Content", new HashMap<String, String>(),
+            new java.io.ByteArrayInputStream(new byte[0]));
         }
         return null;
       }

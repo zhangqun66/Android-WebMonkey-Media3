@@ -667,6 +667,23 @@ public class ScriptBrowser {
       this.scriptBrowser = scriptBrowser;
     }
 
+    // browser-tg-chan-fix17: this client may stay active, so TG
+    // iso console markers need bridging here too (reflection
+    // avoids a lib->app dependency on SpiderLog).
+    @Override
+    public boolean onConsoleMessage(android.webkit.ConsoleMessage msg) {
+      try {
+        String m = msg == null ? null : msg.message();
+        if (m != null && (m.contains("browser-tg-") || m.contains("sniff-")
+            || m.contains("media3") || m.contains("iso scan"))) {
+          Class<?> c = Class.forName(
+            "com.github.warren_bank.webmonkey.spider.SpiderLog");
+          c.getMethod("logSync", String.class).invoke(null, m);
+        }
+      } catch (Throwable ignored) {}
+      return true;
+    }
+
     @Override
     public void onProgressChanged(WebView view, int progress) {
       if ((scriptBrowser.activity == null) || scriptBrowser.activity.isDestroyed() || scriptBrowser.activity.isFinishing()) return;

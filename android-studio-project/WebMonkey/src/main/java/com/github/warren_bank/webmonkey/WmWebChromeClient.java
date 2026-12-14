@@ -31,8 +31,8 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
   public boolean onConsoleMessage(ConsoleMessage msg) {
     try {
       String m = msg == null ? null : msg.message();
-      if (m != null && (m.startsWith("browser-tg-") || m.startsWith("sniff-")
-          || m.startsWith("media3"))) {
+      if (m != null && (m.contains("browser-tg-") || m.contains("sniff-")
+          || m.contains("media3") || m.contains("iso scan"))) {
         com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(m);
       }
     } catch (Throwable ignored) {}

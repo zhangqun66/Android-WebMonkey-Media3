@@ -51,8 +51,16 @@
     android:networkSecurityConfig="@xml/network_security_config"
     android:usesCleartextTraffic="true"
     android:largeHeap="true"
+    android:hardwareAccelerated="true"
     android:allowBackup="true"
     android:supportsRtl="true">
+
+    <!-- browser-tg-chan-fix19: multiprocess renderer is default
+         API 26+ (no manifest switch exists); disable Safe Browsing
+         service load at manifest level, keep old TG login. -->
+    <meta-data
+      android:name="android.webkit.WebView.EnableSafeBrowsing"
+      android:value="false" />
 
     <activity
       android:name=".BrowserActivity"

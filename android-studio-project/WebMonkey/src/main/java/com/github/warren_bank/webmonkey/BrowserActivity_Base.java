@@ -492,6 +492,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     showBrowserView(target.scriptBrowser.getBrowser());
     WebViewSettingsMgr.setCurrentWebView(target.webView);
     try { target.webView.onResume(); } catch (Throwable ignored) {}
+    applyExclusiveRendererPolicy("switch");
     try { target.webView.requestFocus(); } catch (Throwable ignored) {}
     applyBrowserToolbarTheme(target.scriptBrowser, SpiderTheme.load(this));
     refreshNavBar(target);
@@ -1623,7 +1624,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 父类已开脚本库 + resumeTimers（进程级）；只恢复当前标签的
     // WebView，后台标签保持 onPause 状态（省电、不出声）。
     BrowserTab current = currentTab();
-    for (BrowserTab tab : tabs) applyRendererPolicy(tab.webView, "resume");
+    applyExclusiveRendererPolicy("resume");
     if (current != null) {
       try { current.webView.onResume(); } catch (Throwable ignored) {}
     }
@@ -3003,6 +3004,69 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
 
   private String getDbFilename() {
     return getString(R.string.app_name) + ".db";
+  }
+
+  // browser-tg-chan-fix19: system layer. Platform facts (checked
+  // Android/Chromium docs): multiprocess renderer is default on
+  // API 26+ 64-bit, no manifest meta-data enables it; one profile
+  // has ONE shared renderer, priority = max of attached WebViews.
+  // Separate profile would isolate TG but lose its login, so keep
+  // login and make priority exclusive: current tab IMPORTANT
+  // waived=false, background tabs WAIVED waived=true + onPause +
+  // stopLoading so they neither hold nor load the shared renderer.
+  private void applyExclusiveRendererPolicy(String where) {
+    BrowserTab current = currentTab();
+    // resumeTimers is process-wide: do it before pausing bg tabs.
+    try { if (current != null) current.webView.resumeTimers(); }
+    catch (Throwable ignored) {}
+    int bg = 0;
+    for (BrowserTab tab : tabs) {
+      try {
+        if (tab == current) {
+          tab.webView.setRendererPriorityPolicy(
+              WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        } else {
+          bg++;
+          tab.webView.setRendererPriorityPolicy(
+              WebView.RENDERER_PRIORITY_WAIVED, true);
+          try { tab.webView.stopLoading(); } catch (Throwable ignored) {}
+          try { tab.webView.onPause(); } catch (Throwable ignored) {}
+        }
+      } catch (Throwable e) {
+        SpiderLog.logSync("browser-tg-chan-fix19 policy fail where="
+            + where + " err=" + e);
+      }
+    }
+    String proc = "?", imp = "?";
+    try {
+      android.app.ActivityManager am = (android.app.ActivityManager)
+          getSystemService(android.content.Context.ACTIVITY_SERVICE);
+      java.util.List<android.app.ActivityManager.RunningAppProcessInfo> ps =
+          am.getRunningAppProcesses();
+      if (ps != null) for (android.app.ActivityManager.RunningAppProcessInfo pi : ps) {
+        if (pi.processName != null && (pi.processName.contains("sandboxed")
+            || pi.processName.contains("webview")
+            || pi.processName.equals(getPackageName()))) {
+          proc += pi.processName + ":" + pi.importance + " ";
+        }
+      }
+    } catch (Throwable ignored) {}
+    String pkg = "?";
+    try {
+      android.content.pm.PackageInfo wp = WebView.getCurrentWebViewPackage();
+      if (wp != null) pkg = wp.packageName + "/" + wp.versionName;
+    } catch (Throwable ignored) {}
+    int pri = -1; boolean waived = false;
+    try {
+      if (current != null) {
+        pri = current.webView.getRendererRequestedPriority();
+        waived = current.webView.getRendererPriorityWaivedWhenNotVisible();
+      }
+    } catch (Throwable ignored) {}
+    SpiderLog.logSync("browser-tg-chan-fix19 exclusive where=" + where
+        + " tabs=" + tabs.size() + " bgPaused=" + bg
+        + " curPriority=" + pri + " curWaived=" + waived
+        + " webviewPkg=" + pkg + " procs=" + proc);
   }
 
   // browser-tg-mem-fix3: 全标签统一渲染设置，同步日志带设置值

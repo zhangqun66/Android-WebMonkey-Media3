@@ -1,0 +1,27 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 15:34:12.600088306 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 15:34:12.637344110 +0000
+@@ -6,7 +6,10 @@
+           if (document.hidden) return;
+           _pollN++;
+           var vs = document.querySelectorAll('video');
+-          var _chan = isTg && vs.length > 3;
++          // browser-tg-chan-fix14: fix13 iso never logged on device:
++          // gate required videos>3 and first log was conditional.
++          // TG pages now stop polling scan unconditionally.
++          var _chan = isTg;
+           // browser-tg-chan-fix13 decisive isolation: channel page
+           // stops ALL injected polling scan (no tgTakeover, no
+           // watch/handoff, no img scan). Only click-event takeover
+@@ -19,8 +22,9 @@
+                 try { vs[k].preload = 'none'; vs[k].removeAttribute('autoplay'); } catch (e) {}
+               }
+             }
+-            if (_isoN % 4 === 1) {
+-              try { console.log('browser-tg-chan-fix13 iso scan=off'
++            if (_isoN === 1 || _isoN % 4 === 0) {
++              try { console.log('browser-tg-chan-fix14 iso scan=off'
++                + ' host=' + location.hostname
+                 + ' videos=' + vs.length + ' isoN=' + _isoN); } catch (e) {}
+             }
+             return;

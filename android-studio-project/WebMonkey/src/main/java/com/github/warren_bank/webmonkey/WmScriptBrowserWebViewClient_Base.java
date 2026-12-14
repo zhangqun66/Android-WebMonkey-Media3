@@ -279,7 +279,12 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   private void applyTgDesktopUa(WebView view, String url, String where) {
     try {
       String host = android.net.Uri.parse(url).getHost();
-      if (!isTelegramHost(host)) return;
+      // browser-tg-chan-fix23: desktop UA did not stop reclaim;
+      // restore normal UA/layout, keep webz entry and login.
+      if (isTelegramHost(host)) {
+        SpiderLog.logSync("browser-tg-chan-fix23 ua-restored host=" + host);
+      }
+      if (true) return;
       String ua = view.getSettings().getUserAgentString();
       if (!WebViewSettingsMgr.UA_DESKTOP.equals(ua)) {
         view.getSettings().setUserAgentString(
@@ -350,6 +355,10 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   // font and API/interface requests pass. Sniff relay paths
   // /stream/ /hls_stream/ pass so click takeover is unchanged.
   private static boolean isTgBlockedSubresource(android.net.Uri uri, String dest) {
+    // browser-tg-chan-fix23: media/SW block did not stop reclaim;
+    // restore TG images/covers/media preload. Stop-flash in-place
+    // recovery and its logs stay; system layer awaits WebView update.
+    if (true) return false;
     String host = uri == null ? null : uri.getHost();
     String path = uri == null ? null : uri.getPath();
     String p = path == null ? "" : path.toLowerCase(java.util.Locale.US);

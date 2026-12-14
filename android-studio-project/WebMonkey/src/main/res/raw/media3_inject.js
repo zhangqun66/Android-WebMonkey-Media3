@@ -2615,7 +2615,7 @@
           // landed in tip, poll kept scanning TG channel. TG poll
           // now stops scanning unconditionally (click events stay),
           // iso logs before the hidden gate, first poll must write.
-          if (isTg) {
+          if (false && isTg) { // browser-tg-chan-fix23 poll restored
             // browser-tg-chan-fix18: videos=0 yet renderer still
             // reclaimed before entering a channel, so TG poll now
             // does zero DOM work (no querySelectorAll, no preload
@@ -2631,6 +2631,11 @@
           }
           if (document.hidden) return;
           _pollN++;
+          if (isTg && _pollN === 1) {
+            try { console.log('browser-tg-chan-fix23 poll=on host='
+              + location.hostname); } catch (e) {}
+          }
+          if (isTg) tgTakeover();
           var vs = document.querySelectorAll('video');
           var _pre = 0;
           for (var i = 0; i < vs.length; i++) {

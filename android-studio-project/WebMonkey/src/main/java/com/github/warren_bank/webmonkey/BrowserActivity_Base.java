@@ -3047,6 +3047,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // (closeTab only drops the tab and saves the session list).
   private boolean tgSingleClosing;
   public void onTgPageStarted(final WebView view, String url) {
+    // browser-tg-chan-fix23: single-tab did not stop reclaim;
+    // stop auto-closing other tabs, keep them and old login.
+    SpiderLog.logSync("browser-tg-chan-fix23 tabs-kept url=" + url);
+    if (true) return;
     try {
       String host = android.net.Uri.parse(url).getHost();
       if (host == null || !(host.equals("telegram.org")

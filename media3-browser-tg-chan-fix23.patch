@@ -1,0 +1,62 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -3018,5 +3018,9 @@
+   private boolean tgSingleClosing;
+   public void onTgPageStarted(final WebView view, String url) {
++    // browser-tg-chan-fix23: single-tab did not stop reclaim;
++    // stop auto-closing other tabs, keep them and old login.
++    SpiderLog.logSync("browser-tg-chan-fix23 tabs-kept url=" + url);
++    if (true) return;
+     try {
+       String host = android.net.Uri.parse(url).getHost();
+       if (host == null || !(host.equals("telegram.org")
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -276,7 +276,12 @@
+   private void applyTgDesktopUa(WebView view, String url, String where) {
+     try {
+       String host = android.net.Uri.parse(url).getHost();
+-      if (!isTelegramHost(host)) return;
++      // browser-tg-chan-fix23: desktop UA did not stop reclaim;
++      // restore normal UA/layout, keep webz entry and login.
++      if (isTelegramHost(host)) {
++        SpiderLog.logSync("browser-tg-chan-fix23 ua-restored host=" + host);
++      }
++      if (true) return;
+       String ua = view.getSettings().getUserAgentString();
+       if (!WebViewSettingsMgr.UA_DESKTOP.equals(ua)) {
+         view.getSettings().setUserAgentString(
+@@ -310,4 +314,8 @@
+   private static boolean isTgBlockedSubresource(android.net.Uri uri, String dest) {
++    // browser-tg-chan-fix23: media/SW block did not stop reclaim;
++    // restore TG images/covers/media preload. Stop-flash in-place
++    // recovery and its logs stay; system layer awaits WebView update.
++    if (true) return false;
+     String host = uri == null ? null : uri.getHost();
+     String path = uri == null ? null : uri.getPath();
+     String p = path == null ? "" : path.toLowerCase(java.util.Locale.US);
+diff -ruN a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -2613,6 +2613,6 @@
+           // now stops scanning unconditionally (click events stay),
+           // iso logs before the hidden gate, first poll must write.
+-          if (isTg) {
++          if (false && isTg) { // browser-tg-chan-fix23 poll restored
+             // browser-tg-chan-fix18: videos=0 yet renderer still
+             // reclaimed before entering a channel, so TG poll now
+             // does zero DOM work (no querySelectorAll, no preload
+@@ -2625,6 +2625,11 @@
+           }
+           if (document.hidden) return;
+           _pollN++;
++          if (isTg && _pollN === 1) {
++            try { console.log('browser-tg-chan-fix23 poll=on host='
++              + location.hostname); } catch (e) {}
++          }
++          if (isTg) tgTakeover();
+           var vs = document.querySelectorAll('video');
+           var _pre = 0;
+           for (var i = 0; i < vs.length; i++) {

@@ -2616,20 +2616,17 @@
           // now stops scanning unconditionally (click events stay),
           // iso logs before the hidden gate, first poll must write.
           if (isTg) {
-            if (_isoN === 0 || _isoN % 4 === 0) {
-              try { console.log('browser-tg-chan-fix17 iso scan=off host='
-                + location.hostname + ' hidden=' + document.hidden
-                + ' videos=' + document.querySelectorAll('video').length
-                + ' isoN=' + _isoN); } catch (e) {}
+            // browser-tg-chan-fix18: videos=0 yet renderer still
+            // reclaimed before entering a channel, so TG poll now
+            // does zero DOM work (no querySelectorAll, no preload
+            // loop); click-event takeover stays. Native/SW block
+            // covers media preload. Log once only.
+            if (_isoN === 0) {
+              try { console.log('browser-tg-chan-fix18 iso poll=off host='
+                + location.hostname + ' hidden=' + document.hidden); }
+              catch (e) {}
             }
             _isoN++;
-            var _tvs = document.querySelectorAll('video');
-            for (var _ti = 0; _ti < _tvs.length; _ti++) {
-              if (_tvs[_ti].paused && _tvs[_ti].preload !== 'none') {
-                try { _tvs[_ti].preload = 'none';
-                  _tvs[_ti].removeAttribute('autoplay'); } catch (e) {}
-              }
-            }
             return;
           }
           if (document.hidden) return;

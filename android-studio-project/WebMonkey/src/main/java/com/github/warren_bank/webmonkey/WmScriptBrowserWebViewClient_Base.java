@@ -85,6 +85,10 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   // 注入本身包了 try/catch，失败也不影响页面。
   @Override
   public void onPageStarted(WebView view, String url, Bitmap favicon) {
+    // browser-tg-chan-fix18: record page host here (main thread);
+    // intercept runs on IO thread and must not call view.getUrl().
+    try { tgPageHost = android.net.Uri.parse(url).getHost(); }
+    catch (Throwable ignored) { tgPageHost = null; }
     applyPluginIncognitoGate(view);
     super.onPageStarted(view, url, favicon);
     // 浏览器嗅探列表：进新页就清空本标签的，列表里只留当前页抓到的
@@ -257,16 +261,49 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   private static final String HEADER_X_REQUESTED_WITH = "X-Requested-With";
   private static int tgMediaBlocked;
   private static int tgReqSeen;
+  private static int tgSwReqSeen;
+  private volatile String tgPageHost;
   private static boolean isTelegramHost(String h) {
     return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org")
         || h.contains("telegram-cdn") || h.endsWith(".telesco.pe"));
   }
-  private static boolean isTelegramPage(WebView view) {
+  private boolean isTelegramPage() {
+    // browser-tg-chan-fix18: was view.getUrl() on the IO thread,
+    // which throws off the UI thread; the outer catch swallowed
+    // it and every TG request returned null before the req log.
+    return isTelegramHost(tgPageHost);
+  }
+  // browser-tg-chan-fix18: TG media mostly goes through its
+  // service worker, which bypasses WebViewClient entirely.
+  // BrowserActivity installs this via ServiceWorkerController.
+  public static WebResourceResponse interceptServiceWorker(
+      WebResourceRequest request) {
     try {
-      String u = view == null ? null : view.getUrl();
-      String h = u == null ? null : android.net.Uri.parse(u).getHost();
-      return isTelegramHost(h);
-    } catch (Throwable ignored) { return false; }
+      if (request == null || request.getUrl() == null) return null;
+      android.net.Uri uri = request.getUrl();
+      String referer = headerIgnoreCase(
+          request.getRequestHeaders(), "Referer");
+      boolean tg = isTelegramHost(uri.getHost())
+          || (referer != null && referer.contains("telegram.org"));
+      if (!tg) return null;
+      String dest = headerIgnoreCase(
+          request.getRequestHeaders(), "Sec-Fetch-Dest");
+      tgSwReqSeen++;
+      boolean blocked = isTgBlockedSubresource(uri, dest);
+      if (blocked) tgMediaBlocked++;
+      if (tgSwReqSeen <= 30 || tgSwReqSeen % 50 == 0) {
+        SpiderLog.logSync("browser-tg-chan-fix18 sw-req n=" + tgSwReqSeen
+          + " blocked=" + blocked + " blockN=" + tgMediaBlocked
+          + " dest=" + dest + " host=" + uri.getHost()
+          + " path=" + uri.getPath());
+      }
+      if (blocked) {
+        return new WebResourceResponse("application/octet-stream", null,
+          204, "No Content", new HashMap<String, String>(),
+          new java.io.ByteArrayInputStream(new byte[0]));
+      }
+    } catch (Throwable ignored) {}
+    return null;
   }
   // browser-tg-chan-fix17: fix12-fix16 inject/block changes never
   // landed in tip (only .patch files were committed), so iso and
@@ -320,6 +357,15 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     }
     try {
       if (request == null) return null;
+      // browser-tg-chan-fix18: first request through the active
+      // client must log, before any gate, proving the chain runs.
+      if (tgReqSeen == 0 && request.getUrl() != null) {
+        SpiderLog.logSync("browser-tg-chan-fix18 req-first host="
+          + request.getUrl().getHost()
+          + " main=" + request.isForMainFrame()
+          + " method=" + request.getMethod()
+          + " pageHost=" + tgPageHost);
+      }
       if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
       android.net.Uri uri = request.getUrl();
       if (uri == null) return null;
@@ -337,7 +383,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       // click takeover unchanged. Channel media wall stops loading
       // unplayed streams into the renderer.
       String referer = headerIgnoreCase(request.getRequestHeaders(), "Referer");
-      boolean tgPage = isTelegramPage(view) || isTelegramHost(uri.getHost())
+      boolean tgPage = isTelegramPage() || isTelegramHost(uri.getHost())
           || (referer != null && referer.contains("telegram.org"));
       if (!request.isForMainFrame() && tgPage) {
         String dest = headerIgnoreCase(request.getRequestHeaders(), "Sec-Fetch-Dest");
@@ -345,7 +391,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
         boolean blocked = isTgBlockedSubresource(uri, dest);
         if (blocked) tgMediaBlocked++;
         if (tgReqSeen <= 30 || tgReqSeen % 50 == 0) {
-          SpiderLog.logSync("browser-tg-chan-fix17 req n=" + tgReqSeen
+          SpiderLog.logSync("browser-tg-chan-fix18 req n=" + tgReqSeen
             + " blocked=" + blocked + " blockN=" + tgMediaBlocked
             + " dest=" + dest + " host=" + uri.getHost()
             + " path=" + uri.getPath());

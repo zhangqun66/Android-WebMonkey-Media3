@@ -3035,11 +3035,35 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     }
   }
 
+  // browser-tg-chan-fix18: TG service-worker requests bypass
+  // WebViewClient; route them through the same TG media block.
+  // Static guard: install once per process.
+  private static boolean tgSwInstalled;
+  protected void installTgServiceWorkerBlock() {
+    if (tgSwInstalled) return;
+    tgSwInstalled = true;
+    try {
+      android.webkit.ServiceWorkerController.getInstance()
+        .setServiceWorkerClient(new android.webkit.ServiceWorkerClient() {
+          @Override
+          public android.webkit.WebResourceResponse shouldInterceptRequest(
+              android.webkit.WebResourceRequest request) {
+            return WmScriptBrowserWebViewClient_Base
+                .interceptServiceWorker(request);
+          }
+        });
+      SpiderLog.logSync("browser-tg-chan-fix18 sw-client installed");
+    } catch (Throwable e) {
+      SpiderLog.logSync("browser-tg-chan-fix18 sw-client fail err=" + e);
+    }
+  }
+
   protected void customizeWebView(WebViewGm webViewGm) {
     try {
       WebViewClientGm webViewClient = (WebViewClientGm) new WmScriptBrowserWebViewClient_Base(BrowserActivity_Base.this, webViewGm);
 
       webViewGm.setWebViewClient(webViewClient);
+      installTgServiceWorkerBlock();
       // browser-tg-mem-fix2: 渲染进程优先级设为重要且不可见时
       // 不降级。默认策略下 TG 重页面渲染进程每约 11 秒被系统
       // 回收（didCrash=false、应用堆仅 5-9MB），恢复后又回收

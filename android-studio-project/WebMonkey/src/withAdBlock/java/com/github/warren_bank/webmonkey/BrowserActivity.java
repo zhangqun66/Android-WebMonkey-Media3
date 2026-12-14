@@ -12,6 +12,7 @@ public class BrowserActivity extends BrowserActivity_Base {
       WebViewClientGm webViewClient = (WebViewClientGm) new WmScriptBrowserWebViewClient_AdBlock(BrowserActivity.this, webViewGm);
 
       webViewGm.setWebViewClient(webViewClient);
+      installTgServiceWorkerBlock(); // browser-tg-chan-fix18
     }
     catch(Exception e) {}
   }

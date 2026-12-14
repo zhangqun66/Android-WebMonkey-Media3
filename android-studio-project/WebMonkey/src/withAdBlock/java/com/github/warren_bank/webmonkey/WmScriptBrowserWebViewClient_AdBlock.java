@@ -37,6 +37,7 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
   // 当前页面主机（onPageStarted 在主线程记，拦截判定在后台线程
   // 读；不在后台线程调 view.getUrl()，WebView 方法要求主线程）。
   private volatile String pageHost;
+  private volatile boolean tgAdFirstLogged;
   private SharedPreferences.OnSharedPreferenceChangeListener prefsChangeListener;
 
   public WmScriptBrowserWebViewClient_AdBlock(Context context, WebViewGm webView) throws Exception {
@@ -100,6 +101,17 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
 
   @Override
   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+    // browser-tg-chan-fix18: this AdBlock client is the active one
+    // in the withAdBlock flavor; first entry must log.
+    if (!tgAdFirstLogged && request != null && request.getUrl() != null) {
+      tgAdFirstLogged = true;
+      try {
+        com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(
+          "browser-tg-chan-fix18 adblock-req-first host="
+          + request.getUrl().getHost()
+          + " main=" + request.isForMainFrame());
+      } catch (Throwable ignored) {}
+    }
     if (request != null && !request.isForMainFrame()
             && request.getUrl() != null) {
       String url = request.getUrl().toString();

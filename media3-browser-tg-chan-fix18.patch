@@ -1,0 +1,215 @@
+diff -ruN tg18a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java tg18b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+--- tg18a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-14 16:04:41.771046912 +0000
++++ tg18b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-14 16:04:51.717087682 +0000
+@@ -3035,11 +3035,35 @@
+     }
+   }
+ 
++  // browser-tg-chan-fix18: TG service-worker requests bypass
++  // WebViewClient; route them through the same TG media block.
++  // Static guard: install once per process.
++  private static boolean tgSwInstalled;
++  protected void installTgServiceWorkerBlock() {
++    if (tgSwInstalled) return;
++    tgSwInstalled = true;
++    try {
++      android.webkit.ServiceWorkerController.getInstance()
++        .setServiceWorkerClient(new android.webkit.ServiceWorkerClient() {
++          @Override
++          public android.webkit.WebResourceResponse shouldInterceptRequest(
++              android.webkit.WebResourceRequest request) {
++            return WmScriptBrowserWebViewClient_Base
++                .interceptServiceWorker(request);
++          }
++        });
++      SpiderLog.logSync("browser-tg-chan-fix18 sw-client installed");
++    } catch (Throwable e) {
++      SpiderLog.logSync("browser-tg-chan-fix18 sw-client fail err=" + e);
++    }
++  }
++
+   protected void customizeWebView(WebViewGm webViewGm) {
+     try {
+       WebViewClientGm webViewClient = (WebViewClientGm) new WmScriptBrowserWebViewClient_Base(BrowserActivity_Base.this, webViewGm);
+ 
+       webViewGm.setWebViewClient(webViewClient);
++      installTgServiceWorkerBlock();
+       // browser-tg-mem-fix2: 渲染进程优先级设为重要且不可见时
+       // 不降级。默认策略下 TG 重页面渲染进程每约 11 秒被系统
+       // 回收（didCrash=false、应用堆仅 5-9MB），恢复后又回收
+diff -ruN tg18a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java tg18b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- tg18a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 16:04:41.770025151 +0000
++++ tg18b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 16:04:51.711717166 +0000
+@@ -85,6 +85,10 @@
+   // 注入本身包了 try/catch，失败也不影响页面。
+   @Override
+   public void onPageStarted(WebView view, String url, Bitmap favicon) {
++    // browser-tg-chan-fix18: record page host here (main thread);
++    // intercept runs on IO thread and must not call view.getUrl().
++    try { tgPageHost = android.net.Uri.parse(url).getHost(); }
++    catch (Throwable ignored) { tgPageHost = null; }
+     applyPluginIncognitoGate(view);
+     super.onPageStarted(view, url, favicon);
+     // 浏览器嗅探列表：进新页就清空本标签的，列表里只留当前页抓到的
+@@ -257,16 +261,49 @@
+   private static final String HEADER_X_REQUESTED_WITH = "X-Requested-With";
+   private static int tgMediaBlocked;
+   private static int tgReqSeen;
++  private static int tgSwReqSeen;
++  private volatile String tgPageHost;
+   private static boolean isTelegramHost(String h) {
+     return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org")
+         || h.contains("telegram-cdn") || h.endsWith(".telesco.pe"));
+   }
+-  private static boolean isTelegramPage(WebView view) {
++  private boolean isTelegramPage() {
++    // browser-tg-chan-fix18: was view.getUrl() on the IO thread,
++    // which throws off the UI thread; the outer catch swallowed
++    // it and every TG request returned null before the req log.
++    return isTelegramHost(tgPageHost);
++  }
++  // browser-tg-chan-fix18: TG media mostly goes through its
++  // service worker, which bypasses WebViewClient entirely.
++  // BrowserActivity installs this via ServiceWorkerController.
++  public static WebResourceResponse interceptServiceWorker(
++      WebResourceRequest request) {
+     try {
+-      String u = view == null ? null : view.getUrl();
+-      String h = u == null ? null : android.net.Uri.parse(u).getHost();
+-      return isTelegramHost(h);
+-    } catch (Throwable ignored) { return false; }
++      if (request == null || request.getUrl() == null) return null;
++      android.net.Uri uri = request.getUrl();
++      String referer = headerIgnoreCase(
++          request.getRequestHeaders(), "Referer");
++      boolean tg = isTelegramHost(uri.getHost())
++          || (referer != null && referer.contains("telegram.org"));
++      if (!tg) return null;
++      String dest = headerIgnoreCase(
++          request.getRequestHeaders(), "Sec-Fetch-Dest");
++      tgSwReqSeen++;
++      boolean blocked = isTgBlockedSubresource(uri, dest);
++      if (blocked) tgMediaBlocked++;
++      if (tgSwReqSeen <= 30 || tgSwReqSeen % 50 == 0) {
++        SpiderLog.logSync("browser-tg-chan-fix18 sw-req n=" + tgSwReqSeen
++          + " blocked=" + blocked + " blockN=" + tgMediaBlocked
++          + " dest=" + dest + " host=" + uri.getHost()
++          + " path=" + uri.getPath());
++      }
++      if (blocked) {
++        return new WebResourceResponse("application/octet-stream", null,
++          204, "No Content", new HashMap<String, String>(),
++          new java.io.ByteArrayInputStream(new byte[0]));
++      }
++    } catch (Throwable ignored) {}
++    return null;
+   }
+   // browser-tg-chan-fix17: fix12-fix16 inject/block changes never
+   // landed in tip (only .patch files were committed), so iso and
+@@ -320,6 +357,15 @@
+     }
+     try {
+       if (request == null) return null;
++      // browser-tg-chan-fix18: first request through the active
++      // client must log, before any gate, proving the chain runs.
++      if (tgReqSeen == 0 && request.getUrl() != null) {
++        SpiderLog.logSync("browser-tg-chan-fix18 req-first host="
++          + request.getUrl().getHost()
++          + " main=" + request.isForMainFrame()
++          + " method=" + request.getMethod()
++          + " pageHost=" + tgPageHost);
++      }
+       if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
+       android.net.Uri uri = request.getUrl();
+       if (uri == null) return null;
+@@ -337,7 +383,7 @@
+       // click takeover unchanged. Channel media wall stops loading
+       // unplayed streams into the renderer.
+       String referer = headerIgnoreCase(request.getRequestHeaders(), "Referer");
+-      boolean tgPage = isTelegramPage(view) || isTelegramHost(uri.getHost())
++      boolean tgPage = isTelegramPage() || isTelegramHost(uri.getHost())
+           || (referer != null && referer.contains("telegram.org"));
+       if (!request.isForMainFrame() && tgPage) {
+         String dest = headerIgnoreCase(request.getRequestHeaders(), "Sec-Fetch-Dest");
+@@ -345,7 +391,7 @@
+         boolean blocked = isTgBlockedSubresource(uri, dest);
+         if (blocked) tgMediaBlocked++;
+         if (tgReqSeen <= 30 || tgReqSeen % 50 == 0) {
+-          SpiderLog.logSync("browser-tg-chan-fix17 req n=" + tgReqSeen
++          SpiderLog.logSync("browser-tg-chan-fix18 req n=" + tgReqSeen
+             + " blocked=" + blocked + " blockN=" + tgMediaBlocked
+             + " dest=" + dest + " host=" + uri.getHost()
+             + " path=" + uri.getPath());
+diff -ruN tg18a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js tg18b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- tg18a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 16:04:41.772178567 +0000
++++ tg18b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 16:04:51.718068180 +0000
+@@ -2616,20 +2616,17 @@
+           // now stops scanning unconditionally (click events stay),
+           // iso logs before the hidden gate, first poll must write.
+           if (isTg) {
+-            if (_isoN === 0 || _isoN % 4 === 0) {
+-              try { console.log('browser-tg-chan-fix17 iso scan=off host='
+-                + location.hostname + ' hidden=' + document.hidden
+-                + ' videos=' + document.querySelectorAll('video').length
+-                + ' isoN=' + _isoN); } catch (e) {}
++            // browser-tg-chan-fix18: videos=0 yet renderer still
++            // reclaimed before entering a channel, so TG poll now
++            // does zero DOM work (no querySelectorAll, no preload
++            // loop); click-event takeover stays. Native/SW block
++            // covers media preload. Log once only.
++            if (_isoN === 0) {
++              try { console.log('browser-tg-chan-fix18 iso poll=off host='
++                + location.hostname + ' hidden=' + document.hidden); }
++              catch (e) {}
+             }
+             _isoN++;
+-            var _tvs = document.querySelectorAll('video');
+-            for (var _ti = 0; _ti < _tvs.length; _ti++) {
+-              if (_tvs[_ti].paused && _tvs[_ti].preload !== 'none') {
+-                try { _tvs[_ti].preload = 'none';
+-                  _tvs[_ti].removeAttribute('autoplay'); } catch (e) {}
+-              }
+-            }
+             return;
+           }
+           if (document.hidden) return;
+diff -ruN tg18a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/BrowserActivity.java tg18b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/BrowserActivity.java
+--- tg18a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/BrowserActivity.java	2026-12-14 16:04:56.593396915 +0000
++++ tg18b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/BrowserActivity.java	2026-12-14 16:04:56.593601041 +0000
+@@ -12,6 +12,7 @@
+       WebViewClientGm webViewClient = (WebViewClientGm) new WmScriptBrowserWebViewClient_AdBlock(BrowserActivity.this, webViewGm);
+ 
+       webViewGm.setWebViewClient(webViewClient);
++      installTgServiceWorkerBlock(); // browser-tg-chan-fix18
+     }
+     catch(Exception e) {}
+   }
+diff -ruN tg18a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java tg18b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java
+--- tg18a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java	2026-12-14 16:04:41.770627954 +0000
++++ tg18b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java	2026-12-14 16:04:51.711928173 +0000
+@@ -37,6 +37,7 @@
+   // 当前页面主机（onPageStarted 在主线程记，拦截判定在后台线程
+   // 读；不在后台线程调 view.getUrl()，WebView 方法要求主线程）。
+   private volatile String pageHost;
++  private volatile boolean tgAdFirstLogged;
+   private SharedPreferences.OnSharedPreferenceChangeListener prefsChangeListener;
+ 
+   public WmScriptBrowserWebViewClient_AdBlock(Context context, WebViewGm webView) throws Exception {
+@@ -100,6 +101,17 @@
+ 
+   @Override
+   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
++    // browser-tg-chan-fix18: this AdBlock client is the active one
++    // in the withAdBlock flavor; first entry must log.
++    if (!tgAdFirstLogged && request != null && request.getUrl() != null) {
++      tgAdFirstLogged = true;
++      try {
++        com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(
++          "browser-tg-chan-fix18 adblock-req-first host="
++          + request.getUrl().getHost()
++          + " main=" + request.isForMainFrame());
++      } catch (Throwable ignored) {}
++    }
+     if (request != null && !request.isForMainFrame()
+             && request.getUrl() != null) {
+       String url = request.getUrl().toString();

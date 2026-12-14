@@ -1,0 +1,80 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 21:13:57.975887480 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 21:14:06.528427328 +0000
+@@ -318,6 +318,13 @@
+   // browser-tg-chan-fix18: TG media mostly goes through its
+   // service worker, which bypasses WebViewClient entirely.
+   // BrowserActivity installs this via ServiceWorkerController.
++  // browser-tg-worker-fix26: animation workers only; crypto/index
++  // workers kept so TG login/session still work.
++  private static boolean isTgAnimWorker(android.net.Uri uri) {
++    if (uri == null || !isTelegramHost(uri.getHost())) return false;
++    String p = uri.getPath() == null ? "" : uri.getPath();
++    return p.contains("compositor.worker") || p.contains("tlottie.worker");
++  }
+   private static boolean isTgSwScript(android.net.Uri uri) {
+     if (uri == null || !isTelegramHost(uri.getHost())) return false;
+     String p = uri.getPath() == null ? "" : uri.getPath();
+@@ -345,6 +352,14 @@
+           404, "Not Found", new HashMap<String, String>(),
+           new java.io.ByteArrayInputStream(new byte[0]));
+       }
++      if (isTgAnimWorker(uri)) {
++        SpiderLog.logSync("browser-tg-worker-fix26 worker-disabled"
++          + " where=sw-client host=" + uri.getHost()
++          + " path=" + uri.getPath());
++        return new WebResourceResponse("application/javascript", null,
++          404, "Not Found", new HashMap<String, String>(),
++          new java.io.ByteArrayInputStream(new byte[0]));
++      }
+       String dest = headerIgnoreCase(
+           request.getRequestHeaders(), "Sec-Fetch-Dest");
+       tgSwReqSeen++;
+@@ -446,6 +461,14 @@
+           + " where=client host=" + request.getUrl().getHost()
+           + " path=" + request.getUrl().getPath());
+         return new WebResourceResponse("application/javascript", null,
++          404, "Not Found", new HashMap<String, String>(),
++          new java.io.ByteArrayInputStream(new byte[0]));
++      }
++      if (request.getUrl() != null && isTgAnimWorker(request.getUrl())) {
++        SpiderLog.logSync("browser-tg-worker-fix26 worker-disabled"
++          + " where=client host=" + request.getUrl().getHost()
++          + " path=" + request.getUrl().getPath());
++        return new WebResourceResponse("application/javascript", null,
+           404, "Not Found", new HashMap<String, String>(),
+           new java.io.ByteArrayInputStream(new byte[0]));
+       }
+diff -ruN a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 21:14:00.231550761 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 21:14:06.530906734 +0000
+@@ -21,6 +21,29 @@
+         }
+       }
+     } catch (e) {}
++    // browser-tg-worker-fix26: kill TG animation (CSS + compositor/
++    // tlottie workers); crypto/index workers and click sniff kept.
++    try {
++      if (/(^|\.)telegram\.org$/i.test(location.hostname || '')) {
++        var stl = document.createElement('style');
++        stl.textContent = '*{animation:none!important;transition:none!important}';
++        (document.head || document.documentElement).appendChild(stl);
++        if (window.Worker && !window.__wmWorkerOff) {
++          window.__wmWorkerOff = true;
++          var OrigWorker = window.Worker;
++          window.Worker = function (url, opts) {
++            if (/compositor\.worker|tlottie\.worker/.test(String(url))) {
++              console.log('browser-tg-worker-fix26 worker-disabled url=' + url);
++              throw new Error('worker-disabled');
++            }
++            return new OrigWorker(url, opts);
++          };
++          window.Worker.prototype = OrigWorker.prototype;
++        }
++        console.log('browser-tg-worker-fix26 worker-disabled armed host='
++          + location.hostname);
++      }
++    } catch (e) {}
+     if (!api) return;
+ 
+     var st = { net: [], last: '', lastTs: 0, gestureAt: 0, tries: {}, auto: false, enabled: true };

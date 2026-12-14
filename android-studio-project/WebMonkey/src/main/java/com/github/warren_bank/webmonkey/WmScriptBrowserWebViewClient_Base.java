@@ -318,6 +318,13 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   // browser-tg-chan-fix18: TG media mostly goes through its
   // service worker, which bypasses WebViewClient entirely.
   // BrowserActivity installs this via ServiceWorkerController.
+  // browser-tg-worker-fix26: animation workers only; crypto/index
+  // workers kept so TG login/session still work.
+  private static boolean isTgAnimWorker(android.net.Uri uri) {
+    if (uri == null || !isTelegramHost(uri.getHost())) return false;
+    String p = uri.getPath() == null ? "" : uri.getPath();
+    return p.contains("compositor.worker") || p.contains("tlottie.worker");
+  }
   private static boolean isTgSwScript(android.net.Uri uri) {
     if (uri == null || !isTelegramHost(uri.getHost())) return false;
     String p = uri.getPath() == null ? "" : uri.getPath();
@@ -339,6 +346,14 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       // here, where log already proved /sw-*.js requests pass.
       if (isTgSwScript(uri)) {
         SpiderLog.logSync("browser-tg-sw-disable-fix25 sw-disabled"
+          + " where=sw-client host=" + uri.getHost()
+          + " path=" + uri.getPath());
+        return new WebResourceResponse("application/javascript", null,
+          404, "Not Found", new HashMap<String, String>(),
+          new java.io.ByteArrayInputStream(new byte[0]));
+      }
+      if (isTgAnimWorker(uri)) {
+        SpiderLog.logSync("browser-tg-worker-fix26 worker-disabled"
           + " where=sw-client host=" + uri.getHost()
           + " path=" + uri.getPath());
         return new WebResourceResponse("application/javascript", null,
@@ -443,6 +458,14 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       }
       if (request.getUrl() != null && isTgSwScript(request.getUrl())) {
         SpiderLog.logSync("browser-tg-sw-disable-fix25 sw-disabled"
+          + " where=client host=" + request.getUrl().getHost()
+          + " path=" + request.getUrl().getPath());
+        return new WebResourceResponse("application/javascript", null,
+          404, "Not Found", new HashMap<String, String>(),
+          new java.io.ByteArrayInputStream(new byte[0]));
+      }
+      if (request.getUrl() != null && isTgAnimWorker(request.getUrl())) {
+        SpiderLog.logSync("browser-tg-worker-fix26 worker-disabled"
           + " where=client host=" + request.getUrl().getHost()
           + " path=" + request.getUrl().getPath());
         return new WebResourceResponse("application/javascript", null,

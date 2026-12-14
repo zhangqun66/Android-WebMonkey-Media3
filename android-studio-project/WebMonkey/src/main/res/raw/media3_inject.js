@@ -21,6 +21,29 @@
         }
       }
     } catch (e) {}
+    // browser-tg-worker-fix26: kill TG animation (CSS + compositor/
+    // tlottie workers); crypto/index workers and click sniff kept.
+    try {
+      if (/(^|\.)telegram\.org$/i.test(location.hostname || '')) {
+        var stl = document.createElement('style');
+        stl.textContent = '*{animation:none!important;transition:none!important}';
+        (document.head || document.documentElement).appendChild(stl);
+        if (window.Worker && !window.__wmWorkerOff) {
+          window.__wmWorkerOff = true;
+          var OrigWorker = window.Worker;
+          window.Worker = function (url, opts) {
+            if (/compositor\.worker|tlottie\.worker/.test(String(url))) {
+              console.log('browser-tg-worker-fix26 worker-disabled url=' + url);
+              throw new Error('worker-disabled');
+            }
+            return new OrigWorker(url, opts);
+          };
+          window.Worker.prototype = OrigWorker.prototype;
+        }
+        console.log('browser-tg-worker-fix26 worker-disabled armed host='
+          + location.hostname);
+      }
+    } catch (e) {}
     if (!api) return;
 
     var st = { net: [], last: '', lastTs: 0, gestureAt: 0, tries: {}, auto: false, enabled: true };

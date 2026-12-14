@@ -1,0 +1,47 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 01:49:40.455965609 +0000
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js	2026-12-14 01:49:40.456201383 +0000
+@@ -1,21 +1,39 @@
+       var _pollN = 0;
++      var _chanSkip = 0;
+       setInterval(function () {
+         try {
+           if (document.hidden) return;
+           _pollN++;
+-          if (isTg) tgTakeover();
++          // browser-tg-chan-fix12: 列表页稳定、进频道才回收，频道
++          // 媒体墙负担大。频道多视频时隔次跳过全量扫描（有效
++          // 5s），点击接管走事件路径不受影响；未播视频 preload
++          // none 保留并核生效数；图片懒加载限扫描 60 张。
+           var vs = document.querySelectorAll('video');
+-          var _pre = 0;
++          var _chan = isTg && vs.length > 3;
++          if (_chan && (_pollN % 2 === 0)) { _chanSkip++; return; }
++          if (isTg) tgTakeover();
++          var _pre = 0, _preOk = 0, _img = 0;
+           for (var i = 0; i < vs.length; i++) {
+             var v = vs[i];
+             if (isTg && v.paused && v.preload !== 'none') {
+               try { v.preload = 'none'; v.removeAttribute('autoplay'); _pre++; } catch (e) {}
+             }
++            if (isTg && v.paused && v.preload === 'none') _preOk++;
+             if (!v.paused || (isTg && v.clientWidth >= 300)) { watch(v); handoff(v); }
+           }
++          if (_chan) {
++            var ims = document.querySelectorAll('img');
++            for (var j = 0; j < ims.length && j < 60; j++) {
++              if (ims[j].loading !== 'lazy') {
++                try { ims[j].loading = 'lazy'; ims[j].decoding = 'async'; _img++; } catch (e) {}
++              }
++            }
++          }
+           if (_pollN % 12 === 0) {
+-            try { console.log('browser-tg-mem-fix2 poll n=' + _pollN
+-              + ' videos=' + vs.length + ' preloadNone=' + _pre); } catch (e) {}
++            try { console.log('browser-tg-chan-fix12 poll n=' + _pollN
++              + ' chan=' + _chan + ' skip=' + _chanSkip
++              + ' videos=' + vs.length + ' preloadNone=' + _pre
++              + ' preloadOk=' + _preOk + ' imgLazy=' + _img); } catch (e) {}
+           }
+         } catch (e) {}
+       }, 2500);

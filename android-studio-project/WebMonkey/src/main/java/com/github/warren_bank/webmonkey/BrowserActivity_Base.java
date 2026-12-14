@@ -888,8 +888,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             return;
           }
           renderRecoverScheduled = true;
+          // browser-tg-chan-fix21: the seconds shown are our own
+          // recovery backoff (3/10/30/60 by repeat count), not a
+          // TG-imposed wait. Say so in toast and log.
+          SpiderLog.logSync("browser-tg-chan-fix21 backoff count="
+              + renderCrashCount + " delayMs=" + delayMs
+              + " host=" + host + " note=recovery-backoff-not-tg-timer");
           Toast.makeText(BrowserActivity_Base.this,
-              "页面渲染回收，" + (delayMs / 1000) + "秒后恢复",
+              "页面渲染回收，" + (delayMs / 1000)
+                  + "秒后恢复（恢复退避）",
               Toast.LENGTH_LONG).show();
           new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override
@@ -2007,6 +2014,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     try {
           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
+          // browser-tg-chan-fix21: webz contrast entry for the TG
+          // blocking hypothesis (webk vs webz same account/host
+          // family). Programmatic item, no new resource id.
+          try {
+            popup.getMenu().add(0, 902101, 1,
+                "TG webz 对照入口（封控验证）");
+          } catch (Throwable ignored) {}
           SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
           // sniff-entry-fix1: 一级菜单顶部嗅探项带本页已嗅探数量，第一眼可见
           try {
@@ -2064,6 +2078,18 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
               int id = item.getItemId();
+              if (id == 902101) {
+                SpiderLog.logSync("browser-tg-chan-fix21 webz open"
+                    + " url=https://web.telegram.org/a/");
+                try {
+                  BrowserTab cur = currentTab();
+                  if (cur != null) {
+                    cur.scriptBrowser.loadUrl(
+                        "https://web.telegram.org/a/");
+                  }
+                } catch (Throwable ignored) {}
+                return true;
+              }
               if (id == R.id.menu_back_page || id == R.id.menu_back_privacy
                       || id == R.id.menu_back_display || id == R.id.menu_back_tools) {
                 SpiderLog.log("browser-menu-fix2 submenu back to main");
@@ -3014,7 +3040,50 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // login and make priority exclusive: current tab IMPORTANT
   // waived=false, background tabs WAIVED waived=true + onPause +
   // stopLoading so they neither hold nor load the shared renderer.
+  // browser-tg-chan-fix20: exclusive priority (fix19) still
+  // reclaimed with 3-4 tabs sharing one renderer. Entering TG
+  // now closes/destroys every other tab WebView, leaving TG as
+  // the only tab. History/bookmarks/cookies/login untouched
+  // (closeTab only drops the tab and saves the session list).
+  private boolean tgSingleClosing;
+  public void onTgPageStarted(final WebView view, String url) {
+    try {
+      String host = android.net.Uri.parse(url).getHost();
+      if (host == null || !(host.equals("telegram.org")
+          || host.endsWith(".telegram.org"))) return;
+    } catch (Throwable ignored) { return; }
+    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+      @Override public void run() {
+        if (isCurrentTabWebView(view)) closeOtherTabsForTg("page-started");
+      }
+    }, 500);
+  }
+  private void closeOtherTabsForTg(String where) {
+    if (tgSingleClosing) return;
+    BrowserTab current = currentTab();
+    if (current == null || tabs.size() <= 1) return;
+    String url = currentUrl();
+    String host = null;
+    try { host = android.net.Uri.parse(url).getHost(); }
+    catch (Throwable ignored) {}
+    if (host == null || !(host.equals("telegram.org")
+        || host.endsWith(".telegram.org"))) return;
+    int before = tabs.size();
+    java.util.List<BrowserTab> others =
+        new java.util.ArrayList<BrowserTab>();
+    for (BrowserTab tab : tabs) if (tab != current) others.add(tab);
+    tgSingleClosing = true;
+    try {
+      for (BrowserTab tab : others) {
+        if (tabs.contains(tab)) closeTab(tab);
+      }
+    } finally { tgSingleClosing = false; }
+    SpiderLog.logSync("browser-tg-chan-fix20 tg-single where=" + where
+        + " host=" + host + " tabsBefore=" + before
+        + " tabs=" + tabs.size() + " closed=" + others.size());
+  }
   private void applyExclusiveRendererPolicy(String where) {
+    closeOtherTabsForTg(where);
     BrowserTab current = currentTab();
     // resumeTimers is process-wide: do it before pausing bg tabs.
     try { if (current != null) current.webView.resumeTimers(); }

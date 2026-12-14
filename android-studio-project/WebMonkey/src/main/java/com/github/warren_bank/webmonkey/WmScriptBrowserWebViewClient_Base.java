@@ -90,6 +90,13 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     try { tgPageHost = android.net.Uri.parse(url).getHost(); }
     catch (Throwable ignored) { tgPageHost = null; }
     applyPluginIncognitoGate(view);
+    applyTgDesktopUa(view, url, "page-started");
+    // browser-tg-chan-fix20: entering TG closes other tabs.
+    try {
+      if (context instanceof BrowserActivity_Base) {
+        ((BrowserActivity_Base) context).onTgPageStarted(view, url);
+      }
+    } catch (Throwable ignored) {}
     super.onPageStarted(view, url, favicon);
     // 浏览器嗅探列表：进新页就清空本标签的，列表里只留当前页抓到的
     // 地址（按 WebView 分键，后台标签进新页不会清掉当前标签的列表）。
@@ -263,6 +270,36 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   private static int tgReqSeen;
   private static int tgSwReqSeen;
   private volatile String tgPageHost;
+  // browser-tg-chan-fix21: user hypothesis TG throttles/blocks
+  // WebView clients. Test it: TG pages get desktop Chrome UA
+  // (no Mobile, no wv token) before subresources/API load.
+  private final java.util.Set<WebView> tgUaReloaded =
+      java.util.Collections.newSetFromMap(
+          new java.util.WeakHashMap<WebView, Boolean>());
+  private void applyTgDesktopUa(WebView view, String url, String where) {
+    try {
+      String host = android.net.Uri.parse(url).getHost();
+      if (!isTelegramHost(host)) return;
+      String ua = view.getSettings().getUserAgentString();
+      if (!WebViewSettingsMgr.UA_DESKTOP.equals(ua)) {
+        view.getSettings().setUserAgentString(
+            WebViewSettingsMgr.UA_DESKTOP);
+        SpiderLog.logSync("browser-tg-chan-fix21 ua-set where=" + where
+            + " host=" + host + " ua=" + WebViewSettingsMgr.UA_DESKTOP);
+        if ("page-started".equals(where) && tgUaReloaded.add(view)) {
+          SpiderLog.logSync("browser-tg-chan-fix21 ua reload host=" + host);
+          view.reload();
+        }
+      } else if ("page-started".equals(where)) {
+        SpiderLog.logSync("browser-tg-chan-fix21 ua already-desktop host="
+            + host + " ua=" + ua);
+      }
+    } catch (Throwable e) {
+      SpiderLog.logSync("browser-tg-chan-fix21 ua fail where=" + where
+          + " err=" + e);
+    }
+  }
+  private volatile boolean tgFirstLogged;
   private static boolean isTelegramHost(String h) {
     return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org")
         || h.contains("telegram-cdn") || h.endsWith(".telesco.pe"));
@@ -291,8 +328,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       tgSwReqSeen++;
       boolean blocked = isTgBlockedSubresource(uri, dest);
       if (blocked) tgMediaBlocked++;
-      if (tgSwReqSeen <= 30 || tgSwReqSeen % 50 == 0) {
-        SpiderLog.logSync("browser-tg-chan-fix18 sw-req n=" + tgSwReqSeen
+      if (tgSwReqSeen <= 5 || tgSwReqSeen % 50 == 0) {
+        SpiderLog.logSync("browser-tg-chan-fix20 sw-req n=" + tgSwReqSeen
           + " blocked=" + blocked + " blockN=" + tgMediaBlocked
           + " dest=" + dest + " host=" + uri.getHost()
           + " path=" + uri.getPath());
@@ -359,8 +396,15 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       if (request == null) return null;
       // browser-tg-chan-fix18: first request through the active
       // client must log, before any gate, proving the chain runs.
-      if (tgReqSeen == 0 && request.getUrl() != null) {
-        SpiderLog.logSync("browser-tg-chan-fix18 req-first host="
+      // browser-tg-chan-fix20: req-first used tgReqSeen==0 but
+      // that counter only grows on TG subresources, so every
+      // non-TG request logged forever (abc spam). Log TG only,
+      // once per client.
+      if (!tgFirstLogged && request.getUrl() != null
+          && (isTelegramHost(request.getUrl().getHost())
+              || isTelegramPage())) {
+        tgFirstLogged = true;
+        SpiderLog.logSync("browser-tg-chan-fix20 req-first host="
           + request.getUrl().getHost()
           + " main=" + request.isForMainFrame()
           + " method=" + request.getMethod()
@@ -390,8 +434,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
         tgReqSeen++;
         boolean blocked = isTgBlockedSubresource(uri, dest);
         if (blocked) tgMediaBlocked++;
-        if (tgReqSeen <= 30 || tgReqSeen % 50 == 0) {
-          SpiderLog.logSync("browser-tg-chan-fix18 req n=" + tgReqSeen
+        if (tgReqSeen <= 5 || tgReqSeen % 50 == 0) {
+          SpiderLog.logSync("browser-tg-chan-fix20 req n=" + tgReqSeen
             + " blocked=" + blocked + " blockN=" + tgMediaBlocked
             + " dest=" + dest + " host=" + uri.getHost()
             + " path=" + uri.getPath());
@@ -552,6 +596,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
 
   @Override
   public boolean shouldOverrideUrlLoading(WebView view, String url) {
+    applyTgDesktopUa(view, url, "navigate");
     if (interceptPluginInstall(url)) return true;
     if (handOffNavigation(view, url)) return true;
     return super.shouldOverrideUrlLoading(view, url);
@@ -560,6 +605,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   @Override
   public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
     if (request != null && request.getUrl() != null) {
+      applyTgDesktopUa(view, request.getUrl().toString(), "navigate");
       if (interceptPluginInstall(request.getUrl().toString())) return true;
       if (handOffNavigation(view, request.getUrl().toString())) return true;
     }

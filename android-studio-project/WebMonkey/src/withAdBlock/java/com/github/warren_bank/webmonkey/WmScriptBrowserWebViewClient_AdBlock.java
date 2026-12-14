@@ -103,11 +103,16 @@ public class WmScriptBrowserWebViewClient_AdBlock extends WmScriptBrowserWebView
   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
     // browser-tg-chan-fix18: this AdBlock client is the active one
     // in the withAdBlock flavor; first entry must log.
-    if (!tgAdFirstLogged && request != null && request.getUrl() != null) {
+    // browser-tg-chan-fix20: TG only, once per client; non-TG
+    // first requests no longer log (abc spam).
+    if (!tgAdFirstLogged && request != null && request.getUrl() != null
+        && request.getUrl().getHost() != null
+        && (request.getUrl().getHost().equals("telegram.org")
+            || request.getUrl().getHost().endsWith(".telegram.org"))) {
       tgAdFirstLogged = true;
       try {
         com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(
-          "browser-tg-chan-fix18 adblock-req-first host="
+          "browser-tg-chan-fix20 adblock-req-first host="
           + request.getUrl().getHost()
           + " main=" + request.isForMainFrame());
       } catch (Throwable ignored) {}

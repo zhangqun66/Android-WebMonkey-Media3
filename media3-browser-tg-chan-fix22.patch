@@ -1,0 +1,256 @@
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-14 16:17:47.051736569 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-14 16:17:55.355357241 +0000
+@@ -3014,7 +3014,50 @@
+   // login and make priority exclusive: current tab IMPORTANT
+   // waived=false, background tabs WAIVED waived=true + onPause +
+   // stopLoading so they neither hold nor load the shared renderer.
++  // browser-tg-chan-fix20: exclusive priority (fix19) still
++  // reclaimed with 3-4 tabs sharing one renderer. Entering TG
++  // now closes/destroys every other tab WebView, leaving TG as
++  // the only tab. History/bookmarks/cookies/login untouched
++  // (closeTab only drops the tab and saves the session list).
++  private boolean tgSingleClosing;
++  public void onTgPageStarted(final WebView view, String url) {
++    try {
++      String host = android.net.Uri.parse(url).getHost();
++      if (host == null || !(host.equals("telegram.org")
++          || host.endsWith(".telegram.org"))) return;
++    } catch (Throwable ignored) { return; }
++    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
++      @Override public void run() {
++        if (isCurrentTabWebView(view)) closeOtherTabsForTg("page-started");
++      }
++    }, 500);
++  }
++  private void closeOtherTabsForTg(String where) {
++    if (tgSingleClosing) return;
++    BrowserTab current = currentTab();
++    if (current == null || tabs.size() <= 1) return;
++    String url = currentUrl();
++    String host = null;
++    try { host = android.net.Uri.parse(url).getHost(); }
++    catch (Throwable ignored) {}
++    if (host == null || !(host.equals("telegram.org")
++        || host.endsWith(".telegram.org"))) return;
++    int before = tabs.size();
++    java.util.List<BrowserTab> others =
++        new java.util.ArrayList<BrowserTab>();
++    for (BrowserTab tab : tabs) if (tab != current) others.add(tab);
++    tgSingleClosing = true;
++    try {
++      for (BrowserTab tab : others) {
++        if (tabs.contains(tab)) closeTab(tab);
++      }
++    } finally { tgSingleClosing = false; }
++    SpiderLog.logSync("browser-tg-chan-fix20 tg-single where=" + where
++        + " host=" + host + " tabsBefore=" + before
++        + " tabs=" + tabs.size() + " closed=" + others.size());
++  }
+   private void applyExclusiveRendererPolicy(String where) {
++    closeOtherTabsForTg(where);
+     BrowserTab current = currentTab();
+     // resumeTimers is process-wide: do it before pausing bg tabs.
+     try { if (current != null) current.webView.resumeTimers(); }
+diff -ruN a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 16:17:47.051931702 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 16:17:55.355985417 +0000
+@@ -90,6 +90,12 @@
+     try { tgPageHost = android.net.Uri.parse(url).getHost(); }
+     catch (Throwable ignored) { tgPageHost = null; }
+     applyPluginIncognitoGate(view);
++    // browser-tg-chan-fix20: entering TG closes other tabs.
++    try {
++      if (context instanceof BrowserActivity_Base) {
++        ((BrowserActivity_Base) context).onTgPageStarted(view, url);
++      }
++    } catch (Throwable ignored) {}
+     super.onPageStarted(view, url, favicon);
+     // 浏览器嗅探列表：进新页就清空本标签的，列表里只留当前页抓到的
+     // 地址（按 WebView 分键，后台标签进新页不会清掉当前标签的列表）。
+@@ -263,6 +269,7 @@
+   private static int tgReqSeen;
+   private static int tgSwReqSeen;
+   private volatile String tgPageHost;
++  private volatile boolean tgFirstLogged;
+   private static boolean isTelegramHost(String h) {
+     return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org")
+         || h.contains("telegram-cdn") || h.endsWith(".telesco.pe"));
+@@ -291,8 +298,8 @@
+       tgSwReqSeen++;
+       boolean blocked = isTgBlockedSubresource(uri, dest);
+       if (blocked) tgMediaBlocked++;
+-      if (tgSwReqSeen <= 30 || tgSwReqSeen % 50 == 0) {
+-        SpiderLog.logSync("browser-tg-chan-fix18 sw-req n=" + tgSwReqSeen
++      if (tgSwReqSeen <= 5 || tgSwReqSeen % 50 == 0) {
++        SpiderLog.logSync("browser-tg-chan-fix20 sw-req n=" + tgSwReqSeen
+           + " blocked=" + blocked + " blockN=" + tgMediaBlocked
+           + " dest=" + dest + " host=" + uri.getHost()
+           + " path=" + uri.getPath());
+@@ -359,8 +366,15 @@
+       if (request == null) return null;
+       // browser-tg-chan-fix18: first request through the active
+       // client must log, before any gate, proving the chain runs.
+-      if (tgReqSeen == 0 && request.getUrl() != null) {
+-        SpiderLog.logSync("browser-tg-chan-fix18 req-first host="
++      // browser-tg-chan-fix20: req-first used tgReqSeen==0 but
++      // that counter only grows on TG subresources, so every
++      // non-TG request logged forever (abc spam). Log TG only,
++      // once per client.
++      if (!tgFirstLogged && request.getUrl() != null
++          && (isTelegramHost(request.getUrl().getHost())
++              || isTelegramPage())) {
++        tgFirstLogged = true;
++        SpiderLog.logSync("browser-tg-chan-fix20 req-first host="
+           + request.getUrl().getHost()
+           + " main=" + request.isForMainFrame()
+           + " method=" + request.getMethod()
+@@ -390,8 +404,8 @@
+         tgReqSeen++;
+         boolean blocked = isTgBlockedSubresource(uri, dest);
+         if (blocked) tgMediaBlocked++;
+-        if (tgReqSeen <= 30 || tgReqSeen % 50 == 0) {
+-          SpiderLog.logSync("browser-tg-chan-fix18 req n=" + tgReqSeen
++        if (tgReqSeen <= 5 || tgReqSeen % 50 == 0) {
++          SpiderLog.logSync("browser-tg-chan-fix20 req n=" + tgReqSeen
+             + " blocked=" + blocked + " blockN=" + tgMediaBlocked
+             + " dest=" + dest + " host=" + uri.getHost()
+             + " path=" + uri.getPath());
+diff -ruN a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java
+--- a/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java	2026-12-14 16:17:47.053900314 +0000
++++ b/android-studio-project/WebMonkey/src/withAdBlock/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_AdBlock.java	2026-12-14 16:17:55.356170575 +0000
+@@ -103,11 +103,16 @@
+   public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+     // browser-tg-chan-fix18: this AdBlock client is the active one
+     // in the withAdBlock flavor; first entry must log.
+-    if (!tgAdFirstLogged && request != null && request.getUrl() != null) {
++    // browser-tg-chan-fix20: TG only, once per client; non-TG
++    // first requests no longer log (abc spam).
++    if (!tgAdFirstLogged && request != null && request.getUrl() != null
++        && request.getUrl().getHost() != null
++        && (request.getUrl().getHost().equals("telegram.org")
++            || request.getUrl().getHost().endsWith(".telegram.org"))) {
+       tgAdFirstLogged = true;
+       try {
+         com.github.warren_bank.webmonkey.spider.SpiderLog.logSync(
+-          "browser-tg-chan-fix18 adblock-req-first host="
++          "browser-tg-chan-fix20 adblock-req-first host="
+           + request.getUrl().getHost()
+           + " main=" + request.isForMainFrame());
+       } catch (Throwable ignored) {}
+diff -ruN base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+--- base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-14 16:19:09.042964731 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java	2026-12-14 16:19:47.517361172 +0000
+@@ -888,8 +888,15 @@
+             return;
+           }
+           renderRecoverScheduled = true;
++          // browser-tg-chan-fix21: the seconds shown are our own
++          // recovery backoff (3/10/30/60 by repeat count), not a
++          // TG-imposed wait. Say so in toast and log.
++          SpiderLog.logSync("browser-tg-chan-fix21 backoff count="
++              + renderCrashCount + " delayMs=" + delayMs
++              + " host=" + host + " note=recovery-backoff-not-tg-timer");
+           Toast.makeText(BrowserActivity_Base.this,
+-              "页面渲染回收，" + (delayMs / 1000) + "秒后恢复",
++              "页面渲染回收，" + (delayMs / 1000)
++                  + "秒后恢复（恢复退避）",
+               Toast.LENGTH_LONG).show();
+           new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+             @Override
+@@ -2007,6 +2014,13 @@
+     try {
+           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
+           popup.getMenuInflater().inflate(R.menu.impl_menu, popup.getMenu());
++          // browser-tg-chan-fix21: webz contrast entry for the TG
++          // blocking hypothesis (webk vs webz same account/host
++          // family). Programmatic item, no new resource id.
++          try {
++            popup.getMenu().add(0, 902101, 1,
++                "TG webz 对照入口（封控验证）");
++          } catch (Throwable ignored) {}
+           SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
+           // sniff-entry-fix1: 一级菜单顶部嗅探项带本页已嗅探数量，第一眼可见
+           try {
+@@ -2064,6 +2078,18 @@
+             @Override
+             public boolean onMenuItemClick(MenuItem item) {
+               int id = item.getItemId();
++              if (id == 902101) {
++                SpiderLog.logSync("browser-tg-chan-fix21 webz open"
++                    + " url=https://web.telegram.org/a/");
++                try {
++                  BrowserTab cur = currentTab();
++                  if (cur != null) {
++                    cur.scriptBrowser.loadUrl(
++                        "https://web.telegram.org/a/");
++                  }
++                } catch (Throwable ignored) {}
++                return true;
++              }
+               if (id == R.id.menu_back_page || id == R.id.menu_back_privacy
+                       || id == R.id.menu_back_display || id == R.id.menu_back_tools) {
+                 SpiderLog.log("browser-menu-fix2 submenu back to main");
+diff -ruN base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+--- base/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 16:19:09.043085632 +0000
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java	2026-12-14 16:19:47.514465641 +0000
+@@ -90,6 +90,7 @@
+     try { tgPageHost = android.net.Uri.parse(url).getHost(); }
+     catch (Throwable ignored) { tgPageHost = null; }
+     applyPluginIncognitoGate(view);
++    applyTgDesktopUa(view, url, "page-started");
+     // browser-tg-chan-fix20: entering TG closes other tabs.
+     try {
+       if (context instanceof BrowserActivity_Base) {
+@@ -269,6 +270,35 @@
+   private static int tgReqSeen;
+   private static int tgSwReqSeen;
+   private volatile String tgPageHost;
++  // browser-tg-chan-fix21: user hypothesis TG throttles/blocks
++  // WebView clients. Test it: TG pages get desktop Chrome UA
++  // (no Mobile, no wv token) before subresources/API load.
++  private final java.util.Set<WebView> tgUaReloaded =
++      java.util.Collections.newSetFromMap(
++          new java.util.WeakHashMap<WebView, Boolean>());
++  private void applyTgDesktopUa(WebView view, String url, String where) {
++    try {
++      String host = android.net.Uri.parse(url).getHost();
++      if (!isTelegramHost(host)) return;
++      String ua = view.getSettings().getUserAgentString();
++      if (!WebViewSettingsMgr.UA_DESKTOP.equals(ua)) {
++        view.getSettings().setUserAgentString(
++            WebViewSettingsMgr.UA_DESKTOP);
++        SpiderLog.logSync("browser-tg-chan-fix21 ua-set where=" + where
++            + " host=" + host + " ua=" + WebViewSettingsMgr.UA_DESKTOP);
++        if ("page-started".equals(where) && tgUaReloaded.add(view)) {
++          SpiderLog.logSync("browser-tg-chan-fix21 ua reload host=" + host);
++          view.reload();
++        }
++      } else if ("page-started".equals(where)) {
++        SpiderLog.logSync("browser-tg-chan-fix21 ua already-desktop host="
++            + host + " ua=" + ua);
++      }
++    } catch (Throwable e) {
++      SpiderLog.logSync("browser-tg-chan-fix21 ua fail where=" + where
++          + " err=" + e);
++    }
++  }
+   private volatile boolean tgFirstLogged;
+   private static boolean isTelegramHost(String h) {
+     return h != null && (h.equals("telegram.org") || h.endsWith(".telegram.org")
+@@ -566,6 +596,7 @@
+ 
+   @Override
+   public boolean shouldOverrideUrlLoading(WebView view, String url) {
++    applyTgDesktopUa(view, url, "navigate");
+     if (interceptPluginInstall(url)) return true;
+     if (handOffNavigation(view, url)) return true;
+     return super.shouldOverrideUrlLoading(view, url);
+@@ -574,6 +605,7 @@
+   @Override
+   public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+     if (request != null && request.getUrl() != null) {
++      applyTgDesktopUa(view, request.getUrl().toString(), "navigate");
+       if (interceptPluginInstall(request.getUrl().toString())) return true;
+       if (handOffNavigation(view, request.getUrl().toString())) return true;
+     }

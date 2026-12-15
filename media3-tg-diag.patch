@@ -1,0 +1,23 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 95b2fda..872b51d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -313,7 +313,17 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+       + "var raw=msg?(msg.innerText||msg.textContent||'').slice(0,2000):'';"
+       + "intent={at:Date.now(),title:raw.split('\\n')[0].slice(0,80),desc:raw};"
+       + "console.log('browser-tg-sniff-fix28 tg-sniff intent title='+intent.title);"
+-      + "var n=0;var iv=setInterval(function(){n++;"
++      + "var n=0;var diagDone=0;"
++      + "var iv=setInterval(function(){n++;"
++      + "if(!diagDone&&n>=3){diagDone=1;try{"
++      + "var vs=document.querySelectorAll('video');var vinfo=[];"
++      + "for(var vi=0;vi<vs.length;vi++)vinfo.push((vs[vi].currentSrc||vs[vi].src||'').slice(0,100)"
++      + "+' rs='+vs[vi].readyState+' dur='+vs[vi].duration);"
++      + "var es2=performance.getEntriesByType('resource');var rinfo=[];"
++      + "for(var ri=Math.max(0,es2.length-15);ri<es2.length;ri++)"
++      + "rinfo.push(es2[ri].name.slice(0,110));"
++      + "console.log('browser-tg-diag-fix29 videos='+JSON.stringify(vinfo)"
++      + "+' res='+JSON.stringify(rinfo));}catch(e){}}"
+       + "try{var es=performance.getEntriesByType('resource');"
+       + "for(var i=es.length-1;i>=0;i--){if(isStream(es[i].name)){"
+       + "fire(es[i].name);break}}"

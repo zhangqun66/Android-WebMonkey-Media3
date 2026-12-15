@@ -1,0 +1,93 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 05d73e4..95b2fda 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -263,27 +263,74 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+ 
+   // browser-tg-minimal-fix27: TG 极简注入（禁 SW 注册 + 注销已有
+   // SW + 关 CSS 动画），几百字节，不带全量嗅探逻辑。
++  // browser-tg-sniff-fix28: 极简模式已验证不回收，加小嗅探：
++  // 点击记意图（标题/消息），hook fetch/XHR + 点击后 30 秒扫
++  // performance 资源找 /stream/ /hls_stream/，找到就 notify
++  // （直达开时 play）。relay 取流由 TgStreamRelay 自己注入
++  // fetch，不依赖全量脚本。脚本约 2KB，不轮询常驻。
+   private void injectTgMinimal(WebView view) {
+     try {
+       if (view == null) return;
+-      view.evaluateJavascript(
+-        "(function(){try{if(window.__wmTgMin)return;window.__wmTgMin=1;"
+-        + "if(navigator.serviceWorker){navigator.serviceWorker.register="
+-        + "function(){return Promise.reject(new Error('sw-disabled'))};"
+-        + "if(navigator.serviceWorker.getRegistrations){"
+-        + "navigator.serviceWorker.getRegistrations().then(function(rs){"
+-        + "rs.forEach(function(r){r.unregister()})}).catch(function(){})}}"
+-        + "var s=document.createElement('style');"
+-        + "s.textContent='*{animation:none!important;transition:none!important}';"
+-        + "(document.head||document.documentElement).appendChild(s);"
+-        + "console.log('browser-tg-minimal-fix27 tg-minimal armed');"
+-        + "}catch(e){}})()",
+-        null);
+-      SpiderLog.logSync("browser-tg-minimal-fix27 tg-minimal host="
++      view.evaluateJavascript(TG_MINIMAL_JS, null);
++      SpiderLog.logSync("browser-tg-sniff-fix28 tg-sniff host="
+           + tgPageHost);
+     } catch (Throwable ignored) {}
+   }
+ 
++  private static final String TG_MINIMAL_JS =
++      "(function(){try{if(window.__wmTgMin)return;window.__wmTgMin=1;"
++      + "if(navigator.serviceWorker){navigator.serviceWorker.register="
++      + "function(){return Promise.reject(new Error('sw-disabled'))};"
++      + "if(navigator.serviceWorker.getRegistrations){"
++      + "navigator.serviceWorker.getRegistrations().then(function(rs){"
++      + "rs.forEach(function(r){r.unregister()})}).catch(function(){})}}"
++      + "var s=document.createElement('style');"
++      + "s.textContent='*{animation:none!important;transition:none!important}';"
++      + "(document.head||document.documentElement).appendChild(s);"
++      + "var api=window.WebMonkeyMedia3;"
++      + "var intent={at:0,title:'',desc:''};var sent={};"
++      + "function isStream(u){return typeof u==='string'"
++      + "&&(u.indexOf('/stream/')>=0||u.indexOf('/hls_stream/')>=0)}"
++      + "function fire(u){try{if(!api||!isStream(u))return;"
++      + "u=new URL(u,location.href).href;"
++      + "if(Date.now()-intent.at>120000)return;"
++      + "if(sent[u]&&Date.now()-sent[u]<60000)return;sent[u]=Date.now();"
++      + "var payload={url:u,page:location.href,tg:1,"
++      + "title:intent.title||document.title||'',desc:intent.desc||'',"
++      + "ua:navigator.userAgent,cookie:document.cookie||''};"
++      + "var direct=false;try{direct=api.directPlay&&api.directPlay()}catch(e){}"
++      + "var r=direct&&api.play?api.play(JSON.stringify(payload))"
++      + ":api.notify(JSON.stringify(payload));"
++      + "console.log('browser-tg-sniff-fix28 tg-sniff fire direct='+direct"
++      + "+' r='+r+' url='+u.slice(0,120));}catch(e){}}"
++      + "document.addEventListener('pointerdown',function(ev){try{"
++      + "var t=ev.target;if(!t||!t.closest)return;"
++      + "var msg=t.closest('[data-mid]')||t.closest('.bubble,.Message,.message');"
++      + "var viewer=t.closest('[class*=\"media-viewer\"],[class*=\"MediaViewer\"]');"
++      + "if(!msg&&!viewer)return;"
++      + "var onMedia=t.closest('video,img,canvas,[class*=\"media\"],[class*=\"Media\"]');"
++      + "if(msg&&!viewer&&!onMedia)return;"
++      + "var raw=msg?(msg.innerText||msg.textContent||'').slice(0,2000):'';"
++      + "intent={at:Date.now(),title:raw.split('\\n')[0].slice(0,80),desc:raw};"
++      + "console.log('browser-tg-sniff-fix28 tg-sniff intent title='+intent.title);"
++      + "var n=0;var iv=setInterval(function(){n++;"
++      + "try{var es=performance.getEntriesByType('resource');"
++      + "for(var i=es.length-1;i>=0;i--){if(isStream(es[i].name)){"
++      + "fire(es[i].name);break}}"
++      + "if(es.length>120)performance.clearResourceTimings();}catch(e){}"
++      + "if(n>=30)clearInterval(iv);},1000);"
++      + "}catch(e){}},true);"
++      + "if(window.fetch&&!window.__wmTgFetch){window.__wmTgFetch=1;"
++      + "var of=window.fetch;window.fetch=function(){try{"
++      + "var a=arguments[0];fire(typeof a==='string'?a:(a&&a.url));}catch(e){}"
++      + "return of.apply(this,arguments)};}"
++      + "if(window.XMLHttpRequest&&!window.__wmTgXhr){window.__wmTgXhr=1;"
++      + "var oo=XMLHttpRequest.prototype.open;"
++      + "XMLHttpRequest.prototype.open=function(m,u){try{fire(u)}catch(e){}"
++      + "return oo.apply(this,arguments)};}"
++      + "console.log('browser-tg-sniff-fix28 tg-sniff armed');"
++      + "}catch(e){}})()";
++
+   private void injectAntiWebdriver(WebView view) {
+     try {
+       if (view == null) return;

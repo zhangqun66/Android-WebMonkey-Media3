@@ -336,7 +336,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
         @Override
         public void onPcmData(byte[] data, int len) {
-            if (stt == null || !sttRunning) return;
+            if (stt == null || !sttRunning || hasVideoTrack()) return;
             stt.feedPcmRaw(data, len);
         }
     };
@@ -4638,7 +4638,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** 模型就绪就开始识别（只在 STT 模式里调）。 */
     private void sttStartIfNeeded() {
-        if (!sttEnabled || stt == null) return;
+        if (!sttEnabled || stt == null || hasVideoTrack()) return;
         if (!stt.isPrepared()) {
             sttShowStatusLine("正在准备语音模型…");
             return;
@@ -4657,6 +4657,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
         stt.start();
         sttRunning = true;
+        if (sttTap != null) sttTap.setActive(true);
         // 模型好了，状态行（“正在准备语音模型…”）不要了，识别出的句子从头开始。
         clearLrcList();
         lrcCurIdx = -1;
@@ -4665,6 +4666,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     private void sttStop() {
+        if (sttTap != null) sttTap.setActive(false);
         if (stt != null) stt.stop();
         sttRunning = false;
     }
@@ -4844,6 +4846,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     /** AI 纠错：一句定稿后发给 Agnes（OpenAI 兼容接口）改错字，只改 SRT 条目，
      *  不动屏幕上已显示的那行——用户要求不要后台改输出。屏幕只显示原文一次。
      *  失败就留原文。 */
+    /** 这句是不是以英文为主（英文广播识别结果）：字母多、汉字少。 */
+    private static boolean isMostlyEnglish(String text) {
+        if (text == null) return false;
+        int letters = 0, cjk = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) letters++;
+            else if (c >= 0x4E00 && c <= 0x9FFF) cjk++;
+        }
+        return letters >= 8 && letters > cjk * 3;
+    }
+
     private void sttCorrectAsync(final int entryIdx, final int lineIdx, final String raw) {
         final String baseUrl = sttAiBaseUrl;
         final String key = sttAiKey;
@@ -4865,11 +4879,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     JSONArray msgs = new JSONArray();
                     JSONObject sys = new JSONObject();
                     sys.put("role", "system");
-                    sys.put("content", "你是一个中文语音识别纠错助手。用户会给你一句语音识别转写的中文句子（可能带有上下文）。请修正其中的同音错字、漏字、多字和不通顺之处，只输出修正后的完整句子，不要加任何解释或多余文字。如果句子已经正确，原样输出。");
+                    boolean english = isMostlyEnglish(raw);
+                    sys.put("content", english
+                            ? "你是一个英译中助手。用户会给你一句英文语音识别转写的句子（可能带有英文上下文）。请把它翻译成自然的简体中文，只输出译文，不要加任何解释或英文原文。"
+                            : "你是一个中文语音识别纠错助手。用户会给你一句语音识别转写的中文句子（可能带有上下文）。请修正其中的同音错字、漏字、多字和不通顺之处，只输出修正后的完整句子，不要加任何解释或多余文字。如果句子已经正确，原样输出。");
                     msgs.put(sys);
                     JSONObject usr = new JSONObject();
                     usr.put("role", "user");
-                    String content = prev.length() > 0 ? ("上下文：" + prev + "\n待修正：" + raw) : ("待修正：" + raw);
+                    String content = prev.length() > 0 ? ("上下文：" + prev + "\n" + (english ? "待翻译：" : "待修正：") + raw) : ((english ? "待翻译：" : "待修正：") + raw);
                     usr.put("content", content);
                     msgs.put(usr);
                     req.put("messages", msgs);
@@ -6905,7 +6922,24 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // fix71：纯音频（没有视频轨）。videoW/videoH 是 FILE_LOADED 时读的
     // video-params/w、h，音频文件读不到就是 0；fileLoaded 保证是当前这集的。
     private boolean isAudioOnly() {
-        return fileLoaded && videoW <= 0 && videoH <= 0;
+        // 影视起播瞬间 videoW/H 还没报上来（0），只看尺寸会误判纯音频、
+        // 把识别启动起来；有视频轨就不是纯音频。
+        return fileLoaded && videoW <= 0 && videoH <= 0 && !hasVideoTrack();
+    }
+
+    /** Media3 当前有没有视频轨（尺寸还没出来时也能判断是影视）。 */
+    private boolean hasVideoTrack() {
+        if (videoW > 0 && videoH > 0) return true;
+        try {
+            if (exoPlayer == null) return false;
+            Tracks tracks = exoPlayer.getCurrentTracks();
+            if (tracks == null) return false;
+            for (int i = 0; i < tracks.getGroups().size(); i++) {
+                if (tracks.getGroups().get(i).getType() == C.TRACK_TYPE_VIDEO) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     // fix71：进入音乐播放器。只在纯音频时出现在 ⚙ 里。取当前歌的信息

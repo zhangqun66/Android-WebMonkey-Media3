@@ -214,7 +214,7 @@ public class SpiderSenseVoice {
                     SpiderLog.logSync("native mpvplayer stt loading recognizer memAvail=" + availMemMB() + "MB");
                     OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
                     sv.setModel(modelFile.getAbsolutePath());
-                    sv.setLanguage("zh");
+                    sv.setLanguage("auto"); // 中英文自动识别：听书中文、英文广播都能转
                     sv.setUseInverseTextNormalization(true);
                     OfflineModelConfig mc = new OfflineModelConfig();
                     mc.setSenseVoice(sv);
@@ -729,6 +729,10 @@ public class SpiderSenseVoice {
 
         private final PcmListener listener;
         private volatile AudioProcessor.AudioFormat currentFormat;
+        private volatile boolean active = false;
+
+        /** 识别开着才复制 PCM；关着时直通，影视播放零分流开销。 */
+        public void setActive(boolean on) { active = on; }
 
         public Tap(PcmListener listener) {
             this.listener = listener;
@@ -753,7 +757,7 @@ public class SpiderSenseVoice {
         public void queueInput(ByteBuffer inputBuffer) {
             int remaining = inputBuffer.remaining();
             if (remaining == 0) return;
-            if (listener != null) {
+            if (active && listener != null) {
                 ByteBuffer copy = inputBuffer.duplicate();
                 byte[] data = new byte[remaining];
                 copy.get(data);

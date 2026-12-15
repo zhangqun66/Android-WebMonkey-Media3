@@ -126,7 +126,7 @@ public class SpiderSenseVoice {
     private int lastPartialBufSamples = 0; // 上次发半句时缓冲里有多少采样，没长就不重解
     // 半句节流：最快 2.5 秒发一次，最少 1.5 秒音频才解，最多只解最近 4 秒，
     // 解码队列里已有 2 个任务就跳过，别堆起来。
-    private static final long PARTIAL_INTERVAL_MS = 2500;
+    private static final long PARTIAL_INTERVAL_MS = 1500;
     private static final int PARTIAL_MIN_SAMPLES = 24000;   // 1.5 秒 @16k
     private static final int PARTIAL_MAX_SAMPLES = 64000;   // 4 秒 @16k
     private static final int PARTIAL_QUEUE_LIMIT = 2;

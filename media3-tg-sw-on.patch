@@ -1,0 +1,29 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 872b51d..ee1cf95 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -279,11 +279,10 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+ 
+   private static final String TG_MINIMAL_JS =
+       "(function(){try{if(window.__wmTgMin)return;window.__wmTgMin=1;"
+-      + "if(navigator.serviceWorker){navigator.serviceWorker.register="
+-      + "function(){return Promise.reject(new Error('sw-disabled'))};"
+-      + "if(navigator.serviceWorker.getRegistrations){"
+-      + "navigator.serviceWorker.getRegistrations().then(function(rs){"
+-      + "rs.forEach(function(r){r.unregister()})}).catch(function(){})}}"
++      // browser-tg-sw-on-fix31: SW 恢复。原来嗅探快就是靠 SW 的
++      // /stream/ 地址 + relay；禁 SW 后 stream 没了、只剩 blob，
++      // 嗅探不到。回收根因是全量注入，极简注入下 SW 可以回来，
++      // 缓存有 storage-swcap 封顶清理。
+       + "var s=document.createElement('style');"
+       + "s.textContent='*{animation:none!important;transition:none!important}';"
+       + "(document.head||document.documentElement).appendChild(s);"
+@@ -423,6 +422,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+     return p.contains("compositor.worker") || p.contains("tlottie.worker");
+   }
+   private static boolean isTgSwScript(android.net.Uri uri) {
++    // browser-tg-sw-on-fix31: 不再拦 SW 脚本，stream 嗅探靠它。
++    if (true) return false;
+     if (uri == null || !isTelegramHost(uri.getHost())) return false;
+     String p = uri.getPath() == null ? "" : uri.getPath();
+     return p.matches("(?i).*/sw[^/]*\\.js$");

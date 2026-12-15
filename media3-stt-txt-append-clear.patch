@@ -1,0 +1,199 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 2e10e97..f6cda3a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -323,6 +323,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     // 不要 SRT：声音没录下来，时间戳没用。
+     private final ArrayList<String> sttTranscript = new ArrayList<String>();
+     private int sttTranscriptSaved = 0;
++    private boolean sttFileHeaderWritten = false;
+     private final Runnable sttAiFlushRunnable = new Runnable() {
+         @Override public void run() { sttAiFlush(); }
+     };
+@@ -4558,6 +4559,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             sttSrtEntries.clear();
+             sttTranscript.clear();
+             sttTranscriptSaved = 0;
++            sttFileHeaderWritten = false;
+             sttAiBatch.clear();
+             sttSentenceStartMs = 0;
+             lyricsOverlay.setVisibility(View.VISIBLE);
+@@ -4992,52 +4994,131 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }).start();
+     }
+ 
+-    /** 导出识别文本：原文行 + 整理段落，纯 txt 存下载目录。不要 SRT，
+-     *  声音没录下来时间戳没用。manual=true 是菜单手动导出（弹提示），
+-     *  false 是停识别时自动存（有新内容才存，不重复）。 */
+-    private void exportSttTxt() { saveSttTxt(true); }
++    /** 识别记录自动存：一个电台/节目一个 txt（下载目录 stt_<名称>.txt），
++     *  后面追加，不用人工导出。不要 SRT，声音没录下来时间戳没用。 */
++    private String sttTxtName() {
++        String base = (title != null && title.length() > 0) ? title : (epName != null ? epName : "");
++        base = base.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
++        if (base.length() == 0) base = "未命名";
++        if (base.length() > 60) base = base.substring(0, 60);
++        return "stt_" + base + ".txt";
++    }
+ 
+-    private void saveSttTxt(boolean manual) {
+-        if (sttTranscript == null || sttTranscript.isEmpty()) {
+-            if (manual) Toast.makeText(this, "还没有识别出的文字", Toast.LENGTH_SHORT).show();
+-            return;
++    private android.net.Uri findSttTxt(String name) {
++        android.database.Cursor c = null;
++        try {
++            c = getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
++                    new String[]{MediaStore.Downloads._ID},
++                    MediaStore.Downloads.DISPLAY_NAME + "=?", new String[]{name}, null);
++            if (c != null && c.moveToFirst()) {
++                long id = c.getLong(0);
++                return android.content.ContentUris.withAppendedId(
++                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
++            }
++        } catch (Throwable ignored) {
++        } finally {
++            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+         }
+-        if (!manual && sttTranscript.size() == sttTranscriptSaved) return;
++        return null;
++    }
++
++    /** 把还没存的行追加进该电台的文件（停识别时、段落晚到时调）。 */
++    private void saveSttTxt(boolean manual) {
++        if (sttTranscript == null || sttTranscript.size() <= sttTranscriptSaved) return;
+         StringBuilder sb = new StringBuilder();
+-        String base = (title != null && title.length() > 0) ? title : (epName != null ? epName : "");
+-        if (base.length() > 0) sb.append(base).append("\n\n");
+-        for (String line : sttTranscript) sb.append(line).append("\n");
+-        String name = "stt_" + System.currentTimeMillis() + ".txt";
+-        try {
+-            String b = base.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+-            if (b.length() > 0) name = "stt_" + b + "_" + System.currentTimeMillis() + ".txt";
+-        } catch (Throwable ignored) {}
++        if (!sttFileHeaderWritten) {
++            sb.append("\n--- ").append(new java.text.SimpleDateFormat(
++                    "yyyy-MM-dd HH:mm", java.util.Locale.US).format(new java.util.Date()))
++              .append(" ---\n");
++        }
++        for (int i = sttTranscriptSaved; i < sttTranscript.size(); i++) {
++            sb.append(sttTranscript.get(i)).append("\n");
++        }
++        String name = sttTxtName();
+         boolean ok = false;
+         try {
+-            ContentValues values = new ContentValues();
+-            values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+-            values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+-            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+-            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
++            android.net.Uri uri = findSttTxt(name);
++            if (uri == null) {
++                ContentValues values = new ContentValues();
++                values.put(MediaStore.Downloads.DISPLAY_NAME, name);
++                values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
++                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
++                uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
++            }
+             if (uri != null) {
+-                OutputStream out = getContentResolver().openOutputStream(uri);
++                OutputStream out = getContentResolver().openOutputStream(uri, "wa");
+                 if (out != null) {
+-                    try { out.write(sb.toString().getBytes("UTF-8")); } finally { try { out.close(); } catch (Throwable ignored) {} }
++                    try { out.write(sb.toString().getBytes("UTF-8")); }
++                    finally { try { out.close(); } catch (Throwable ignored) {} }
+                     ok = true;
+                 }
+             }
+         } catch (Throwable e) {
+-            SpiderLog.log("native mpvplayer stt txt save fail: " + e);
++            SpiderLog.log("native mpvplayer stt txt append fail: " + e);
+         }
+         if (ok) {
+             sttTranscriptSaved = sttTranscript.size();
+-            Toast.makeText(this, "识别文本已存下载目录：" + name, Toast.LENGTH_LONG).show();
+-            SpiderLog.log("native mpvplayer stt txt saved " + name + " lines=" + sttTranscript.size());
+-        } else if (manual) {
+-            Toast.makeText(this, "识别文本保存失败", Toast.LENGTH_SHORT).show();
++            sttFileHeaderWritten = true;
++            SpiderLog.log("native mpvplayer stt txt appended " + name
++                    + " lines=" + sttTranscript.size());
+         }
+     }
+ 
++    /** 清除识别记录：列出下载目录里的 stt_*.txt 清单，点哪个删哪个，
++     *  最后一项清除全部。 */
++    private void showSttTxtClearDialog() {
++        final ArrayList<String> names = new ArrayList<String>();
++        final ArrayList<android.net.Uri> uris = new ArrayList<android.net.Uri>();
++        android.database.Cursor c = null;
++        try {
++            c = getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
++                    new String[]{MediaStore.Downloads._ID,
++                            MediaStore.Downloads.DISPLAY_NAME,
++                            MediaStore.Downloads.SIZE},
++                    MediaStore.Downloads.DISPLAY_NAME + " LIKE ?",
++                    new String[]{"stt_%.txt"}, MediaStore.Downloads.DISPLAY_NAME + " ASC");
++            while (c != null && c.moveToNext()) {
++                long id = c.getLong(0);
++                String name = c.getString(1);
++                long size = c.getLong(2);
++                names.add(name + "  (" + Math.max(1, size / 1024) + "KB)");
++                uris.add(android.content.ContentUris.withAppendedId(
++                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, id));
++            }
++        } catch (Throwable e) {
++            SpiderLog.log("native mpvplayer stt txt list fail: " + e);
++        } finally {
++            if (c != null) try { c.close(); } catch (Throwable ignored) {}
++        }
++        if (names.isEmpty()) {
++            Toast.makeText(this, "下载目录里没有识别记录", Toast.LENGTH_SHORT).show();
++            return;
++        }
++        names.add("清除全部（" + uris.size() + " 个文件）");
++        new AlertDialog.Builder(this)
++                .setTitle("清除识别记录")
++                .setItems(names.toArray(new String[names.size()]),
++                        new DialogInterface.OnClickListener() {
++                            @Override public void onClick(DialogInterface d, int which) {
++                                int deleted = 0;
++                                if (which < uris.size()) {
++                                    try { deleted = getContentResolver().delete(uris.get(which), null, null); }
++                                    catch (Throwable ignored) {}
++                                } else {
++                                    for (android.net.Uri u : uris) {
++                                        try { deleted += getContentResolver().delete(u, null, null); }
++                                        catch (Throwable ignored) {}
++                                    }
++                                }
++                                Toast.makeText(SpiderMpvPlayerActivity.this,
++                                        "已清除 " + deleted + " 个识别记录文件",
++                                        Toast.LENGTH_SHORT).show();
++                            }
++                        })
++                .setNegativeButton("取消", null)
++                .show();
++    }
++
+     /** Vosk 按词切分、字和字之间带空格（“扭打 饱和 的”），中文本来没空格，
+      *  显示前去掉中文之间的空格；拉丁字母/数字之间的空格保留，免得英文单词粘连。 */
+     private static String stripSttSpaces(String text) {
+@@ -6900,7 +6981,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         if (showMusic) itemList.add("AI地址：" + shortAiBaseUrl());
+         if (showMusic) itemList.add("AI Key：" + (sttAiKey != null && sttAiKey.length() > 0 ? "已设置" : "未设置"));
+         if (showMusic) itemList.add("AI模型：" + sttAiModel);
+-        if (showMusic) itemList.add("导出识别文本");
++        if (showMusic) itemList.add("清除识别记录");
+         // 轮换所有意境（只在纯音频时出现）：开 = 10 秒一个轮着看全部 10 种意境，
+         // 不走 AI 锁定；关 = 回到 AI 按歌词锁定。放最后，前面下标不动。
+         if (showMusic) itemList.add("轮换所有意境：" + (moodRotateAll ? "开" : "关"));
+@@ -6937,7 +7018,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 } else if (which == 12 && showMusic) {
+                     showSttAiInput(2);
+                 } else if (which == 13 && showMusic) {
+-                    exportSttTxt();
++                    showSttTxtClearDialog();
+                 } else if (which == 14 && showMusic) {
+                     setMoodRotateAll(!moodRotateAll);
+                 }

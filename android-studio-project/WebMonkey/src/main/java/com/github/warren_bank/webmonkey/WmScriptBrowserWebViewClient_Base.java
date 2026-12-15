@@ -104,6 +104,16 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       Media3Sniffer.clear(view);
     } catch (Throwable ignored) {
     }
+    // browser-tg-minimal-fix27: TG 页极简模式。132KB 全量注入脚本
+    // 每页注 3 次 + 反 webdriver + 主文档重发，对 webk 重页面太重，
+    // 渲染进程约 11 秒被系统回收循环。TG 只注一小段（禁 SW +
+    // 关动画），不注全量嗅探、不注反 webdriver；先验证回收是否
+    // 断掉，稳定后再把点击嗅探小脚本加回来。
+    if (isTelegramHost(hostOf(url))) {
+      injectTgMinimal(view);
+      notifyNavBar(view);
+      return;
+    }
     injectAntiWebdriver(view);
     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
     // sniff-cdrm-js-fix2: 同步注 + 400ms 再注，document 还没建好
@@ -125,6 +135,13 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
   public void onPageFinished(WebView view, String url) {
     applyPluginIncognitoGate(view);
     super.onPageFinished(view, url);
+    // browser-tg-minimal-fix27: TG 页不注全量脚本/反 webdriver。
+    if (isTelegramHost(hostOf(url))) {
+      injectTgMinimal(view);
+      notifyNavBar(view);
+      recordHistory(view, url, true);
+      return;
+    }
     injectAntiWebdriver(view);
     // sniff-cdrm-js-fix3: cctv/cntv 只在 onPageStarted 注 hook，
     // 加载完不再注，免得打扰页面自己的播放器；其他站照旧。
@@ -242,6 +259,29 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
               .unregisterOnSharedPreferenceChangeListener(this);
     } catch (Throwable ignored) {
     }
+  }
+
+  // browser-tg-minimal-fix27: TG 极简注入（禁 SW 注册 + 注销已有
+  // SW + 关 CSS 动画），几百字节，不带全量嗅探逻辑。
+  private void injectTgMinimal(WebView view) {
+    try {
+      if (view == null) return;
+      view.evaluateJavascript(
+        "(function(){try{if(window.__wmTgMin)return;window.__wmTgMin=1;"
+        + "if(navigator.serviceWorker){navigator.serviceWorker.register="
+        + "function(){return Promise.reject(new Error('sw-disabled'))};"
+        + "if(navigator.serviceWorker.getRegistrations){"
+        + "navigator.serviceWorker.getRegistrations().then(function(rs){"
+        + "rs.forEach(function(r){r.unregister()})}).catch(function(){})}}"
+        + "var s=document.createElement('style');"
+        + "s.textContent='*{animation:none!important;transition:none!important}';"
+        + "(document.head||document.documentElement).appendChild(s);"
+        + "console.log('browser-tg-minimal-fix27 tg-minimal armed');"
+        + "}catch(e){}})()",
+        null);
+      SpiderLog.logSync("browser-tg-minimal-fix27 tg-minimal host="
+          + tgPageHost);
+    } catch (Throwable ignored) {}
   }
 
   private void injectAntiWebdriver(WebView view) {
@@ -483,6 +523,9 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       // hook 只靠 onPageStarted 注入，注不上就只是没原生转发，
       // 网页播放不受影响。其他站仍只接手主文档去 X-Requested-With。
       if (isCctvHost(uri.getHost())) return null;
+      // browser-tg-minimal-fix27: TG 主文档不重发（去 X-Requested-With
+      // 的重发会让 webk 拿不到正常响应头/流式加载），原样放行。
+      if (isTelegramHost(uri.getHost())) return null;
       // browser-tg-chan-fix15: native-side TG media preload block.
       // Page <video>/<audio> preloads carry Sec-Fetch-Dest video/audio;
       // relay/sniff fetches are fetch() with empty dest and pass through,

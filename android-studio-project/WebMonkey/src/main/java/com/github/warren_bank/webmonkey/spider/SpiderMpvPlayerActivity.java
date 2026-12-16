@@ -4883,6 +4883,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** 原文已即时上屏，这里只攒批：满 3 句或 12 秒到，整理成段落另起一行。 */
     private void sttAiQueue(String raw) {
+        // 只有英文才叫 AI 翻译；中文 SenseVoice 自带标点，不叫 AI 整理。
+        if (!isMostlyEnglish(raw)) return;
         if (!sttAiEnabled || sttAiKey == null || sttAiKey.length() == 0) return;
         sttAiBatch.add(raw);
         handler.removeCallbacks(sttAiFlushRunnable);

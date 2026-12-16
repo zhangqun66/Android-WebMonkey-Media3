@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 4e28a6b..43efef5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -4927,7 +4927,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     sys.put("role", "system");
+                     boolean english = isMostlyEnglish(raw);
+                     sys.put("content", english
+-                            ? "你是一个英译中助手。用户会给你一段英文语音识别转写的文字（小写、无标点，可能有错词）。请把它翻译成自然的简体中文段落，只输出译文，不要加任何解释或英文原文。"
++                            ? "你是一个英译中助手。用户会给你一段英文语音识别转写的文字（小写、无标点，常丢字母、词粘连，数字里可能混入汉字如十y、九n八）。先按上下文在心里补回丢掉的字母和空格、把混入的汉字按英文数字理解，再翻译成自然的简体中文段落。人名、地名、公司名不确定时音译或保留原样，绝不要编造原文没有的具体名字、数字和主语。只输出译文，不要加任何解释或英文原文。"
+                             : "你是一个中文语音识别整理助手。用户会给你一段语音识别转写的中文（可能无标点、有同音错字）。请修正错字、补上标点，整理成通顺的段落，只输出整理后的段落，不要加任何解释。");
+                     msgs.put(sys);
+                     JSONObject usr = new JSONObject();

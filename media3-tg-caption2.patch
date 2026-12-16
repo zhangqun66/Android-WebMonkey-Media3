@@ -1,0 +1,22 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 56c1ea8..4b12199 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -373,16 +373,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+       + "t() : null;\n    if (ev && r && ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY"
+       + " >= r.top && ev.clientY <= r.bottom) { tap = q; break; }\n    if (msgMid && best.tiles[q].m"
+       + "id === msgMid) tap = q;\n  }\n  return { tiles: best.tiles, txt: best.txt, tap: tap, dup: be"
+-      + "st.dup };\n}\n\n\nfunction captionNear(msg) {\n  // browser-tg-caption-fix36: 名称/简介常在相册旁边的说明消息里"
+-      + "，\n  // 不在相册祖先内。向上找几层，扫邻近消息文本，挑带\n  // 片名/简介/类型/主演的，不扩大分集范围。\n  var el = msg, best = '';\n  fo"
+-      + "r (var i = 0; i < 5 && el; i++) {\n    var mids = el.querySelectorAll ? el.querySelectorAll"
+-      + "('[data-mid]') : [];\n    if (mids.length > 14) break;\n    for (var j = 0; j < mids.length;"
+-      + " j++) {\n      var t = String(mids[j].innerText || mids[j].textContent || '');\n      if (t."
+-      + "length < 10 || t.length > 3000) continue;\n      var score = 0;\n      if (/片名|名称|剧名|标题\\s*[:"
+-      + "：]/.test(t)) score += 2;\n      if (/简介|剧情/.test(t)) score += 2;\n      if (/类型|主演|导演|年份|地区/"
+-      + ".test(t)) score += 1;\n      if (/《[^》]{2,60}》/.test(t)) score += 1;\n      if (score >= 2 &"
+-      + "& t.length > best.length) best = t;\n    }\n    if (best) break;\n    el = el.parentElement;\n"
+-      + "  }\n  return best;\n}\n\ndocument.addEventListener('pointerdown',function(ev){try{var t=ev.ta"
++      + "st.dup };\n}\n\n\nfunction captionNear(msg) {\n  // browser-tg-caption-fix37: 说明消息是相册的邻居消息。按文档顺序\n  // 找 msg 在所有 [data-mid] 里的位置，扫前后各 4 条，挑带\n  // 片名/简介/类型/主演的。旧版向上爬祖先，爬到聊天列 mids>14\n  // 就 break，永远扫不到旁边的说明。\n  var all = document.querySelectorAll('[data-mid]');\n  var idx = -1;\n  for (var i = 0; i < all.length; i++) { if (all[i] === msg) { idx = i; break; } }\n  if (idx < 0) return '';\n  var best = '', bestScore = 0;\n  for (var j = Math.max(0, idx - 4); j <= Math.min(all.length - 1, idx + 4); j++) {\n    if (j === idx) continue;\n    var t = String(all[j].innerText || all[j].textContent || '');\n    if (t.length < 10 || t.length > 4000) continue;\n    var score = 0;\n    if (/片名|名称|剧名|标题\\s*[:：]/.test(t)) score += 2;\n    if (/简介|剧情/.test(t)) score += 2;\n    if (/类型|主演|导演|年份|地区|演员/.test(t)) score += 1;\n    if (/《[^》]{2,60}》/.test(t)) score += 1;\n    if (score >= 2 && (score > bestScore || (score === bestScore && t.length > best.length))) {\n      best = t; bestScore = score;\n    }\n  }\n  return best;\n}\n\ndocument.addEventListener('pointerdown',function(ev){try{var t=ev.ta"
+       + "rget;if(!t||!t.closest)return;var msg=t.closest('[data-mid]')||t.closest('.bubble,.Message"
+       + ",.message');var viewer=t.closest('[class*=\"media-viewer\"],[class*=\"MediaViewer\"]');if(!msg"
+       + "&&!viewer)return;var onMedia=t.closest('video,img,canvas,[class*=\"media\"],[class*=\"Media\"]"

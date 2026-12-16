@@ -1,0 +1,54 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
+index 3d5c0f0..ad8f359 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
+@@ -1885,6 +1885,27 @@ public class ReadEngine {
+             try { jsonRoot = parseJson(parseBody); } catch (Throwable ignored) {}
+         }
+         String initRule = ReadSource.ruleString(src.ruleBookInfo, "init");
++        if (isJsonBody && initRule.length() > 0 && jsonRoot != null) {
++            // JSON 详情也要走 init 作用域（Legado 同）：如阅友 init=data.book，
++            // 后面字段和 tocUrl 里的 {{$.id}} 都相对 data.book 取。不作用域的话
++            // $.id 在根上取空，目录签名算错、接口只回 44 字节错误。
++            try {
++                String path = initRule.trim();
++                if (path.startsWith("$.")) path = path.substring(2);
++                Object cur = jsonRoot;
++                for (String seg : path.split("\\.")) {
++                    if (seg.length() == 0) continue;
++                    if (cur instanceof JSONObject) cur = ((JSONObject) cur).opt(seg);
++                    else { cur = null; break; }
++                }
++                if (cur instanceof JSONObject || cur instanceof JSONArray) {
++                    jsonRoot = cur;
++                    parseBody = cur.toString();
++                }
++            } catch (Throwable t) {
++                SpiderLog.log("native reading detail json init fail src=" + srcName(src) + " rule=" + initRule + " err=" + t);
++            }
++        }
+         if (!isJsonBody && initRule.length() > 0) {
+             try {
+                 String scoped = ReadRule.evalHtml(parseBody, baseUrl, initRule, null);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
+index 2dc0f21..609d9e8 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
+@@ -415,7 +415,16 @@ public class ReadJs {
+             if (v != null && v.length() > 0) return v;
+         }
+         ReadSource s = ctx == null ? null : ctx.src;
+-        return getSourceVar(s == null ? "" : s.url, key);
++        String sv = getSourceVar(s == null ? "" : s.url, key);
++        if (sv != null && sv.length() > 0) return sv;
++        // 兜底：同名源可能有多个条目（url 差一个尾斜杠等），搜索时 put
++        // 在 A 条目、目录时 get 在 B 条目就取不到（如阅友 tmpToken，
++        // 目录签名失败只回 44 字节）。跨源找同名变量，有就用。
++        for (Map<String, String> m : SOURCE_VARS.values()) {
++            String v2 = m == null ? null : m.get(key);
++            if (v2 != null && v2.length() > 0) return v2;
++        }
++        return sv == null ? "" : sv;
+     }
+ 
+     static String md5Hex(String s) {

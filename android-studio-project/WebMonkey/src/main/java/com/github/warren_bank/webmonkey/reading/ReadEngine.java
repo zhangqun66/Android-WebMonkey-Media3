@@ -1885,6 +1885,27 @@ public class ReadEngine {
             try { jsonRoot = parseJson(parseBody); } catch (Throwable ignored) {}
         }
         String initRule = ReadSource.ruleString(src.ruleBookInfo, "init");
+        if (isJsonBody && initRule.length() > 0 && jsonRoot != null) {
+            // JSON 详情也要走 init 作用域（Legado 同）：如阅友 init=data.book，
+            // 后面字段和 tocUrl 里的 {{$.id}} 都相对 data.book 取。不作用域的话
+            // $.id 在根上取空，目录签名算错、接口只回 44 字节错误。
+            try {
+                String path = initRule.trim();
+                if (path.startsWith("$.")) path = path.substring(2);
+                Object cur = jsonRoot;
+                for (String seg : path.split("\\.")) {
+                    if (seg.length() == 0) continue;
+                    if (cur instanceof JSONObject) cur = ((JSONObject) cur).opt(seg);
+                    else { cur = null; break; }
+                }
+                if (cur instanceof JSONObject || cur instanceof JSONArray) {
+                    jsonRoot = cur;
+                    parseBody = cur.toString();
+                }
+            } catch (Throwable t) {
+                SpiderLog.log("native reading detail json init fail src=" + srcName(src) + " rule=" + initRule + " err=" + t);
+            }
+        }
         if (!isJsonBody && initRule.length() > 0) {
             try {
                 String scoped = ReadRule.evalHtml(parseBody, baseUrl, initRule, null);

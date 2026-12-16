@@ -1,0 +1,81 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+index 0aef492..05aa1c5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSenseVoice.java
+@@ -730,9 +730,25 @@ public class SpiderSenseVoice {
+         private final PcmListener listener;
+         private volatile AudioProcessor.AudioFormat currentFormat;
+         private volatile boolean active = false;
++        // 声音延迟：识别开着时，听到的声音往后推 3 秒，文字解出来时
++        // 正好听到那句，同步。识别吃的是未延迟的 PCM。
++        private static final int DELAY_MS = 3000;
++        private final java.util.ArrayDeque<byte[]> delayQueue =
++                new java.util.ArrayDeque<byte[]>();
++        private int delayBuffered = 0;
+ 
+         /** 识别开着才复制 PCM；关着时直通，影视播放零分流开销。 */
+-        public void setActive(boolean on) { active = on; }
++        public void setActive(boolean on) {
++            active = on;
++            if (!on) { delayQueue.clear(); delayBuffered = 0; }
++        }
++
++        private int delayBytes() {
++            AudioProcessor.AudioFormat f = currentFormat;
++            if (f == null) return 0;
++            int bps = (f.encoding == C.ENCODING_PCM_FLOAT) ? 4 : 2;
++            return f.sampleRate * f.channelCount * bps * DELAY_MS / 1000;
++        }
+ 
+         public Tap(PcmListener listener) {
+             this.listener = listener;
+@@ -763,15 +779,46 @@ public class SpiderSenseVoice {
+                 copy.get(data);
+                 listener.onPcmData(data, remaining);
+             }
+-            // 直通：原样写到输出。
++            if (!active) {
++                ByteBuffer out = replaceOutputBuffer(remaining);
++                out.put(inputBuffer);
++                out.flip();
++                return;
++            }
++            // 进延迟队列；队列没攒够 3 秒先输出静音，攒够后输出最旧的。
++            byte[] chunk = new byte[remaining];
++            inputBuffer.get(chunk);
++            delayQueue.addLast(chunk);
++            delayBuffered += remaining;
+             ByteBuffer out = replaceOutputBuffer(remaining);
+-            out.put(inputBuffer);
++            int need = remaining;
++            if (delayBuffered <= delayBytes()) {
++                out.put(new byte[need]);
++            } else {
++                while (need > 0 && !delayQueue.isEmpty()) {
++                    byte[] head = delayQueue.peekFirst();
++                    int take = Math.min(need, head.length);
++                    out.put(head, 0, take);
++                    need -= take;
++                    delayBuffered -= take;
++                    if (take == head.length) {
++                        delayQueue.pollFirst();
++                    } else {
++                        byte[] rest = new byte[head.length - take];
++                        System.arraycopy(head, take, rest, 0, rest.length);
++                        delayQueue.pollFirst();
++                        delayQueue.addFirst(rest);
++                    }
++                }
++                if (need > 0) out.put(new byte[need]);
++            }
+             out.flip();
+         }
+ 
+         @Override
+         protected void onFlush() {
+-            // flush 时格式不变；下次 onConfigure 会重报。
++            delayQueue.clear();
++            delayBuffered = 0;
+         }
+ 
+         @Override

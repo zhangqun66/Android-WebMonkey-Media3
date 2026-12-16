@@ -271,6 +271,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private LinearLayout lyricsOverlay;
     private ScrollView lrcScroll;
     private LinearLayout lrcList;
+    // STT 译文固定区：贴浮层底部单独一块，不进原文滚动列表，不挤原文。
+    private TextView sttTransView;
     private ArrayList<TextView> lrcLineViews;
     private static final int LRC_LINE_H_DP = 46;
     // 动态背景：纯音频+歌词时的画面底（深色渐变 + 漂浮光斑），和歌词浮层一起显/隐。
@@ -721,8 +723,22 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         lyricsOverlay.addView(lrcScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        sttTransView = new TextView(this);
+        sttTransView.setTextColor(0xFFFFE9A8);
+        sttTransView.setTextSize(15);
+        sttTransView.setLineSpacing(0, 1.25f);
+        sttTransView.setMaxLines(4);
+        sttTransView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sttTransView.setBackgroundColor(0xB3000000);
+        int pad = (int) (10 * density);
+        sttTransView.setPadding(pad, pad, pad, pad);
+        sttTransView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams transLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        transLp.setMargins(0, (int) (6 * density), 0, (int) (8 * density));
+        lyricsOverlay.addView(sttTransView, transLp);
         lyricsOverlay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -4357,6 +4373,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (fullscreenMode != 0 || isPipNow()) {
             lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
             videoBox.setLayoutParams(lp);
+        } else if (sttMode) {
+            // 纯音频识别：没画面，窗口拉高到屏高 72%，原文看得清。
+            lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.72);
+            videoBox.setLayoutParams(lp);
         } else {
             int w = getResources().getDisplayMetrics().widthPixels;
             int h = defaultVideoHeight();
@@ -4575,10 +4595,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             maybeSetBgCover();
             setSmallSubtitlesVisible(false);
             sttStartIfNeeded();
+            if (sttTransView != null) {
+                sttTransView.setText("");
+                sttTransView.setVisibility(View.VISIBLE);
+            }
+            applyVideoAspect();
             SpiderLog.log("native mpvplayer lyrics overlay stt");
             return;
         }
         sttMode = false;
+        if (sttTransView != null) sttTransView.setVisibility(View.GONE);
+        applyVideoAspect();
         lrcIsPoetry = false;
         boolean hasLrc = currentLrc != null && currentLrc.length() > 0;
         if (hasLrc) {
@@ -4990,10 +5017,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             String para = (en ? "译：" : "整理：") + out;
                             sttTranscript.add(para);
                             saveSttTxt(false);
-                            TextView tv = sttAppendLine(para);
-                            int idx = lrcLineViews.size() - 1;
-                            sttHighlightLine(idx);
-                            sttScrollToLine(idx);
+                            // 译文只进底部固定区，不进原文列表、不打断原文滚动。
+                            if (sttTransView != null) {
+                                sttTransView.setText(para);
+                                sttTransView.setVisibility(View.VISIBLE);
+                            }
                             SpiderLog.log("native mpvplayer stt ai paragraph: " + out);
                             if (!sttRunning) saveSttTxt(false);
                         }
@@ -5201,8 +5229,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(0x8CFFFFFF);
-        tv.setTextSize(16);
-        tv.setGravity(Gravity.CENTER);
+        tv.setTextSize(17);
+        tv.setLineSpacing(0, 1.3f);
+        tv.setPadding(0, (int) (6 * density), 0, (int) (6 * density));
+        tv.setGravity(Gravity.START);
         // STT 是 transcript：按屏幕宽度自动换行，别锁死一行截掉（原来
         // setMaxLines(1)+省略号，长句只剩半句）。行高 WRAP_CONTENT，
         // 最短不低于一行高，短句还是 46dp 间距，长句自己长高。
@@ -5271,6 +5301,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (lyricsBg != null) lyricsBg.clearLockedTheme();
         sttStop();
         sttMode = false;
+        if (sttTransView != null) sttTransView.setVisibility(View.GONE);
+        applyVideoAspect();
         lrcIsPoetry = false;
         randomBgForEp = "";
         if (lyricsOverlay != null) lyricsOverlay.setVisibility(View.GONE);

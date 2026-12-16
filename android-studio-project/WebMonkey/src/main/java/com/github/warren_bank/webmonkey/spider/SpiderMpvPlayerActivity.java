@@ -4718,7 +4718,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void onSttPartial(final String text) {
         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
         if (!sttMode || text == null) return;
-        final String clean = stripSttSpaces(text);
+        final String clean = sttLowerEnglish(stripSttSpaces(text));
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 if (clean.length() == 0 || clean.equals(sttLastPartial)) return;
@@ -4864,6 +4864,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      *  不动屏幕上已显示的那行——用户要求不要后台改输出。屏幕只显示原文一次。
      *  失败就留原文。 */
     /** 这句是不是以英文为主（英文广播识别结果）：字母多、汉字少。 */
+    /** 英文识别结果转小写再上屏（全大写难读），中文不动。 */
+    private static String sttLowerEnglish(String text) {
+        if (text == null || !isMostlyEnglish(text)) return text;
+        return text.toLowerCase(java.util.Locale.US);
+    }
+
     private static boolean isMostlyEnglish(String text) {
         if (text == null) return false;
         int letters = 0, cjk = 0;
@@ -4981,6 +4987,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                                     || lyricsOverlay.getVisibility() != View.VISIBLE) return;
                             String para = (en ? "译：" : "整理：") + out;
                             sttTranscript.add(para);
+                            saveSttTxt(false);
                             TextView tv = sttAppendLine(para);
                             int idx = lrcLineViews.size() - 1;
                             sttHighlightLine(idx);
@@ -5147,7 +5154,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void onSttFinal(final String text) {
         if (lyricsOverlay == null || lyricsOverlay.getVisibility() != View.VISIBLE) return;
         if (!sttMode || text == null || text.length() == 0) return;
-        final String clean = stripSttSpaces(text);
+        final String clean = sttLowerEnglish(stripSttSpaces(text));
         SpiderLog.log("native mpvplayer stt final " + clean);
         runOnUiThread(new Runnable() {
             @Override public void run() {
@@ -5179,6 +5186,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 sttSrtEntries.add(new SttSrtEntry(startMs, endMs, clean, idx));
                 // 原文已经即时上屏（英文小写也照出），AI 只在后面攒批整理成段落。
                 sttTranscript.add(clean);
+                saveSttTxt(false); // 即时追加进文件，不等退出
                 sttAiQueue(clean);
             }
         });
@@ -8661,7 +8669,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         handler.removeCallbacks(progressUpdater);
         handler.removeCallbacks(hideControlsRunnable);
         handler.removeCallbacks(themeRotateRunnable);
-        // 语音转文字：停识别、释放模型。
+        // 语音转文字：先把记录存进文件，再停识别、释放模型。
+        try { sttAiFlush(); saveSttTxt(false); } catch (Throwable ignored) {}
         try {
             if (stt != null) stt.release();
         } catch (Throwable ignored) {

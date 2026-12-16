@@ -246,6 +246,8 @@ public class ReadJs {
         try {
             APP_CTX = ctx.getApplicationContext();
             if (APP_CTX == null) APP_CTX = ctx;
+            // 之前无 Context 时标记过已加载的源，重新允许从持久化加载。
+            SOURCE_VARS_LOADED.clear();
         } catch (Throwable ignored) {
             APP_CTX = ctx;
         }
@@ -271,9 +273,9 @@ public class ReadJs {
     private static void ensureSourceVarsLoaded(String srcKey) {
         if (srcKey == null) srcKey = "";
         if (SOURCE_VARS_LOADED.contains(srcKey)) return;
-        SOURCE_VARS_LOADED.add(srcKey);
         android.content.Context ctx = APP_CTX;
-        if (ctx == null) return;
+        if (ctx == null) return; // 没 Context 不标记，等 setAppContext 后再加载
+        SOURCE_VARS_LOADED.add(srcKey);
         try {
             String prefix = "v_" + srcKey + "_";
             android.content.SharedPreferences prefs = ctx.getSharedPreferences(PREFS_READING, android.content.Context.MODE_PRIVATE);

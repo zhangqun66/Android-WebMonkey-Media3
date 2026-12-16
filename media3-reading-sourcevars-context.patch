@@ -1,0 +1,39 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
+index 4819b05..2dc0f21 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
+@@ -246,6 +246,8 @@ public class ReadJs {
+         try {
+             APP_CTX = ctx.getApplicationContext();
+             if (APP_CTX == null) APP_CTX = ctx;
++            // 之前无 Context 时标记过已加载的源，重新允许从持久化加载。
++            SOURCE_VARS_LOADED.clear();
+         } catch (Throwable ignored) {
+             APP_CTX = ctx;
+         }
+@@ -271,9 +273,9 @@ public class ReadJs {
+     private static void ensureSourceVarsLoaded(String srcKey) {
+         if (srcKey == null) srcKey = "";
+         if (SOURCE_VARS_LOADED.contains(srcKey)) return;
+-        SOURCE_VARS_LOADED.add(srcKey);
+         android.content.Context ctx = APP_CTX;
+-        if (ctx == null) return;
++        if (ctx == null) return; // 没 Context 不标记，等 setAppContext 后再加载
++        SOURCE_VARS_LOADED.add(srcKey);
+         try {
+             String prefix = "v_" + srcKey + "_";
+             android.content.SharedPreferences prefs = ctx.getSharedPreferences(PREFS_READING, android.content.Context.MODE_PRIVATE);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadStore.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadStore.java
+index a1aa3da..1d51a4f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadStore.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadStore.java
+@@ -25,6 +25,9 @@ public class ReadStore {
+     private static final String KEY_PROGRESS = "progress";
+     private static final String KEY_FONT = "fontSizeSp";
+     private static SharedPreferences prefs(Context ctx) {
++        // 顺手把 ApplicationContext 给 ReadJs：source.put/get 持久化
++        // （如阅友 tmpToken）靠它，之前没人调 setAppContext，重启即丢。
++        ReadJs.setAppContext(ctx);
+         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+     }
+ 

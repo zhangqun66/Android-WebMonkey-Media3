@@ -25,6 +25,9 @@ public class ReadStore {
     private static final String KEY_PROGRESS = "progress";
     private static final String KEY_FONT = "fontSizeSp";
     private static SharedPreferences prefs(Context ctx) {
+        // 顺手把 ApplicationContext 给 ReadJs：source.put/get 持久化
+        // （如阅友 tmpToken）靠它，之前没人调 setAppContext，重启即丢。
+        ReadJs.setAppContext(ctx);
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 

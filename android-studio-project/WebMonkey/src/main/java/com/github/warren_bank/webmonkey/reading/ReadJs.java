@@ -420,6 +420,14 @@ public class ReadJs {
         // 兜底：同名源可能有多个条目（url 差一个尾斜杠等），搜索时 put
         // 在 A 条目、目录时 get 在 B 条目就取不到（如阅友 tmpToken，
         // 目录签名失败只回 44 字节）。跨源找同名变量，有就用。
+        for (Map<String, String> m : BOOK_VARS.values()) {
+            String v2 = m == null ? null : m.get(key);
+            if (v2 != null && v2.length() > 0) return v2;
+        }
+        for (Map<String, String> m : CHAPTER_VARS.values()) {
+            String v2 = m == null ? null : m.get(key);
+            if (v2 != null && v2.length() > 0) return v2;
+        }
         for (Map<String, String> m : SOURCE_VARS.values()) {
             String v2 = m == null ? null : m.get(key);
             if (v2 != null && v2.length() > 0) return v2;

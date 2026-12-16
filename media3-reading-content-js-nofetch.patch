@@ -1,0 +1,39 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
+index ad8f359..0e15fcd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadEngine.java
+@@ -3228,7 +3228,14 @@ public class ReadEngine {
+             if (!visited.add(curUrl)) break; // A32：已抓过的下一页不再抓
+             String body;
+             String finalUrl;
+-            try {
++            // 正文规则整条是 @js:/<js> 时，JS 自己发请求取正文（如阅友签名
++            // downloadChapter），章节 url 只是章节 id 拼的假地址，先抓它必 404。
++            // 第一页不抓，body 给章节 url 本身，JS 用 java.get 取 id 自己请求。
++            String ruleTrim = rule.trim().toLowerCase();
++            if (pages == 0 && (ruleTrim.startsWith("@js:") || ruleTrim.startsWith("<js>"))) {
++                body = curUrl;
++                finalUrl = curUrl;
++            } else try {
+                 FetchResult fr = fetchWithLoginRetry(src, curUrl, "", 1);
+                 if (fr.code < 200 || fr.code >= 400) {
+                     throw new Exception("HTTP " + fr.code + "（源=" + srcName(src) + " URL=" + fr.finalUrl + "）");
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
+index 609d9e8..0147bf4 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadJs.java
+@@ -420,6 +420,14 @@ public class ReadJs {
+         // 兜底：同名源可能有多个条目（url 差一个尾斜杠等），搜索时 put
+         // 在 A 条目、目录时 get 在 B 条目就取不到（如阅友 tmpToken，
+         // 目录签名失败只回 44 字节）。跨源找同名变量，有就用。
++        for (Map<String, String> m : BOOK_VARS.values()) {
++            String v2 = m == null ? null : m.get(key);
++            if (v2 != null && v2.length() > 0) return v2;
++        }
++        for (Map<String, String> m : CHAPTER_VARS.values()) {
++            String v2 = m == null ? null : m.get(key);
++            if (v2 != null && v2.length() > 0) return v2;
++        }
+         for (Map<String, String> m : SOURCE_VARS.values()) {
+             String v2 = m == null ? null : m.get(key);
+             if (v2 != null && v2.length() > 0) return v2;

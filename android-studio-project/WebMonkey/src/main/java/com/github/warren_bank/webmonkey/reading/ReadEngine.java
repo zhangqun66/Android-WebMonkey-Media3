@@ -3228,7 +3228,14 @@ public class ReadEngine {
             if (!visited.add(curUrl)) break; // A32：已抓过的下一页不再抓
             String body;
             String finalUrl;
-            try {
+            // 正文规则整条是 @js:/<js> 时，JS 自己发请求取正文（如阅友签名
+            // downloadChapter），章节 url 只是章节 id 拼的假地址，先抓它必 404。
+            // 第一页不抓，body 给章节 url 本身，JS 用 java.get 取 id 自己请求。
+            String ruleTrim = rule.trim().toLowerCase();
+            if (pages == 0 && (ruleTrim.startsWith("@js:") || ruleTrim.startsWith("<js>"))) {
+                body = curUrl;
+                finalUrl = curUrl;
+            } else try {
                 FetchResult fr = fetchWithLoginRetry(src, curUrl, "", 1);
                 if (fr.code < 200 || fr.code >= 400) {
                     throw new Exception("HTTP " + fr.code + "（源=" + srcName(src) + " URL=" + fr.finalUrl + "）");

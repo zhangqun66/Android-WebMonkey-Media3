@@ -728,7 +728,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         sttTransView.setTextColor(0xFFFFE9A8);
         sttTransView.setTextSize(15);
         sttTransView.setLineSpacing(0, 1.25f);
-        sttTransView.setMaxLines(4);
+        sttTransView.setMaxLines(7);
         sttTransView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         sttTransView.setBackgroundColor(0xB3000000);
         int pad = (int) (10 * density);
@@ -4954,7 +4954,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     sys.put("role", "system");
                     boolean english = isMostlyEnglish(raw);
                     sys.put("content", english
-                            ? "你是一个英译中助手。用户会给你一段英文语音识别转写的文字（小写、无标点，常丢字母、词粘连，数字里可能混入汉字如十y、九n八）。先按上下文在心里补回丢掉的字母和空格、把混入的汉字按英文数字理解，再翻译成自然的简体中文段落。人名、地名、公司名不确定时音译或保留原样，绝不要编造原文没有的具体名字、数字和主语。只输出译文，不要加任何解释或英文原文。"
+                            ? "你是一个英译中助手。用户会给你一段英文语音识别转写的文字（小写、无标点，常丢字母、词粘连，数字里可能混入汉字如十y、九n八）。先按上下文在心里补回丢掉的字母和空格、把混入的汉字按英文数字理解，再翻译成自然的简体中文段落。人名、地名、公司名不确定时音译或保留原样，绝不要编造原文没有的具体名字、数字和主语。输出两行：第一行以 EN: 开头，是修正好拼写和标点的英文原文；第二行以 ZH: 开头，是简体中文译文。不要加任何其他解释。"
                             : "你是一个中文语音识别整理助手。用户会给你一段语音识别转写的中文（可能无标点、有同音错字）。请修正错字、补上标点，整理成通顺的段落，只输出整理后的段落，不要加任何解释。");
                     msgs.put(sys);
                     JSONObject usr = new JSONObject();
@@ -5014,7 +5014,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             // 整理结果另起一行追加，原文行不动、不回改。
                             if (!sttMode || lyricsOverlay == null
                                     || lyricsOverlay.getVisibility() != View.VISIBLE) return;
-                            String para = (en ? "译：" : "整理：") + out;
+                            String para;
+                            if (en && out.startsWith("EN:")) {
+                                int zi = out.indexOf("\nZH:");
+                                if (zi > 0) {
+                                    para = "正：" + out.substring(3, zi).trim()
+                                            + "\n译：" + out.substring(zi + 4).trim();
+                                } else {
+                                    para = "译：" + out;
+                                }
+                            } else {
+                                para = (en ? "译：" : "整理：") + out;
+                            }
                             sttTranscript.add(para);
                             saveSttTxt(false);
                             // 译文只进底部固定区，不进原文列表、不打断原文滚动。

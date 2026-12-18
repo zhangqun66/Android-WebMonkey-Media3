@@ -1,0 +1,30 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+index c2958e3..6896793 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+@@ -256,6 +256,25 @@ public final class CdrmMseStream {
+           }
+         }
+       }
++      if (!isInit && !audio && track.chunks <= 2) {
++        // sniff-cdrm-nal: dump first NAL types in mdat; clean
++        // h264 starts 1/5 (slice/IDR), scrambled data will not.
++        for (int i = 4; i + 8 < data.length; i++) {
++          if (data[i] == 'm' && data[i+1] == 'd' && data[i+2] == 'a' && data[i+3] == 't') {
++            StringBuilder sb = new StringBuilder();
++            int pos = i + 4;
++            for (int n = 0; n < 6 && pos + 5 < data.length; n++) {
++              long len = ((data[pos] & 0xffL) << 24) | ((data[pos+1] & 0xffL) << 16)
++                  | ((data[pos+2] & 0xffL) << 8) | (data[pos+3] & 0xffL);
++              sb.append(" nal=").append(data[pos+4] & 0x1f).append("/").append(len);
++              if (len <= 0 || len > data.length) break;
++              pos += 4 + (int) len;
++            }
++            SpiderLog.log("sniff-cdrm-nal seq=" + seq + sb.toString());
++            break;
++          }
++        }
++      }
+       if (track.chunks <= 5 || track.chunks % 10 == 0) {
+         SpiderLog.log("sniff-cdrm-js chunk track=" + (audio ? "audio" : "video")
+             + " seq=" + seq + " bytes=" + data.length

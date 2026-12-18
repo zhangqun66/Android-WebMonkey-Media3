@@ -1,0 +1,41 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js b/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
+index ed7f67c..7efa87d 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
+@@ -220,17 +220,34 @@ if (isCctv) {
+         } catch (e) {}
+         return sb;
+       };
++      try { window.__wmNative.set(MS.prototype.addSourceBuffer, 'function addSourceBuffer() { [native code] }'); } catch (e) {}
++      // cctv-stealth: player checks native functions; spoof toString
++      try {
++        var _fts = Function.prototype.toString;
++        var _native = new WeakMap();
++        _native.set(MS.prototype.addSourceBuffer, 'function addSourceBuffer() { [native code] }');
++        Function.prototype.toString = function () {
++          if (_native.has(this)) return _native.get(this);
++          return _fts.call(this);
++        };
++        window.__wmNative = _native;
++      } catch (e) {}
+       var _append = SourceBuffer.prototype.appendBuffer;
++      try { window.__wmNative.set(_append, 'function appendBuffer() { [native code] }'); } catch (e) {}
+       SourceBuffer.prototype.appendBuffer = function (data) {
+         // fix5: page first, exactly as if no hook existed.
+         // Original buffer is never read, copied or mutated
+         // before this returns; capture is queued afterwards
+         // and fully try/caught so it can never throw or delay.
+         var result = _append.apply(this, arguments);
+-        // cctv-passthrough-ab: wrapper only, no capture
+-        try { cdrm.seq++; } catch (e) {}
++        try {
++          cdrm.queue.push({ mime: this.__wmMime || '', seq: ++cdrm.seq,
++                            data: data, wasOn: cdrm.on });
++          cdrmPump();
++        } catch (e) {}
+         return result;
+       };
++      try { window.__wmNative.set(SourceBuffer.prototype.appendBuffer, 'function appendBuffer() { [native code] }'); } catch (e) {}
+     } else {
+       cdrmDiag('no MSE in this frame ' + cdrmStatus());
+     }

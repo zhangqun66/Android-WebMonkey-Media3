@@ -1,0 +1,32 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 8398290..9fdad0b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1146,7 +1146,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // sniff-cdrm-js-fix2: direct sniffed play (incl. cdrm proxy
+         // stream) has no spider site; resolving it only produced
+         // site-not-found dialogs over a playing stream.
+-        if (forceMpvEngine && siteKey.length() == 0 && playUrl.length() > 0) {
++        if ((forceMpvEngine || cdrmJs) && siteKey.length() == 0 && playUrl.length() > 0) {
+             SpiderLog.log("sniff-cdrm-js skip resolve direct play");
+             return;
+         }
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index d87ba22..7fda019 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -446,10 +446,10 @@
+     function cdrmDiag(msg) {
+       try { if (api.mseDiag) api.mseDiag(String(msg).slice(0, 220)); } catch (e) {}
+     }
+-    // sniff-cdrm-webonly2: captured MSE chunks are still scrambled
+-    // and the hook disturbed web playback, so do not install it:
+-    // no appendBuffer/addSourceBuffer wrapping on cctv/cntv at all.
+-    if (false && isCctv) {
++    // sniff-cdrm-mse-fix7: hook re-enabled (udrm segments are
++    // scrambled too). webonly2 had if(false) here, so start()
++    // reported no-hook and the proxy starved.
++    if (isCctv) {
+       var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] },
+                    sb: 0, appends: 0, bytes: 0, diagAt: 0, queue: [], pumping: false };
+       function cdrmTrack(mime) {

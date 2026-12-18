@@ -114,6 +114,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       notifyNavBar(view);
       return;
     }
+    // cctv-page-ab: skip all inject on cctv, webpage descramble test
+    if (isCctvUrl(url)) { notifyNavBar(view); return; }
     injectAntiWebdriver(view);
     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
     // sniff-cdrm-js-fix2: 同步注 + 400ms 再注，document 还没建好
@@ -142,7 +144,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
       recordHistory(view, url, true);
       return;
     }
-    injectAntiWebdriver(view);
+    if (!isCctvUrl(url)) injectAntiWebdriver(view);
     // sniff-cdrm-js-fix3: cctv/cntv 只在 onPageStarted 注 hook，
     // 加载完不再注，免得打扰页面自己的播放器；其他站照旧。
     if (!isCctvUrl(url)) {

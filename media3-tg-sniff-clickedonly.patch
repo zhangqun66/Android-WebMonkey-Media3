@@ -1,0 +1,22 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index f3e4620..074bd4c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -285,7 +285,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+       + "head||document.documentElement).appendChild(s);var api=window.WebMonkeyMedia3;var intent={"
+       + "at:0,title:'',desc:''};var sent={};function isStream(u){return typeof u==='string'&&(u.ind"
+       + "exOf('/stream/')>=0||u.indexOf('/hls_stream/')>=0)}function fire(u){try{if(!api||!isStream"
+-      + "(u))return;u=new URL(u,location.href).href;if(Date.now()-intent.at>180000||intent.done)return;if(intent.old&&intent.old[u]&&u!==intent.target)return;intent.done=1;if(sent[u"
++      + "(u))return;u=new URL(u,location.href).href;if(Date.now()-intent.at>180000||intent.done)return;if(intent.old&&intent.old[u]&&u!==intent.target)return;var _ok=(u===intent.target);if(!_ok){try{var _vs2=document.querySelectorAll('video');for(var _k=0;_k<_vs2.length;_k++){var _s2=_vs2[_k].currentSrc||_vs2[_k].src||'';if(!isStream(_s2))continue;if(new URL(_s2,location.href).href!==u)continue;var _vw=_vs2[_k].closest('[class*="media-viewer"],[class*="MediaViewer"]');var _mm=_vs2[_k].closest('[data-mid]');if(_vw||(_mm&&intent.mid&&_mm.getAttribute('data-mid')===intent.mid)){_ok=true;break}}}catch(e){}}if(!_ok)return;intent.done=1;if(sent[u"
+       + "]&&Date.now()-sent[u]<60000)return;sent[u]=Date.now();var payload={url:u,page:location.hre"
+       + "f,tg:1,title:intent.title||document.title||'',desc:intent.desc||'',poster:intent.poster||'"
+       + "',\neps:(intent.album?intent.album.tiles.map(function(t,i){return{url:'',mid:intent.album.d"
+@@ -384,7 +384,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+       + "aw.length)?alb.txt:raw;\nvar capNear=msg?captionNear(msg):'';\nif(capNear&&capNear.length>ca"
+       + "pRaw.length)capRaw=capNear+'\\n'+capRaw;\nvar cat=parseCatalog(capRaw,'',raw);\nvar poster=''"
+       + ";try{var im=msg?msg.querySelector('img'):null;poster=im?(im.src||''):'';}catch(e){}\nintent"
+-      + "={at:Date.now(),done:0,old:_old,target:_tgt,title:cat.title,desc:cat.desc,poster:poster,album:alb};console.log('browse"
++      + "={at:Date.now(),done:0,old:_old,target:_tgt,mid:(msg&&msg.getAttribute?msg.getAttribute('data-mid')||'':''),title:cat.title,desc:cat.desc,poster:poster,album:alb};console.log('browse"
+       + "r-tg-meta-fix32 tg-meta intent title='+intent.title);var n=0;var diagDone=0;var iv=setInte"
+       + "rval(function(){n++;if(!diagDone&&n>=3){diagDone=1;try{var vs=document.querySelectorAll('v"
+       + "ideo');var vinfo=[];for(var vi=0;vi<vs.length;vi++)vinfo.push((vs[vi].currentSrc||vs[vi].s"

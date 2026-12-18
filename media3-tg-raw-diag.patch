@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 57742d4..f79cc33 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -384,7 +384,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+       + "aw.length)?alb.txt:raw;\nvar cat=parseCatalog(capRaw,'',raw);\nvar poster=''"
+       + ";try{var im=msg?msg.querySelector('img'):null;poster=im?(im.src||''):'';}catch(e){}\nintent"
+       + "={at:Date.now(),done:0,old:_old,target:_tgt,mid:(msg&&msg.getAttribute?msg.getAttribute('data-mid')||'':''),dur:(function(){var _dm=String(raw||'').match(/(\\d{1,2}):(\\d{2})(?::(\\d{2}))?/);if(!_dm)return 0;return _dm[3]?(+_dm[1])*3600+(+_dm[2])*60+(+_dm[3]):(+_dm[1])*60+(+_dm[2])})(),title:cat.title,desc:cat.desc,poster:poster,album:alb};console.log('browse"
+-      + "r-tg-meta-fix32 tg-meta intent title='+intent.title+' dur='+intent.dur+' mid='+intent.mid);try{var _da=[];var _els=[msg];var _all=msg?msg.querySelectorAll('*'):[];for(var _q=0;_q<_all.length&&_q<60;_q++)_els.push(_all[_q]);for(var _r=0;_r<_els.length;_r++){var _at=_els[_r].attributes;if(!_at)continue;for(var _t=0;_t<_at.length;_t++){var _an=_at[_t].name;if(_an.indexOf('data-')===0||_an==='id')_da.push(_els[_r].tagName+'.'+_an+'='+String(_at[_t].value).slice(0,60))}}console.log('tg-click-diag '+_da.join(' ').slice(0,900));}catch(e){}var n=0;var diagDone=0;var iv=setInte"
++      + "r-tg-meta-fix32 tg-meta intent title='+intent.title+' dur='+intent.dur+' mid='+intent.mid);try{console.log('tg-raw '+(String(raw||'').replace(/\s+/g,' ').slice(0,220)))}catch(e){}var n=0;var diagDone=0;var iv=setInte"
+       + "rval(function(){n++;if(!diagDone&&n>=3){diagDone=1;try{var vs=document.querySelectorAll('v"
+       + "ideo');var vinfo=[];for(var vi=0;vi<vs.length;vi++)vinfo.push((vs[vi].currentSrc||vs[vi].s"
+       + "rc||'').slice(0,100)+' rs='+vs[vi].readyState+' dur='+vs[vi].duration);var es2=performance"

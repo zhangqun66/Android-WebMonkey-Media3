@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 5b339ce..7f4d165 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3441,7 +3441,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     /** 进小窗（PiP）：API 26+ 才支持；低版本提示。第 10 期：按视频比例智能——
+      * 竖屏视频就是竖屏小窗，横屏就是横屏小窗；比例钳在 [1/2.39, 2.39]（Android 限制）。 */
+     private void enterPip() {
+-        if (fullscreenMode == 0 && videoBox != null && !isExoActive()) {
++        if (fullscreenMode == 0 && videoBox != null) {
+             pipViaFullscreen = true;
+             toggleFullscreen();
+             SpiderLog.log("native mpvplayer pip via fullscreen");

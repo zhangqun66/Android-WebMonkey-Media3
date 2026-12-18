@@ -50,6 +50,7 @@ public final class CdrmMseStream {
     long bytes = 0L;
     int chunks = 0;
     int lastSeq = 0;
+    long firstTfdt = -1L; // sniff-cdrm-tfdt-norm
   }
 
   private static final Track VIDEO = new Track();
@@ -81,8 +82,8 @@ public final class CdrmMseStream {
   }
 
   private static void resetTracks() {
-    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.recent.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; VIDEO.lastSeq = 0; }
-    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.recent.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; AUDIO.lastSeq = 0; }
+    synchronized (VIDEO) { VIDEO.init = null; VIDEO.queue.clear(); VIDEO.recent.clear(); VIDEO.bytes = 0L; VIDEO.chunks = 0; VIDEO.lastSeq = 0; VIDEO.firstTfdt = -1L; }
+    synchronized (AUDIO) { AUDIO.init = null; AUDIO.queue.clear(); AUDIO.recent.clear(); AUDIO.bytes = 0L; AUDIO.chunks = 0; AUDIO.lastSeq = 0; AUDIO.firstTfdt = -1L; }
   }
 
   /**
@@ -173,7 +174,7 @@ public final class CdrmMseStream {
       }
       return;
     }
-    final byte[] data;
+    byte[] data;
     try {
       data = Base64.decode(base64, Base64.DEFAULT);
     } catch (Throwable e) {
@@ -185,6 +186,34 @@ public final class CdrmMseStream {
     Track track = audio ? AUDIO : VIDEO;
     boolean isInit = data.length > 8
         && data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p';
+    if (!isInit) {
+      // sniff-cdrm-tfdt-norm: live tfdt is ~6.7h in (video
+      // 2159759242/90000, audio 1151868955/48000, same instant).
+      // mpv plays the audio but schedules video frames at that
+      // offset, so no picture. Rebase each track to its first
+      // chunk; both tracks start at the same live instant.
+      for (int i = 4; i + 16 < data.length; i++) {
+        if (data[i] == 't' && data[i+1] == 'f' && data[i+2] == 'd' && data[i+3] == 't') {
+          int ver = data[i+4] & 0xff;
+          int off = i + 8;
+          int len = ver == 1 ? 8 : 4;
+          long v = 0;
+          for (int k = 0; k < len && off + k < data.length; k++)
+            v = (v << 8) | (data[off+k] & 0xffL);
+          synchronized (track) {
+            if (track.firstTfdt < 0) track.firstTfdt = v;
+          }
+          long nv = v - track.firstTfdt;
+          if (nv < 0) nv = 0;
+          data = data.clone();
+          for (int k = len - 1; k >= 0; k--) {
+            data[off+k] = (byte) (nv & 0xff);
+            nv >>= 8;
+          }
+          break;
+        }
+      }
+    }
     synchronized (track) {
       // sniff-cdrm-js-fix2: start retries re-flush init+recent;
       // drop seq already queued so mpv never sees duplicates.

@@ -3438,7 +3438,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     /** 进小窗（PiP）：API 26+ 才支持；低版本提示。第 10 期：按视频比例智能——
      * 竖屏视频就是竖屏小窗，横屏就是横屏小窗；比例钳在 [1/2.39, 2.39]（Android 限制）。 */
     private void enterPip() {
-        if (fullscreenMode == 0 && videoBox != null) {
+        if (fullscreenMode == 0 && videoBox != null && !isExoActive()) {
             pipViaFullscreen = true;
             toggleFullscreen();
             SpiderLog.log("native mpvplayer pip via fullscreen");
@@ -4458,24 +4458,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // （enterPip 已按视频比例定好小窗窗口比例）；keepaspect 按档位来，
         // 全框档位下小窗也拉满（applyAspectMode 里设）。
         if (isPipNow()) {
-            int bw = videoBox.getWidth();
-            int bh = videoBox.getHeight();
-            if (bw > 0 && bh > 0) {
-                lp.width = bw;
-                lp.height = bh;
-                lp.gravity = Gravity.CENTER;
-                surfaceView.setLayoutParams(lp);
-                int specW = View.MeasureSpec.makeMeasureSpec(bw, View.MeasureSpec.EXACTLY);
-                int specH = View.MeasureSpec.makeMeasureSpec(bh, View.MeasureSpec.EXACTLY);
-                surfaceView.measure(specW, specH);
-                surfaceView.layout(0, 0, bw, bh);
-                if (exoPlayerView != null) {
-                    exoPlayerView.setLayoutParams(new FrameLayout.LayoutParams(bw, bh, Gravity.CENTER));
-                    exoPlayerView.measure(specW, specH);
-                    exoPlayerView.layout(0, 0, bw, bh);
-                }
-                try { surfaceView.getHolder().setFixedSize(bw, bh); } catch (Throwable ignored) {}
-                videoBox.requestLayout();
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.gravity = Gravity.CENTER;
+            surfaceView.setLayoutParams(lp);
+            if (exoPlayerView != null) {
+                exoPlayerView.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
             }
             return;
         }

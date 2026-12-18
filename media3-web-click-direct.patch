@@ -1,0 +1,22 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index c938f5a..67beb98 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -1170,7 +1170,7 @@
+       } catch (e) {}
+       // tg-early-fix1: TG viewer + stream load can take far longer
+       // than 15s after the tap; keep the gesture window open there.
+-      return (now() - st.gestureAt) < (isTg ? 90000 : 15000);
++      return (now() - st.gestureAt) < 90000;
+     }
+ 
+     // sniff-intro-fix1: page meta / TG message text for intro area
+@@ -2553,7 +2553,7 @@
+       var prevN = st.notified[url];
+       var improved = prevN && ((prevN.dur === 0 && payload.dur > 0)
+         || (payload.desc || '').length > (prevN.descLen || 0) + 20);
+-      if (prevN && !improved && (t - prevN.t) < 120000) return false;
++      if (prevN && !improved && (t - prevN.t) < 120000) { if (userWants()) return maybeDirect(payload, v); return false; }
+       st.notified[url] = { t: t, dur: payload.dur, descLen: (payload.desc || '').length };
+       // sniff-main-fix1: hint only, web keeps playing; user opens
+       // sniff list manually to play in media3.

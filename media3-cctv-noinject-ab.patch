@@ -1,0 +1,52 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+index 4b12199..7350036 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/WmScriptBrowserWebViewClient_Base.java
+@@ -114,6 +114,8 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+       notifyNavBar(view);
+       return;
+     }
++    // cctv-page-ab: skip all inject on cctv, webpage descramble test
++    if (isCctvUrl(url)) { notifyNavBar(view); return; }
+     injectAntiWebdriver(view);
+     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
+     // sniff-cdrm-js-fix2: 同步注 + 400ms 再注，document 还没建好
+@@ -142,7 +144,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
+       recordHistory(view, url, true);
+       return;
+     }
+-    injectAntiWebdriver(view);
++    if (!isCctvUrl(url)) injectAntiWebdriver(view);
+     // sniff-cdrm-js-fix3: cctv/cntv 只在 onPageStarted 注 hook，
+     // 加载完不再注，免得打扰页面自己的播放器；其他站照旧。
+     if (!isCctvUrl(url)) {
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index f295da1..c938f5a 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -450,25 +450,8 @@
+     // scrambled too). webonly2 had if(false) here, so start()
+     // reported no-hook and the proxy starved.
+     if (isCctv) {
+-      // sniff-cdrm-keepfeed: page is the descrambler; once mpv
+-      // opens the WebView hides, the CCTV player pauses/stops
+-      // appending and mpv starves after a few seconds. Spoof
+-      // visible+focused and swallow pause() while forwarding.
+-      try {
+-        Object.defineProperty(document, 'hidden', { get: function () { return false; } });
+-        Object.defineProperty(document, 'visibilityState', { get: function () { return 'visible'; } });
+-        document.hasFocus = function () { return true; };
+-        document.addEventListener('visibilitychange', function (e) { e.stopImmediatePropagation(); }, true);
+-      } catch (e) {}
+       var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] },
+                    sb: 0, appends: 0, bytes: 0, diagAt: 0, queue: [], pumping: false };
+-      try {
+-        var origPause = HTMLMediaElement.prototype.pause;
+-        HTMLMediaElement.prototype.pause = function () {
+-          if (cdrm.on) return;
+-          return origPause.apply(this, arguments);
+-        };
+-      } catch (e) {}
+       function cdrmTrack(mime) {
+         return /audio/i.test(mime || '') ? 'audio' : 'video';
+       }

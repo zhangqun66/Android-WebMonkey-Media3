@@ -319,9 +319,9 @@ public class Media3PlayerActivity extends Activity {
       // total probe failure goes back to the web page.
       cdrmWebOnly = true;
       buildUi();
-      showStatus("央视加密流，正在找未加密线路…");
-      SpiderLog.log("sniff-cdrm-udrm-fix1 probe instead of back to page");
-      probeCdrmUdrm();
+      showStatus("央视加密流，正在截取网页解扰后的流…");
+      SpiderLog.log("sniff-cdrm-mse-fix6 intercept mse stream");
+      startCdrmJs();
       return;
     }
 

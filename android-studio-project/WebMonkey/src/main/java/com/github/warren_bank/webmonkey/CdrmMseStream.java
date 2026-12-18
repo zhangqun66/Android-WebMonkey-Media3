@@ -69,9 +69,9 @@ public final class CdrmMseStream {
 
   /** Called on every sniffed-play entry that knows the page WebView. */
   public static void prepareIfCdrm(WebView webView, String mediaUrl) {
-    // sniff-cdrm-webonly2: forwarding stopped (captured chunks
-    // still scrambled); never flip active / keep the page alive.
-    if (true) return;
+    // sniff-cdrm-mse-fix6: re-enabled. udrm playlist exists but
+    // its segments are scrambled too (green mosaic in Media3,
+    // audio-only in mpv), so intercept the page MSE stream.
     if (webView != null) pageRef = new WeakReference<WebView>(webView);
     if (!isCdrmUrl(mediaUrl)) return;
     resetTracks();
@@ -90,8 +90,7 @@ public final class CdrmMseStream {
    * @return false when no page WebView is registered any more.
    */
   public static boolean startForwarding() {
-    // sniff-cdrm-webonly2: native forwarding stopped, see above.
-    if (true) return false;
+    // sniff-cdrm-mse-fix6: forwarding re-enabled, see above.
     WebView page = pageRef == null ? null : pageRef.get();
     if (page == null) {
       SpiderLog.log("sniff-cdrm-js start fail no page");

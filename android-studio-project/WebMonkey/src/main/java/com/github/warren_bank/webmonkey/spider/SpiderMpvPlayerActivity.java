@@ -4449,8 +4449,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 lp.height = bh;
                 lp.gravity = Gravity.CENTER;
                 surfaceView.setLayoutParams(lp);
+                int specW = View.MeasureSpec.makeMeasureSpec(bw, View.MeasureSpec.EXACTLY);
+                int specH = View.MeasureSpec.makeMeasureSpec(bh, View.MeasureSpec.EXACTLY);
+                surfaceView.measure(specW, specH);
+                surfaceView.layout(0, 0, bw, bh);
                 if (exoPlayerView != null) {
                     exoPlayerView.setLayoutParams(new FrameLayout.LayoutParams(bw, bh, Gravity.CENTER));
+                    exoPlayerView.measure(specW, specH);
+                    exoPlayerView.layout(0, 0, bw, bh);
                 }
                 videoBox.requestLayout();
             }

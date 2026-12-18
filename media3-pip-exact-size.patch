@@ -1,0 +1,27 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 23b3bb7..c7dc54a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -4442,13 +4442,17 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // （enterPip 已按视频比例定好小窗窗口比例）；keepaspect 按档位来，
+         // 全框档位下小窗也拉满（applyAspectMode 里设）。
+         if (isPipNow()) {
+-            if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT
+-                    || lp.height != ViewGroup.LayoutParams.MATCH_PARENT
+-                    || lp.gravity != Gravity.CENTER) {
+-                lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+-                lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
++            int bw = videoBox.getWidth();
++            int bh = videoBox.getHeight();
++            if (bw > 0 && bh > 0) {
++                lp.width = bw;
++                lp.height = bh;
+                 lp.gravity = Gravity.CENTER;
+                 surfaceView.setLayoutParams(lp);
++                if (exoPlayerView != null) {
++                    exoPlayerView.setLayoutParams(new FrameLayout.LayoutParams(bw, bh, Gravity.CENTER));
++                }
++                videoBox.requestLayout();
+             }
+             return;
+         }

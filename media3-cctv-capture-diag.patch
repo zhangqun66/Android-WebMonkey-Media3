@@ -1,0 +1,24 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js b/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
+index e3e3a20..a8e1183 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
+@@ -25,12 +25,19 @@
+             videoBitsPerSecond: 2500000, audioBitsPerSecond: 128000 });
+           rec.ondataavailable = function (ev) {
+             if (!ev.data || !ev.data.size) return;
++            diag('cctv-capture chunk size=' + ev.data.size);
+             ev.data.arrayBuffer().then(function (buf) {
+               try { api.mseChunk('video/webm', ++seq, b64(buf)); } catch (e) {}
+             });
+           };
+           rec.onerror = function (e) { diag('cctv-capture err ' + e); };
+           rec.start(1000);
++          setInterval(function () {
++            try {
++              if (v.paused) v.play();
++              diag('cctv-capture alive paused=' + v.paused + ' ready=' + v.readyState + ' t=' + v.currentTime.toFixed(1) + ' rec=' + rec.state);
++            } catch (e) {}
++          }, 5000);
+           on = true;
+           diag('cctv-capture started ready=' + v.readyState);
+           return 'ok capture started';

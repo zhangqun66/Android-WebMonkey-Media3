@@ -647,7 +647,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 ViewGroup.LayoutParams.MATCH_PARENT));
         // Media3 画面：PlayerView，和 surfaceView 共用 videoBox；不用它自带的
         // 控制器（本页有自己的 bottomBar），也不用它自带的缓冲圈（本页有 spinner）。
-        exoPlayerView = (PlayerView) LayoutInflater.from(this).inflate(R.layout.view_media3_player, videoBox, false);
+        exoPlayerView = (PlayerView) LayoutInflater.from(this).inflate(R.layout.view_media3_player_surface, videoBox, false);
         exoPlayerView.setUseController(false);
         exoPlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
         exoPlayerView.setVisibility(View.GONE);

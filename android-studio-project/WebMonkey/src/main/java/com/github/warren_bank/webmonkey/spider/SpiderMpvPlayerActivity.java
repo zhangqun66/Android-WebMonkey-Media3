@@ -30,6 +30,7 @@ import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -3448,8 +3449,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         rw = 239;
                         rh = 100;
                     }
-                    PictureInPictureParams params = new PictureInPictureParams.Builder()
-                            .setAspectRatio(new Rational(rw, rh)).build();
+                    PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                            .setAspectRatio(new Rational(rw, rh));
+                    if (videoBox != null && videoBox.getWidth() > 0) {
+                        Rect rect = new Rect();
+                        videoBox.getGlobalVisibleRect(rect);
+                        if (!rect.isEmpty()) builder.setSourceRectHint(rect);
+                    }
+                    PictureInPictureParams params = builder.build();
                     enterPictureInPictureMode(params);
                     SpiderLog.log("native mpvplayer pip aspect=" + rw + ":" + rh);
                 } else {

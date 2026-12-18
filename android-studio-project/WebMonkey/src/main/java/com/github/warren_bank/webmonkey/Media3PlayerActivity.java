@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -967,9 +968,14 @@ public class Media3PlayerActivity extends Activity {
     } catch (Throwable ignored) {
     }
     try {
-      PictureInPictureParams params = new PictureInPictureParams.Builder()
-          .setAspectRatio(new Rational(vw, vh))
-          .build();
+      PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+          .setAspectRatio(new Rational(vw, vh));
+      if (videoContainer != null && videoContainer.getWidth() > 0) {
+        Rect rect = new Rect();
+        videoContainer.getGlobalVisibleRect(rect);
+        if (!rect.isEmpty()) builder.setSourceRectHint(rect);
+      }
+      PictureInPictureParams params = builder.build();
       enterPictureInPictureMode(params);
     } catch (Throwable e) {
       try {
@@ -1000,6 +1006,14 @@ public class Media3PlayerActivity extends Activity {
         videoContainer.setLayoutParams(lp);
       }
       if (playerView != null) playerView.hideController();
+      if (videoContainer != null) {
+        videoContainer.postDelayed(new Runnable() {
+          @Override public void run() {
+            if (videoContainer != null) videoContainer.requestLayout();
+            if (playerView != null) playerView.requestLayout();
+          }
+        }, 500);
+      }
     } else {
       // 出小窗：按钮回来；全屏就保持全屏，窗口就恢复窗口高度和信息区。
       if (btnSettings != null) btnSettings.setVisibility(View.VISIBLE);

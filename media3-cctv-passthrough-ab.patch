@@ -1,0 +1,18 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js b/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
+index 4eaa738..ed7f67c 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/cdrm_hook.js
+@@ -227,11 +227,8 @@ if (isCctv) {
+         // before this returns; capture is queued afterwards
+         // and fully try/caught so it can never throw or delay.
+         var result = _append.apply(this, arguments);
+-        try {
+-          cdrm.queue.push({ mime: this.__wmMime || '', seq: ++cdrm.seq,
+-                            data: data, wasOn: cdrm.on });
+-          cdrmPump();
+-        } catch (e) {}
++        // cctv-passthrough-ab: wrapper only, no capture
++        try { cdrm.seq++; } catch (e) {}
+         return result;
+       };
+     } else {

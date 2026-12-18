@@ -227,11 +227,8 @@ if (isCctv) {
         // before this returns; capture is queued afterwards
         // and fully try/caught so it can never throw or delay.
         var result = _append.apply(this, arguments);
-        try {
-          cdrm.queue.push({ mime: this.__wmMime || '', seq: ++cdrm.seq,
-                            data: data, wasOn: cdrm.on });
-          cdrmPump();
-        } catch (e) {}
+        // cctv-passthrough-ab: wrapper only, no capture
+        try { cdrm.seq++; } catch (e) {}
         return result;
       };
     } else {

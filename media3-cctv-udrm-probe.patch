@@ -1,0 +1,29 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index a137796..13a53a3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -312,15 +312,16 @@ public class Media3PlayerActivity extends Activity {
+     // plays natively via the sniffed-HLS direct-mpv path below,
+     // and only total probe failure goes back to the web page.
+     if (!fromSpider && isCdrmUrl(mediaUrl)) {
+-      // sniff-cdrm-webonly2: MSE-captured chunks are still
+-      // scrambled on device (mpv mosaic, web page disturbed), so
+-      // native forwarding is stopped. Go straight back to the
+-      // web page, the only place this stream plays correctly.
++      // sniff-cdrm-udrm-fix1: webonly2 sent every cdrm sniff
++      // straight back to the page and the udrm probe below was
++      // never called, so CCTV live could not play natively at
++      // all. Probe the unscrambled udrm variant first; only
++      // total probe failure goes back to the web page.
+       cdrmWebOnly = true;
+-      SpiderLog.log("sniff-cdrm-webonly2 cdrm hls web only, back to page");
+-      Toast.makeText(this, "央视加密流，只能在网页里播放",
+-          Toast.LENGTH_LONG).show();
+-      finish();
++      buildUi();
++      showStatus("央视加密流，正在找未加密线路…");
++      SpiderLog.log("sniff-cdrm-udrm-fix1 probe instead of back to page");
++      probeCdrmUdrm();
+       return;
+     }
+ 

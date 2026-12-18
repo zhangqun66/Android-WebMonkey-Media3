@@ -3437,7 +3437,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** 进小窗（PiP）：API 26+ 才支持；低版本提示。第 10 期：按视频比例智能——
      * 竖屏视频就是竖屏小窗，横屏就是横屏小窗；比例钳在 [1/2.39, 2.39]（Android 限制）。 */
-    private void enterPip() { enterPipNow(); }
+    private void enterPip() {
+        if (fullscreenMode == 0 && videoBox != null) {
+            pipViaFullscreen = true;
+            toggleFullscreen();
+            SpiderLog.log("native mpvplayer pip via fullscreen");
+            videoBox.postDelayed(new Runnable() {
+                @Override public void run() { enterPipNow(); }
+            }, 800);
+            return;
+        }
+        enterPipNow();
+    }
 
     private void enterPipNow() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

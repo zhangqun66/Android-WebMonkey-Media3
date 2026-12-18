@@ -231,6 +231,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private int fullscreenMode = 0;
     private boolean inPip = false;
     private boolean stoppedInPip;
+    private boolean pipViaFullscreen;
     // 第 11 期 fix14：小窗 surfaceChanged 诊断防抖——只在尺寸真的变了时
     // 才打 logPipDiag("surfaceChanged")，窗口动画里连调多次不刷屏。
     private int lastPipSurfaceW = -1;
@@ -3437,6 +3438,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     /** 进小窗（PiP）：API 26+ 才支持；低版本提示。第 10 期：按视频比例智能——
      * 竖屏视频就是竖屏小窗，横屏就是横屏小窗；比例钳在 [1/2.39, 2.39]（Android 限制）。 */
     private void enterPip() {
+        if (fullscreenMode == 0 && videoBox != null) {
+            pipViaFullscreen = true;
+            toggleFullscreen();
+            SpiderLog.log("native mpvplayer pip via fullscreen");
+            videoBox.postDelayed(new Runnable() {
+                @Override public void run() { enterPipNow(); }
+            }, 800);
+            return;
+        }
+        enterPipNow();
+    }
+
+    private void enterPipNow() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 if (videoW > 0 && videoH > 0) {
@@ -8346,6 +8360,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             // fix16（B）：点小窗 X 关闭时系统可能直接 finish 掉 Activity，
             // 这里立刻销毁 MPV，别等 onStop/onDestroy，免得声音继续播。
             SpiderLog.log("native mpvplayer pip exit finishing=" + isFinishing());
+            if (pipViaFullscreen && !isFinishing()) {
+                pipViaFullscreen = false;
+                exitFullscreen();
+            }
             if (stoppedInPip && !bgMode) {
                 stoppedInPip = false;
                 try { if (exoPlayer != null) exoPlayer.setPlayWhenReady(false); } catch (Throwable ignored) {}

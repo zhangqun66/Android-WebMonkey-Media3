@@ -8033,6 +8033,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
             if (detailScroll != null) detailScroll.setVisibility(View.GONE);
+            SpiderLog.log("native mpvplayer pip parent=" + (videoBox == null ? "null" : String.valueOf(videoBox.getParent() == root)));
             if (root != null && videoBox != null && videoBox.getParent() == root) {
                 savedVideoBoxLp = videoBox.getLayoutParams();
                 root.removeView(videoBox);

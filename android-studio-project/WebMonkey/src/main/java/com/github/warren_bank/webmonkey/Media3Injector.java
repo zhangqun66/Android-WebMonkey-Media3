@@ -26,6 +26,7 @@ public final class Media3Injector {
   private static int injectCount;
   private static String cachedScript;
   private static String cachedWrapped;
+  private static String cachedCdrm;
 
   private Media3Injector() {}
 
@@ -68,6 +69,27 @@ public final class Media3Injector {
       // sniff-cdrm-js-fix2: run now, not posted -- onPageStarted
       // must beat the page player creating its MediaSource.
       task.run();
+    }
+  }
+
+  // cctv-minimal-hook: CCTV pages get only the small CDRM MSE
+  // capture script; full inject broke webpage descramble.
+  public static void injectCdrm(final WebView view) {
+    if (view == null) return;
+    try {
+      if (cachedCdrm == null) {
+        InputStream in = view.getContext().getResources()
+            .openRawResource(R.raw.cdrm_hook);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192]; int len;
+        while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
+        in.close();
+        cachedCdrm = new String(out.toByteArray(), "UTF-8");
+      }
+      if (Build.VERSION.SDK_INT >= 19) view.evaluateJavascript(cachedCdrm, null);
+      else view.loadUrl("javascript:" + cachedCdrm);
+    } catch (Exception e) {
+      Log.w(TAG, "cdrm inject failed: " + e.getMessage());
     }
   }
 

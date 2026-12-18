@@ -104,7 +104,7 @@ public final class CdrmMseStream {
     // no chunk has arrived (page player may start late, or the
     // player iframe only gets the postMessage broadcast once
     // its document exists). Re-flushes are deduped by seq.
-    try { Media3Injector.inject(page); } catch (Throwable ignored) {}
+    try { Media3Injector.injectCdrm(page); } catch (Throwable ignored) {}
     evalStart(page, 300L);
     evalStart(page, 2000L);
     evalStart(page, 5000L);

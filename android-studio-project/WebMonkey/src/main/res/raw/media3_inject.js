@@ -450,25 +450,8 @@
     // scrambled too). webonly2 had if(false) here, so start()
     // reported no-hook and the proxy starved.
     if (isCctv) {
-      // sniff-cdrm-keepfeed: page is the descrambler; once mpv
-      // opens the WebView hides, the CCTV player pauses/stops
-      // appending and mpv starves after a few seconds. Spoof
-      // visible+focused and swallow pause() while forwarding.
-      try {
-        Object.defineProperty(document, 'hidden', { get: function () { return false; } });
-        Object.defineProperty(document, 'visibilityState', { get: function () { return 'visible'; } });
-        document.hasFocus = function () { return true; };
-        document.addEventListener('visibilitychange', function (e) { e.stopImmediatePropagation(); }, true);
-      } catch (e) {}
       var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] },
                    sb: 0, appends: 0, bytes: 0, diagAt: 0, queue: [], pumping: false };
-      try {
-        var origPause = HTMLMediaElement.prototype.pause;
-        HTMLMediaElement.prototype.pause = function () {
-          if (cdrm.on) return;
-          return origPause.apply(this, arguments);
-        };
-      } catch (e) {}
       function cdrmTrack(mime) {
         return /audio/i.test(mime || '') ? 'audio' : 'video';
       }

@@ -446,10 +446,10 @@
     function cdrmDiag(msg) {
       try { if (api.mseDiag) api.mseDiag(String(msg).slice(0, 220)); } catch (e) {}
     }
-    // sniff-cdrm-webonly2: captured MSE chunks are still scrambled
-    // and the hook disturbed web playback, so do not install it:
-    // no appendBuffer/addSourceBuffer wrapping on cctv/cntv at all.
-    if (false && isCctv) {
+    // sniff-cdrm-mse-fix7: hook re-enabled (udrm segments are
+    // scrambled too). webonly2 had if(false) here, so start()
+    // reported no-hook and the proxy starved.
+    if (isCctv) {
       var cdrm = { on: false, seq: 0, init: {}, recent: { video: [], audio: [] },
                    sb: 0, appends: 0, bytes: 0, diagAt: 0, queue: [], pumping: false };
       function cdrmTrack(mime) {

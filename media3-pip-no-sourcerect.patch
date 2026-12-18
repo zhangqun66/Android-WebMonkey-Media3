@@ -1,0 +1,18 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 6f21e35..5b339ce 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3469,12 +3469,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     }
+                     PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                             .setAspectRatio(new Rational(rw, rh));
+-                    if (videoBox != null && videoBox.getWidth() > 0) {
+-                        Rect rect = new Rect();
+-                        videoBox.getGlobalVisibleRect(rect);
+-                        if (!rect.isEmpty()) builder.setSourceRectHint(rect);
+-                    }
+-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setSeamlessResizeEnabled(true);
++                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setSeamlessResizeEnabled(false);
+                     PictureInPictureParams params = builder.build();
+                     enterPictureInPictureMode(params);
+                     SpiderLog.log("native mpvplayer pip aspect=" + rw + ":" + rh);

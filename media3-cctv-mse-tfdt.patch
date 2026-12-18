@@ -1,0 +1,29 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+index 02c2d96..3dd9187 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/CdrmMseStream.java
+@@ -209,6 +209,24 @@ public final class CdrmMseStream {
+       track.queue.offer(data);
+       track.bytes += data.length;
+       track.chunks++;
++      if (!isInit && track.chunks <= 3) {
++        // sniff-cdrm-tfdt: dump moof tfdt base decode time; live
++        // fMP4 may carry epoch timestamps that mpv schedules far
++        // in the future (sound but no picture).
++        for (int i = 4; i + 16 < data.length; i++) {
++          if (data[i] == 't' && data[i+1] == 'f' && data[i+2] == 'd' && data[i+3] == 't') {
++            int ver = data[i+4] & 0xff;
++            long v = 0;
++            int off = i + 8;
++            int len = ver == 1 ? 8 : 4;
++            for (int k = 0; k < len && off + k < data.length; k++)
++              v = (v << 8) | (data[off+k] & 0xffL);
++            SpiderLog.log("sniff-cdrm-tfdt track=" + (audio ? "audio" : "video")
++                + " seq=" + seq + " ver=" + ver + " tfdt=" + v);
++            break;
++          }
++        }
++      }
+       if (track.chunks <= 5 || track.chunks % 10 == 0) {
+         SpiderLog.log("sniff-cdrm-js chunk track=" + (audio ? "audio" : "video")
+             + " seq=" + seq + " bytes=" + data.length

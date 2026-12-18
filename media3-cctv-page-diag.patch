@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 8a0e5c0..f295da1 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -553,7 +553,7 @@
+           var vs = document.querySelectorAll('video');
+           for (var i = 0; i < vs.length; i++) {
+             var v = vs[i];
+-            out.push('paused=' + v.paused + ' ready=' + v.readyState + ' t=' + (v.currentTime||0).toFixed(1) + ' buf=' + (v.buffered&&v.buffered.length?v.buffered.end(v.buffered.length-1).toFixed(1):'-')
++            out.push('paused=' + v.paused + ' ready=' + v.readyState + ' net=' + v.networkState + ' err=' + (v.error ? v.error.code + ':' + (v.error.message||'') : '-') + ' t=' + (v.currentTime||0).toFixed(1) + ' buf=' + (v.buffered&&v.buffered.length?v.buffered.start(0).toFixed(1)+'-'+v.buffered.end(v.buffered.length-1).toFixed(1):'-')
+               + ' src=' + String(v.currentSrc || v.src || '').slice(0, 48));
+           }
+         } catch (e) {}

@@ -553,7 +553,7 @@
           var vs = document.querySelectorAll('video');
           for (var i = 0; i < vs.length; i++) {
             var v = vs[i];
-            out.push('paused=' + v.paused + ' ready=' + v.readyState + ' t=' + (v.currentTime||0).toFixed(1) + ' buf=' + (v.buffered&&v.buffered.length?v.buffered.end(v.buffered.length-1).toFixed(1):'-')
+            out.push('paused=' + v.paused + ' ready=' + v.readyState + ' net=' + v.networkState + ' err=' + (v.error ? v.error.code + ':' + (v.error.message||'') : '-') + ' t=' + (v.currentTime||0).toFixed(1) + ' buf=' + (v.buffered&&v.buffered.length?v.buffered.start(0).toFixed(1)+'-'+v.buffered.end(v.buffered.length-1).toFixed(1):'-')
               + ' src=' + String(v.currentSrc || v.src || '').slice(0, 48));
           }
         } catch (e) {}

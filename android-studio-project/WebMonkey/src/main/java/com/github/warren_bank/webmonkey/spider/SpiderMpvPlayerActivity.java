@@ -2909,7 +2909,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             // sniff-mpv-soft: sniffed direct play (forceMpv + playUrl,
             // no site) green-screens with mediacodec hwdec on this
             // device; force software decoding for that path only.
-            boolean sniffDirectSoft = forceMpvEngine
+            // sniff-cdrm-hwdec: cdrm intercept stream gave audio
+            // only with software decode (webpage too); try
+            // mediacodec for this path.
+            boolean sniffDirectSoft = forceMpvEngine && !cdrmJs
                     && playUrl.length() > 0 && siteKey.length() == 0;
             mpv.setOptionString("hwdec", sniffDirectSoft ? "no" : "mediacodec");
             if (sniffDirectSoft) {

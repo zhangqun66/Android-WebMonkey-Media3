@@ -1,0 +1,16 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 8398290..3dd74d6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -2909,7 +2909,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             // sniff-mpv-soft: sniffed direct play (forceMpv + playUrl,
+             // no site) green-screens with mediacodec hwdec on this
+             // device; force software decoding for that path only.
+-            boolean sniffDirectSoft = forceMpvEngine
++            // sniff-cdrm-hwdec: cdrm intercept stream gave audio
++            // only with software decode (webpage too); try
++            // mediacodec for this path.
++            boolean sniffDirectSoft = forceMpvEngine && !cdrmJs
+                     && playUrl.length() > 0 && siteKey.length() == 0;
+             mpv.setOptionString("hwdec", sniffDirectSoft ? "no" : "mediacodec");
+             if (sniffDirectSoft) {

@@ -1,0 +1,20 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 13a53a3..010214e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -2054,9 +2054,12 @@ public class Media3PlayerActivity extends Activity {
+               mediaUrl = found;
+               cdrmWebOnly = false;
+               hideStatus();
+-              // Existing sniffed-HLS path: straight to mpv with the
+-              // sniffed headers (sniff-hls-directmpv).
+-              switchToMpvFallback("sniffed hls direct");
++              // sniff-cdrm-udrm-fix2: udrm is plain H.264 HLS.
++              // mpv soft-decode path gave audio with no picture
++              // on device (DR failed), so play it in Media3
++              // instead of the sniffed-HLS direct-mpv path.
++              SpiderLog.log("sniff-cdrm-udrm-fix2 media3 play udrm");
++              initPlayer();
+             } else {
+               SpiderLog.log("sniff-cdrm-udrm all candidates failed,"
+                   + " back to page");

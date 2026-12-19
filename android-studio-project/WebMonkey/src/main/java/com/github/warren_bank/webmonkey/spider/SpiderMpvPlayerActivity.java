@@ -7262,9 +7262,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 }
             });
             int introSec = getSharedPreferences("spider_ui", MODE_PRIVATE)
-                    .getInt("skip_intro_sec", 0);
+                    .getInt("skip_intro_" + siteKey, 0);
             int outroSec = getSharedPreferences("spider_ui", MODE_PRIVATE)
-                    .getInt("skip_outro_sec", 0);
+                    .getInt("skip_outro_" + siteKey, 0);
             addChip(playRow, introSec > 0 ? fmtTime(introSec) : "片头", introSec > 0, new View.OnClickListener() {
                 @Override public void onClick(View v) { dlg[0].dismiss(); markSkipPoint(true); }
             });
@@ -7534,7 +7534,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (intro) {
             int sec = (int) Math.max(0, pos);
             getSharedPreferences("spider_ui", MODE_PRIVATE).edit()
-                    .putInt("skip_intro_sec", sec).apply();
+                    .putInt("skip_intro_" + siteKey, sec).apply();
             Toast.makeText(this, "片头定在 " + fmtTime(sec)
                     + "，下一集自动跳过", Toast.LENGTH_SHORT).show();
         } else {
@@ -7544,7 +7544,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
             int sec = (int) Math.max(0, dur - pos);
             getSharedPreferences("spider_ui", MODE_PRIVATE).edit()
-                    .putInt("skip_outro_sec", sec).apply();
+                    .putInt("skip_outro_" + siteKey, sec).apply();
             Toast.makeText(this, "片尾定在结束前 " + fmtTime(sec)
                     + "，下一集自动结束", Toast.LENGTH_SHORT).show();
         }
@@ -8413,8 +8413,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         try {
             android.content.SharedPreferences sp =
                     getSharedPreferences("spider_ui", MODE_PRIVATE);
-            int introSec = sp.getInt("skip_intro_sec", 0);
-            int outroSec = sp.getInt("skip_outro_sec", 0);
+            int introSec = sp.getInt("skip_intro_" + siteKey, 0);
+            int outroSec = sp.getInt("skip_outro_" + siteKey, 0);
             if (introSec > 0 && pos > 0 && pos < introSec) {
                 seekToSec(introSec);
             } else if (outroSec > 0 && dur > outroSec + 5

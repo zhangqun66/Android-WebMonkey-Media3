@@ -262,7 +262,16 @@ public class SpiderDetailActivity extends Activity {
                     return;
                 }
                 SpiderHelper.Source src = sources.get(srcIdx);
-                openPlayer(src, src.eps.get(0), 0);
+                // music-start-fix1: 从点的那首起播，不是第一首
+                int startIdx = 0;
+                if (isMusicMode) {
+                    for (int i = 0; i < src.eps.size(); i++) {
+                        if (vodId.equals(src.eps.get(i).url)) {
+                            startIdx = i; break;
+                        }
+                    }
+                }
+                openPlayer(src, src.eps.get(startIdx), startIdx);
             }
         });
         btnDescToggle.setOnClickListener(new View.OnClickListener() {

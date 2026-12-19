@@ -1,0 +1,52 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPyServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPyServer.java
+index d5af5c7..f683f31 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPyServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmPyServer.java
+@@ -305,12 +305,45 @@ if (params.containsKey("ids")) {
+     return callPy(module, "detailContent", pyIds);
+ }                if (params.containsKey("play")) return callPy(module, "playerContent", params.get("flag") == null ? "" : params.get("flag"), params.get("play"), new Object[]{});
+             if (params.containsKey("t")) {
+-                Object ext = safeCallAttr(jsonModule, "loads", "{}");
++                // t4-filter-fix1: T4 筛选选择在 ext 参数里（base64url 的
++                // JSON），之前这里永远传 {}，筛选选了也不生效。
++                String extendJson = "{}";
++                String extParam = params.get("ext");
++                if (extParam != null && extParam.length() > 0) {
++                    try {
++                        extendJson = new String(android.util.Base64.decode(
++                                extParam, android.util.Base64.URL_SAFE),
++                                StandardCharsets.UTF_8);
++                    } catch (Throwable ignored) {
++                        extendJson = extParam;
++                    }
++                } else if (params.containsKey("f")) {
++                    extendJson = params.get("f");
++                }
++                Object ext = safeCallAttr(jsonModule, "loads", extendJson);
++                SpiderLog.log("t4-filter-fix1 category t=" + params.get("t")
++                        + " extend=" + extendJson);
+                 return callPy(module, "categoryContent", params.get("t"), params.containsKey("pg") ? params.get("pg") : "1", true, ext);
+             }
+             String home = callPy(module, "homeContent", true);
+             String vod = callPy(module, "homeVideoContent");
+-            return (home != null && home.length() > 0) ? home : vod;
++            // t4-filter-fix1: home 的 class/filters 和 homeVideo 的 list
++            // 合并输出（照 FongMi），filters 不能丢。
++            try {
++                org.json.JSONObject homeObj = new org.json.JSONObject(
++                        home == null || home.length() == 0 ? "{}" : home);
++                org.json.JSONObject vodObj = new org.json.JSONObject(
++                        vod == null || vod.length() == 0 ? "{}" : vod);
++                if (vodObj.has("list")) homeObj.put("list", vodObj.opt("list"));
++                SpiderLog.log("t4-filter-fix1 home class="
++                        + (homeObj.optJSONArray("class") == null ? 0
++                                : homeObj.optJSONArray("class").length())
++                        + " filters=" + (homeObj.optJSONObject("filters") == null
++                                ? "none" : homeObj.optJSONObject("filters").length()));
++                return homeObj.toString();
++            } catch (Throwable ignored) {
++                return (home != null && home.length() > 0) ? home : vod;
++            }
+         } catch (Throwable e) {
+             return "{\"code\":500,\"msg\":\"" + e.getMessage() + "\"}";
+         }

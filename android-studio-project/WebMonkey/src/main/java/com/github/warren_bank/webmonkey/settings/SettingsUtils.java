@@ -632,6 +632,17 @@ public class SettingsUtils {
   // TMDB Key（设置页“影视与 AI”分类填，存默认 prefs）：影视详情页
   // 拿它查 TMDB 高清剧照/评分/类型（TmdbClient）。留空或太短 =
   // 不启用，详情页保持原样。key 只存手机本地，不写进代码/日志。
+  // 点视频直接播放（设置页“影视与 AI”开关）：开 = 跳过 TMDB 查询，
+  // 详情线路一到直接进播放页，即使填了 TMDB Key 也跳过。
+  public static boolean isDirectPlaySkipTmdb(Context context) {
+    try {
+      String pref_key = context.getString(R.string.pref_direct_play_key);
+      return getPrefs(context).getBoolean(pref_key, false);
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
   public static String getTmdbKey(Context context) {
     String pref_key = context.getString(R.string.pref_tmdb_key_key);
     String pref_value = getPrefs(context).getString(pref_key, "");

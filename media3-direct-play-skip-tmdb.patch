@@ -1,0 +1,83 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+index 96b0f41..dac1128 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsUtils.java
+@@ -632,6 +632,17 @@ public class SettingsUtils {
+   // TMDB Key（设置页“影视与 AI”分类填，存默认 prefs）：影视详情页
+   // 拿它查 TMDB 高清剧照/评分/类型（TmdbClient）。留空或太短 =
+   // 不启用，详情页保持原样。key 只存手机本地，不写进代码/日志。
++  // 点视频直接播放（设置页“影视与 AI”开关）：开 = 跳过 TMDB 查询，
++  // 详情线路一到直接进播放页，即使填了 TMDB Key 也跳过。
++  public static boolean isDirectPlaySkipTmdb(Context context) {
++    try {
++      String pref_key = context.getString(R.string.pref_direct_play_key);
++      return getPrefs(context).getBoolean(pref_key, false);
++    } catch (Throwable ignored) {
++      return false;
++    }
++  }
++
+   public static String getTmdbKey(Context context) {
+     String pref_key = context.getString(R.string.pref_tmdb_key_key);
+     String pref_value = getPrefs(context).getString(pref_key, "");
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index 42566df..e044c09 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -563,6 +563,16 @@ public class SpiderDetailActivity extends Activity {
+         SpiderLog.log("player-lines-fix1 detail sources=" + sources.size()
+                 + " srcIdx=" + srcIdx + " recalled=" + recalled);
+         updatePlayEnabled();
++        // direct-play-fix1: 设置开了直接播放就跳过 TMDB，线路一到进播放页。
++        if (!isMusicMode
++                && com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)
++                && !sources.isEmpty() && srcIdx < sources.size()
++                && sources.get(srcIdx).eps != null
++                && !sources.get(srcIdx).eps.isEmpty()) {
++            SpiderLog.log("direct-play-fix1 skip tmdb open player");
++            openPlayer(sources.get(srcIdx), sources.get(srcIdx).eps.get(0), 0);
++            return;
++        }
+         // ole-fix1: detail prefetch OFF. It ran playerContent for
+         // ep0+ep1 and warmed the m3u8 before the player opened;
+         // signed/one-time CDN urls (ole/guazi) were consumed or
+@@ -573,7 +583,7 @@ public class SpiderDetailActivity extends Activity {
+         // TMDB 增强：后台查，命中才动背景/meta/简介；无 key/无网/没
+         // 匹配回调 null，头部保持列表海报直显+小卡（不虚化）。
+         // 音乐模式不查（歌名查 TMDB 没意义）。
+-        if (!isMusicMode) {
++        if (!isMusicMode && !com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)) {
+             TmdbClient.fetch(this, v.vod_name, v.vod_year,
+                     new TmdbClient.Callback() {
+                 @Override
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 64a25c7..41a9956 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -81,6 +81,9 @@
+   <string translatable="false" name="pref_media_ai_key">media_ai_key</string>
+   <string name="pref_media_ai_title">影视与 AI</string>
+   <string name="pref_tmdb_key_title">TMDB Key</string>
++  <string translatable="false" name="pref_direct_play_key">pref_direct_play_skip_tmdb</string>
++  <string name="pref_direct_play_title">点视频直接播放（跳过 TMDB）</string>
++  <string name="pref_direct_play_summary">开启后点视频不查询 TMDB（即使填了 Key），线路一到直接进播放界面</string>
+   <string name="pref_tmdb_key_summary">填写后影视详情页显示 TMDB 高清剧照、评分和类型；留空不启用。免费申请：themoviedb.org 注册后在设置里创建 API Key</string>
+   <string name="pref_ai_base_url_title">AI地址</string>
+   <string name="pref_ai_key_title">AI Key</string>
+diff --git a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+index e61f85d..28a06f8 100644
+--- a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
++++ b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+@@ -14,6 +14,12 @@
+       android:inputType="text"
+       android:defaultValue="" />
+ 
++    <SwitchPreference
++      android:key="@string/pref_direct_play_key"
++      android:title="@string/pref_direct_play_title"
++      android:summary="@string/pref_direct_play_summary"
++      android:defaultValue="false" />
++
+     <Preference
+       android:key="@string/pref_ai_base_url_key"
+       android:title="@string/pref_ai_base_url_title"

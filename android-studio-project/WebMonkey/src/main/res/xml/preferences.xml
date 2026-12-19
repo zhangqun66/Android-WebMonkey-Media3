@@ -14,6 +14,12 @@
       android:inputType="text"
       android:defaultValue="" />
 
+    <SwitchPreference
+      android:key="@string/pref_direct_play_key"
+      android:title="@string/pref_direct_play_title"
+      android:summary="@string/pref_direct_play_summary"
+      android:defaultValue="false" />
+
     <Preference
       android:key="@string/pref_ai_base_url_key"
       android:title="@string/pref_ai_base_url_title"

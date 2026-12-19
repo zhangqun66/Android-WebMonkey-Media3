@@ -563,6 +563,16 @@ public class SpiderDetailActivity extends Activity {
         SpiderLog.log("player-lines-fix1 detail sources=" + sources.size()
                 + " srcIdx=" + srcIdx + " recalled=" + recalled);
         updatePlayEnabled();
+        // direct-play-fix1: 设置开了直接播放就跳过 TMDB，线路一到进播放页。
+        if (!isMusicMode
+                && com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)
+                && !sources.isEmpty() && srcIdx < sources.size()
+                && sources.get(srcIdx).eps != null
+                && !sources.get(srcIdx).eps.isEmpty()) {
+            SpiderLog.log("direct-play-fix1 skip tmdb open player");
+            openPlayer(sources.get(srcIdx), sources.get(srcIdx).eps.get(0), 0);
+            return;
+        }
         // ole-fix1: detail prefetch OFF. It ran playerContent for
         // ep0+ep1 and warmed the m3u8 before the player opened;
         // signed/one-time CDN urls (ole/guazi) were consumed or
@@ -573,7 +583,7 @@ public class SpiderDetailActivity extends Activity {
         // TMDB 增强：后台查，命中才动背景/meta/简介；无 key/无网/没
         // 匹配回调 null，头部保持列表海报直显+小卡（不虚化）。
         // 音乐模式不查（歌名查 TMDB 没意义）。
-        if (!isMusicMode) {
+        if (!isMusicMode && !com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)) {
             TmdbClient.fetch(this, v.vod_name, v.vod_year,
                     new TmdbClient.Callback() {
                 @Override

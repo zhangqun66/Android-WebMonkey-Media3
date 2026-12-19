@@ -1,0 +1,34 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index e8429d1..217931d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1632,14 +1632,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         .setEnableFloatOutput(enableFloatOutput)
+                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                         .build();
+-        // subtitle-track-fix1: 内嵌字幕默认开（TVBox 行为）
+-        try {
+-            exoPlayer.setTrackSelectionParameters(
+-                    exoPlayer.getTrackSelectionParameters().buildUpon()
+-                            .setTrackTypeDisabled(
+-                                    androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+-                            .build());
+-        } catch (Throwable ignored) {}
+             }
+         };
+         renderersFactory.setEnableDecoderFallback(true);
+@@ -1664,6 +1656,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 .setMediaSourceFactory(
+                         new DefaultMediaSourceFactory(buildExoDataSourceFactory()))
+                 .build();
++        // subtitle-track-fix1: 内嵌字幕默认开（TVBox 行为）
++        try {
++            exoPlayer.setTrackSelectionParameters(
++                    exoPlayer.getTrackSelectionParameters().buildUpon()
++                            .setTrackTypeDisabled(
++                                    androidx.media3.common.C.TRACK_TYPE_TEXT, false)
++                            .build());
++        } catch (Throwable ignored) {}
+         exoPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true);
+         if (exoPlayerView != null) exoPlayerView.setPlayer(exoPlayer);
+         // playinfo-fix1：记实际解码器名，信息框判硬解/软解。

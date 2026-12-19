@@ -1,0 +1,36 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index fc5318f..88673bd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -713,15 +713,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         downMs = SystemClock.uptimeMillis();
+                         return false;
+                     case MotionEvent.ACTION_UP: {
+-                        if (longPressRunnable != null) {
+-                            handler.removeCallbacks(longPressRunnable);
+-                            longPressRunnable = null;
+-                        }
+-                        if (longPressSpeed) {
+-                            longPressSpeed = false;
+-                            applySpeedValue(SPEEDS[speedIdx]);
+-                            return true;
+-                        }
+                         float dx = ev.getX() - downX;
+                         float dy = ev.getY() - downY;
+                         float slop = 12 * getResources().getDisplayMetrics().density;
+@@ -3747,6 +3738,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         return true;
+                     }
+                     case MotionEvent.ACTION_UP: {
++                        if (longPressRunnable != null) {
++                            handler.removeCallbacks(longPressRunnable);
++                            longPressRunnable = null;
++                        }
++                        if (longPressSpeed) {
++                            longPressSpeed = false;
++                            applySpeedValue(SPEEDS[speedIdx]);
++                            return true;
++                        }
+                         float dx = ev.getX() - downX;
+                         float dy = ev.getY() - downY;
+                         if (swiping) {

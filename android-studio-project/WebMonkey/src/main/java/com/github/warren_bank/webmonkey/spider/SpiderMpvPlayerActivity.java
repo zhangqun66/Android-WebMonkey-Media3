@@ -713,15 +713,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         downMs = SystemClock.uptimeMillis();
                         return false;
                     case MotionEvent.ACTION_UP: {
-                        if (longPressRunnable != null) {
-                            handler.removeCallbacks(longPressRunnable);
-                            longPressRunnable = null;
-                        }
-                        if (longPressSpeed) {
-                            longPressSpeed = false;
-                            applySpeedValue(SPEEDS[speedIdx]);
-                            return true;
-                        }
                         float dx = ev.getX() - downX;
                         float dy = ev.getY() - downY;
                         float slop = 12 * getResources().getDisplayMetrics().density;
@@ -3747,6 +3738,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         return true;
                     }
                     case MotionEvent.ACTION_UP: {
+                        if (longPressRunnable != null) {
+                            handler.removeCallbacks(longPressRunnable);
+                            longPressRunnable = null;
+                        }
+                        if (longPressSpeed) {
+                            longPressSpeed = false;
+                            applySpeedValue(SPEEDS[speedIdx]);
+                            return true;
+                        }
                         float dx = ev.getX() - downX;
                         float dy = ev.getY() - downY;
                         if (swiping) {

@@ -1843,7 +1843,7 @@ public class SpiderHomeActivity extends Activity {
             if ("folder".equals(v.vod_tag)) {
                 int seed = Math.abs((v.vod_name == null ? "" : v.vod_name).hashCode()) % 1000;
                 SpiderLog.log("folder-pic " + v.vod_name + " seed=" + seed);
-                return "https://fastly.picsum.photos/id/" + (seed % 200) + "/400/300.jpg";
+                return "https://picsum.photos/seed/wm" + seed + "/400/300";
             }
             return v.vod_pic;
         }

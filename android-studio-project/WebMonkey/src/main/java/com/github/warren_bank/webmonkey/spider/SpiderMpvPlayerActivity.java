@@ -869,8 +869,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         topBar.addView(btnCast);
         // stt-top-btn-fix1: 投屏旁字幕按钮，常用直达
         Button btnStt = new Button(this);
-        btnStt.setText("💬");
-        btnStt.setTextSize(16);
+        btnStt.setText("CC");
+        btnStt.setTextSize(12);
         btnStt.setTextColor(0xFFFFFFFF);
         btnStt.setBackgroundColor(0x00000000);
         btnStt.setMinHeight(0);

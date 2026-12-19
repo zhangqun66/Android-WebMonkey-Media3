@@ -1,0 +1,18 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index c36a96b..15f726b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -2498,6 +2498,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+      */
+     private static String subtitleMimeType(String subtitle) {
+         String lower = subtitle.toLowerCase(Locale.US);
++        // subs-mime-fix1: 油管 timedtext 无扩展名，fmt 在 query 里
++        if (lower.contains("fmt=vtt") || lower.contains("timedtext")) {
++            return MimeTypes.TEXT_VTT;
++        }
++        if (lower.contains("fmt=srv3") || lower.contains("fmt=ttml")) {
++            return MimeTypes.APPLICATION_TTML;
++        }
+         int q = lower.indexOf('?');
+         if (q >= 0) lower = lower.substring(0, q);
+         if (lower.endsWith(".vtt")) return MimeTypes.TEXT_VTT;

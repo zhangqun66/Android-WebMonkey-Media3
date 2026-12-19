@@ -72,10 +72,6 @@
       android:launchMode="standard"
       android:exported="true">
       <intent-filter>
-        <action android:name="android.intent.action.MAIN" />
-        <category android:name="android.intent.category.LAUNCHER" />
-      </intent-filter>
-      <intent-filter>
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
@@ -152,12 +148,18 @@
       android:exported="false" />
 
     <!-- 第 5 期：原生 Spider 界面（XML 布局 + MediaPlayer），菜单「影视」进这里 -->
+    <!-- launch-spider-fix1: 默认进影视 -->
     <activity
       android:name=".spider.SpiderHomeActivity"
       android:label="影视"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
       android:enableOnBackInvokedCallback="true"
-      android:exported="false" />
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
 
     <activity
       android:name=".spider.SpiderDetailActivity"

@@ -832,8 +832,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         topBar.addView(tvResolution);
         // 播放器切换：显示当前引擎，点一下切到另一个播本集（默认 Media3）。
         btnEngine = new Button(this);
-        btnEngine.setText("Media3");
-        btnEngine.setTextSize(13);
+        btnEngine.setText("▶");
+        btnEngine.setTextSize(16);
         btnEngine.setTextColor(0xFFFFFFFF);
         btnEngine.setBackgroundColor(0x00000000);
         btnEngine.setMinHeight(0);
@@ -850,8 +850,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         topBar.addView(btnEngine);
         // dlna-cast-fix1: 影视播放页可见投屏按钮，第一眼看得见。
         btnCast = new Button(this);
-        btnCast.setText("投屏");
-        btnCast.setTextSize(13);
+        btnCast.setText("⧉");
+        btnCast.setTextSize(18);
         btnCast.setTextColor(0xFFFFFFFF);
         btnCast.setBackgroundColor(0x00000000);
         btnCast.setMinHeight(0);
@@ -2539,7 +2539,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // engine-unify-fix1: 按钮与播放信息同读实际引擎标记。
         boolean showExo = actualEngineKnown ? exoEngineActive
                 : SpiderPlayerPrefs.isMedia3(this);
-        btnEngine.setText(showExo ? "Media3" : "mpv");
+        btnEngine.setText(showExo ? "▶" : "◆");
     }
 
     private void switchEngine() {

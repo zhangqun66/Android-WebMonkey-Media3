@@ -415,8 +415,7 @@ public class SpiderHomeActivity extends Activity {
                 List<SpiderHelper.Filter> list = currentTid == null
                         ? null : filtersByTid.get(currentTid);
                 if (list == null || list.isEmpty()) {
-                    Toast.makeText(SpiderHomeActivity.this, "当前分类没有可筛选的项目",
-                            Toast.LENGTH_SHORT).show();
+                    showPushDialog();
                     return;
                 }
                 SpiderSheet.showFilterSheet(SpiderHomeActivity.this, theme, list, extend,
@@ -980,7 +979,9 @@ public class SpiderHomeActivity extends Activity {
             return;
         }
         List<SpiderHelper.Filter> list = filtersByTid.get(currentTid);
-        btnFilterFab.setVisibility(list != null && !list.isEmpty() ? View.VISIBLE : View.GONE);
+        // push-fab-fix1: 有筛选显示筛，没筛选同位置显示推送图标
+        btnFilterFab.setVisibility(View.VISIBLE);
+        btnFilterFab.setText(list != null && !list.isEmpty() ? "筛" : "📤");
     }
 
     /** 分类横滑条：单行，只占一行，左右拉动（不要换行堆积）；末尾追加一个搜索 chip。 */
@@ -1021,6 +1022,39 @@ public class SpiderHomeActivity extends Activity {
             }
         });
         chipsRow.addView(searchChip);
+    }
+
+    private void showPushDialog() {
+        String clip = "";
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()
+                    && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                if (t != null) clip = t.toString().trim();
+            }
+        } catch (Throwable ignored) {}
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setText(clip);
+        et.setHint("粘贴播放链接");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("推送播放")
+                .setView(et)
+                .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        String url = et.getText().toString().trim();
+                        if (url.length() == 0) return;
+                        android.content.Intent in = new android.content.Intent(
+                                SpiderHomeActivity.this, SpiderMpvPlayerActivity.class);
+                        in.putExtra("playUrl", url);
+                        in.putExtra("title", "推送播放");
+                        in.putExtra("epName", "推送");
+                        startActivity(in);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private TextView makeChip(String text) {

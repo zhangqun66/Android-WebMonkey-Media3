@@ -1,0 +1,59 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 6dce7a8..1447c75 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2042,8 +2042,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       String[] values = null;
+       if ("pref_player_bg".equals(key)) {
+         title = "播放背景";
+-        names = new String[]{"深青渐变","深蓝渐变","紫夜渐变","暗红渐变",
+-                "墨绿渐变","暖棕金渐变","石墨渐变","青紫渐变"};
++        names = new String[]{"青光渐变","蓝光渐变","紫光渐变","玫瑰光渐变",
++                "翠绿光渐变","金光渐变","银灰光渐变","青紫光渐变"};
+         values = new String[]{"0","1","2","3","4","5","6","7"};
+       } else if ("pref_homepage".equals(key)) {
+         title = "启动主页";
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index d39c948..8b49e9f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3812,15 +3812,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     .getDefaultSharedPreferences(this)
+                     .getString("pref_player_bg", "0"));
+         } catch (Throwable ignored) {}
++        // player-bg-bright-fix1: 光亮三段渐变，顶部发光、底部压暗保文字。
+         int[][] presets = {
+-            {0xFF0B2E2A, 0xFF071414}, // 深青
+-            {0xFF1B2A4A, 0xFF070B16}, // 深蓝
+-            {0xFF3A1C4D, 0xFF12081C}, // 紫夜
+-            {0xFF4D1F1F, 0xFF160808}, // 暗红
+-            {0xFF14351F, 0xFF061209}, // 墨绿
+-            {0xFF3D2E12, 0xFF140E04}, // 暖棕金
+-            {0xFF2B2B33, 0xFF0A0A0D}, // 石墨
+-            {0xFF0F3D3E, 0xFF2A1B4D}, // 青紫
++            {0xFF1DE9B6, 0xFF0B6E63, 0xFF052622}, // 青光
++            {0xFF40C4FF, 0xFF1565C0, 0xFF06182E}, // 蓝光
++            {0xFFE040FB, 0xFF6A1B9A, 0xFF1B0730}, // 紫光
++            {0xFFFF5252, 0xFFAD1457, 0xFF2B0716}, // 玫瑰光
++            {0xFF69F0AE, 0xFF1B7A43, 0xFF062B17}, // 翠绿光
++            {0xFFFFD740, 0xFFB26A00, 0xFF2E1B00}, // 金光
++            {0xFFB0BEC5, 0xFF455A64, 0xFF10181C}, // 银灰光
++            {0xFF18FFFF, 0xFF5E35B1, 0xFF160B33}, // 青紫光
+         };
+         if (idx < 0 || idx >= presets.length) idx = 0;
+         return new android.graphics.drawable.GradientDrawable(
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 75169d2..003f495 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -84,8 +84,8 @@
+   <string translatable="false" name="pref_direct_play_key">pref_direct_play_skip_tmdb</string>
+   <string name="pref_direct_play_title">点视频直接播放</string>
+   <string-array name="pref_player_bg_names">
+-    <item>深青渐变</item><item>深蓝渐变</item><item>紫夜渐变</item><item>暗红渐变</item>
+-    <item>墨绿渐变</item><item>暖棕金渐变</item><item>石墨渐变</item><item>青紫渐变</item>
++    <item>青光渐变</item><item>蓝光渐变</item><item>紫光渐变</item><item>玫瑰光渐变</item>
++    <item>翠绿光渐变</item><item>金光渐变</item><item>银灰光渐变</item><item>青紫光渐变</item>
+   </string-array>
+   <string-array name="pref_player_bg_values">
+     <item>0</item><item>1</item><item>2</item><item>3</item>

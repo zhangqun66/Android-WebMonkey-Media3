@@ -2042,8 +2042,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       String[] values = null;
       if ("pref_player_bg".equals(key)) {
         title = "播放背景";
-        names = new String[]{"深青渐变","深蓝渐变","紫夜渐变","暗红渐变",
-                "墨绿渐变","暖棕金渐变","石墨渐变","青紫渐变"};
+        names = new String[]{"青光渐变","蓝光渐变","紫光渐变","玫瑰光渐变",
+                "翠绿光渐变","金光渐变","银灰光渐变","青紫光渐变"};
         values = new String[]{"0","1","2","3","4","5","6","7"};
       } else if ("pref_homepage".equals(key)) {
         title = "启动主页";

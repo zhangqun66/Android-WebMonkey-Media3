@@ -3812,15 +3812,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     .getDefaultSharedPreferences(this)
                     .getString("pref_player_bg", "0"));
         } catch (Throwable ignored) {}
+        // player-bg-bright-fix1: 光亮三段渐变，顶部发光、底部压暗保文字。
         int[][] presets = {
-            {0xFF0B2E2A, 0xFF071414}, // 深青
-            {0xFF1B2A4A, 0xFF070B16}, // 深蓝
-            {0xFF3A1C4D, 0xFF12081C}, // 紫夜
-            {0xFF4D1F1F, 0xFF160808}, // 暗红
-            {0xFF14351F, 0xFF061209}, // 墨绿
-            {0xFF3D2E12, 0xFF140E04}, // 暖棕金
-            {0xFF2B2B33, 0xFF0A0A0D}, // 石墨
-            {0xFF0F3D3E, 0xFF2A1B4D}, // 青紫
+            {0xFF1DE9B6, 0xFF0B6E63, 0xFF052622}, // 青光
+            {0xFF40C4FF, 0xFF1565C0, 0xFF06182E}, // 蓝光
+            {0xFFE040FB, 0xFF6A1B9A, 0xFF1B0730}, // 紫光
+            {0xFFFF5252, 0xFFAD1457, 0xFF2B0716}, // 玫瑰光
+            {0xFF69F0AE, 0xFF1B7A43, 0xFF062B17}, // 翠绿光
+            {0xFFFFD740, 0xFFB26A00, 0xFF2E1B00}, // 金光
+            {0xFFB0BEC5, 0xFF455A64, 0xFF10181C}, // 银灰光
+            {0xFF18FFFF, 0xFF5E35B1, 0xFF160B33}, // 青紫光
         };
         if (idx < 0 || idx >= presets.length) idx = 0;
         return new android.graphics.drawable.GradientDrawable(

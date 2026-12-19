@@ -84,8 +84,8 @@
   <string translatable="false" name="pref_direct_play_key">pref_direct_play_skip_tmdb</string>
   <string name="pref_direct_play_title">点视频直接播放</string>
   <string-array name="pref_player_bg_names">
-    <item>深青渐变</item><item>深蓝渐变</item><item>紫夜渐变</item><item>暗红渐变</item>
-    <item>墨绿渐变</item><item>暖棕金渐变</item><item>石墨渐变</item><item>青紫渐变</item>
+    <item>青光渐变</item><item>蓝光渐变</item><item>紫光渐变</item><item>玫瑰光渐变</item>
+    <item>翠绿光渐变</item><item>金光渐变</item><item>银灰光渐变</item><item>青紫光渐变</item>
   </string-array>
   <string-array name="pref_player_bg_values">
     <item>0</item><item>1</item><item>2</item><item>3</item>

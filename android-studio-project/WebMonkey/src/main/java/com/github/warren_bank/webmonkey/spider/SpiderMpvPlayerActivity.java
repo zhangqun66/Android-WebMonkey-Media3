@@ -7262,10 +7262,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 }
             });
             addChip(playRow, "片头", false, new View.OnClickListener() {
-                @Override public void onClick(View v) { dlg[0].dismiss(); showSkipInput(true); }
+                @Override public void onClick(View v) { dlg[0].dismiss(); markSkipPoint(true); }
             });
             addChip(playRow, "片尾", false, new View.OnClickListener() {
-                @Override public void onClick(View v) { dlg[0].dismiss(); showSkipInput(false); }
+                @Override public void onClick(View v) { dlg[0].dismiss(); markSkipPoint(false); }
             });
             // 轨道
             addPanelGroup(col, "轨道");
@@ -7512,28 +7512,38 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 }).show();
     }
 
-    private void showSkipInput(final boolean intro) {
-        final android.widget.EditText input = new android.widget.EditText(this);
-        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setHint("秒数，0=关闭");
-        new AlertDialog.Builder(this)
-                .setTitle(intro ? "跳过片头（秒）" : "跳过片尾（秒）")
-                .setView(input)
-                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
-                        int sec = 0;
-                        try { sec = Integer.parseInt(input.getText().toString().trim()); }
-                        catch (Throwable ignored) {}
-                        getSharedPreferences("spider_ui", MODE_PRIVATE).edit()
-                                .putInt(intro ? "skip_intro_sec" : "skip_outro_sec", sec)
-                                .apply();
-                        Toast.makeText(SpiderMpvPlayerActivity.this,
-                                (intro ? "片头" : "片尾") + "跳过 " + sec + " 秒",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+    // skip-mark-fix1: 片头/片尾点一下把当前位置定为跳过点，
+    // 下一集自动按这个位置起播/结束。
+    private void markSkipPoint(boolean intro) {
+        double pos;
+        double dur;
+        if (isExoActive() && exoPlayer != null) {
+            pos = exoPlayer.getCurrentPosition() / 1000.0;
+            long durMs = exoPlayer.getDuration();
+            dur = durMs == C.TIME_UNSET ? -1 : durMs / 1000.0;
+        } else if (mpv != null) {
+            pos = propDouble("time-pos");
+            dur = propDouble("duration");
+        } else {
+            return;
+        }
+        if (intro) {
+            int sec = (int) Math.max(0, pos);
+            getSharedPreferences("spider_ui", MODE_PRIVATE).edit()
+                    .putInt("skip_intro_sec", sec).apply();
+            Toast.makeText(this, "片头定在 " + fmtTime(sec)
+                    + "，下一集自动跳过", Toast.LENGTH_SHORT).show();
+        } else {
+            if (dur <= 0) {
+                Toast.makeText(this, "直播没有片尾", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int sec = (int) Math.max(0, dur - pos);
+            getSharedPreferences("spider_ui", MODE_PRIVATE).edit()
+                    .putInt("skip_outro_sec", sec).apply();
+            Toast.makeText(this, "片尾定在结束前 " + fmtTime(sec)
+                    + "，下一集自动结束", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showSettingsDialog() {

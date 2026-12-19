@@ -1,0 +1,205 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 7993a9f..fc5318f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -388,6 +388,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private TextView icPip;
+     // 第 10 期：暂停时画面中央的大 ▶。
+     private TextView tvCenterPlay;
++    private LinearLayout centerBar;
++    private TextView icCenterPlay;
++    private boolean actualEngineKnown = false;
++    private boolean longPressSpeed = false;
+     // 第 10 期：设置弹窗同一时间只弹一个（防连点）。
+     private boolean settingsShown = false;
+     private boolean controlsVisible = true;
+@@ -709,6 +713,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         downMs = SystemClock.uptimeMillis();
+                         return false;
+                     case MotionEvent.ACTION_UP: {
++                        if (longPressRunnable != null) {
++                            handler.removeCallbacks(longPressRunnable);
++                            longPressRunnable = null;
++                        }
++                        if (longPressSpeed) {
++                            longPressSpeed = false;
++                            applySpeedValue(SPEEDS[speedIdx]);
++                            return true;
++                        }
+                         float dx = ev.getX() - downX;
+                         float dy = ev.getY() - downY;
+                         float slop = 12 * getResources().getDisplayMetrics().density;
+@@ -992,6 +1005,41 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             }
+         });
+         videoBox.addView(tvCenterPlay, centerLp);
++        // controls-overlay-fix1: 中间控制组（上一集/暂停/下一集），
++        // 随控制层显隐，照原始 TVBox。
++        centerBar = new LinearLayout(this);
++        centerBar.setOrientation(LinearLayout.HORIZONTAL);
++        centerBar.setGravity(Gravity.CENTER);
++        TextView icPrev = makeIcon("⏮");
++        icPrev.setTextSize(28);
++        icPrev.setOnClickListener(new View.OnClickListener() {
++            @Override public void onClick(View v) {
++                if (epIndex > 0) playEpisode(epIndex - 1);
++                scheduleAutoHide();
++            }
++        });
++        icCenterPlay = makeIcon("❚❚");
++        icCenterPlay.setTextSize(34);
++        icCenterPlay.setOnClickListener(new View.OnClickListener() {
++            @Override public void onClick(View v) {
++                togglePause();
++                scheduleAutoHide();
++            }
++        });
++        TextView icNext = makeIcon("⏭");
++        icNext.setTextSize(28);
++        icNext.setOnClickListener(new View.OnClickListener() {
++            @Override public void onClick(View v) {
++                playNext();
++                scheduleAutoHide();
++            }
++        });
++        centerBar.addView(icPrev);
++        centerBar.addView(icCenterPlay);
++        centerBar.addView(icNext);
++        videoBox.addView(centerBar, new FrameLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT,
++                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+         buildDetailSections();
+         initAmbient();
+         applyFullscreenLayout();
+@@ -1454,6 +1502,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // 也误走 mpv。单一事实源就是 exoEngineActive，起播/回退/切换
+         // 都只改它，弹窗名称与字段查询都读它。
+         exoEngineActive = true;
++        actualEngineKnown = true;
+         updateEngineButton();
+         // 把保存的比例档位同步到 PlayerView（mpv 切过来时 PlayerView 还是默认 FIT）。
+         applyAspectMode();
+@@ -1925,20 +1974,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 }
+                 // bili-dash-fix1：其余 Media3 失败（容器不支持/清单解析等）
+                 // 先自动兜底 mpv 试一次，还不行才弹选择框，不让用户选。
+-                if (currentPlayUrl != null && currentPlayUrl.length() > 0
+-                        && !currentPlayUrl.equals(exoFallbackUrl)) {
+-                    SpiderLog.log("bili-dash-fix2 media3 error auto fallback mpv code="
+-                            + error.getErrorCodeName() + " cause="
+-                            + (error.getCause() == null ? "null"
+-                                    : error.getCause().getClass().getSimpleName()));
+-                    runOnUiThread(new Runnable() {
+-                        @Override
+-                        public void run() {
+-                            fallbackToMpv();
+-                        }
+-                    });
+-                    return;
+-                }
++                // engine-unify-fix1: 不自动换播放器，报错停在 Media3，
++                // 用户点顶部引擎按钮手动切 mpv。
++                SpiderLog.log("engine-unify-fix1 media3 error no auto fallback code="
++                        + error.getErrorCodeName());
+                 final String msg = "Media3 播放出错（" + error.getErrorCodeName() + "）";
+                 runOnUiThread(new Runnable() {
+                     @Override
+@@ -2452,6 +2491,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     /** mpv 接管时停掉 ExoPlayer（如果它在播），避免双声；不释放实例，下次 Media3 还能用。 */
+     private void stopExoPlayback() {
+         exoEngineActive = false;
++        actualEngineKnown = true;
+         updateEngineButton();
+         if (exoPlayer == null) return;
+         try {
+@@ -2478,7 +2518,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         if (btnEngine == null) return;
+         // playinfo-fix3：按钮显示实际在播引擎（回退 mpv 时偏好还是
+         // Media3，只看偏好会标错）；还没起播才显示偏好。
+-        boolean showExo = fileLoaded ? exoEngineActive
++        // engine-unify-fix1: 按钮与播放信息同读实际引擎标记。
++        boolean showExo = actualEngineKnown ? exoEngineActive
+                 : SpiderPlayerPrefs.isMedia3(this);
+         btnEngine.setText(showExo ? "Media3" : "mpv");
+     }
+@@ -3673,6 +3714,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             private float downY;
+             private long downMs;
+             private boolean swiping;
++            private Runnable longPressRunnable;
+ 
+             @Override
+             public boolean onTouch(View v, MotionEvent ev) {
+@@ -3682,6 +3724,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         downY = ev.getY();
+                         downMs = SystemClock.uptimeMillis();
+                         swiping = false;
++                        // longpress-speed-fix1: 长按 500ms 加速 2x，松手恢复。
++                        longPressRunnable = new Runnable() {
++                            @Override public void run() {
++                                if (!swiping && fileLoaded && !paused) {
++                                    longPressSpeed = true;
++                                    applySpeedValue(2.0);
++                                    Toast.makeText(SpiderMpvPlayerActivity.this,
++                                            "2.0x", Toast.LENGTH_SHORT).show();
++                                }
++                            }
++                        };
++                        handler.postDelayed(longPressRunnable, 500);
+                         return true;
+                     case MotionEvent.ACTION_MOVE: {
+                         float dx = ev.getX() - downX;
+@@ -3712,6 +3766,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     }
+                     case MotionEvent.ACTION_CANCEL:
+                     case MotionEvent.ACTION_POINTER_DOWN:
++                        if (longPressRunnable != null) {
++                            handler.removeCallbacks(longPressRunnable);
++                            longPressRunnable = null;
++                        }
++                        if (longPressSpeed) {
++                            longPressSpeed = false;
++                            applySpeedValue(SPEEDS[speedIdx]);
++                        }
+                         swiping = false;
+                         return true;
+                     default:
+@@ -7800,6 +7862,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     /** 播放/暂停图标跟着 paused 状态变；暂停时画面中央显示大 ▶，播起来就藏。 */
+     private void updatePlayBtn() {
+         if (icPlay != null) icPlay.setText(paused ? "▶" : "❚❚");
++        if (icCenterPlay != null) icCenterPlay.setText(paused ? "▶" : "❚❚");
+         if (tvCenterPlay != null) {
+             tvCenterPlay.setVisibility(paused && fileLoaded ? View.VISIBLE : View.GONE);
+         }
+@@ -7904,6 +7967,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         controlsVisible = true;
+         if (topBar != null) topBar.setVisibility(View.VISIBLE);
+         if (bottomBar != null) bottomBar.setVisibility(View.VISIBLE);
++        if (centerBar != null) centerBar.setVisibility(View.VISIBLE);
+         scheduleAutoHide();
+     }
+ 
+@@ -7912,6 +7976,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         controlsVisible = false;
+         if (topBar != null) topBar.setVisibility(View.GONE);
+         if (bottomBar != null) bottomBar.setVisibility(View.GONE);
++        if (centerBar != null) centerBar.setVisibility(View.GONE);
+     }
+ 
+     /** 点画面切换控制条显/隐（TVBox 做法）；小窗里不切换。 */
+@@ -8003,6 +8068,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         setSpeed((speedIdx + 1) % SPEEDS.length);
+     }
+ 
++    private void applySpeedValue(double v) {
++        try {
++            if (isExoActive()) exoPlayer.setPlaybackSpeed((float) v);
++            else if (mpv != null) mpv.setPropertyDouble("speed", v);
++        } catch (Throwable ignored) {
++        }
++    }
++
+     /** 设倍速（设置弹窗单选、cycleSpeed 都走这里）。 */
+     private void setSpeed(int idx) {
+         if (!fileLoaded) {

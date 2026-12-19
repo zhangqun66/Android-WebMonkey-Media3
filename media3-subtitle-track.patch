@@ -1,0 +1,19 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index fc19049..e8429d1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1632,6 +1632,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         .setEnableFloatOutput(enableFloatOutput)
+                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                         .build();
++        // subtitle-track-fix1: 内嵌字幕默认开（TVBox 行为）
++        try {
++            exoPlayer.setTrackSelectionParameters(
++                    exoPlayer.getTrackSelectionParameters().buildUpon()
++                            .setTrackTypeDisabled(
++                                    androidx.media3.common.C.TRACK_TYPE_TEXT, false)
++                            .build());
++        } catch (Throwable ignored) {}
+             }
+         };
+         renderersFactory.setEnableDecoderFallback(true);

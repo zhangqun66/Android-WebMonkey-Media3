@@ -1632,6 +1632,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build();
+        // subtitle-track-fix1: 内嵌字幕默认开（TVBox 行为）
+        try {
+            exoPlayer.setTrackSelectionParameters(
+                    exoPlayer.getTrackSelectionParameters().buildUpon()
+                            .setTrackTypeDisabled(
+                                    androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                            .build());
+        } catch (Throwable ignored) {}
             }
         };
         renderersFactory.setEnableDecoderFallback(true);

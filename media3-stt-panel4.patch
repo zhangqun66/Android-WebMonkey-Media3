@@ -1,0 +1,14 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 0ac041b..fc19049 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -4807,6 +4807,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 if (lyricsBg != null) lyricsBg.setVisibility(View.GONE);
+             }
+             lyricsOverlay.setVisibility(View.VISIBLE);
++            if (!isAudioOnly() && detailScroll != null) {
++                detailScroll.setVisibility(View.GONE);
++            }
+             if (lyricsBg != null && isAudioOnly()) {
+                 // STT 模式下意境要 10 秒轮换，不锁定；匹配结果留着，
+                 // 关掉 STT 回到歌词时不用重调 AI，直接重新锁上。

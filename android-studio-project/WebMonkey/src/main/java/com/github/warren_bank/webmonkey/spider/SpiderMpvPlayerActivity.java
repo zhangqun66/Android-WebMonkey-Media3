@@ -205,6 +205,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // bili-dash-fix2：当前集 playerContent 的 format 字段（TVBox 合同，
     // FongMi PlaySpec.getFormat 同款），mime 决策优先于后缀/data 猜测。
     private String currentPlayFormat = "";
+    private String sniffedManifestMime = null;
+    private String sniffedForUrl = null;
     private SpiderTheme theme;
     // 第 8 期：TVBox 式控制界面（顶部条 + 底部区，两行图标按钮）。
     private LinearLayout topBar;
@@ -1413,6 +1415,31 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             showFailDialog("没有拿到播放地址");
             return;
         }
+        // live-sniff-fix1: 照蜂蜜 ContentTypeResolvingMediaSource 思路，
+        // 地址无后缀、format 为空时先嗅响应头/清单头再定 mime。
+        if (effectiveManifestMime(loadUrl) == null
+                && (loadUrl.startsWith("http://") || loadUrl.startsWith("https://"))
+                && !isDirectMediaExtension(loadUrl)
+                && !loadUrl.equals(sniffedForUrl)) {
+            final String sniffUrl = loadUrl;
+            final java.util.Map<String, String> sniffHeaders =
+                    new java.util.HashMap<>(playHeaders);
+            showSpinner();
+            new Thread(() -> {
+                String mime = sniffManifestMime(sniffUrl, sniffHeaders);
+                SpiderLog.log("live-sniff-fix1 sniff mime=" + mime);
+                runOnUiThread(() -> {
+                    if (destroyed || isFinishing()) return;
+                    sniffedForUrl = sniffUrl;
+                    sniffedManifestMime = mime;
+                    if (sniffUrl.equals(currentLoadUrl)
+                            || sniffUrl.equals(currentPlayUrl)) {
+                        playWithExo();
+                    }
+                });
+            }).start();
+            return;
+        }
         // 停掉 mpv（如果它在播），避免双声；画面切到 PlayerView。
         stopMpvPlayback();
         if (surfaceView != null) surfaceView.setVisibility(View.GONE);
@@ -1960,6 +1987,45 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * DashExtractor 就是这么来的；dash 模块其实已在依赖里）。
      * 返回清单 mimeType（DASH/HLS），普通直链返回 null 不干预。
      */
+    private static String sniffManifestMime(String url,
+            java.util.Map<String, String> headers) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            conn = (java.net.HttpURLConnection)
+                    new java.net.URL(url).openConnection();
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setInstanceFollowRedirects(true);
+            if (headers != null) {
+                for (java.util.Map.Entry<String, String> e
+                        : headers.entrySet()) {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+                }
+            }
+            String ct = conn.getContentType();
+            if (ct != null) {
+                String l = ct.toLowerCase(Locale.US);
+                if (l.contains("mpegurl")) return MimeTypes.APPLICATION_M3U8;
+                if (l.contains("dash+xml")) return MimeTypes.APPLICATION_MPD;
+            }
+            java.io.InputStream in = conn.getInputStream();
+            byte[] buf = new byte[512];
+            int n = in.read(buf);
+            in.close();
+            if (n > 0) {
+                String head = new String(buf, 0, n, "UTF-8");
+                if (head.contains("#EXTM3U")) {
+                    return MimeTypes.APPLICATION_M3U8;
+                }
+                if (head.contains("<MPD")) return MimeTypes.APPLICATION_MPD;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
     private static String manifestMimeType(String url) {
         if (url == null || url.length() == 0) return null;
         String lower = url.toLowerCase(Locale.US);
@@ -2065,7 +2131,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 return srcMime;
             }
         }
-        return manifestMimeType(url);
+        String mm = manifestMimeType(url);
+        if (mm == null && url != null && url.equals(sniffedForUrl)) {
+            return sniffedManifestMime;
+        }
+        return mm;
     }
 
     // proxy-mime-fix1：本地代理 src 参数常是 base64 编码的真实

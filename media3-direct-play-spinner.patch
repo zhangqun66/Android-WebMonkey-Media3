@@ -1,0 +1,51 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index e044c09..ef5cd9b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -134,6 +134,7 @@ public class SpiderDetailActivity extends Activity {
+     private LinearLayout errorBox;
+     private TextView tvError;
+     private Button btnRetry;
++    private View directOverlay;
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+@@ -213,6 +214,30 @@ public class SpiderDetailActivity extends Activity {
+         btnRetry = (Button) findViewById(R.id.btn_retry);
+ 
+         applyTheme();
++        // direct-play-fix3: 直接播放不露详情页，黑屏转圈等线路。
++        if (!isMusicMode && com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)) {
++            FrameLayout overlay = new FrameLayout(this);
++            overlay.setBackgroundColor(0xFF000000);
++            ProgressBar spinner = new ProgressBar(this);
++            overlay.addView(spinner, new FrameLayout.LayoutParams(
++                    FrameLayout.LayoutParams.WRAP_CONTENT,
++                    FrameLayout.LayoutParams.WRAP_CONTENT,
++                    android.view.Gravity.CENTER));
++            TextView tvWait = new TextView(this);
++            tvWait.setText(vodName);
++            tvWait.setTextColor(0xFFFFFFFF);
++            tvWait.setTextSize(15);
++            FrameLayout.LayoutParams waitLp = new FrameLayout.LayoutParams(
++                    FrameLayout.LayoutParams.WRAP_CONTENT,
++                    FrameLayout.LayoutParams.WRAP_CONTENT,
++                    android.view.Gravity.CENTER);
++            waitLp.topMargin = dp(72);
++            overlay.addView(tvWait, waitLp);
++            directOverlay = overlay;
++            getWindow().addContentView(overlay, new FrameLayout.LayoutParams(
++                    FrameLayout.LayoutParams.MATCH_PARENT,
++                    FrameLayout.LayoutParams.MATCH_PARENT));
++        }
+ 
+         // 先把列表页带来的名字和海报画出来，详情到了再补全
+         tvTitle.setText(vodName);
+@@ -509,6 +534,7 @@ public class SpiderDetailActivity extends Activity {
+ 
+     private void postError(String msg) {
+         tvError.setText(msg);
++        if (directOverlay != null) directOverlay.setVisibility(View.GONE);
+         errorBox.setVisibility(View.VISIBLE);
+     }
+ 

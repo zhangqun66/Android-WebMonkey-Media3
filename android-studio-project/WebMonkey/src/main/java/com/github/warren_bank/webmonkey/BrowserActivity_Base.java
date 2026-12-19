@@ -2018,8 +2018,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           // blocking hypothesis (webk vs webz same account/host
           // family). Programmatic item, no new resource id.
           try {
-            popup.getMenu().add(0, 902101, 1,
-                "TG webz 对照入口（封控验证）");
+            // menu-branches-fix1: TG 入口归影视分支，不再挂一级。
+            MenuItem mediaGroup = popup.getMenu().findItem(R.id.menu_group_media);
+            if (mediaGroup != null && mediaGroup.getSubMenu() != null) {
+              mediaGroup.getSubMenu().add(0, 902101, 99,
+                  "TG webz 对照入口（封控验证）");
+            }
           } catch (Throwable ignored) {}
           SpiderLog.log("browser-menu-fix1 grouped menu shown items=" + popup.getMenu().size());
           // sniff-entry-fix1: 一级菜单顶部嗅探项带本页已嗅探数量，第一眼可见
@@ -2088,18 +2092,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                         "https://web.telegram.org/a/");
                   }
                 } catch (Throwable ignored) {}
-                return true;
-              }
-              if (id == R.id.menu_back_page || id == R.id.menu_back_privacy
-                      || id == R.id.menu_back_display || id == R.id.menu_back_tools) {
-                SpiderLog.log("browser-menu-fix2 submenu back to main");
-                // 点击后子菜单自动关闭，下一帧重弹一级菜单。
-                anchor.post(new Runnable() {
-                  @Override
-                  public void run() {
-                    showBrowserMenu(anchor);
-                  }
-                });
                 return true;
               }
               return onOptionsItemSelected(item);

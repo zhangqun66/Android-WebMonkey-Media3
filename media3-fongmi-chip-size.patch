@@ -1,0 +1,28 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 5970e82..f39f80b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -7249,7 +7249,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             addPanelGroup(col, "播放");
+             LinearLayout playRow = panelRow(col);
+             addChip(playRow, "EXO", isExoActive(), new View.OnClickListener() {
+-                @Override public void onClick(View v) { dlg[0].dismiss(); showSwitchDialog(); }
++                @Override public void onClick(View v) { dlg[0].dismiss(); switchEngine(); }
+             });
+             addChip(playRow, "硬解", false, new View.OnClickListener() {
+                 @Override public void onClick(View v) {
+@@ -7404,12 +7404,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         chipBg.setCornerRadius(dp(12));
+         chipBg.setStroke(dp(1), on ? 0xFF1E88E5 : 0xFF9E9E9E);
+         btn.setBackground(chipBg);
+-        btn.setPadding(dp(14), dp(5), dp(14), dp(5));
++        btn.setPadding(0, 0, 0, 0);
+         btn.setMinHeight(0);
+         btn.setMinWidth(0);
+         btn.setAllCaps(false);
+-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), dp(38));
+         lp.setMargins(0, 0, dp(10), dp(4));
+         btn.setLayoutParams(lp);
+         btn.setOnClickListener(click);

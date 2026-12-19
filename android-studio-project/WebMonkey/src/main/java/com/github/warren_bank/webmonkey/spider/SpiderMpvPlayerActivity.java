@@ -783,7 +783,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 ViewGroup.LayoutParams.MATCH_PARENT));
         subsOverlayView = new TextView(this);
         subsOverlayView.setTextColor(0xFFFFFFFF);
-        subsOverlayView.setTextSize(17);
+        subsOverlayView.setTextSize(subsTextSize()); // subs-setting-fix1
         subsOverlayView.setGravity(Gravity.CENTER);
         subsOverlayView.setShadowLayer(4, 1, 1, 0xFF000000);
         subsOverlayView.setBackgroundColor(0x66000000);
@@ -793,7 +793,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        subsLp.bottomMargin = (int) (56 * density);
+        subsLp.bottomMargin = (int) (subsBottomDp() * density);
         videoBox.addView(subsOverlayView, subsLp);
         // fix29：处理中转圈——大号 indeterminate，居中盖在 surface 上面；
         // 默认藏起来，解析/嗅探/等起播时显示，播起来或失败时藏。
@@ -7644,11 +7644,68 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
     }
 
+
+    private float subsTextSize() {
+        return getSharedPreferences("wm_subs", MODE_PRIVATE)
+                .getFloat("size", 14f);
+    }
+
+    private int subsBottomDp() {
+        return getSharedPreferences("wm_subs", MODE_PRIVATE)
+                .getInt("bottom", 6);
+    }
+
+    private void applySubsStyle() {
+        if (subsOverlayView == null) return;
+        subsOverlayView.setTextSize(subsTextSize());
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
+                subsOverlayView.getLayoutParams();
+        lp.bottomMargin = (int) (subsBottomDp()
+                * getResources().getDisplayMetrics().density);
+        subsOverlayView.setLayoutParams(lp);
+    }
+
+    private void showSubsSizeDialog() {
+        final android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setMax(24);
+        bar.setProgress((int) (subsTextSize() - 10));
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar b, int v, boolean u) {
+                getSharedPreferences("wm_subs", MODE_PRIVATE).edit()
+                        .putFloat("size", 10 + v).apply();
+                applySubsStyle();
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar b) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar b) {}
+        });
+        new AlertDialog.Builder(this).setTitle("字幕大小")
+                .setView(bar).setPositiveButton("确定", null).show();
+    }
+
+    private void showSubsPosDialog() {
+        final android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setMax(200);
+        bar.setProgress(subsBottomDp());
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar b, int v, boolean u) {
+                getSharedPreferences("wm_subs", MODE_PRIVATE).edit()
+                        .putInt("bottom", v).apply();
+                applySubsStyle();
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar b) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar b) {}
+        });
+        new AlertDialog.Builder(this).setTitle("字幕位置（离底）")
+                .setView(bar).setPositiveButton("确定", null).show();
+    }
+
     private void showSubtitleDialog() {
         // subs-picker-fix1: 列出 play JSON 的全部字幕，自己选
         final java.util.ArrayList<String> names = new java.util.ArrayList<String>();
         names.add("显示字幕");
         names.add("隐藏字幕");
+        names.add("字幕大小");
+        names.add("字幕位置");
         for (int i = 0; i < currentSubsNames.size(); i++) {
             String mark = currentSubsUrls.get(i).equals(currentSubsUrl) ? "● " : "";
             names.add(mark + currentSubsNames.get(i));
@@ -7657,8 +7714,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 .setItems(names.toArray(new String[0]),
                         new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
-                        if (which >= 2) {
-                            int idx = which - 2;
+                        if (which == 2) { showSubsSizeDialog(); return; }
+                        if (which == 3) { showSubsPosDialog(); return; }
+                        if (which >= 4) {
+                            int idx = which - 4;
                             currentSubsUrl = currentSubsUrls.get(idx);
                             subsOverlayOn = true;
                             loadSubsOverlay(currentSubsUrl);

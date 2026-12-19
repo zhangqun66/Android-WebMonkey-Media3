@@ -144,9 +144,11 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
         if (c != null) return c;
         synchronized (WmOkHttpDataSource.class) {
             if (googleClient != null) return googleClient;
+            // yt-fast-fix1: 大连接池复用，音视频分片不再每片新建 TLS
             googleClient = client().newBuilder()
                     .dns(okhttp3.Dns.SYSTEM)
-                    .connectionPool(new ConnectionPool())
+                    .connectionPool(new ConnectionPool(16, 5,
+                            java.util.concurrent.TimeUnit.MINUTES))
                     .build();
             return googleClient;
         }

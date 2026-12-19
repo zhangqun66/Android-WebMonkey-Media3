@@ -1,0 +1,21 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index c9ab8f9..4052dfe 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -9143,6 +9143,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     }
+ 
+     @Override
++    // bg-home-fix1: 按系统四方键/主页离开时自动后台播放
++    @Override
++    protected void onUserLeaveHint() {
++        super.onUserLeaveHint();
++        if (fileLoaded && !paused && !bgMode && !isFinishing()) {
++            SpiderLog.log("bg-home-fix1 user leave -> background");
++            startBackground();
++        }
++    }
++
+     protected void onPause() {
+         super.onPause();
+         // fix16（B）：先记一次回调时的真实状态，下轮日志定“关小窗后声音

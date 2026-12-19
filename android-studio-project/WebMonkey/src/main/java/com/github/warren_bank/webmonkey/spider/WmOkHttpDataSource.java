@@ -136,6 +136,22 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
         }
     }
 
+    // yt-ipv6-fix1: googlevideo manifest 签名绑 IPv6 出口，
+    // DoH 解析走 IPv4 会被重置；该域名走系统 DNS。
+    private static volatile OkHttpClient googleClient;
+    private static OkHttpClient googleClient() {
+        OkHttpClient c = googleClient;
+        if (c != null) return c;
+        synchronized (WmOkHttpDataSource.class) {
+            if (googleClient != null) return googleClient;
+            googleClient = client().newBuilder()
+                    .dns(okhttp3.Dns.SYSTEM)
+                    .connectionPool(new ConnectionPool())
+                    .build();
+            return googleClient;
+        }
+    }
+
     private static boolean isEofLike(IOException e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
             if (t instanceof java.io.EOFException) return true;
@@ -247,7 +263,8 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
         String reqHost = request.url().host();
         boolean http1 = HTTP1_HOSTS.contains(reqHost);
         try {
-            response = (http1 ? http1Client() : client())
+            response = (reqHost.endsWith("googlevideo.com") ? googleClient()
+                    : http1 ? http1Client() : client())
                     .newCall(request).execute();
         } catch (IOException e) {
             if (!http1 && isEofLike(e)) {

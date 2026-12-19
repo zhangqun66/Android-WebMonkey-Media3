@@ -79,7 +79,7 @@ public final class DlnaCast {
     }
 
     public static void updateButton(TextView btn) {
-        if (btn != null) btn.setText(isCasting() ? "投屏中" : "投屏");
+        if (btn != null) btn.setText(isCasting() ? "⧉●" : "⧉");
     }
 
     /** 点投屏按钮入口：未投屏发现设备列表，投屏中出控制弹窗。 */

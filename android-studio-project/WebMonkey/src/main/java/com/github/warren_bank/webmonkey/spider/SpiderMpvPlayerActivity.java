@@ -868,12 +868,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         });
         topBar.addView(btnCast);
         // stt-top-btn-fix1: 投屏旁字幕按钮，常用直达
-        android.widget.ImageButton btnStt = new android.widget.ImageButton(this);
-        btnStt.setImageResource(android.R.drawable.ic_dialog_email);
-        btnStt.setColorFilter(0xFFFFFFFF);
+        Button btnStt = new Button(this);
+        btnStt.setText("☰");
+        btnStt.setTextSize(18);
+        btnStt.setTextColor(0xFFFFFFFF);
         btnStt.setBackgroundColor(0x00000000);
+        btnStt.setMinHeight(0);
+        btnStt.setMinWidth(dp(36));
         btnStt.setPadding(dp(2), 0, dp(6), 0);
-        btnStt.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         btnStt.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         btnStt.setOnClickListener(new View.OnClickListener() {

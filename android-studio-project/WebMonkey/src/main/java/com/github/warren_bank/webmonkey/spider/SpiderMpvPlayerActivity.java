@@ -473,6 +473,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private String currentSubsUrl = "";
     private java.util.ArrayList<String> currentSubsNames = new java.util.ArrayList<String>();
     private java.util.ArrayList<String> currentSubsUrls = new java.util.ArrayList<String>();
+    // subs-overlay-fix1: 字幕自己下载解析叠加显示，不进 Exo 媒体源，
+    // 免得字幕慢拖住起播
+    private TextView subsOverlayView;
+    private final java.util.ArrayList<long[]> subsCueTimes = new java.util.ArrayList<long[]>();
+    private final java.util.ArrayList<String> subsCueTexts = new java.util.ArrayList<String>();
+    private boolean subsOverlayOn = true;
+    private final Runnable subsTick = new Runnable() {
+        @Override public void run() {
+            updateSubsOverlay();
+            handler.postDelayed(this, 250);
+        }
+    };
     // fix55：本集内联 lrc 转成的临时 SRT 文件路径（App 自己把 lrc 转 SRT 写进
     // getCacheDir()，不依赖 py 的本地小服务）。解析成功时在 notePlayLyrics 里
     // 生成，文件加载完 sub-add 这个本地文件；切音质线路后 FILE_LOADED 再触发，
@@ -769,6 +781,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         videoBox.addView(lyricsOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        subsOverlayView = new TextView(this);
+        subsOverlayView.setTextColor(0xFFFFFFFF);
+        subsOverlayView.setTextSize(17);
+        subsOverlayView.setGravity(Gravity.CENTER);
+        subsOverlayView.setShadowLayer(4, 1, 1, 0xFF000000);
+        subsOverlayView.setBackgroundColor(0x66000000);
+        subsOverlayView.setPadding(24, 8, 24, 8);
+        subsOverlayView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams subsLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        subsLp.bottomMargin = (int) (56 * density);
+        videoBox.addView(subsOverlayView, subsLp);
         // fix29：处理中转圈——大号 indeterminate，居中盖在 surface 上面；
         // 默认藏起来，解析/嗅探/等起播时显示，播起来或失败时藏。
         spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleLarge);
@@ -2474,9 +2500,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         String subtitle = null;
         if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
             subtitle = "file://" + currentLrcSrtPath;
-        } else if (currentSubsUrl != null && currentSubsUrl.length() > 0) {
-            subtitle = currentSubsUrl;
         }
+        // subs-overlay-fix1: http 字幕不进 MediaItem，自己叠加
         if (subtitle != null && (subtitle.startsWith("http") || subtitle.startsWith("file://"))) {
             MediaItem.SubtitleConfiguration sub =
                     new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle))
@@ -2593,6 +2618,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 ? new java.util.ArrayList<String>() : info.subsNames;
         currentSubsUrls = (info == null || info.subsUrls == null)
                 ? new java.util.ArrayList<String>() : info.subsUrls;
+        loadSubsOverlay(currentSubsUrl);
         currentLrc = (info == null || info.lrc == null) ? "" : info.lrc;
         // 先清掉上一集的临时 SRT 路径（写新文件前删掉旧文件，避免缓存越积越多）。
         if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
@@ -7543,6 +7569,81 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         } catch (Throwable ignored) {}
     }
 
+
+    private void loadSubsOverlay(final String url) {
+        synchronized (subsCueTimes) { subsCueTimes.clear(); subsCueTexts.clear(); }
+        if (subsOverlayView != null) subsOverlayView.setVisibility(View.GONE);
+        handler.removeCallbacks(subsTick);
+        if (url == null || !url.startsWith("http")) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                            new java.net.URL(url).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(15000);
+                    java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(c.getInputStream(), "UTF-8"));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line).append("\n");
+                    br.close();
+                    parseSubsCues(sb.toString());
+                    SpiderLog.log("subs-overlay-fix1 cues=" + subsCueTexts.size());
+                    handler.post(subsTick);
+                } catch (Throwable e) {
+                    SpiderLog.log("subs-overlay-fix1 fail " + e);
+                }
+            }
+        }).start();
+    }
+
+    private void parseSubsCues(String text) {
+        java.util.regex.Pattern pat = java.util.regex.Pattern.compile(
+                "(\\d+):(\\d+):(\\d+)[.,](\\d+)\\s*-->\\s*(\\d+):(\\d+):(\\d+)[.,](\\d+)");
+        String[] blocks = text.split("\n\n+");
+        synchronized (subsCueTimes) {
+            subsCueTimes.clear(); subsCueTexts.clear();
+            for (String block : blocks) {
+                java.util.regex.Matcher m = pat.matcher(block);
+                if (!m.find()) continue;
+                long start = cueMs(m, 1);
+                long end = cueMs(m, 5);
+                String body = block.substring(m.end()).trim()
+                        .replaceAll("<[^>]+>", "").trim();
+                if (body.length() == 0) continue;
+                subsCueTimes.add(new long[]{start, end});
+                subsCueTexts.add(body);
+            }
+        }
+    }
+
+    private static long cueMs(java.util.regex.Matcher m, int g) {
+        return ((Long.parseLong(m.group(g)) * 60
+                + Long.parseLong(m.group(g + 1))) * 60
+                + Long.parseLong(m.group(g + 2))) * 1000
+                + Long.parseLong((m.group(g + 3) + "000").substring(0, 3));
+    }
+
+    private void updateSubsOverlay() {
+        if (subsOverlayView == null || !subsOverlayOn) return;
+        long pos = sttCurrentPosMs();
+        String found = null;
+        synchronized (subsCueTimes) {
+            for (int i = 0; i < subsCueTimes.size(); i++) {
+                long[] t = subsCueTimes.get(i);
+                if (pos >= t[0] && pos <= t[1]) { found = subsCueTexts.get(i); break; }
+                if (t[0] > pos) break;
+            }
+        }
+        if (found == null) {
+            subsOverlayView.setVisibility(View.GONE);
+        } else {
+            subsOverlayView.setText(found);
+            subsOverlayView.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void showSubtitleDialog() {
         // subs-picker-fix1: 列出 play JSON 的全部字幕，自己选
         final java.util.ArrayList<String> names = new java.util.ArrayList<String>();
@@ -7559,19 +7660,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         if (which >= 2) {
                             int idx = which - 2;
                             currentSubsUrl = currentSubsUrls.get(idx);
-                            pendingSeekMs = sttCurrentPosMs();
+                            subsOverlayOn = true;
+                            loadSubsOverlay(currentSubsUrl);
                             SpiderLog.log("subs-picker-fix1 pick="
                                     + currentSubsNames.get(idx));
                             Toast.makeText(SpiderMpvPlayerActivity.this,
                                     "字幕：" + currentSubsNames.get(idx),
                                     Toast.LENGTH_SHORT).show();
-                            if (currentPlayUrl != null
-                                    && currentPlayUrl.length() > 0) {
-                                playCandidateUrl(currentPlayUrl, 0);
-                            }
                             return;
                         }
                         boolean show = which == 0;
+                        subsOverlayOn = show;
+                        if (!show && subsOverlayView != null) {
+                            subsOverlayView.setVisibility(View.GONE);
+                        }
                         try {
                             if (mpv != null) mpv.command(new String[]{
                                     "set", "sub-visibility", show ? "yes" : "no"});

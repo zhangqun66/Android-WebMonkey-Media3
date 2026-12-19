@@ -569,8 +569,10 @@ public class SpiderDetailActivity extends Activity {
                 && !sources.isEmpty() && srcIdx < sources.size()
                 && sources.get(srcIdx).eps != null
                 && !sources.get(srcIdx).eps.isEmpty()) {
-            SpiderLog.log("direct-play-fix1 skip tmdb open player");
+            SpiderLog.log("direct-play-fix2 skip tmdb open player finish detail");
             openPlayer(sources.get(srcIdx), sources.get(srcIdx).eps.get(0), 0);
+            // 详情页不留栈：播放页退出直接回分类列表。
+            finish();
             return;
         }
         // ole-fix1: detail prefetch OFF. It ran playerContent for

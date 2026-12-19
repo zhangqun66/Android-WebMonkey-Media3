@@ -1,0 +1,20 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index f2a9410..8158fd3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -1050,6 +1050,15 @@ public class SpiderHomeActivity extends Activity {
+                         in.putExtra("playUrl", url);
+                         in.putExtra("title", "推送播放");
+                         in.putExtra("epName", "推送");
++                        // push-detail-fix1: 详情区显示站源/简介/操作说明
++                        in.putExtra("siteKey", "推送");
++                        in.putExtra("flag", "推送");
++                        in.putExtra("vodContent",
++                                "站源：推送\n\n简介：把播放链接粘贴到推送框，点确定即可直接播放。"
++                                + "支持 m3u8、mp4、直播流等直链；网页链接会自动嗅探。"
++                                + "\n\n操作：1. 复制链接 2. 点右下角推送图标，剪贴板自动填入 "
++                                + "3. 点确定进播放器。播放中点 EXO 可切换 Media3/mpv，"
++                                + "点信息可看播放头和链接。\n\n链接：" + url);
+                         startActivity(in);
+                     }
+                 })

@@ -1,0 +1,109 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index fcbbbed..5970e82 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -7245,21 +7245,28 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     @Override public void onClick(View v) { applyScaleMode(m); dlg[0].dismiss(); }
+                 });
+             }
+-            // 播放
++            // 播放（照原图：EXO 点了切换 mpv/Media3）
+             addPanelGroup(col, "播放");
+             LinearLayout playRow = panelRow(col);
+-            addChip(playRow, "换播放器", false, new View.OnClickListener() {
++            addChip(playRow, "EXO", isExoActive(), new View.OnClickListener() {
+                 @Override public void onClick(View v) { dlg[0].dismiss(); showSwitchDialog(); }
+             });
++            addChip(playRow, "硬解", false, new View.OnClickListener() {
++                @Override public void onClick(View v) {
++                    try {
++                        if (mpv != null) mpv.command(new String[]{"cycle", "hwdec"});
++                    } catch (Throwable ignored) {}
++                    Toast.makeText(SpiderMpvPlayerActivity.this,
++                            "硬解已切换", Toast.LENGTH_SHORT).show();
++                    dlg[0].dismiss();
++                }
++            });
+             addChip(playRow, "片头", false, new View.OnClickListener() {
+                 @Override public void onClick(View v) { dlg[0].dismiss(); showSkipInput(true); }
+             });
+             addChip(playRow, "片尾", false, new View.OnClickListener() {
+                 @Override public void onClick(View v) { dlg[0].dismiss(); showSkipInput(false); }
+             });
+-            addChip(playRow, "下一集", false, new View.OnClickListener() {
+-                @Override public void onClick(View v) { dlg[0].dismiss(); playNext(); }
+-            });
+             // 轨道
+             addPanelGroup(col, "轨道");
+             LinearLayout trackRow = panelRow(col);
+@@ -7269,20 +7276,24 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             addChip(trackRow, "音轨", false, new View.OnClickListener() {
+                 @Override public void onClick(View v) { dlg[0].dismiss(); showAudioDialog(); }
+             });
+-            addChip(trackRow, "视轨/清晰度", false, new View.OnClickListener() {
++            addChip(trackRow, "视轨", false, new View.OnClickListener() {
+                 @Override public void onClick(View v) { dlg[0].dismiss(); showQualityDialog(); }
+             });
+             // 屏显
+             addPanelGroup(col, "屏显");
+             LinearLayout osdRow = panelRow(col);
+-            addChip(osdRow, "标题", topBar != null && topBar.getVisibility() == View.VISIBLE,
+-                    new View.OnClickListener() {
++            addChip(osdRow, "时间", false, new View.OnClickListener() {
+                 @Override public void onClick(View v) {
+-                    if (topBar != null) topBar.setVisibility(
+-                            topBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
++                    Toast.makeText(SpiderMpvPlayerActivity.this,
++                            new java.text.SimpleDateFormat("HH:mm")
++                                    .format(new java.util.Date()),
++                            Toast.LENGTH_SHORT).show();
+                     dlg[0].dismiss();
+                 }
+             });
++            addChip(osdRow, "网速", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showVideoInfoDialog(); }
++            });
+             addChip(osdRow, "进度", bottomBar != null && bottomBar.getVisibility() == View.VISIBLE,
+                     new View.OnClickListener() {
+                 @Override public void onClick(View v) {
+@@ -7291,22 +7302,33 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     dlg[0].dismiss();
+                 }
+             });
+-            addChip(osdRow, "查看信息", false, new View.OnClickListener() {
+-                @Override public void onClick(View v) { dlg[0].dismiss(); showVideoInfoDialog(); }
++            addChip(osdRow, "迷你", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); enterPip(); }
++            });
++            addChip(osdRow, "标题", topBar != null && topBar.getVisibility() == View.VISIBLE,
++                    new View.OnClickListener() {
++                @Override public void onClick(View v) {
++                    if (topBar != null) topBar.setVisibility(
++                            topBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
++                    dlg[0].dismiss();
++                }
+             });
+             // 其它
+             addPanelGroup(col, "其它");
+             LinearLayout otherRow = panelRow(col);
++            addChip(otherRow, "弹幕", false, new View.OnClickListener() {
++                @Override public void onClick(View v) {
++                    Toast.makeText(SpiderMpvPlayerActivity.this,
++                            "暂无弹幕源", Toast.LENGTH_SHORT).show();
++                    dlg[0].dismiss();
++                }
++            });
+             addChip(otherRow, "循环", loopPlay, new View.OnClickListener() {
+                 @Override public void onClick(View v) { setLoopPlay(!loopPlay); dlg[0].dismiss(); }
+             });
+-            addChip(otherRow, sleepMinutes > 0 ? "定时" + sleepMinutes + "分" : "定时",
+-                    sleepMinutes > 0, new View.OnClickListener() {
++            addChip(otherRow, "定时", sleepMinutes > 0, new View.OnClickListener() {
+                 @Override public void onClick(View v) { dlg[0].dismiss(); showSleepDialog(); }
+             });
+-            addChip(otherRow, "后台播放", false, new View.OnClickListener() {
+-                @Override public void onClick(View v) { dlg[0].dismiss(); startBackground(); }
+-            });
+             if (isAudioOnly()) {
+                 addPanelGroup(col, "音频");
+                 LinearLayout audioRow = panelRow(col);

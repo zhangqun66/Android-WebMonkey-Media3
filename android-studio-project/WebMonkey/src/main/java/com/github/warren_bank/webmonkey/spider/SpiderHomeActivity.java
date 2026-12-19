@@ -1839,6 +1839,15 @@ public class SpiderHomeActivity extends Activity {
             return 0;
         }
 
+        private String folderPic(SpiderHelper.Vod v) {
+            if ("folder".equals(v.vod_tag)
+                    && (v.vod_pic == null || v.vod_pic.length() == 0)) {
+                int seed = Math.abs((v.vod_name == null ? "" : v.vod_name).hashCode()) % 1000;
+                return "https://picsum.photos/seed/wm" + seed + "/400/300";
+            }
+            return v.vod_pic;
+        }
+
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             int type = getItemViewType(position);
@@ -1888,7 +1897,7 @@ public class SpiderHomeActivity extends Activity {
                 rh.sub.setVisibility(remarks.length() > 0 ? View.VISIBLE : View.GONE);
                 rh.folder.setVisibility(isFolder ? View.VISIBLE : View.GONE);
                 rh.initial.setText(name.length() > 0 ? String.valueOf(name.charAt(0)) : "?");
-                PosterLoader.loadInto(rh.poster, v.vod_pic);
+                PosterLoader.loadInto(rh.poster, folderPic(v));
                 return convertView;
             }
             // 海报：poster 图 150dp 标题 11.5sp 居中 / compact 图 225dp 标题 13sp 居中 /
@@ -1952,7 +1961,7 @@ public class SpiderHomeActivity extends Activity {
             } else {
                 h.remark.setVisibility(View.GONE);
             }
-            PosterLoader.loadInto(h.poster, v.vod_pic);
+            PosterLoader.loadInto(h.poster, folderPic(v));
             return convertView;
         }
 

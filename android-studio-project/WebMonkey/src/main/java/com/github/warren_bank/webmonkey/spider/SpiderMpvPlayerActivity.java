@@ -8603,7 +8603,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 // fix1：退全屏恢复 fitsSystemWindows，让状态栏那块内边距回来
                 //（小窗里不恢复，全屏时也不抢，小窗退出时再处理）。
                 setFitsSystemWindowsAll(true);
-                if (detailScroll != null) detailScroll.setVisibility(View.VISIBLE);
+                if (detailScroll != null && !sttEnabled) detailScroll.setVisibility(View.VISIBLE);
                 showControls();
             }
         } else {
@@ -8972,7 +8972,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 destroyMpv();
             }
             // 出小窗：详情区和控制条按正常状态恢复
-            if (detailScroll != null && fullscreenMode == 0) {
+            if (detailScroll != null && fullscreenMode == 0 && !sttEnabled) {
                 detailScroll.setVisibility(View.VISIBLE);
             }
             // fix1：不在全屏时才恢复 fitsSystemWindows；全屏时保持 false，别抢。

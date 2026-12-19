@@ -1,0 +1,15 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index d660b09..7f2c035 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -4569,8 +4569,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         if (fullscreenMode != 0 || isPipNow()) {
+             lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+             videoBox.setLayoutParams(lp);
+-        } else if (sttMode) {
++        } else if (sttMode && isAudioOnly()) {
+             // 纯音频识别：没画面，窗口拉高到屏高 72%，原文看得清。
++            // 视频实时字幕不拉高，播放器保持原位，板面在下面。
+             lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.72);
+             videoBox.setLayoutParams(lp);
+         } else {

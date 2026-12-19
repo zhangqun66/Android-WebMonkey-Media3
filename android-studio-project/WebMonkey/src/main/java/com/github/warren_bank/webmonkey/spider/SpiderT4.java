@@ -143,9 +143,12 @@ public class SpiderT4 extends Spider {
             }
         }
         if (type == 4) {
-            params.put("ext", Base64.encodeToString(
-                    obj.toString().getBytes("UTF-8"),
-                    Base64.URL_SAFE | Base64.NO_WRAP));
+            try {
+                params.put("ext", Base64.encodeToString(
+                        obj.toString().getBytes("UTF-8"),
+                        Base64.URL_SAFE | Base64.NO_WRAP));
+            } catch (Exception ignored) {
+            }
         } else if (obj.length() > 0) {
             // type1-fix1: FongMi type 1 筛选走 f=<extend json>
             params.put("f", obj.toString());

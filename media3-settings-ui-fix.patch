@@ -1,0 +1,31 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/styles.xml b/android-studio-project/WebMonkey/src/main/res/values/styles.xml
+index d7b6694..48bbde0 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/styles.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/styles.xml
+@@ -7,11 +7,8 @@
+     <item name="android:textColorPrimary">#F2F2F2</item>
+     <item name="android:textColorSecondary">#9AA3AD</item>
+     <item name="android:colorAccent">#4CAF50</item>
+-    <item name="android:listDivider">#262C33</item>
+     <item name="android:textAppearanceListItem">@style/SettingsItemTitle</item>
+     <item name="android:textAppearanceListItemSecondary">@style/SettingsItemSummary</item>
+-    <item name="android:preferenceCategoryStyle">@style/SettingsCategory</item>
+-    <item name="android:preferenceStyle">@style/SettingsPreference</item>
+   </style>
+   <style name="SettingsItemTitle" parent="@android:style/TextAppearance.Material">
+     <item name="android:textSize">16sp</item>
+@@ -21,14 +18,4 @@
+     <item name="android:textSize">13sp</item>
+     <item name="android:textColor">#9AA3AD</item>
+   </style>
+-  <style name="SettingsCategory" parent="@android:style/Widget.Material.PreferenceCategory">
+-    <item name="android:textSize">13sp</item>
+-    <item name="android:textColor">#4CAF50</item>
+-    <item name="android:paddingTop">18dp</item>
+-    <item name="android:paddingBottom">6dp</item>
+-  </style>
+-  <style name="SettingsPreference" parent="@android:style/Widget.Material.Preference">
+-    <item name="android:paddingTop">10dp</item>
+-    <item name="android:paddingBottom">10dp</item>
+-  </style>
+ </resources>

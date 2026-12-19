@@ -45,7 +45,8 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
     getPrefs().registerOnSharedPreferenceChangeListener(this);
     // settings-branch-open-fix1: 菜单分支直达对应设置页。
     try {
-      String branch = getActivity().getIntent().getStringExtra("settings_branch");
+      String branch = getActivity().getIntent().getStringExtra("settings_pref");
+      if (branch == null) branch = getActivity().getIntent().getStringExtra("settings_branch");
       if (branch != null) {
         final Preference screen = findPreference(branch);
         if (screen != null) {

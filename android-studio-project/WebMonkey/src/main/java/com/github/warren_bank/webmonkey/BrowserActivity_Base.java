@@ -1797,15 +1797,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_sniff_direct) {
       toggleSniffDirectPlay();
       return true;
-    } else if (item.getItemId() == R.id.menu_settings_media
-            || item.getItemId() == R.id.menu_settings_browser
-            || item.getItemId() == R.id.menu_settings_reading) {
-      // menu-settings-branch-fix1: 设置分散到各分支直达。
+    } else if (prefKeyForMenu(item.getItemId()) != null) {
+      // menu-pref-direct-fix1: 设置项直接放分支里，点开对应设置。
       Intent in = new Intent(BrowserActivity_Base.this, SettingsActivity.class);
-      in.putExtra("settings_branch",
-              item.getItemId() == R.id.menu_settings_media ? "pref_branch_media"
-              : item.getItemId() == R.id.menu_settings_browser ? "pref_branch_browser"
-              : "pref_branch_reading");
+      in.putExtra("settings_pref", prefKeyForMenu(item.getItemId()));
       startActivity(in);
       return true;
     } else if (item.getItemId() == R.id.menu_database_backup) {
@@ -2017,6 +2012,27 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
 
   // browser-menu-fix2: 一级菜单弹出抽成方法，子菜单「← 返回」点击后
   // 关掉子菜单再以同一锚点重弹一级，开关勾选状态照常现刷。
+  private String prefKeyForMenu(int id) {
+    if (id == R.id.menu_pref_tmdb) return "pref_tmdb_key";
+    if (id == R.id.menu_pref_direct) return "pref_direct_play_skip_tmdb";
+    if (id == R.id.menu_pref_media3) return "pref_media3_enabled";
+    if (id == R.id.menu_pref_autoplay) return "pref_media3_autoplay";
+    if (id == R.id.menu_pref_ai_url) return "pref_ai_base_url_entry";
+    if (id == R.id.menu_pref_ai_key) return "pref_ai_key_entry";
+    if (id == R.id.menu_pref_ai_model) return "pref_ai_model_entry";
+    if (id == R.id.menu_pref_homepage) return "pref_homepage";
+    if (id == R.id.menu_pref_custom_home) return "pref_custom_homepage";
+    if (id == R.id.menu_pref_ua) return "pref_useragent";
+    if (id == R.id.menu_pref_custom_ua) return "pref_custom_useragent";
+    if (id == R.id.menu_pref_runat) return "pref_run_at_document_end_implementation";
+    if (id == R.id.menu_pref_badssl) return "pref_badssl_pageloadbehavior";
+    if (id == R.id.menu_pref_update) return "pref_updateinterval";
+    if (id == R.id.menu_pref_secret) return "pref_sharedsecret";
+    if (id == R.id.menu_pref_debugger) return "pref_enableremotedebugger";
+    if (id == R.id.menu_pref_reading) return "pref_reading_open";
+    return null;
+  }
+
   private void showBrowserMenu(final View anchor) {
     try {
           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);

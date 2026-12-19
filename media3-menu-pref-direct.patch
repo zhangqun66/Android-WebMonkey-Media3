@@ -1,0 +1,110 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index ce90c9c..3bf26f0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1797,15 +1797,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_sniff_direct) {
+       toggleSniffDirectPlay();
+       return true;
+-    } else if (item.getItemId() == R.id.menu_settings_media
+-            || item.getItemId() == R.id.menu_settings_browser
+-            || item.getItemId() == R.id.menu_settings_reading) {
+-      // menu-settings-branch-fix1: 设置分散到各分支直达。
++    } else if (prefKeyForMenu(item.getItemId()) != null) {
++      // menu-pref-direct-fix1: 设置项直接放分支里，点开对应设置。
+       Intent in = new Intent(BrowserActivity_Base.this, SettingsActivity.class);
+-      in.putExtra("settings_branch",
+-              item.getItemId() == R.id.menu_settings_media ? "pref_branch_media"
+-              : item.getItemId() == R.id.menu_settings_browser ? "pref_branch_browser"
+-              : "pref_branch_reading");
++      in.putExtra("settings_pref", prefKeyForMenu(item.getItemId()));
+       startActivity(in);
+       return true;
+     } else if (item.getItemId() == R.id.menu_database_backup) {
+@@ -2017,6 +2012,27 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+ 
+   // browser-menu-fix2: 一级菜单弹出抽成方法，子菜单「← 返回」点击后
+   // 关掉子菜单再以同一锚点重弹一级，开关勾选状态照常现刷。
++  private String prefKeyForMenu(int id) {
++    if (id == R.id.menu_pref_tmdb) return "pref_tmdb_key";
++    if (id == R.id.menu_pref_direct) return "pref_direct_play_skip_tmdb";
++    if (id == R.id.menu_pref_media3) return "pref_media3_enabled";
++    if (id == R.id.menu_pref_autoplay) return "pref_media3_autoplay";
++    if (id == R.id.menu_pref_ai_url) return "pref_ai_base_url_entry";
++    if (id == R.id.menu_pref_ai_key) return "pref_ai_key_entry";
++    if (id == R.id.menu_pref_ai_model) return "pref_ai_model_entry";
++    if (id == R.id.menu_pref_homepage) return "pref_homepage";
++    if (id == R.id.menu_pref_custom_home) return "pref_custom_homepage";
++    if (id == R.id.menu_pref_ua) return "pref_useragent";
++    if (id == R.id.menu_pref_custom_ua) return "pref_custom_useragent";
++    if (id == R.id.menu_pref_runat) return "pref_run_at_document_end_implementation";
++    if (id == R.id.menu_pref_badssl) return "pref_badssl_pageloadbehavior";
++    if (id == R.id.menu_pref_update) return "pref_updateinterval";
++    if (id == R.id.menu_pref_secret) return "pref_sharedsecret";
++    if (id == R.id.menu_pref_debugger) return "pref_enableremotedebugger";
++    if (id == R.id.menu_pref_reading) return "pref_reading_open";
++    return null;
++  }
++
+   private void showBrowserMenu(final View anchor) {
+     try {
+           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+index 47d9a37..939a49c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+@@ -45,7 +45,8 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
+     getPrefs().registerOnSharedPreferenceChangeListener(this);
+     // settings-branch-open-fix1: 菜单分支直达对应设置页。
+     try {
+-      String branch = getActivity().getIntent().getStringExtra("settings_branch");
++      String branch = getActivity().getIntent().getStringExtra("settings_pref");
++      if (branch == null) branch = getActivity().getIntent().getStringExtra("settings_branch");
+       if (branch != null) {
+         final Preference screen = findPreference(branch);
+         if (screen != null) {
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index f02728a..e411aca 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -8,7 +8,13 @@
+             <item android:id="@+id/menu_sniff_direct" android:title="@string/menu_sniff_direct" android:checkable="true" />
+             <item android:id="@+id/menu_pip" android:title="@string/menu_pip" />
+             <item android:id="@+id/menu_select_line" android:title="@string/menu_select_line" />
+-            <item android:id="@+id/menu_settings_media" android:title="影视设置" />
++            <item android:id="@+id/menu_pref_tmdb" android:title="TMDB Key" />
++            <item android:id="@+id/menu_pref_direct" android:title="点视频直接播放" />
++            <item android:id="@+id/menu_pref_media3" android:title="Media3 播放器" />
++            <item android:id="@+id/menu_pref_autoplay" android:title="接管自动播放视频" />
++            <item android:id="@+id/menu_pref_ai_url" android:title="AI地址" />
++            <item android:id="@+id/menu_pref_ai_key" android:title="AI Key" />
++            <item android:id="@+id/menu_pref_ai_model" android:title="AI模型" />
+         </menu>
+     </item>
+     <item android:id="@+id/menu_group_browser" android:title="浏览器">
+@@ -45,7 +51,15 @@
+             <item android:id="@+id/menu_browse" android:title="@string/browse" />
+             <item android:id="@+id/menu_list" android:title="@string/list_scripts" />
+             <item android:id="@+id/menu_exit" android:title="@string/menu_exit" />
+-            <item android:id="@+id/menu_settings_browser" android:title="浏览器设置" />
++            <item android:id="@+id/menu_pref_homepage" android:title="启动主页" />
++            <item android:id="@+id/menu_pref_custom_home" android:title="自定义主页" />
++            <item android:id="@+id/menu_pref_ua" android:title="用户代理" />
++            <item android:id="@+id/menu_pref_custom_ua" android:title="自定义用户代理" />
++            <item android:id="@+id/menu_pref_runat" android:title="脚本运行时机" />
++            <item android:id="@+id/menu_pref_badssl" android:title="HTTPS 证书错误" />
++            <item android:id="@+id/menu_pref_update" android:title="脚本更新间隔" />
++            <item android:id="@+id/menu_pref_secret" android:title="共享密钥" />
++            <item android:id="@+id/menu_pref_debugger" android:title="远程调试" />
+         </menu>
+     </item>
+     <item android:id="@+id/menu_group_reading" android:title="阅读">
+@@ -53,7 +67,7 @@
+             <item android:id="@+id/menu_reader" android:title="@string/menu_reader" />
+             <item android:id="@+id/menu_translate_selection" android:title="@string/menu_translate_selection" />
+             <item android:id="@+id/menu_ai_writer" android:title="@string/menu_ai_writer" />
+-            <item android:id="@+id/menu_settings_reading" android:title="阅读设置" />
++            <item android:id="@+id/menu_pref_reading" android:title="进入阅读（书源/字体/朗读）" />
+         </menu>
+     </item>
+ </menu>

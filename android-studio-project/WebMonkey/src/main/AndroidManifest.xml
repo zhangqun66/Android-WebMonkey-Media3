@@ -139,7 +139,7 @@
 
     <activity
       android:name=".settings.SettingsActivity"
-      android:theme="@android:style/Theme.NoTitleBar"
+      android:theme="@style/SettingsTheme"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
       android:exported="false" />
 

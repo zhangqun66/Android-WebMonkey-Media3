@@ -1,0 +1,66 @@
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+index 80173e1..d0d24b9 100644
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -139,7 +139,7 @@
+ 
+     <activity
+       android:name=".settings.SettingsActivity"
+-      android:theme="@android:style/Theme.NoTitleBar"
++      android:theme="@style/SettingsTheme"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:exported="false" />
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index 41a9956..d200981 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -82,7 +82,7 @@
+   <string name="pref_media_ai_title">影视与 AI</string>
+   <string name="pref_tmdb_key_title">TMDB Key</string>
+   <string translatable="false" name="pref_direct_play_key">pref_direct_play_skip_tmdb</string>
+-  <string name="pref_direct_play_title">点视频直接播放（跳过 TMDB）</string>
++  <string name="pref_direct_play_title">点视频直接播放</string>
+   <string name="pref_direct_play_summary">开启后点视频不查询 TMDB（即使填了 Key），线路一到直接进播放界面</string>
+   <string name="pref_tmdb_key_summary">填写后影视详情页显示 TMDB 高清剧照、评分和类型；留空不启用。免费申请：themoviedb.org 注册后在设置里创建 API Key</string>
+   <string name="pref_ai_base_url_title">AI地址</string>
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/styles.xml b/android-studio-project/WebMonkey/src/main/res/values/styles.xml
+new file mode 100644
+index 0000000..d7b6694
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/res/values/styles.xml
+@@ -0,0 +1,34 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <!-- settings-ui-fix1: 设置页跟影视页一样深色小字，不用旧 Holo 大字 -->
++  <style name="SettingsTheme" parent="@android:style/Theme.Material.NoActionBar">
++    <item name="android:windowBackground">#101418</item>
++    <item name="android:colorBackground">#101418</item>
++    <item name="android:textColorPrimary">#F2F2F2</item>
++    <item name="android:textColorSecondary">#9AA3AD</item>
++    <item name="android:colorAccent">#4CAF50</item>
++    <item name="android:listDivider">#262C33</item>
++    <item name="android:textAppearanceListItem">@style/SettingsItemTitle</item>
++    <item name="android:textAppearanceListItemSecondary">@style/SettingsItemSummary</item>
++    <item name="android:preferenceCategoryStyle">@style/SettingsCategory</item>
++    <item name="android:preferenceStyle">@style/SettingsPreference</item>
++  </style>
++  <style name="SettingsItemTitle" parent="@android:style/TextAppearance.Material">
++    <item name="android:textSize">16sp</item>
++    <item name="android:textColor">#F2F2F2</item>
++  </style>
++  <style name="SettingsItemSummary" parent="@android:style/TextAppearance.Material">
++    <item name="android:textSize">13sp</item>
++    <item name="android:textColor">#9AA3AD</item>
++  </style>
++  <style name="SettingsCategory" parent="@android:style/Widget.Material.PreferenceCategory">
++    <item name="android:textSize">13sp</item>
++    <item name="android:textColor">#4CAF50</item>
++    <item name="android:paddingTop">18dp</item>
++    <item name="android:paddingBottom">6dp</item>
++  </style>
++  <style name="SettingsPreference" parent="@android:style/Widget.Material.Preference">
++    <item name="android:paddingTop">10dp</item>
++    <item name="android:paddingBottom">10dp</item>
++  </style>
++</resources>

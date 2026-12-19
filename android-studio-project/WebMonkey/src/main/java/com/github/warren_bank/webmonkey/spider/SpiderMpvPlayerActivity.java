@@ -1192,6 +1192,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         SpiderHelper.PlayInfo info = SpiderHelper.parsePlay(json);
         try {
             JSONObject obj = new JSONObject(json == null ? "{}" : json);
+            SpiderLog.log("play-json-keys " + obj.names());
             String danmaku = obj.optString("danmaku", "");
             if (danmaku != null && danmaku.length() > 0) {
                 SpiderLog.log("host-compat-audit1 danmaku unsupported len="

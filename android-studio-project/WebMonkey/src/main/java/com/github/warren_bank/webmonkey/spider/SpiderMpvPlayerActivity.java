@@ -390,6 +390,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private TextView tvCenterPlay;
     private LinearLayout centerBar;
     private TextView icCenterPlay;
+    private TextView tvResolution;
     private boolean actualEngineKnown = false;
     private boolean longPressSpeed = false;
     // 第 10 期：设置弹窗同一时间只弹一个（防连点）。
@@ -817,6 +818,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         tvTitle.setLayoutParams(titleLp);
         topBar.addView(btnBack);
         topBar.addView(tvTitle);
+        // resolution-overlay-fix1: 分辨率显示在顶栏，点画面唤起时看得见。
+        tvResolution = new TextView(this);
+        tvResolution.setTextSize(13);
+        tvResolution.setTextColor(0xFF9E9E9E);
+        tvResolution.setPadding(dp(4), 0, dp(4), 0);
+        topBar.addView(tvResolution);
         // 播放器切换：显示当前引擎，点一下切到另一个播本集（默认 Media3）。
         btnEngine = new Button(this);
         btnEngine.setText("Media3");
@@ -1712,6 +1719,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         public void run() {
                             applyVideoAspect();
                             refreshLyricsOverlay();
+                            updateResolutionLabel();
                         }
                     });
                 }
@@ -3718,11 +3726,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         // longpress-speed-fix1: 长按 500ms 加速 2x，松手恢复。
                         longPressRunnable = new Runnable() {
                             @Override public void run() {
-                                if (!swiping && fileLoaded && !paused) {
+                                if (!swiping && fileLoaded) {
                                     longPressSpeed = true;
-                                    applySpeedValue(2.0);
+                                    applySpeedValue(3.0);
+                                    SpiderLog.log("longpress-speed-fix2 3.0x exo="
+                                            + isExoActive());
                                     Toast.makeText(SpiderMpvPlayerActivity.this,
-                                            "2.0x", Toast.LENGTH_SHORT).show();
+                                            "3.0x 快进", Toast.LENGTH_SHORT).show();
                                 }
                             }
                         };
@@ -7968,6 +7978,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (topBar != null) topBar.setVisibility(View.VISIBLE);
         if (bottomBar != null) bottomBar.setVisibility(View.VISIBLE);
         if (centerBar != null) centerBar.setVisibility(View.VISIBLE);
+        updateResolutionLabel();
         scheduleAutoHide();
     }
 
@@ -8066,6 +8077,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             return;
         }
         setSpeed((speedIdx + 1) % SPEEDS.length);
+    }
+
+    private void updateResolutionLabel() {
+        if (tvResolution == null) return;
+        int w = videoW, h = videoH;
+        if ((w <= 0 || h <= 0) && mpv != null && !isExoActive()) {
+            try {
+                w = mpv.getPropertyInt("dwidth");
+                h = mpv.getPropertyInt("dheight");
+            } catch (Throwable ignored) {
+            }
+        }
+        tvResolution.setText(w > 0 && h > 0 ? w + "x" + h : "");
     }
 
     private void applySpeedValue(double v) {

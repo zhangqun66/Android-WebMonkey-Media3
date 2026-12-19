@@ -4761,7 +4761,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      */
     private void refreshLyricsOverlay() {
         if (lyricsOverlay == null) return;
-        if (!isAudioOnly()) {
+        // stt-video-fix1: 视频开实时字幕也显示识别板面（播放器下方）
+        if (!isAudioOnly() && !sttEnabled) {
             hideLyricsOverlay();
             return;
         }
@@ -4877,7 +4878,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     /** 模型就绪就开始识别（只在 STT 模式里调）。 */
     private void sttStartIfNeeded() {
-        if (!sttEnabled || stt == null || hasVideoTrack()) return;
+        if (!sttEnabled || stt == null) return;
         if (!stt.isPrepared()) {
             sttShowStatusLine("正在准备语音模型…");
             return;
@@ -7340,6 +7341,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             });
             addChip(otherRow, "信息", false, new View.OnClickListener() {
                 @Override public void onClick(View v) { dlg[0].dismiss(); showVideoInfoDialog(); }
+            });
+            addChip(otherRow, "实时字幕", sttEnabled, new View.OnClickListener() {
+                @Override public void onClick(View v) { setSttEnabled(!sttEnabled); dlg[0].dismiss(); }
             });
             if (isAudioOnly()) {
                 addPanelGroup(col, "音频");

@@ -1,0 +1,18 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+index 28a06f8..b5d949c 100644
+--- a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
++++ b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+@@ -14,10 +14,11 @@
+       android:inputType="text"
+       android:defaultValue="" />
+ 
+-    <SwitchPreference
++    <CheckBoxPreference
+       android:key="@string/pref_direct_play_key"
+       android:title="@string/pref_direct_play_title"
+-      android:summary="@string/pref_direct_play_summary"
++      android:summaryOn="已开启：点视频跳过 TMDB，直接进播放界面"
++      android:summaryOff="已关闭：点视频先进详情页并查询 TMDB"
+       android:defaultValue="false" />
+ 
+     <Preference

@@ -1,0 +1,76 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index bd727f1..4e9f35a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -5122,16 +5122,64 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     /** 原文已即时上屏，这里只攒批：满 3 句或 12 秒到，整理成段落另起一行。 */
+     private void sttAiQueue(String raw) {
+-        if (!sttAiEnabled || sttAiKey == null || sttAiKey.length() == 0) return;
+-        sttAiBatch.add(raw);
+-        handler.removeCallbacks(sttAiFlushRunnable);
+-        if (sttAiBatch.size() >= 3) {
+-            sttAiFlush();
+-        } else {
+-            handler.postDelayed(sttAiFlushRunnable, 12000);
++        // google+ai-fix1: 谷歌先出，AI 修正后覆盖
++        googleTranslateAsync(raw);
++        if (sttAiEnabled && sttAiKey != null && sttAiKey.length() > 0) {
++            sttAiBatch.add(raw);
++            handler.removeCallbacks(sttAiFlushRunnable);
++            if (sttAiBatch.size() >= 2) sttAiFlush();
++            else handler.postDelayed(sttAiFlushRunnable, 6000);
+         }
+     }
+ 
++    private void googleTranslateAsync(final String raw) {
++        new Thread(new Runnable() {
++            @Override public void run() {
++                try {
++                    boolean en = isMostlyEnglish(raw);
++                    String sl = en ? "en" : "zh-CN";
++                    String tl = en ? "zh-CN" : "en";
++                    String url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="
++                            + sl + "&tl=" + tl + "&dt=t&q="
++                            + java.net.URLEncoder.encode(raw, "UTF-8");
++                    HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
++                    conn.setConnectTimeout(5000);
++                    conn.setReadTimeout(8000);
++                    conn.setRequestProperty("User-Agent", "Mozilla/5.0");
++                    InputStream in = conn.getInputStream();
++                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
++                    byte[] tmp = new byte[8192];
++                    int n;
++                    while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
++                    in.close();
++                    conn.disconnect();
++                    JSONArray arr = new JSONArray(new String(buf.toByteArray(), "UTF-8"));
++                    JSONArray parts = arr.optJSONArray(0);
++                    StringBuilder sb = new StringBuilder();
++                    if (parts != null) {
++                        for (int i = 0; i < parts.length(); i++) {
++                            JSONArray seg = parts.optJSONArray(i);
++                            if (seg != null) sb.append(seg.optString(0, ""));
++                        }
++                    }
++                    final String out = sb.toString().trim();
++                    if (out.length() == 0) return;
++                    runOnUiThread(new Runnable() {
++                        @Override public void run() {
++                            if (sttTransView != null) {
++                                sttTransView.setText("译：" + out);
++                                sttTransView.setVisibility(View.VISIBLE);
++                                sttTransView.scrollTo(0, 0);
++                            }
++                        }
++                    });
++                } catch (Throwable e) {
++                    SpiderLog.log("native mpvplayer google translate fail " + e);
++                }
++            }
++        }).start();
++    }
++
+     private void sttAiFlush() {
+         handler.removeCallbacks(sttAiFlushRunnable);
+         if (sttAiBatch.isEmpty()) return;

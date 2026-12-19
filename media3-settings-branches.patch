@@ -1,0 +1,292 @@
+diff --git a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+index 02e2906..2a52c36 100644
+--- a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
++++ b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+@@ -3,140 +3,152 @@
+   <!-- 影视与 AI：TMDB key 存默认 prefs（详情页 SettingsUtils.getTmdbKey 读）；
+        AI 三项是入口，值仍存 spider_ui 的 stt_ai_* 原键、与播放页 ⚙ 同一份，
+        persistent=false 不往默认 prefs 写，点开弹框改（SettingsFragment_Base）。 -->
+-  <PreferenceCategory
+-    android:key="@string/pref_media_ai_key"
+-    android:title="@string/pref_media_ai_title">
+-
+-    <EditTextPreference
+-      android:key="@string/pref_tmdb_key_key"
+-      android:title="@string/pref_tmdb_key_title"
+-      android:summary="@string/pref_tmdb_key_summary"
+-      android:inputType="text"
+-      android:defaultValue="" />
+-
+-    <CheckBoxPreference
+-      android:key="@string/pref_direct_play_key"
+-      android:title="@string/pref_direct_play_title"
+-      android:summaryOn="已开启：点视频跳过 TMDB，直接进播放界面"
+-      android:summaryOff="已关闭：点视频先进详情页并查询 TMDB"
+-      android:defaultValue="false" />
+-
+-    <CheckBoxPreference
+-      android:key="@string/pref_media3_enabled_key"
+-      android:title="@string/pref_media3_enabled_title"
+-      android:summaryOn="@string/pref_media3_enabled_summary_on"
+-      android:summaryOff="@string/pref_media3_enabled_summary_off"
+-      android:defaultValue="@string/pref_media3_enabled_default" />
+-
+-    <CheckBoxPreference
+-      android:key="@string/pref_media3_autoplay_key"
+-      android:title="@string/pref_media3_autoplay_title"
+-      android:summary="@string/pref_media3_autoplay_summary"
+-      android:defaultValue="@string/pref_media3_autoplay_default" />
+-
+-    <Preference
+-      android:key="@string/pref_ai_base_url_key"
+-      android:title="@string/pref_ai_base_url_title"
+-      android:persistent="false" />
+-
+-    <Preference
+-      android:key="@string/pref_ai_key_key"
+-      android:title="@string/pref_ai_key_title"
+-      android:persistent="false" />
+-
+-    <Preference
+-      android:key="@string/pref_ai_model_key"
+-      android:title="@string/pref_ai_model_title"
+-      android:persistent="false" />
+-
+-  </PreferenceCategory>
+-
+-  <PreferenceCategory
+-    android:key="@string/pref_settings_key"
+-    android:title="@string/pref_settings_title">
+-
+-    <ListPreference
+-      android:key="@string/pref_homepage_key"
+-      android:title="@string/pref_homepage_title"
+-      android:summary="@string/pref_homepage_summary"
+-      android:entries="@array/pref_homepage_array_names"
+-      android:entryValues="@array/pref_homepage_array_values"
+-      android:defaultValue="@string/pref_homepage_default" />
+-
+-    <EditTextPreference
+-      android:key="@string/pref_custom_homepage_key"
+-      android:title="@string/pref_custom_homepage_title"
+-      android:summary="@string/pref_custom_homepage_summary"
+-      android:inputType="text"
+-      android:defaultValue="@string/pref_custom_homepage_default" />
+-
+-    <ListPreference
+-      android:key="@string/pref_useragent_key"
+-      android:title="@string/pref_useragent_title"
+-      android:summary="@string/pref_useragent_summary"
+-      android:entries="@array/pref_useragent_array_names"
+-      android:entryValues="@array/pref_useragent_array_values"
+-      android:defaultValue="@string/pref_useragent_default" />
+-
+-    <EditTextPreference
+-      android:key="@string/pref_custom_useragent_key"
+-      android:title="@string/pref_custom_useragent_title"
+-      android:summary="@string/pref_custom_useragent_summary"
+-      android:inputType="text"
+-      android:defaultValue="@string/pref_custom_useragent_default" />
+-
+-    <ListPreference
+-      android:key="@string/pref_run_at_document_end_implementation_key"
+-      android:title="@string/pref_run_at_document_end_implementation_title"
+-      android:summary="@string/pref_run_at_document_end_implementation_summary"
+-      android:entries="@array/pref_run_at_document_end_implementation_array_names"
+-      android:entryValues="@array/pref_run_at_document_end_implementation_array_values"
+-      android:defaultValue="@string/pref_run_at_document_end_implementation_default" />
+-
+-    <ListPreference
+-      android:key="@string/pref_badssl_pageloadbehavior_key"
+-      android:title="@string/pref_badssl_pageloadbehavior_title"
+-      android:summary="@string/pref_badssl_pageloadbehavior_summary"
+-      android:entries="@array/pref_pageloadbehavior_array_names"
+-      android:entryValues="@array/pref_pageloadbehavior_array_values"
+-      android:defaultValue="@string/pref_badssl_pageloadbehavior_default" />
+-
+-    <EditTextPreference
+-      android:key="@string/pref_updateinterval_key"
+-      android:title="@string/pref_updateinterval_title"
+-      android:summary="@string/pref_updateinterval_summary"
+-      android:inputType="number"
+-      android:numeric="integer"
+-      android:maxLength="3"
+-      android:defaultValue="@string/pref_updateinterval_default" />
+-
+-    <EditTextPreference
+-      android:key="@string/pref_sharedsecret_key"
+-      android:title="@string/pref_sharedsecret_title"
+-      android:summary="@string/pref_sharedsecret_summary"
+-      android:inputType="text"
+-      android:defaultValue="" />
+-
+-
+-    <CheckBoxPreference
+-      android:key="@string/pref_enableremotedebugger_key"
+-      android:title="@string/pref_enableremotedebugger_title"
+-      android:summaryOn="@string/pref_enableremotedebugger_summary_on"
+-      android:summaryOff="@string/pref_enableremotedebugger_summary_off"
+-      android:defaultValue="@string/pref_enableremotedebugger_default" />
+-
+-  </PreferenceCategory>
+-
+-  <PreferenceCategory
+-    android:key="pref_reading_category"
+-    android:title="阅读">
+-
+-    <Preference
+-      android:key="pref_reading_open"
+-      android:title="阅读设置"
+-      android:summary="书源、字体、朗读在阅读界面内设置，点这里进入阅读"
+-      android:persistent="false" />
+-
+-  </PreferenceCategory>
++  <PreferenceScreen
++    android:title="影视"
++    android:summary="点开设置">
++    <PreferenceCategory
++      android:key="@string/pref_media_ai_key"
++      android:title="影视">
++
++      <EditTextPreference
++        android:key="@string/pref_tmdb_key_key"
++        android:title="@string/pref_tmdb_key_title"
++        android:summary="@string/pref_tmdb_key_summary"
++        android:inputType="text"
++        android:defaultValue="" />
++
++      <CheckBoxPreference
++        android:key="@string/pref_direct_play_key"
++        android:title="@string/pref_direct_play_title"
++        android:summaryOn="已开启：点视频跳过 TMDB，直接进播放界面"
++        android:summaryOff="已关闭：点视频先进详情页并查询 TMDB"
++        android:defaultValue="false" />
++
++      <CheckBoxPreference
++        android:key="@string/pref_media3_enabled_key"
++        android:title="@string/pref_media3_enabled_title"
++        android:summaryOn="@string/pref_media3_enabled_summary_on"
++        android:summaryOff="@string/pref_media3_enabled_summary_off"
++        android:defaultValue="@string/pref_media3_enabled_default" />
++
++      <CheckBoxPreference
++        android:key="@string/pref_media3_autoplay_key"
++        android:title="@string/pref_media3_autoplay_title"
++        android:summary="@string/pref_media3_autoplay_summary"
++        android:defaultValue="@string/pref_media3_autoplay_default" />
++
++      <Preference
++        android:key="@string/pref_ai_base_url_key"
++        android:title="@string/pref_ai_base_url_title"
++        android:persistent="false" />
++
++      <Preference
++        android:key="@string/pref_ai_key_key"
++        android:title="@string/pref_ai_key_title"
++        android:persistent="false" />
++
++      <Preference
++        android:key="@string/pref_ai_model_key"
++        android:title="@string/pref_ai_model_title"
++        android:persistent="false" />
++
++    </PreferenceCategory>
++  </PreferenceScreen>
++
++  <PreferenceScreen
++    android:title="浏览器"
++    android:summary="点开设置">
++    <PreferenceCategory
++      android:key="@string/pref_settings_key"
++      android:title="浏览器">
++
++      <ListPreference
++        android:key="@string/pref_homepage_key"
++        android:title="@string/pref_homepage_title"
++        android:summary="@string/pref_homepage_summary"
++        android:entries="@array/pref_homepage_array_names"
++        android:entryValues="@array/pref_homepage_array_values"
++        android:defaultValue="@string/pref_homepage_default" />
++
++      <EditTextPreference
++        android:key="@string/pref_custom_homepage_key"
++        android:title="@string/pref_custom_homepage_title"
++        android:summary="@string/pref_custom_homepage_summary"
++        android:inputType="text"
++        android:defaultValue="@string/pref_custom_homepage_default" />
++
++      <ListPreference
++        android:key="@string/pref_useragent_key"
++        android:title="@string/pref_useragent_title"
++        android:summary="@string/pref_useragent_summary"
++        android:entries="@array/pref_useragent_array_names"
++        android:entryValues="@array/pref_useragent_array_values"
++        android:defaultValue="@string/pref_useragent_default" />
++
++      <EditTextPreference
++        android:key="@string/pref_custom_useragent_key"
++        android:title="@string/pref_custom_useragent_title"
++        android:summary="@string/pref_custom_useragent_summary"
++        android:inputType="text"
++        android:defaultValue="@string/pref_custom_useragent_default" />
++
++      <ListPreference
++        android:key="@string/pref_run_at_document_end_implementation_key"
++        android:title="@string/pref_run_at_document_end_implementation_title"
++        android:summary="@string/pref_run_at_document_end_implementation_summary"
++        android:entries="@array/pref_run_at_document_end_implementation_array_names"
++        android:entryValues="@array/pref_run_at_document_end_implementation_array_values"
++        android:defaultValue="@string/pref_run_at_document_end_implementation_default" />
++
++      <ListPreference
++        android:key="@string/pref_badssl_pageloadbehavior_key"
++        android:title="@string/pref_badssl_pageloadbehavior_title"
++        android:summary="@string/pref_badssl_pageloadbehavior_summary"
++        android:entries="@array/pref_pageloadbehavior_array_names"
++        android:entryValues="@array/pref_pageloadbehavior_array_values"
++        android:defaultValue="@string/pref_badssl_pageloadbehavior_default" />
++
++      <EditTextPreference
++        android:key="@string/pref_updateinterval_key"
++        android:title="@string/pref_updateinterval_title"
++        android:summary="@string/pref_updateinterval_summary"
++        android:inputType="number"
++        android:numeric="integer"
++        android:maxLength="3"
++        android:defaultValue="@string/pref_updateinterval_default" />
++
++      <EditTextPreference
++        android:key="@string/pref_sharedsecret_key"
++        android:title="@string/pref_sharedsecret_title"
++        android:summary="@string/pref_sharedsecret_summary"
++        android:inputType="text"
++        android:defaultValue="" />
++
++
++      <CheckBoxPreference
++        android:key="@string/pref_enableremotedebugger_key"
++        android:title="@string/pref_enableremotedebugger_title"
++        android:summaryOn="@string/pref_enableremotedebugger_summary_on"
++        android:summaryOff="@string/pref_enableremotedebugger_summary_off"
++        android:defaultValue="@string/pref_enableremotedebugger_default" />
++
++    </PreferenceCategory>
++  </PreferenceScreen>
++
++  <PreferenceScreen
++    android:title="阅读"
++    android:summary="点开设置">
++    <PreferenceCategory
++      android:key="pref_reading_category"
++      android:title="阅读">
++
++      <Preference
++        android:key="pref_reading_open"
++        android:title="阅读设置"
++        android:summary="书源、字体、朗读在阅读界面内设置，点这里进入阅读"
++        android:persistent="false" />
++
++    </PreferenceCategory>
++  </PreferenceScreen>
+ 
+ </PreferenceScreen>

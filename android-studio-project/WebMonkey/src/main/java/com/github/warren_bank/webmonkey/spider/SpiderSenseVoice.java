@@ -386,6 +386,9 @@ public class SpiderSenseVoice {
             for (int i = 0; i < pcm16k.length; i++) {
                 floats[i] = pcm16k[i] / 32768.0f;
             }
+            // stt-denoise-fix1: 视频背景音降噪——80Hz 高通去低频轰鸣，
+            // 软噪声门压低小声背景，保留人声
+            denoise(floats);
             try {
                 if (vad != null) vad.acceptWaveform(floats);
             } catch (Throwable e) {
@@ -490,6 +493,21 @@ public class SpiderSenseVoice {
                 SpiderLog.log("native mpvplayer stt decode empty " + ms + "ms samples=" + task.samples.length
                         + (task.partial ? " partial" : ""));
             }
+        }
+    }
+
+    private float hpPrevIn = 0f;
+    private float hpPrevOut = 0f;
+    private void denoise(float[] x) {
+        final float a = 0.97f;
+        for (int i = 0; i < x.length; i++) {
+            float in = x[i];
+            float out = a * (hpPrevOut + in - hpPrevIn);
+            hpPrevIn = in;
+            hpPrevOut = out;
+            float abs = Math.abs(out);
+            float gain = abs < 0.01f ? 0.2f : abs < 0.03f ? 0.6f : 1.0f;
+            x[i] = out * gain;
         }
     }
 

@@ -4780,8 +4780,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             sttFileHeaderWritten = false;
             sttAiBatch.clear();
             sttSentenceStartMs = 0;
+            // stt-panel-fix1: 视频时板面只占播放器下方，不盖播放器
+            if (!isAudioOnly() && lyricsOverlay.getParent() != root) {
+                if (lyricsOverlay.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) lyricsOverlay.getParent()).removeView(lyricsOverlay);
+                }
+                root.addView(lyricsOverlay, 1, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+                if (detailScroll != null) detailScroll.setVisibility(View.GONE);
+                if (lyricsBg != null) lyricsBg.setVisibility(View.GONE);
+            }
             lyricsOverlay.setVisibility(View.VISIBLE);
-            if (lyricsBg != null) {
+            if (lyricsBg != null && isAudioOnly()) {
                 // STT 模式下意境要 10 秒轮换，不锁定；匹配结果留着，
                 // 关掉 STT 回到歌词时不用重调 AI，直接重新锁上。
                 lyricsBg.clearLockedTheme();
@@ -4847,6 +4857,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             SpiderLog.log("native mpvplayer stt enabled");
         } else {
             sttStop();
+            if (detailScroll != null && fullscreenMode == 0) {
+                detailScroll.setVisibility(View.VISIBLE);
+            }
             SpiderLog.log("native mpvplayer stt disabled");
         }
         refreshLyricsOverlay();

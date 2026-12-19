@@ -1,0 +1,102 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 754649d..2bbcf66 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -7207,18 +7207,34 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             ScrollView sv = new ScrollView(this);
+             LinearLayout col = new LinearLayout(this);
+             col.setOrientation(LinearLayout.VERTICAL);
+-            col.setPadding(dp(16), dp(8), dp(16), dp(16));
++            col.setPadding(dp(20), dp(16), dp(20), dp(24));
++            android.graphics.drawable.GradientDrawable sheet =
++                    new android.graphics.drawable.GradientDrawable();
++            sheet.setColor(0xFFF7F7FA);
++            sheet.setCornerRadii(new float[]{dp(24), dp(24), dp(24), dp(24), 0, 0, 0, 0});
++            col.setBackground(sheet);
+             sv.addView(col);
+             final AlertDialog[] dlg = new AlertDialog[1];
+             // 倍速
+             addPanelGroup(col, "倍速");
+-            LinearLayout speedRow = panelRow(col);
+-            for (int i = 0; i < SPEED_LABELS.length; i++) {
+-                final int idx = i;
+-                addChip(speedRow, SPEED_LABELS[i], i == speedIdx, new View.OnClickListener() {
+-                    @Override public void onClick(View v) { setSpeed(idx); dlg[0].dismiss(); }
+-                });
+-            }
++            final TextView speedVal = new TextView(this);
++            speedVal.setText(SPEED_LABELS[speedIdx]);
++            speedVal.setTextColor(0xFF1E88E5);
++            speedVal.setTextSize(15);
++            col.addView(speedVal);
++            android.widget.SeekBar speedBar = new android.widget.SeekBar(this);
++            speedBar.setMax(SPEED_LABELS.length - 1);
++            speedBar.setProgress(speedIdx);
++            speedBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
++                @Override public void onProgressChanged(android.widget.SeekBar bar,
++                        int progress, boolean fromUser) {
++                    speedVal.setText(SPEED_LABELS[progress]);
++                    if (fromUser) setSpeed(progress);
++                }
++                @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
++                @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {}
++            });
++            col.addView(speedBar);
+             // 缩放
+             addPanelGroup(col, "缩放");
+             LinearLayout scaleRow = panelRow(col);
+@@ -7311,7 +7327,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                 });
+             }
+             AlertDialog.Builder b = new AlertDialog.Builder(this);
+-            b.setTitle("播放设置");
+             b.setView(sv);
+             b.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                 @Override public void onDismiss(DialogInterface d) { settingsShown = false; }
+@@ -7326,15 +7341,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private void addPanelGroup(LinearLayout col, String title) {
+         TextView t = new TextView(this);
+         t.setText(title);
+-        t.setTextSize(16);
+-        t.setPadding(0, dp(14), 0, dp(6));
++        t.setTextSize(19);
++        t.setTextColor(0xFF111111);
++        t.setPadding(0, dp(18), 0, dp(10));
+         col.addView(t);
+     }
+ 
+     private LinearLayout panelRow(LinearLayout col) {
++        android.widget.HorizontalScrollView hsv =
++                new android.widget.HorizontalScrollView(this);
++        hsv.setHorizontalScrollBarEnabled(false);
+         LinearLayout row = new LinearLayout(this);
+         row.setOrientation(LinearLayout.HORIZONTAL);
+-        col.addView(row);
++        hsv.addView(row);
++        col.addView(hsv);
+         return row;
+     }
+ 
+@@ -7343,11 +7363,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         Button btn = new Button(this);
+         btn.setText(text);
+         btn.setTextSize(14);
+-        btn.setTextColor(on ? 0xFF1E88E5 : 0xFF333333);
++        btn.setTextColor(on ? 0xFF1E88E5 : 0xFF222222);
++        android.graphics.drawable.GradientDrawable chipBg =
++                new android.graphics.drawable.GradientDrawable();
++        chipBg.setColor(0xFFFFFFFF);
++        chipBg.setCornerRadius(dp(12));
++        chipBg.setStroke(dp(1), on ? 0xFF1E88E5 : 0xFF9E9E9E);
++        btn.setBackground(chipBg);
++        btn.setPadding(dp(18), dp(8), dp(18), dp(8));
++        btn.setMinHeight(0);
++        btn.setMinWidth(0);
+         btn.setAllCaps(false);
+         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+-        lp.setMargins(0, 0, dp(8), 0);
++        lp.setMargins(0, 0, dp(10), dp(4));
+         btn.setLayoutParams(lp);
+         btn.setOnClickListener(click);
+         row.addView(btn);

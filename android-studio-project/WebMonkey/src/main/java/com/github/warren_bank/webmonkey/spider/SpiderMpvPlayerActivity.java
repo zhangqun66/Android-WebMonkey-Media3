@@ -2541,11 +2541,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 在本页内换引擎重播本集（不再跳去另一个播放页）。
         // playCandidateUrl 按新选择走引擎；还没解析出直链（或要嗅探）
         // 就重新解析一遍，解析成功会按新选择走。
-        if (lastPlayInfo != null) {
-            playCandidateUrl(lastPlayInfo.url, lastPlayInfo.parse);
-        } else {
-            resolveEpisode(epUrl, epIndex);
-        }
+        // engine-switch-reload-fix1: 切换引擎重新解析本集再载入，
+        // 不用旧直链（旧引擎状态会让新引擎不重载）
+        SpiderLog.log("engine-switch-reload-fix1 toMedia3=" + toMedia3);
+        resolveEpisode(epUrl, epIndex);
     }
 
     // fix55：记下本集的歌词信息。优先走内联 lrc：App 自己把 lrc 转成 SRT 写进

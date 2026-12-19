@@ -49,7 +49,7 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
       if (branch != null) {
         final Preference screen = findPreference(branch);
         if (screen != null) {
-          getListView().post(new Runnable() {
+          new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
             @Override public void run() {
               try {
                 onPreferenceTreeClick(getPreferenceScreen(), screen);

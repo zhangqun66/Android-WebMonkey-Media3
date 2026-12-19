@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+index 907197f..47d9a37 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+@@ -49,7 +49,7 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
+       if (branch != null) {
+         final Preference screen = findPreference(branch);
+         if (screen != null) {
+-          getListView().post(new Runnable() {
++          new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+             @Override public void run() {
+               try {
+                 onPreferenceTreeClick(getPreferenceScreen(), screen);

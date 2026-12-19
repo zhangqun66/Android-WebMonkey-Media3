@@ -21,6 +21,19 @@
       android:summaryOff="已关闭：点视频先进详情页并查询 TMDB"
       android:defaultValue="false" />
 
+    <CheckBoxPreference
+      android:key="@string/pref_media3_enabled_key"
+      android:title="@string/pref_media3_enabled_title"
+      android:summaryOn="@string/pref_media3_enabled_summary_on"
+      android:summaryOff="@string/pref_media3_enabled_summary_off"
+      android:defaultValue="@string/pref_media3_enabled_default" />
+
+    <CheckBoxPreference
+      android:key="@string/pref_media3_autoplay_key"
+      android:title="@string/pref_media3_autoplay_title"
+      android:summary="@string/pref_media3_autoplay_summary"
+      android:defaultValue="@string/pref_media3_autoplay_default" />
+
     <Preference
       android:key="@string/pref_ai_base_url_key"
       android:title="@string/pref_ai_base_url_title"
@@ -104,18 +117,6 @@
       android:inputType="text"
       android:defaultValue="" />
 
-    <CheckBoxPreference
-      android:key="@string/pref_media3_enabled_key"
-      android:title="@string/pref_media3_enabled_title"
-      android:summaryOn="@string/pref_media3_enabled_summary_on"
-      android:summaryOff="@string/pref_media3_enabled_summary_off"
-      android:defaultValue="@string/pref_media3_enabled_default" />
-
-    <CheckBoxPreference
-      android:key="@string/pref_media3_autoplay_key"
-      android:title="@string/pref_media3_autoplay_title"
-      android:summary="@string/pref_media3_autoplay_summary"
-      android:defaultValue="@string/pref_media3_autoplay_default" />
 
     <CheckBoxPreference
       android:key="@string/pref_enableremotedebugger_key"
@@ -123,6 +124,18 @@
       android:summaryOn="@string/pref_enableremotedebugger_summary_on"
       android:summaryOff="@string/pref_enableremotedebugger_summary_off"
       android:defaultValue="@string/pref_enableremotedebugger_default" />
+
+  </PreferenceCategory>
+
+  <PreferenceCategory
+    android:key="pref_reading_category"
+    android:title="阅读">
+
+    <Preference
+      android:key="pref_reading_open"
+      android:title="阅读设置"
+      android:summary="书源、字体、朗读在阅读界面内设置，点这里进入阅读"
+      android:persistent="false" />
 
   </PreferenceCategory>
 

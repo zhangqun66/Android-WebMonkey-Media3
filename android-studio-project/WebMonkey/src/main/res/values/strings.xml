@@ -75,11 +75,11 @@
 
   <!-- Settings -->
   <string translatable="false" name="pref_settings_key">settings_key</string>
-  <string name="pref_settings_title">WebMonkey Settings</string>
+  <string name="pref_settings_title">浏览器</string>
 
   <!-- Settings: 影视与 AI -->
   <string translatable="false" name="pref_media_ai_key">media_ai_key</string>
-  <string name="pref_media_ai_title">影视与 AI</string>
+  <string name="pref_media_ai_title">影视</string>
   <string name="pref_tmdb_key_title">TMDB Key</string>
   <string translatable="false" name="pref_direct_play_key">pref_direct_play_skip_tmdb</string>
   <string name="pref_direct_play_title">点视频直接播放</string>

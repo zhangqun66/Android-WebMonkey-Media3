@@ -1,0 +1,104 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+index 82dc543..554f9ba 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+@@ -72,6 +72,21 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
+     bindAiPref(aiKeyPref, 1);
+     bindAiPref(aiModelPref, 2);
+     refreshAiSummaries();
++    // settings-categories-fix1: 阅读分支入口，进阅读界面设置。
++    Preference readingPref = findPreference("pref_reading_open");
++    if (readingPref != null) {
++      readingPref.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
++        @Override
++        public boolean onPreferenceClick(Preference preference) {
++          try {
++            startActivity(new android.content.Intent(getActivity(),
++                    com.github.warren_bank.webmonkey.reading.ReadingHomeActivity.class));
++          } catch (Throwable ignored) {
++          }
++          return true;
++        }
++      });
++    }
+   }
+ 
+   private void bindAiPref(Preference pref, final int kind) {
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index d200981..daeb7f1 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -75,11 +75,11 @@
+ 
+   <!-- Settings -->
+   <string translatable="false" name="pref_settings_key">settings_key</string>
+-  <string name="pref_settings_title">WebMonkey Settings</string>
++  <string name="pref_settings_title">浏览器</string>
+ 
+   <!-- Settings: 影视与 AI -->
+   <string translatable="false" name="pref_media_ai_key">media_ai_key</string>
+-  <string name="pref_media_ai_title">影视与 AI</string>
++  <string name="pref_media_ai_title">影视</string>
+   <string name="pref_tmdb_key_title">TMDB Key</string>
+   <string translatable="false" name="pref_direct_play_key">pref_direct_play_skip_tmdb</string>
+   <string name="pref_direct_play_title">点视频直接播放</string>
+diff --git a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+index b5d949c..02e2906 100644
+--- a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
++++ b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+@@ -21,6 +21,19 @@
+       android:summaryOff="已关闭：点视频先进详情页并查询 TMDB"
+       android:defaultValue="false" />
+ 
++    <CheckBoxPreference
++      android:key="@string/pref_media3_enabled_key"
++      android:title="@string/pref_media3_enabled_title"
++      android:summaryOn="@string/pref_media3_enabled_summary_on"
++      android:summaryOff="@string/pref_media3_enabled_summary_off"
++      android:defaultValue="@string/pref_media3_enabled_default" />
++
++    <CheckBoxPreference
++      android:key="@string/pref_media3_autoplay_key"
++      android:title="@string/pref_media3_autoplay_title"
++      android:summary="@string/pref_media3_autoplay_summary"
++      android:defaultValue="@string/pref_media3_autoplay_default" />
++
+     <Preference
+       android:key="@string/pref_ai_base_url_key"
+       android:title="@string/pref_ai_base_url_title"
+@@ -104,18 +117,6 @@
+       android:inputType="text"
+       android:defaultValue="" />
+ 
+-    <CheckBoxPreference
+-      android:key="@string/pref_media3_enabled_key"
+-      android:title="@string/pref_media3_enabled_title"
+-      android:summaryOn="@string/pref_media3_enabled_summary_on"
+-      android:summaryOff="@string/pref_media3_enabled_summary_off"
+-      android:defaultValue="@string/pref_media3_enabled_default" />
+-
+-    <CheckBoxPreference
+-      android:key="@string/pref_media3_autoplay_key"
+-      android:title="@string/pref_media3_autoplay_title"
+-      android:summary="@string/pref_media3_autoplay_summary"
+-      android:defaultValue="@string/pref_media3_autoplay_default" />
+ 
+     <CheckBoxPreference
+       android:key="@string/pref_enableremotedebugger_key"
+@@ -126,4 +127,16 @@
+ 
+   </PreferenceCategory>
+ 
++  <PreferenceCategory
++    android:key="pref_reading_category"
++    android:title="阅读">
++
++    <Preference
++      android:key="pref_reading_open"
++      android:title="阅读设置"
++      android:summary="书源、字体、朗读在阅读界面内设置，点这里进入阅读"
++      android:persistent="false" />
++
++  </PreferenceCategory>
++
+ </PreferenceScreen>

@@ -72,6 +72,21 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
     bindAiPref(aiKeyPref, 1);
     bindAiPref(aiModelPref, 2);
     refreshAiSummaries();
+    // settings-categories-fix1: 阅读分支入口，进阅读界面设置。
+    Preference readingPref = findPreference("pref_reading_open");
+    if (readingPref != null) {
+      readingPref.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
+        @Override
+        public boolean onPreferenceClick(Preference preference) {
+          try {
+            startActivity(new android.content.Intent(getActivity(),
+                    com.github.warren_bank.webmonkey.reading.ReadingHomeActivity.class));
+          } catch (Throwable ignored) {
+          }
+          return true;
+        }
+      });
+    }
   }
 
   private void bindAiPref(Preference pref, final int kind) {

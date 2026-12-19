@@ -471,6 +471,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // fix51：本集的外挂字幕地址（py 音乐源 playerContent 的 subs[0].url，
     // SRT，指向 py 自己起的本地小服务）。解析成功时记下，文件加载完再 sub-add。
     private String currentSubsUrl = "";
+    private java.util.ArrayList<String> currentSubsNames = new java.util.ArrayList<String>();
+    private java.util.ArrayList<String> currentSubsUrls = new java.util.ArrayList<String>();
     // fix55：本集内联 lrc 转成的临时 SRT 文件路径（App 自己把 lrc 转 SRT 写进
     // getCacheDir()，不依赖 py 的本地小服务）。解析成功时在 notePlayLyrics 里
     // 生成，文件加载完 sub-add 这个本地文件；切音质线路后 FILE_LOADED 再触发，
@@ -2580,6 +2582,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 上一集的歌词先藏起来（新一集起播时 refreshLyricsOverlay 再决定显/隐）。
         hideLyricsOverlay();
         currentSubsUrl = (info == null || info.subsUrl == null) ? "" : info.subsUrl;
+        currentSubsNames = (info == null || info.subsNames == null)
+                ? new java.util.ArrayList<String>() : info.subsNames;
+        currentSubsUrls = (info == null || info.subsUrls == null)
+                ? new java.util.ArrayList<String>() : info.subsUrls;
         currentLrc = (info == null || info.lrc == null) ? "" : info.lrc;
         // 先清掉上一集的临时 SRT 路径（写新文件前删掉旧文件，避免缓存越积越多）。
         if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
@@ -7531,10 +7537,33 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     private void showSubtitleDialog() {
-        final String[] names = {"显示字幕", "隐藏字幕"};
+        // subs-picker-fix1: 列出 play JSON 的全部字幕，自己选
+        final java.util.ArrayList<String> names = new java.util.ArrayList<String>();
+        names.add("显示字幕");
+        names.add("隐藏字幕");
+        for (int i = 0; i < currentSubsNames.size(); i++) {
+            String mark = currentSubsUrls.get(i).equals(currentSubsUrl) ? "● " : "";
+            names.add(mark + currentSubsNames.get(i));
+        }
         new AlertDialog.Builder(this).setTitle("字幕")
-                .setItems(names, new DialogInterface.OnClickListener() {
+                .setItems(names.toArray(new String[0]),
+                        new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
+                        if (which >= 2) {
+                            int idx = which - 2;
+                            currentSubsUrl = currentSubsUrls.get(idx);
+                            pendingSeekMs = sttCurrentPosMs();
+                            SpiderLog.log("subs-picker-fix1 pick="
+                                    + currentSubsNames.get(idx));
+                            Toast.makeText(SpiderMpvPlayerActivity.this,
+                                    "字幕：" + currentSubsNames.get(idx),
+                                    Toast.LENGTH_SHORT).show();
+                            if (currentPlayUrl != null
+                                    && currentPlayUrl.length() > 0) {
+                                playCandidateUrl(currentPlayUrl, 0);
+                            }
+                            return;
+                        }
                         boolean show = which == 0;
                         try {
                             if (mpv != null) mpv.command(new String[]{

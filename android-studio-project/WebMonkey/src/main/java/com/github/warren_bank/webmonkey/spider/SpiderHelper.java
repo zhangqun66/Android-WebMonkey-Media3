@@ -468,6 +468,8 @@ public class SpiderHelper {
         // 指向 py 自己起的本地小服务；lrc 是内联标准滚动歌词文本。
         // 这里只解析保存，渲染由播放器决定（MPV 用 sub-add 加外挂字幕）。
         public String subsUrl = "";
+        public ArrayList<String> subsNames = new ArrayList<String>();
+        public ArrayList<String> subsUrls = new ArrayList<String>();
         public String lrc = "";
         // fix53：多线路（音质线路）：playerContent 的 url 是数组时，交替的
         // label/url 对全解析进来，播放器切线路时直接换 URL，不用重新调
@@ -607,8 +609,31 @@ public class SpiderHelper {
             info.lrc = obj.optString("lrc", "");
             JSONArray subsArr = obj.optJSONArray("subs");
             if (subsArr != null && subsArr.length() > 0) {
-                JSONObject sub0 = subsArr.optJSONObject(0);
-                if (sub0 != null) info.subsUrl = sub0.optString("url", "");
+                // subs-fix1: 优先中文/翻译字幕，兼容字符串元素
+                String fallback = "";
+                for (int i = 0; i < subsArr.length(); i++) {
+                    JSONObject o = subsArr.optJSONObject(i);
+                    String u = o != null ? o.optString("url", "")
+                            : subsArr.optString(i, "");
+                    if (u.length() == 0) continue;
+                    String nm = o != null ? o.optString("name", "") : "";
+                    if (nm.length() == 0 && o != null) nm = o.optString("lang", "");
+                    info.subsNames.add(nm.length() > 0 ? nm : ("字幕" + (i + 1)));
+                    info.subsUrls.add(u);
+                    if (fallback.length() == 0) fallback = u;
+                    String meta = o != null ? o.toString() : u;
+                    if (meta.contains("zh") || meta.contains("中文")
+                            || meta.contains("翻译") || meta.contains("tlang")) {
+                        fallback = u;
+                        break;
+                    }
+                }
+                info.subsUrl = fallback;
+                SpiderLog.log("subs-fix1 count=" + subsArr.length()
+                        + " urlLen=" + info.subsUrl.length());
+            } else {
+                String subsStr = obj.optString("subs", "");
+                if (subsStr.startsWith("http")) info.subsUrl = subsStr;
             }
             // fix53：歌词诊断——源既没给 subs 也没给 lrc 时记一行，下次看日志
             // 就能一眼确认这个源到底给没给歌词字段（而不是播放器没加上）。

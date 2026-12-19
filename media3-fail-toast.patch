@@ -1,0 +1,15 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index c2a2f8e..dfeab08 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -6800,7 +6800,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             return;
+         }
+         hideSpinner();
+-        showPlayerChoiceDialog("MPV 播不了", reason + "\n换个播放器试试？", true);
++        // fail-toast-fix1: 播不了只提示，不弹选择窗口
++        SpiderLog.log("fail-toast-fix1 reason=" + reason);
++        Toast.makeText(this, "不能播放", Toast.LENGTH_SHORT).show();
+     }
+ 
+     /**

@@ -6800,7 +6800,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             return;
         }
         hideSpinner();
-        showPlayerChoiceDialog("MPV 播不了", reason + "\n换个播放器试试？", true);
+        // fail-toast-fix1: 播不了只提示，不弹选择窗口
+        SpiderLog.log("fail-toast-fix1 reason=" + reason);
+        Toast.makeText(this, "不能播放", Toast.LENGTH_SHORT).show();
     }
 
     /**

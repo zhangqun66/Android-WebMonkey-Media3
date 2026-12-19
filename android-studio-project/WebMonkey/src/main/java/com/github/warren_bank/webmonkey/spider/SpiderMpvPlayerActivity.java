@@ -737,7 +737,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         });
         lrcList = new LinearLayout(this);
         lrcList.setOrientation(LinearLayout.VERTICAL);
-        lrcList.setGravity(Gravity.CENTER_HORIZONTAL);
+        lrcList.setGravity(Gravity.START); // stt-text-fix1 左对齐不截字
         lrcScroll.addView(lrcList, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -747,7 +747,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         sttTransView.setTextColor(0xFFFFE9A8);
         sttTransView.setTextSize(15);
         sttTransView.setLineSpacing(0, 1.25f);
-        sttTransView.setMaxLines(7);
+        sttTransView.setMaxLines(10);
         sttTransView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         sttTransView.setBackgroundColor(0xB3000000);
         int pad = (int) (10 * density);
@@ -5458,7 +5458,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(0x8CFFFFFF);
-        tv.setTextSize(17);
+        tv.setTextSize(15);
         tv.setLineSpacing(0, 1.3f);
         tv.setPadding(0, (int) (6 * density), 0, (int) (6 * density));
         tv.setGravity(Gravity.START);

@@ -867,6 +867,21 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             }
         });
         topBar.addView(btnCast);
+        // stt-top-btn-fix1: 投屏旁字幕按钮，常用直达
+        Button btnStt = new Button(this);
+        btnStt.setText("💬");
+        btnStt.setTextSize(16);
+        btnStt.setTextColor(0xFFFFFFFF);
+        btnStt.setBackgroundColor(0x00000000);
+        btnStt.setMinHeight(0);
+        btnStt.setMinWidth(0);
+        btnStt.setPadding(dp(4), 0, dp(8), 0);
+        btnStt.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        btnStt.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { setSttEnabled(!sttEnabled); }
+        });
+        topBar.addView(btnStt);
         updateEngineButton();
         videoBox.addView(topBar, topLp);
         updateTitle();

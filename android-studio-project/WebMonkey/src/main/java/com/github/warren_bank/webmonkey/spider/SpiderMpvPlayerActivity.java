@@ -3657,7 +3657,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     /** 把主色渐变铺到 root，详情区透明露出渐变；chip/分隔线/更多按钮重刷底色。 */
     private void applyAmbientBackground() {
         if (!ambientOn || root == null) return;
-        root.setBackground(AmbientColor.gradient(ambientTop, ambientBottom));
+        // player-bg-gradient-fix2: 用户选的播放背景优先，氛围色只刷 chip。
+        root.setBackground(playerBgGradient());
         if (detailScroll != null) detailScroll.setBackgroundColor(0x00000000);
         for (int i = 0; i < ambientDividers.size(); i++) {
             ambientDividers.get(i).setBackgroundColor(

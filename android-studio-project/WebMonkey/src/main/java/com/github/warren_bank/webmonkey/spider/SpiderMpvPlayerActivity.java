@@ -9142,7 +9142,6 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
     }
 
-    @Override
     // bg-home-fix1: 按系统四方键/主页离开时自动后台播放
     @Override
     protected void onUserLeaveHint() {

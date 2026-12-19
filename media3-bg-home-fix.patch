@@ -1,0 +1,20 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -9143,9 +9143,8 @@
+     }
+ 
+-    @Override
+     // bg-home-fix1: 按系统四方键/主页离开时自动后台播放
+     @Override
+     protected void onUserLeaveHint() {
+         super.onUserLeaveHint();
+         if (fileLoaded && !paused && !bgMode && !isFinishing()) {
+             SpiderLog.log("bg-home-fix1 user leave -> background");
+             startBackground();
+         }
+     }
+ 
++    @Override
+     protected void onPause() {
+         super.onPause();

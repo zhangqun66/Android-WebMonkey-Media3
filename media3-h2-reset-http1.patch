@@ -1,0 +1,27 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmOkHttpDataSource.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmOkHttpDataSource.java
+index e270553..2ce8b2d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmOkHttpDataSource.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/WmOkHttpDataSource.java
+@@ -159,6 +159,7 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
+             if (t instanceof java.io.EOFException) return true;
+             String m = t.getMessage();
+             if (m != null && m.contains("unexpected end of stream")) return true;
++            if (m != null && m.contains("stream was reset")) return true;
+         }
+         return false;
+     }
+@@ -395,6 +396,14 @@ public final class WmOkHttpDataSource extends BaseDataSource implements HttpData
+         try {
+             read = inputStream.read(buffer, offset, length);
+         } catch (IOException e) {
++            // h2-reset-fix1: h2 分片被重置，记下该域名走 http1，
++            // 播放器恢复重试时直接 http1
++            if (isEofLike(e) && response != null) {
++                String h = response.request().url().host();
++                if (HTTP1_HOSTS.add(h)) {
++                    SpiderLog.log("h2-reset-fix1 host=" + h + " -> http1");
++                }
++            }
+             throw HttpDataSourceException.createForIOException(
+                     e, dataSpec, HttpDataSourceException.TYPE_READ);
+         }

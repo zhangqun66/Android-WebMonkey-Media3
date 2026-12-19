@@ -25,6 +25,14 @@
         android:summaryOff="已关闭：点视频先进详情页并查询 TMDB"
         android:defaultValue="false" />
 
+      <ListPreference
+        android:key="pref_player_bg"
+        android:title="播放背景"
+        android:summary="播放页渐变背景颜色"
+        android:entries="@array/pref_player_bg_names"
+        android:entryValues="@array/pref_player_bg_values"
+        android:defaultValue="0" />
+
       <CheckBoxPreference
         android:key="@string/pref_media3_enabled_key"
         android:title="@string/pref_media3_enabled_title"

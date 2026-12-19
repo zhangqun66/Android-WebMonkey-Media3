@@ -1,0 +1,111 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 3bf26f0..8defdda 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2013,6 +2013,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   // browser-menu-fix2: 一级菜单弹出抽成方法，子菜单「← 返回」点击后
+   // 关掉子菜单再以同一锚点重弹一级，开关勾选状态照常现刷。
+   private String prefKeyForMenu(int id) {
++    if (id == R.id.menu_pref_player_bg) return "pref_player_bg";
+     if (id == R.id.menu_pref_tmdb) return "pref_tmdb_key";
+     if (id == R.id.menu_pref_direct) return "pref_direct_play_skip_tmdb";
+     if (id == R.id.menu_pref_media3) return "pref_media3_enabled";
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index fe48a60..38c83f1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -645,7 +645,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         root = new LinearLayout(this);
+         root.setOrientation(LinearLayout.VERTICAL);
+         root.setFitsSystemWindows(true);
+-        root.setBackgroundColor(theme.bg);
++        // player-bg-gradient-fix1: 播放背景渐变预设（影视设置可选）。
++        root.setBackground(playerBgGradient());
+         videoBox = new FrameLayout(this);
+         videoBox.setBackgroundColor(0xFF000000);
+         surfaceView = new SurfaceView(this);
+@@ -3803,10 +3804,33 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         playEpisode(target);
+     }
+ 
++    private android.graphics.drawable.GradientDrawable playerBgGradient() {
++        int idx = 0;
++        try {
++            idx = Integer.parseInt(android.preference.PreferenceManager
++                    .getDefaultSharedPreferences(this)
++                    .getString("pref_player_bg", "0"));
++        } catch (Throwable ignored) {}
++        int[][] presets = {
++            {0xFF0B2E2A, 0xFF071414}, // 深青
++            {0xFF1B2A4A, 0xFF070B16}, // 深蓝
++            {0xFF3A1C4D, 0xFF12081C}, // 紫夜
++            {0xFF4D1F1F, 0xFF160808}, // 暗红
++            {0xFF14351F, 0xFF061209}, // 墨绿
++            {0xFF3D2E12, 0xFF140E04}, // 暖棕金
++            {0xFF2B2B33, 0xFF0A0A0D}, // 石墨
++            {0xFF0F3D3E, 0xFF2A1B4D}, // 青紫
++        };
++        if (idx < 0 || idx >= presets.length) idx = 0;
++        return new android.graphics.drawable.GradientDrawable(
++                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
++                presets[idx]);
++    }
++
+     private void buildDetailSections() {
+         detailScroll = new ScrollView(this);
+         // 氛围开时详情区透明，露出 root 的主色渐变；视频区仍纯黑。
+-        detailScroll.setBackgroundColor(ambientOn ? 0x00000000 : theme.bg);
++        detailScroll.setBackgroundColor(0x00000000);
+         detailInner = new LinearLayout(this);
+         detailInner.setOrientation(LinearLayout.VERTICAL);
+         detailInner.setPadding(dp(12), dp(4), dp(12), dp(12));
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index e411aca..28dfb66 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -8,6 +8,7 @@
+             <item android:id="@+id/menu_sniff_direct" android:title="@string/menu_sniff_direct" android:checkable="true" />
+             <item android:id="@+id/menu_pip" android:title="@string/menu_pip" />
+             <item android:id="@+id/menu_select_line" android:title="@string/menu_select_line" />
++            <item android:id="@+id/menu_pref_player_bg" android:title="播放背景" />
+             <item android:id="@+id/menu_pref_tmdb" android:title="TMDB Key" />
+             <item android:id="@+id/menu_pref_direct" android:title="点视频直接播放" />
+             <item android:id="@+id/menu_pref_media3" android:title="Media3 播放器" />
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/strings.xml b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+index daeb7f1..75169d2 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/strings.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/strings.xml
+@@ -83,6 +83,14 @@
+   <string name="pref_tmdb_key_title">TMDB Key</string>
+   <string translatable="false" name="pref_direct_play_key">pref_direct_play_skip_tmdb</string>
+   <string name="pref_direct_play_title">点视频直接播放</string>
++  <string-array name="pref_player_bg_names">
++    <item>深青渐变</item><item>深蓝渐变</item><item>紫夜渐变</item><item>暗红渐变</item>
++    <item>墨绿渐变</item><item>暖棕金渐变</item><item>石墨渐变</item><item>青紫渐变</item>
++  </string-array>
++  <string-array name="pref_player_bg_values">
++    <item>0</item><item>1</item><item>2</item><item>3</item>
++    <item>4</item><item>5</item><item>6</item><item>7</item>
++  </string-array>
+   <string name="pref_direct_play_summary">开启后点视频不查询 TMDB（即使填了 Key），线路一到直接进播放界面</string>
+   <string name="pref_tmdb_key_summary">填写后影视详情页显示 TMDB 高清剧照、评分和类型；留空不启用。免费申请：themoviedb.org 注册后在设置里创建 API Key</string>
+   <string name="pref_ai_base_url_title">AI地址</string>
+diff --git a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+index 5f328dc..4e2dd4f 100644
+--- a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
++++ b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+@@ -25,6 +25,14 @@
+         android:summaryOff="已关闭：点视频先进详情页并查询 TMDB"
+         android:defaultValue="false" />
+ 
++      <ListPreference
++        android:key="pref_player_bg"
++        android:title="播放背景"
++        android:summary="播放页渐变背景颜色"
++        android:entries="@array/pref_player_bg_names"
++        android:entryValues="@array/pref_player_bg_values"
++        android:defaultValue="0" />
++
+       <CheckBoxPreference
+         android:key="@string/pref_media3_enabled_key"
+         android:title="@string/pref_media3_enabled_title"

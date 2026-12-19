@@ -645,7 +645,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(theme.bg);
+        // player-bg-gradient-fix1: 播放背景渐变预设（影视设置可选）。
+        root.setBackground(playerBgGradient());
         videoBox = new FrameLayout(this);
         videoBox.setBackgroundColor(0xFF000000);
         surfaceView = new SurfaceView(this);
@@ -3803,10 +3804,33 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         playEpisode(target);
     }
 
+    private android.graphics.drawable.GradientDrawable playerBgGradient() {
+        int idx = 0;
+        try {
+            idx = Integer.parseInt(android.preference.PreferenceManager
+                    .getDefaultSharedPreferences(this)
+                    .getString("pref_player_bg", "0"));
+        } catch (Throwable ignored) {}
+        int[][] presets = {
+            {0xFF0B2E2A, 0xFF071414}, // 深青
+            {0xFF1B2A4A, 0xFF070B16}, // 深蓝
+            {0xFF3A1C4D, 0xFF12081C}, // 紫夜
+            {0xFF4D1F1F, 0xFF160808}, // 暗红
+            {0xFF14351F, 0xFF061209}, // 墨绿
+            {0xFF3D2E12, 0xFF140E04}, // 暖棕金
+            {0xFF2B2B33, 0xFF0A0A0D}, // 石墨
+            {0xFF0F3D3E, 0xFF2A1B4D}, // 青紫
+        };
+        if (idx < 0 || idx >= presets.length) idx = 0;
+        return new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                presets[idx]);
+    }
+
     private void buildDetailSections() {
         detailScroll = new ScrollView(this);
         // 氛围开时详情区透明，露出 root 的主色渐变；视频区仍纯黑。
-        detailScroll.setBackgroundColor(ambientOn ? 0x00000000 : theme.bg);
+        detailScroll.setBackgroundColor(0x00000000);
         detailInner = new LinearLayout(this);
         detailInner.setOrientation(LinearLayout.VERTICAL);
         detailInner.setPadding(dp(12), dp(4), dp(12), dp(12));

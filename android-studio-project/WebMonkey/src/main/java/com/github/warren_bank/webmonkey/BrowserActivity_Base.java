@@ -2013,6 +2013,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // browser-menu-fix2: 一级菜单弹出抽成方法，子菜单「← 返回」点击后
   // 关掉子菜单再以同一锚点重弹一级，开关勾选状态照常现刷。
   private String prefKeyForMenu(int id) {
+    if (id == R.id.menu_pref_player_bg) return "pref_player_bg";
     if (id == R.id.menu_pref_tmdb) return "pref_tmdb_key";
     if (id == R.id.menu_pref_direct) return "pref_direct_play_skip_tmdb";
     if (id == R.id.menu_pref_media3) return "pref_media3_enabled";

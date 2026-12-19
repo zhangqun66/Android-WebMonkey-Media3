@@ -156,6 +156,13 @@ public class SiteApi {
             SpiderLog.log("native cms spider create key=" + site.getKey());
             return cms;
         }
+        if (site.getType() == 4 || site.getType() == 1) {
+            // t4-fix1: type 4 远程源照 FongMi 走 HTTP 接口，不进 jar。
+            SpiderT4 t4 = new SpiderT4(site.getApi(), site.getExt(), site.getType());
+            spiders.put(site.getKey(), t4);
+            SpiderLog.log("t4-fix1 spider create key=" + site.getKey());
+            return t4;
+        }
         if (site.getType() != 3) {
             throw new IllegalArgumentException("phase 1 only supports type 3 (jar spider), site " + site.getKey() + " type=" + site.getType());
         }

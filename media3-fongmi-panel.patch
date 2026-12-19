@@ -1,0 +1,322 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 8b49e9f..754649d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -408,6 +408,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private static final String[] SPEED_LABELS =
+             new String[]{"0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"};
+     private int speedIdx = 2;
++    // fongmi-panel-fix1: 缩放/循环/定时/片头片尾
++    private int scaleMode = 0;
++    private boolean loopPlay = false;
++    private int sleepMinutes = 0;
++    private Runnable sleepRunnable = null;
+     private static final int BG_NOTIF_ID = 1002;
+     private static final String BG_CHANNEL_ID = "spider_playback";
+     private Handler handler = new Handler();
+@@ -7195,9 +7200,285 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     }
+ 
+     /** ⚙ 设置弹窗：每次点开时动态生成条目（带当前值）；不暂停播放。 */
++
++    // fongmi-panel-fix1: 原始 TVBox 式播放设置面板（分组按钮）。
++    private void showFongmiPanel() {
++        try {
++            ScrollView sv = new ScrollView(this);
++            LinearLayout col = new LinearLayout(this);
++            col.setOrientation(LinearLayout.VERTICAL);
++            col.setPadding(dp(16), dp(8), dp(16), dp(16));
++            sv.addView(col);
++            final AlertDialog[] dlg = new AlertDialog[1];
++            // 倍速
++            addPanelGroup(col, "倍速");
++            LinearLayout speedRow = panelRow(col);
++            for (int i = 0; i < SPEED_LABELS.length; i++) {
++                final int idx = i;
++                addChip(speedRow, SPEED_LABELS[i], i == speedIdx, new View.OnClickListener() {
++                    @Override public void onClick(View v) { setSpeed(idx); dlg[0].dismiss(); }
++                });
++            }
++            // 缩放
++            addPanelGroup(col, "缩放");
++            LinearLayout scaleRow = panelRow(col);
++            String[] scales = {"原始", "16:9", "4:3", "填充", "裁剪"};
++            for (int i = 0; i < scales.length; i++) {
++                final int m = i;
++                addChip(scaleRow, scales[i], i == scaleMode, new View.OnClickListener() {
++                    @Override public void onClick(View v) { applyScaleMode(m); dlg[0].dismiss(); }
++                });
++            }
++            // 播放
++            addPanelGroup(col, "播放");
++            LinearLayout playRow = panelRow(col);
++            addChip(playRow, "换播放器", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showSwitchDialog(); }
++            });
++            addChip(playRow, "片头", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showSkipInput(true); }
++            });
++            addChip(playRow, "片尾", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showSkipInput(false); }
++            });
++            addChip(playRow, "下一集", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); playNext(); }
++            });
++            // 轨道
++            addPanelGroup(col, "轨道");
++            LinearLayout trackRow = panelRow(col);
++            addChip(trackRow, "字幕", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showSubtitleDialog(); }
++            });
++            addChip(trackRow, "音轨", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showAudioDialog(); }
++            });
++            addChip(trackRow, "视轨/清晰度", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showQualityDialog(); }
++            });
++            // 屏显
++            addPanelGroup(col, "屏显");
++            LinearLayout osdRow = panelRow(col);
++            addChip(osdRow, "标题", topBar != null && topBar.getVisibility() == View.VISIBLE,
++                    new View.OnClickListener() {
++                @Override public void onClick(View v) {
++                    if (topBar != null) topBar.setVisibility(
++                            topBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
++                    dlg[0].dismiss();
++                }
++            });
++            addChip(osdRow, "进度", bottomBar != null && bottomBar.getVisibility() == View.VISIBLE,
++                    new View.OnClickListener() {
++                @Override public void onClick(View v) {
++                    if (bottomBar != null) bottomBar.setVisibility(
++                            bottomBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
++                    dlg[0].dismiss();
++                }
++            });
++            addChip(osdRow, "查看信息", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showVideoInfoDialog(); }
++            });
++            // 其它
++            addPanelGroup(col, "其它");
++            LinearLayout otherRow = panelRow(col);
++            addChip(otherRow, "循环", loopPlay, new View.OnClickListener() {
++                @Override public void onClick(View v) { setLoopPlay(!loopPlay); dlg[0].dismiss(); }
++            });
++            addChip(otherRow, sleepMinutes > 0 ? "定时" + sleepMinutes + "分" : "定时",
++                    sleepMinutes > 0, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); showSleepDialog(); }
++            });
++            addChip(otherRow, "后台播放", false, new View.OnClickListener() {
++                @Override public void onClick(View v) { dlg[0].dismiss(); startBackground(); }
++            });
++            if (isAudioOnly()) {
++                addPanelGroup(col, "音频");
++                LinearLayout audioRow = panelRow(col);
++                addChip(audioRow, "音乐播放器", false, new View.OnClickListener() {
++                    @Override public void onClick(View v) { dlg[0].dismiss(); enterMusicPlayer(); }
++                });
++                addChip(audioRow, "语音转文字" + (sttEnabled ? "开" : "关"), sttEnabled,
++                        new View.OnClickListener() {
++                    @Override public void onClick(View v) { setSttEnabled(!sttEnabled); dlg[0].dismiss(); }
++                });
++                addChip(audioRow, "AI纠错" + (sttAiEnabled ? "开" : "关"), sttAiEnabled,
++                        new View.OnClickListener() {
++                    @Override public void onClick(View v) { setSttAiEnabled(!sttAiEnabled); dlg[0].dismiss(); }
++                });
++                addChip(audioRow, "轮换意境" + (moodRotateAll ? "开" : "关"), moodRotateAll,
++                        new View.OnClickListener() {
++                    @Override public void onClick(View v) { setMoodRotateAll(!moodRotateAll); dlg[0].dismiss(); }
++                });
++            }
++            AlertDialog.Builder b = new AlertDialog.Builder(this);
++            b.setTitle("播放设置");
++            b.setView(sv);
++            b.setOnDismissListener(new DialogInterface.OnDismissListener() {
++                @Override public void onDismiss(DialogInterface d) { settingsShown = false; }
++            });
++            dlg[0] = b.show();
++        } catch (Throwable e) {
++            settingsShown = false;
++            SpiderLog.log("fongmi-panel-fix1 fail " + e);
++        }
++    }
++
++    private void addPanelGroup(LinearLayout col, String title) {
++        TextView t = new TextView(this);
++        t.setText(title);
++        t.setTextSize(16);
++        t.setPadding(0, dp(14), 0, dp(6));
++        col.addView(t);
++    }
++
++    private LinearLayout panelRow(LinearLayout col) {
++        LinearLayout row = new LinearLayout(this);
++        row.setOrientation(LinearLayout.HORIZONTAL);
++        col.addView(row);
++        return row;
++    }
++
++    private void addChip(LinearLayout row, String text, boolean on,
++                         View.OnClickListener click) {
++        Button btn = new Button(this);
++        btn.setText(text);
++        btn.setTextSize(14);
++        btn.setTextColor(on ? 0xFF1E88E5 : 0xFF333333);
++        btn.setAllCaps(false);
++        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++        lp.setMargins(0, 0, dp(8), 0);
++        btn.setLayoutParams(lp);
++        btn.setOnClickListener(click);
++        row.addView(btn);
++    }
++
++    private void seekToSec(double sec) {
++        try {
++            if (isExoActive() && exoPlayer != null) {
++                exoPlayer.seekTo((long) (sec * 1000));
++            } else if (mpv != null) {
++                mpv.command(new String[]{"seek", String.valueOf(sec), "absolute"});
++            }
++        } catch (Throwable ignored) {}
++    }
++
++    private void showSubtitleDialog() {
++        final String[] names = {"显示字幕", "隐藏字幕"};
++        new AlertDialog.Builder(this).setTitle("字幕")
++                .setItems(names, new DialogInterface.OnClickListener() {
++                    @Override public void onClick(DialogInterface d, int which) {
++                        boolean show = which == 0;
++                        try {
++                            if (mpv != null) mpv.command(new String[]{
++                                    "set", "sub-visibility", show ? "yes" : "no"});
++                        } catch (Throwable ignored) {}
++                        try {
++                            if (exoPlayer != null) {
++                                exoPlayer.setTrackSelectionParameters(
++                                        exoPlayer.getTrackSelectionParameters()
++                                                .buildUpon()
++                                                .setTrackTypeDisabled(
++                                                        androidx.media3.common.C.TRACK_TYPE_TEXT,
++                                                        !show)
++                                                .build());
++                            }
++                        } catch (Throwable ignored) {}
++                    }
++                }).show();
++    }
++
++    private void applyScaleMode(int mode) {
++        scaleMode = mode;
++        try {
++            if (exoPlayerView != null) {
++                int rm = mode == 3 ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
++                        : mode == 4 ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
++                        : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT;
++                exoPlayerView.setResizeMode(rm);
++            }
++        } catch (Throwable ignored) {}
++        try {
++            if (mpv != null) {
++                String aspect = mode == 1 ? "16:9" : mode == 2 ? "4:3" : "-1";
++                mpv.command(new String[]{"set", "video-aspect-override", aspect});
++                mpv.command(new String[]{"set", "panscan", mode == 4 ? "1.0" : "0.0"});
++            }
++        } catch (Throwable ignored) {}
++        Toast.makeText(this, "缩放已切换", Toast.LENGTH_SHORT).show();
++    }
++
++    private void setLoopPlay(boolean on) {
++        loopPlay = on;
++        try {
++            if (exoPlayer != null) exoPlayer.setRepeatMode(
++                    on ? androidx.media3.common.Player.REPEAT_MODE_ONE
++                       : androidx.media3.common.Player.REPEAT_MODE_OFF);
++        } catch (Throwable ignored) {}
++        try {
++            if (mpv != null) mpv.command(new String[]{"set", "loop-file", on ? "inf" : "no"});
++        } catch (Throwable ignored) {}
++        Toast.makeText(this, "循环" + (on ? "开" : "关"), Toast.LENGTH_SHORT).show();
++    }
++
++    private void showSleepDialog() {
++        final String[] names = {"关闭", "15分钟", "30分钟", "45分钟", "60分钟", "90分钟"};
++        final int[] mins = {0, 15, 30, 45, 60, 90};
++        new AlertDialog.Builder(this).setTitle("定时关闭")
++                .setItems(names, new DialogInterface.OnClickListener() {
++                    @Override public void onClick(DialogInterface d, int which) {
++                        sleepMinutes = mins[which];
++                        if (sleepRunnable != null) handler.removeCallbacks(sleepRunnable);
++                        if (sleepMinutes > 0) {
++                            sleepRunnable = new Runnable() {
++                                @Override public void run() {
++                                    try {
++                                        if (exoPlayer != null) exoPlayer.pause();
++                                    } catch (Throwable ignored) {}
++                                    try {
++                                        if (mpv != null) mpv.setPropertyBoolean("pause", true);
++                                    } catch (Throwable ignored) {}
++                                    paused = true;
++                                }
++                            };
++                            handler.postDelayed(sleepRunnable, sleepMinutes * 60L * 1000L);
++                        }
++                        Toast.makeText(SpiderMpvPlayerActivity.this,
++                                sleepMinutes > 0 ? sleepMinutes + "分钟后暂停" : "定时已关闭",
++                                Toast.LENGTH_SHORT).show();
++                    }
++                }).show();
++    }
++
++    private void showSkipInput(final boolean intro) {
++        final android.widget.EditText input = new android.widget.EditText(this);
++        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
++        input.setHint("秒数，0=关闭");
++        new AlertDialog.Builder(this)
++                .setTitle(intro ? "跳过片头（秒）" : "跳过片尾（秒）")
++                .setView(input)
++                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
++                    @Override public void onClick(DialogInterface d, int which) {
++                        int sec = 0;
++                        try { sec = Integer.parseInt(input.getText().toString().trim()); }
++                        catch (Throwable ignored) {}
++                        getSharedPreferences("spider_ui", MODE_PRIVATE).edit()
++                                .putInt(intro ? "skip_intro_sec" : "skip_outro_sec", sec)
++                                .apply();
++                        Toast.makeText(SpiderMpvPlayerActivity.this,
++                                (intro ? "片头" : "片尾") + "跳过 " + sec + " 秒",
++                                Toast.LENGTH_SHORT).show();
++                    }
++                })
++                .setNegativeButton("取消", null)
++                .show();
++    }
++
+     private void showSettingsDialog() {
+         if (settingsShown || destroyed || isFinishing()) return;
+         settingsShown = true;
++        showFongmiPanel();
++        if (true) return;
+         String quality = "仅一个";
+         java.util.ArrayList<Integer> exoHeights = exoVideoHeights();
+         if (exoHeights.size() > 1) {
+@@ -8052,6 +8333,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             dur = propDouble("duration");
+         }
+         if (dur > 0) lastDuration = dur;
++        // fongmi-panel-fix1: 片头/片尾自动跳过
++        try {
++            android.content.SharedPreferences sp =
++                    getSharedPreferences("spider_ui", MODE_PRIVATE);
++            int introSec = sp.getInt("skip_intro_sec", 0);
++            int outroSec = sp.getInt("skip_outro_sec", 0);
++            if (introSec > 0 && pos > 0 && pos < introSec) {
++                seekToSec(introSec);
++            } else if (outroSec > 0 && dur > outroSec + 5
++                    && pos > dur - outroSec) {
++                playNext();
++            }
++        } catch (Throwable ignored) {}
+         if (dur > 0) {
+             seekBar.setEnabled(true);
+             if (!seekDragging) {

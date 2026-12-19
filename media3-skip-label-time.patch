@@ -1,0 +1,21 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 0864b69..ef75cac 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -7261,10 +7261,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     dlg[0].dismiss();
+                 }
+             });
+-            addChip(playRow, "片头", false, new View.OnClickListener() {
++            int introSec = getSharedPreferences("spider_ui", MODE_PRIVATE)
++                    .getInt("skip_intro_sec", 0);
++            int outroSec = getSharedPreferences("spider_ui", MODE_PRIVATE)
++                    .getInt("skip_outro_sec", 0);
++            addChip(playRow, introSec > 0 ? fmtTime(introSec) : "片头", introSec > 0, new View.OnClickListener() {
+                 @Override public void onClick(View v) { dlg[0].dismiss(); markSkipPoint(true); }
+             });
+-            addChip(playRow, "片尾", false, new View.OnClickListener() {
++            addChip(playRow, outroSec > 0 ? fmtTime(outroSec) : "片尾", outroSec > 0, new View.OnClickListener() {
+                 @Override public void onClick(View v) { dlg[0].dismiss(); markSkipPoint(false); }
+             });
+             // 轨道

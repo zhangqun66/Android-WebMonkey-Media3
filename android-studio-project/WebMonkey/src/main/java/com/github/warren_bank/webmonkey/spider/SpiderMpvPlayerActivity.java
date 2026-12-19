@@ -3563,7 +3563,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             SpiderLog.log("native mpvplayer pip via fullscreen");
             videoBox.postDelayed(new Runnable() {
                 @Override public void run() { enterPipNow(); }
-            }, 800);
+            }, 250);
             return;
         }
         enterPipNow();
@@ -7334,6 +7334,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             });
             addChip(otherRow, "定时", sleepMinutes > 0, new View.OnClickListener() {
                 @Override public void onClick(View v) { dlg[0].dismiss(); showSleepDialog(); }
+            });
+            // bg-info-fix1: 后台播放 + 播放头/链接快捷入口
+            addChip(otherRow, "后台", bgMode, new View.OnClickListener() {
+                @Override public void onClick(View v) { dlg[0].dismiss(); startBackground(); }
+            });
+            addChip(otherRow, "信息", false, new View.OnClickListener() {
+                @Override public void onClick(View v) { dlg[0].dismiss(); showVideoInfoDialog(); }
             });
             if (isAudioOnly()) {
                 addPanelGroup(col, "音频");

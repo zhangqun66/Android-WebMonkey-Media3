@@ -7207,7 +7207,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             ScrollView sv = new ScrollView(this);
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            col.setPadding(dp(20), dp(16), dp(20), dp(24));
+            col.setPadding(dp(16), dp(10), dp(16), dp(14));
             android.graphics.drawable.GradientDrawable sheet =
                     new android.graphics.drawable.GradientDrawable();
             sheet.setColor(0xFFF7F7FA);
@@ -7220,7 +7220,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             final TextView speedVal = new TextView(this);
             speedVal.setText(SPEED_LABELS[speedIdx]);
             speedVal.setTextColor(0xFF1E88E5);
-            speedVal.setTextSize(15);
+            speedVal.setTextSize(13);
             col.addView(speedVal);
             android.widget.SeekBar speedBar = new android.widget.SeekBar(this);
             speedBar.setMax(SPEED_LABELS.length - 1);
@@ -7353,9 +7353,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private void addPanelGroup(LinearLayout col, String title) {
         TextView t = new TextView(this);
         t.setText(title);
-        t.setTextSize(19);
+        t.setTextSize(16);
         t.setTextColor(0xFF111111);
-        t.setPadding(0, dp(18), 0, dp(10));
+        t.setPadding(0, dp(10), 0, dp(6));
         col.addView(t);
     }
 
@@ -7374,7 +7374,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                          View.OnClickListener click) {
         Button btn = new Button(this);
         btn.setText(text);
-        btn.setTextSize(14);
+        btn.setTextSize(13);
         btn.setTextColor(on ? 0xFF1E88E5 : 0xFF222222);
         android.graphics.drawable.GradientDrawable chipBg =
                 new android.graphics.drawable.GradientDrawable();
@@ -7382,7 +7382,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         chipBg.setCornerRadius(dp(12));
         chipBg.setStroke(dp(1), on ? 0xFF1E88E5 : 0xFF9E9E9E);
         btn.setBackground(chipBg);
-        btn.setPadding(dp(18), dp(8), dp(18), dp(8));
+        btn.setPadding(dp(14), dp(5), dp(14), dp(5));
         btn.setMinHeight(0);
         btn.setMinWidth(0);
         btn.setAllCaps(false);

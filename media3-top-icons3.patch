@@ -1,0 +1,31 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 7f0c10a..0ac041b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -840,7 +840,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         btnEngine.setMinWidth(0);
+         btnEngine.setPadding(dp(8), 0, dp(12), 0);
+         btnEngine.setLayoutParams(new LinearLayout.LayoutParams(
+-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
++                dp(40), ViewGroup.LayoutParams.MATCH_PARENT));
+         btnEngine.setOnClickListener(new View.OnClickListener() {
+             @Override
+             public void onClick(View v) {
+@@ -858,7 +858,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         btnCast.setMinWidth(0);
+         btnCast.setPadding(dp(4), 0, dp(4), 0);
+         btnCast.setLayoutParams(new LinearLayout.LayoutParams(
+-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
++                dp(40), ViewGroup.LayoutParams.MATCH_PARENT));
+         DlnaCast.updateButton(btnCast);
+         btnCast.setOnClickListener(new View.OnClickListener() {
+             @Override
+@@ -877,7 +877,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         btnStt.setMinWidth(dp(36));
+         btnStt.setPadding(dp(2), 0, dp(6), 0);
+         btnStt.setLayoutParams(new LinearLayout.LayoutParams(
+-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
++                dp(40), ViewGroup.LayoutParams.MATCH_PARENT));
+         btnStt.setOnClickListener(new View.OnClickListener() {
+             @Override public void onClick(View v) { setSttEnabled(!sttEnabled); }
+         });

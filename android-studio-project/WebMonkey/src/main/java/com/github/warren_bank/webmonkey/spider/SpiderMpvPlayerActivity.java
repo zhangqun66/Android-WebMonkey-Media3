@@ -7332,6 +7332,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                 @Override public void onDismiss(DialogInterface d) { settingsShown = false; }
             });
             dlg[0] = b.show();
+            // fongmi-panel-sheet-fix1: 底部全宽窗体，照原始截图贴底弹出。
+            try {
+                android.view.Window win = dlg[0].getWindow();
+                if (win != null) {
+                    win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+                    android.view.WindowManager.LayoutParams lp = win.getAttributes();
+                    lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
+                    lp.height = android.view.WindowManager.LayoutParams.WRAP_CONTENT;
+                    lp.gravity = Gravity.BOTTOM;
+                    win.setAttributes(lp);
+                }
+            } catch (Throwable ignored) {}
         } catch (Throwable e) {
             settingsShown = false;
             SpiderLog.log("fongmi-panel-fix1 fail " + e);

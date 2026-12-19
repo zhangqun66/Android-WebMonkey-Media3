@@ -8,6 +8,7 @@
             <item android:id="@+id/menu_sniff_direct" android:title="@string/menu_sniff_direct" android:checkable="true" />
             <item android:id="@+id/menu_pip" android:title="@string/menu_pip" />
             <item android:id="@+id/menu_select_line" android:title="@string/menu_select_line" />
+            <item android:id="@+id/menu_settings_media" android:title="影视设置" />
         </menu>
     </item>
     <item android:id="@+id/menu_group_browser" android:title="浏览器">
@@ -44,6 +45,7 @@
             <item android:id="@+id/menu_browse" android:title="@string/browse" />
             <item android:id="@+id/menu_list" android:title="@string/list_scripts" />
             <item android:id="@+id/menu_exit" android:title="@string/menu_exit" />
+            <item android:id="@+id/menu_settings_browser" android:title="浏览器设置" />
         </menu>
     </item>
     <item android:id="@+id/menu_group_reading" android:title="阅读">
@@ -51,7 +53,7 @@
             <item android:id="@+id/menu_reader" android:title="@string/menu_reader" />
             <item android:id="@+id/menu_translate_selection" android:title="@string/menu_translate_selection" />
             <item android:id="@+id/menu_ai_writer" android:title="@string/menu_ai_writer" />
+            <item android:id="@+id/menu_settings_reading" android:title="阅读设置" />
         </menu>
     </item>
-    <item android:id="@+id/menu_settings" android:title="@string/menu_settings" />
 </menu>

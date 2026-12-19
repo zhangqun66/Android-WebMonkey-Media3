@@ -4,6 +4,7 @@
        AI 三项是入口，值仍存 spider_ui 的 stt_ai_* 原键、与播放页 ⚙ 同一份，
        persistent=false 不往默认 prefs 写，点开弹框改（SettingsFragment_Base）。 -->
   <PreferenceScreen
+    android:key="pref_branch_media"
     android:title="影视"
     android:summary="点开设置">
     <PreferenceCategory
@@ -56,6 +57,7 @@
   </PreferenceScreen>
 
   <PreferenceScreen
+    android:key="pref_branch_browser"
     android:title="浏览器"
     android:summary="点开设置">
     <PreferenceCategory
@@ -136,6 +138,7 @@
   </PreferenceScreen>
 
   <PreferenceScreen
+    android:key="pref_branch_reading"
     android:title="阅读"
     android:summary="点开设置">
     <PreferenceCategory

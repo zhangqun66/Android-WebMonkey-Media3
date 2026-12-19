@@ -43,6 +43,22 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
     initAiPrefs();
 
     getPrefs().registerOnSharedPreferenceChangeListener(this);
+    // settings-branch-open-fix1: 菜单分支直达对应设置页。
+    try {
+      String branch = getActivity().getIntent().getStringExtra("settings_branch");
+      if (branch != null) {
+        final Preference screen = findPreference(branch);
+        if (screen != null) {
+          getListView().post(new Runnable() {
+            @Override public void run() {
+              try {
+                onPreferenceTreeClick(getPreferenceScreen(), screen);
+              } catch (Throwable ignored) {}
+            }
+          });
+        }
+      }
+    } catch (Throwable ignored) {}
   }
 
   // -------------------------------------------------------

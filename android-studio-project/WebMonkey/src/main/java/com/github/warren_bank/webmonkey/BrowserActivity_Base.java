@@ -1797,8 +1797,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_sniff_direct) {
       toggleSniffDirectPlay();
       return true;
-    } else if (item.getItemId() == R.id.menu_settings) {
+    } else if (item.getItemId() == R.id.menu_settings_media
+            || item.getItemId() == R.id.menu_settings_browser
+            || item.getItemId() == R.id.menu_settings_reading) {
+      // menu-settings-branch-fix1: 设置分散到各分支直达。
       Intent in = new Intent(BrowserActivity_Base.this, SettingsActivity.class);
+      in.putExtra("settings_branch",
+              item.getItemId() == R.id.menu_settings_media ? "pref_branch_media"
+              : item.getItemId() == R.id.menu_settings_browser ? "pref_branch_browser"
+              : "pref_branch_reading");
       startActivity(in);
       return true;
     } else if (item.getItemId() == R.id.menu_database_backup) {

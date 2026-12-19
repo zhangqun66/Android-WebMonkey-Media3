@@ -1,0 +1,105 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index f49a145..ce90c9c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1797,8 +1797,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_sniff_direct) {
+       toggleSniffDirectPlay();
+       return true;
+-    } else if (item.getItemId() == R.id.menu_settings) {
++    } else if (item.getItemId() == R.id.menu_settings_media
++            || item.getItemId() == R.id.menu_settings_browser
++            || item.getItemId() == R.id.menu_settings_reading) {
++      // menu-settings-branch-fix1: 设置分散到各分支直达。
+       Intent in = new Intent(BrowserActivity_Base.this, SettingsActivity.class);
++      in.putExtra("settings_branch",
++              item.getItemId() == R.id.menu_settings_media ? "pref_branch_media"
++              : item.getItemId() == R.id.menu_settings_browser ? "pref_branch_browser"
++              : "pref_branch_reading");
+       startActivity(in);
+       return true;
+     } else if (item.getItemId() == R.id.menu_database_backup) {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+index 554f9ba..907197f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsFragment_Base.java
+@@ -43,6 +43,22 @@ public class SettingsFragment_Base extends PreferenceFragment implements SharedP
+     initAiPrefs();
+ 
+     getPrefs().registerOnSharedPreferenceChangeListener(this);
++    // settings-branch-open-fix1: 菜单分支直达对应设置页。
++    try {
++      String branch = getActivity().getIntent().getStringExtra("settings_branch");
++      if (branch != null) {
++        final Preference screen = findPreference(branch);
++        if (screen != null) {
++          getListView().post(new Runnable() {
++            @Override public void run() {
++              try {
++                onPreferenceTreeClick(getPreferenceScreen(), screen);
++              } catch (Throwable ignored) {}
++            }
++          });
++        }
++      }
++    } catch (Throwable ignored) {}
+   }
+ 
+   // -------------------------------------------------------
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 6cf4cf0..f02728a 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -8,6 +8,7 @@
+             <item android:id="@+id/menu_sniff_direct" android:title="@string/menu_sniff_direct" android:checkable="true" />
+             <item android:id="@+id/menu_pip" android:title="@string/menu_pip" />
+             <item android:id="@+id/menu_select_line" android:title="@string/menu_select_line" />
++            <item android:id="@+id/menu_settings_media" android:title="影视设置" />
+         </menu>
+     </item>
+     <item android:id="@+id/menu_group_browser" android:title="浏览器">
+@@ -44,6 +45,7 @@
+             <item android:id="@+id/menu_browse" android:title="@string/browse" />
+             <item android:id="@+id/menu_list" android:title="@string/list_scripts" />
+             <item android:id="@+id/menu_exit" android:title="@string/menu_exit" />
++            <item android:id="@+id/menu_settings_browser" android:title="浏览器设置" />
+         </menu>
+     </item>
+     <item android:id="@+id/menu_group_reading" android:title="阅读">
+@@ -51,7 +53,7 @@
+             <item android:id="@+id/menu_reader" android:title="@string/menu_reader" />
+             <item android:id="@+id/menu_translate_selection" android:title="@string/menu_translate_selection" />
+             <item android:id="@+id/menu_ai_writer" android:title="@string/menu_ai_writer" />
++            <item android:id="@+id/menu_settings_reading" android:title="阅读设置" />
+         </menu>
+     </item>
+-    <item android:id="@+id/menu_settings" android:title="@string/menu_settings" />
+ </menu>
+diff --git a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+index 2a52c36..5f328dc 100644
+--- a/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
++++ b/android-studio-project/WebMonkey/src/main/res/xml/preferences.xml
+@@ -4,6 +4,7 @@
+        AI 三项是入口，值仍存 spider_ui 的 stt_ai_* 原键、与播放页 ⚙ 同一份，
+        persistent=false 不往默认 prefs 写，点开弹框改（SettingsFragment_Base）。 -->
+   <PreferenceScreen
++    android:key="pref_branch_media"
+     android:title="影视"
+     android:summary="点开设置">
+     <PreferenceCategory
+@@ -56,6 +57,7 @@
+   </PreferenceScreen>
+ 
+   <PreferenceScreen
++    android:key="pref_branch_browser"
+     android:title="浏览器"
+     android:summary="点开设置">
+     <PreferenceCategory
+@@ -136,6 +138,7 @@
+   </PreferenceScreen>
+ 
+   <PreferenceScreen
++    android:key="pref_branch_reading"
+     android:title="阅读"
+     android:summary="点开设置">
+     <PreferenceCategory

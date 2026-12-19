@@ -1,0 +1,14 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index e1da1b6..da6ca1d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -1840,8 +1840,7 @@ public class SpiderHomeActivity extends Activity {
+         }
+ 
+         private String folderPic(SpiderHelper.Vod v) {
+-            if ("folder".equals(v.vod_tag)
+-                    && (v.vod_pic == null || v.vod_pic.length() == 0)) {
++            if ("folder".equals(v.vod_tag)) {
+                 int seed = Math.abs((v.vod_name == null ? "" : v.vod_name).hashCode()) % 1000;
+                 return "https://picsum.photos/seed/wm" + seed + "/400/300";
+             }

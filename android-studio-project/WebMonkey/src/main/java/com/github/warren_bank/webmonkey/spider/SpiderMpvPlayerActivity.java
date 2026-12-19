@@ -357,7 +357,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
         @Override
         public void onPcmData(byte[] data, int len) {
-            if (stt == null || !sttRunning || hasVideoTrack()) return;
+            if (stt == null || !sttRunning) return; // stt-video-pcm-fix1
             stt.feedPcmRaw(data, len);
         }
     };

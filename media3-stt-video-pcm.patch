@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 7f2c035..abcf2e6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -357,7 +357,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+         @Override
+         public void onPcmData(byte[] data, int len) {
+-            if (stt == null || !sttRunning || hasVideoTrack()) return;
++            if (stt == null || !sttRunning) return; // stt-video-pcm-fix1
+             stt.feedPcmRaw(data, len);
+         }
+     };

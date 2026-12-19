@@ -1164,6 +1164,7 @@ public class SpiderHomeActivity extends Activity {
                     final String err = api.getLastError();
                     final List<SpiderHelper.Vod> list = SpiderHelper.parseVodList(json);
                     SpiderLog.log("native home categoryContent done tid=" + tid + " list=" + list.size() + " err=" + err);
+                    final int pageCount = parsePageCount(json);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
@@ -1188,7 +1189,10 @@ public class SpiderHomeActivity extends Activity {
                                 }
                             } else {
                                 if (clearOnResult) videos.clear();
-                                videos.addAll(list);
+                                addNewVods(list);
+                                if (pageCount > 0 && pg >= pageCount) {
+                                    noMore = true;
+                                }
                             }
                             if (reset && list.isEmpty() && videos.isEmpty()) {
                                 if (err.length() > 0) {
@@ -1316,6 +1320,30 @@ public class SpiderHomeActivity extends Activity {
         });
     }
 
+    // page-limit-fix1: 照 TVBox 合同读 pagecount，到尾页停；
+    // 源不给 pagecount 时靠重复 id 判定（同一页反复返回）。
+    private static int parsePageCount(String json) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json);
+            return o.optInt("pagecount", 0);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private int addNewVods(List<SpiderHelper.Vod> list) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (SpiderHelper.Vod v : videos) seen.add(v.vod_id);
+        int added = 0;
+        for (SpiderHelper.Vod v : list) {
+            if (seen.add(v.vod_id)) {
+                videos.add(v);
+                added++;
+            }
+        }
+        return added;
+    }
+
     private void loadMore() {
         if (searchMode || noMore || loadingMore || currentTid == null
                 || "__home__".equals(currentTid)) return;
@@ -1335,15 +1363,16 @@ public class SpiderHomeActivity extends Activity {
                     String json = api.categoryContent(siteKey, tid, String.valueOf(pg), true, extJson);
                     final List<SpiderHelper.Vod> list = SpiderHelper.parseVodList(json);
                     SpiderLog.log("native home loadMore tid=" + tid + " pg=" + pg + " list=" + list.size());
+                    final int pageCount = parsePageCount(json);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             loadingMore = false;
                             if (seq != catSeq) return;
-                            if (list.isEmpty()) {
+                            if (list.isEmpty() || addNewVods(list) == 0
+                                    || (pageCount > 0 && pg >= pageCount)) {
                                 noMore = true;
                             } else {
-                                videos.addAll(list);
                                 adapter.notifyDataSetChanged();
                                 // fix80k：加载更多也更新缓存，回来时翻过的页都在。
                                 catCache.put(tid + "|" + extJson, new CatCache(videos, page, noMore));

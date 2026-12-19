@@ -1,0 +1,27 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/MainTabs.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/MainTabs.java
+index a5c15fe..5a0e771 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/MainTabs.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/MainTabs.java
+@@ -19,9 +19,10 @@ import com.github.warren_bank.webmonkey.spider.SpiderHomeActivity;
+  * 所以换主题时要调 styleTabBar 重新上色。
+  */
+ public class MainTabs {
+-    public static final int TAB_BROWSE = 0;
+-    public static final int TAB_SPIDER = 1;
+-    public static final int TAB_READING = 2;
++    // tabs-order-fix1: 影视第一，阅读第二，浏览最后
++    public static final int TAB_SPIDER = 0;
++    public static final int TAB_READING = 1;
++    public static final int TAB_BROWSE = 2;
+ 
+     private static int dp(Activity a, int v) {
+         return (int) (v * a.getResources().getDisplayMetrics().density + 0.5f);
+@@ -36,7 +37,7 @@ public class MainTabs {
+         bar.setTag(currentTab);
+         LinearLayout row = new LinearLayout(act);
+         row.setOrientation(LinearLayout.HORIZONTAL);
+-        String[] names = new String[]{"浏览", "影视", "阅读"};
++        String[] names = new String[]{"影视", "阅读", "浏览"};
+         for (int i = 0; i < 3; i++) {
+             final int tab = i;
+             // 每格竖向：文字 + 2dp accent 指示条（第十三批美化，

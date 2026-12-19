@@ -1,0 +1,24 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 1979519..bd727f1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -747,15 +747,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         sttTransView.setTextColor(0xFFFFE9A8);
+         sttTransView.setTextSize(15);
+         sttTransView.setLineSpacing(0, 1.25f);
+-        sttTransView.setMaxLines(10);
+-        sttTransView.setEllipsize(android.text.TextUtils.TruncateAt.END);
++        // stt-trans-scroll-fix1: 固定高度可滚动，看完整翻译
++        sttTransView.setMovementMethod(new android.text.method.ScrollingMovementMethod());
++        sttTransView.setVerticalScrollBarEnabled(true);
+         sttTransView.setBackgroundColor(0xB3000000);
+         int pad = (int) (10 * density);
+         sttTransView.setPadding(pad, pad, pad, pad);
+         sttTransView.setVisibility(View.GONE);
+         LinearLayout.LayoutParams transLp = new LinearLayout.LayoutParams(
+-                ViewGroup.LayoutParams.MATCH_PARENT,
+-                ViewGroup.LayoutParams.WRAP_CONTENT);
++                ViewGroup.LayoutParams.MATCH_PARENT, (int) (190 * density));
+         transLp.setMargins(0, (int) (6 * density), 0, (int) (8 * density));
+         lyricsOverlay.addView(sttTransView, transLp);
+         lyricsOverlay.setOnClickListener(new View.OnClickListener() {

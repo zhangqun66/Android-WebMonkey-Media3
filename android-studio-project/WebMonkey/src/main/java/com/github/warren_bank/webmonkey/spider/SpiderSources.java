@@ -53,6 +53,12 @@ public class SpiderSources {
 
     /** file-play-fix1: 内置文件播放源（SpiderFile），目录在影视设置改。 */
     public static final String FILE_KEY = "wm_file";
+    /** yt-java-fix1: 内置油管源（YoutubeEngine 纯 Java）。 */
+    public static final String YOUTUBE_KEY = "wm_youtube";
+
+    public static Site youtubeSite() {
+        return new Site(YOUTUBE_KEY, "油管", 3, "csp_YoutubeEngine", "");
+    }
     public static final String PREF_FILE_DIR = "pref_file_play_dir";
     // findDynamicSite 没有 Context，记住 scanGroups 最近读到的目录。
     private static volatile String lastFileDir = SpiderFile.DEFAULT_DIR;
@@ -135,6 +141,8 @@ public class SpiderSources {
         try {
             Site fileSite = fileSite(ctx);
             host.add(0, new Source(TYPE_HOST, FILE_KEY, "文件播放", fileSite, null));
+            // yt-java-fix1: 内置油管源紧跟文件播放。
+            host.add(1, new Source(TYPE_HOST, YOUTUBE_KEY, "油管", youtubeSite(), null));
         } catch (Throwable ignored) {
         }
         groups.add(new Group(TYPE_HOST, "宿主", host));
@@ -406,6 +414,7 @@ public class SpiderSources {
         if (key == null) return null;
         // file-play-fix1: 文件播放源不在配置/缓存里，按 key 现拼。
         if (FILE_KEY.equals(key)) return fileSite(null);
+        if (YOUTUBE_KEY.equals(key)) return youtubeSite();
         try {
             ensureDynamicScanned();
             Site s = findInCached(cachedPy, key);

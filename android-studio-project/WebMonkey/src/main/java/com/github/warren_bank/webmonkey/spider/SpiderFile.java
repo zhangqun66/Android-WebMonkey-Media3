@@ -24,6 +24,8 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * file-play-fix1: 内置文件播放源（原 jar 里 FileSpider 的功能做进
@@ -50,6 +52,9 @@ public class SpiderFile extends Spider {
     private final Map<String, Object[]> zxCache =
             new HashMap<String, Object[]>();
     private long zxJsonMtime = -1L;
+    // file-yt3-fix1: 油管合集 RSS 展开缓存 10 分钟，key=listId
+    private final Map<String, Object[]> ytPlaylistCache =
+            new HashMap<String, Object[]>();
 
     public void setApi(SiteApi api) {
         this.api = api;
@@ -62,6 +67,7 @@ public class SpiderFile extends Spider {
             String nd = extend.trim();
             if (!nd.equals(rootDir)) { // file-zx-fix1: 换目录失效缓存
                 zxCache.clear();
+                ytPlaylistCache.clear();
                 zxJsonMtime = -1L;
             }
             rootDir = nd;
@@ -655,62 +661,147 @@ public class SpiderFile extends Spider {
     }
 
     /**
-     * file-yt2-fix1: 油管播放列表转交油管源 detailContent 展开。
-     * 失败返回 null，保留原链接走 playerContent 兜底。
+     * file-yt3-fix1: 油管播放列表自己用 RSS 展开，不再转交 jar
+     * 油管源 detailContent——jar 在主线程异步回调里 NPE 直接崩
+     * （catvod merge getChildAt 空指针，try/catch 拦不住）。
+     * GET youtube feeds/videos.xml?playlist_id=，解析 entry 的
+     * yt:videoId + title，上限 100 集，缓存 10 分钟。
+     * 失败返回 null，保留原合集链接走 playerContent 兜底。
      */
+    private static final Pattern YT_ENTRY =
+            Pattern.compile("<entry>(.*?)</entry>", Pattern.DOTALL);
+    private static final Pattern YT_VIDEO_ID =
+            Pattern.compile("<yt:videoId>([^<]+)</yt:videoId>");
+    private static final Pattern YT_TITLE =
+            Pattern.compile("<title>(.*?)</title>", Pattern.DOTALL);
+
     private List<String[]> expandYoutubePlaylist(String url) {
         if (!isYoutubePlaylist(url)) return null;
         try {
             String listId = youtubeListId(url);
-            String[] tries = listId.length() > 0
-                    ? new String[]{url, listId} : new String[]{url};
-            for (Site site : youtubeSites()) {
-                for (String tryId : tries) {
-                    SpiderLog.log("file-yt2-fix1 playlist detail site="
-                            + site.getKey() + " id=" + tryId);
-                    String json = api.detailContent(site.getKey(), tryId);
-                    List<String[]> eps = parseDetailEpisodes(json);
-                    if (eps != null && !eps.isEmpty()) {
-                        SpiderLog.log("file-yt2-fix1 playlist expanded eps="
-                                + eps.size());
-                        return eps;
-                    }
+            if (listId.length() == 0
+                    || !listId.matches("[A-Za-z0-9_-]+")) {
+                SpiderLog.log("file-yt3-fix1 playlist bad listId url=" + url);
+                return null;
+            }
+            Object[] hit = ytPlaylistCache.get(listId);
+            if (hit != null
+                    && System.currentTimeMillis() - (Long) hit[1] < 600000L) {
+                @SuppressWarnings("unchecked")
+                List<String[]> cached = (List<String[]>) hit[0];
+                return cached.isEmpty() ? null : cached;
+            }
+            // yt-java-fix1: 先用内置油管引擎展开合集（原
+            // FileSpider 传 PL@@@<listId>），失败再 RSS 兜底
+            List<String[]> engineEps = expandPlaylistByEngine(listId);
+            if (engineEps != null && !engineEps.isEmpty()) {
+                ytPlaylistCache.put(listId, new Object[]{engineEps,
+                        System.currentTimeMillis()});
+                SpiderLog.log("yt-java-fix1 playlist expanded eps="
+                        + engineEps.size() + " list=" + listId);
+                return engineEps;
+            }
+            String rssUrl = "https://www.youtube.com/feeds/videos.xml"
+                    + "?playlist_id=" + listId;
+            SpiderLog.log("file-yt3-fix1 playlist rss fetch list=" + listId);
+            String xml = fetchText(rssUrl, null);
+            List<String[]> out = new ArrayList<String[]>();
+            if (xml != null && xml.length() > 0) {
+                Matcher em = YT_ENTRY.matcher(xml);
+                while (em.find() && out.size() < 100) {
+                    String entry = em.group(1);
+                    Matcher vm = YT_VIDEO_ID.matcher(entry);
+                    if (!vm.find()) continue;
+                    String vid = vm.group(1).trim();
+                    if (vid.length() == 0) continue;
+                    String title = "";
+                    Matcher tm = YT_TITLE.matcher(entry);
+                    if (tm.find()) title = xmlUnescape(tm.group(1).trim());
+                    if (title.length() == 0) title = "视频" + (out.size() + 1);
+                    out.add(new String[]{title,
+                            "https://www.youtube.com/watch?v=" + vid});
                 }
             }
+            ytPlaylistCache.put(listId,
+                    new Object[]{out, System.currentTimeMillis()});
+            SpiderLog.log("file-yt3-fix1 playlist expanded eps=" + out.size()
+                    + " list=" + listId);
+            return out.isEmpty() ? null : out;
         } catch (Throwable e) {
-            SpiderLog.log("file-yt2-fix1 playlist expand fail err=" + e);
+            SpiderLog.log("file-yt3-fix1 playlist rss fail err=" + e);
+            return null;
         }
-        return null;
     }
 
-    private static List<String[]> parseDetailEpisodes(String json) {
+    /** yt-java-fix1: 内置 Java 引擎展开合集，失败返回 null。 */
+    private List<String[]> expandPlaylistByEngine(String listId) {
         try {
+            String json = YoutubeEngine.detail("PL@@@" + listId);
             if (json == null || json.length() == 0) return null;
             JSONArray list = new JSONObject(json).optJSONArray("list");
             if (list == null || list.length() == 0) return null;
-            String playUrl = list.getJSONObject(0)
-                    .optString("vod_play_url", "");
+            String playUrl = list.optJSONObject(0) == null ? ""
+                    : list.optJSONObject(0).optString("vod_play_url", "");
             if (playUrl.length() == 0) return null;
+            // 多线路只取第一条
+            int cut = playUrl.indexOf("$$$");
+            if (cut >= 0) playUrl = playUrl.substring(0, cut);
             List<String[]> out = new ArrayList<String[]>();
-            for (String src : playUrl.split("\\$\\$\\$")) {
-                for (String ep : src.split("#")) {
-                    int d = ep.indexOf('$');
-                    if (d <= 0) continue;
-                    String nm = ep.substring(0, d).trim();
-                    String u = ep.substring(d + 1).trim();
-                    if (u.length() == 0) continue;
-                    if (!u.startsWith("http")) {
-                        // 油管源集地址可能是纯 videoId
-                        u = "https://www.youtube.com/watch?v=" + u;
-                    }
-                    out.add(new String[]{nm, u});
-                    if (out.size() >= 500) return out;
+            for (String ep : playUrl.split("#")) {
+                if (ep == null || ep.trim().length() == 0) continue;
+                int dollar = ep.lastIndexOf('$');
+                if (dollar < 0) continue;
+                String name = ep.substring(0, dollar).trim()
+                        .replace("[", "").replace("]", "").trim();
+                String u = ep.substring(dollar + 1).trim();
+                if (u.startsWith("VD@@@")) {
+                    u = "https://www.youtube.com/watch?v=" + u.substring(5);
+                } else if (u.startsWith("PL@@@")) {
+                    continue;
                 }
+                if (name.length() == 0) {
+                    name = "\u89c6\u9891" + (out.size() + 1);
+                }
+                out.add(new String[]{name, u});
+                if (out.size() >= 500) break;
             }
             return out.isEmpty() ? null : out;
         } catch (Throwable e) {
+            SpiderLog.log("yt-java-fix1 playlist engine fail err=" + e);
             return null;
         }
+    }
+
+    /** yt-java-fix1: 内置 Java 引擎解析油管播放，失败返回 null。 */
+    private String playByEngine(String flag, String url) {
+        try {
+            String vid = youtubeVideoId(url);
+            String watch = vid.length() > 0
+                    ? "https://www.youtube.com/watch?v=" + vid : url;
+            String json = YoutubeEngine.player(flag == null ? "" : flag, watch);
+            if (json == null || json.length() == 0) return null;
+            String u = new JSONObject(json).optString("url", "");
+            if (u.length() == 0 || isYoutubeUrl(u)) {
+                SpiderLog.log("yt-java-fix1 player empty url");
+                return null;
+            }
+            SpiderLog.log("yt-java-fix1 player ok");
+            return json;
+        } catch (Throwable e) {
+            SpiderLog.log("yt-java-fix1 player engine fail err=" + e);
+            return null;
+        }
+    }
+
+    private static String xmlUnescape(String t) {
+        if (t == null) return "";
+        String s = t.trim();
+        if (s.startsWith("<![CDATA[") && s.endsWith("]]>")) {
+            s = s.substring(9, s.length() - 3);
+        }
+        return s.replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&apos;", "'")
+                .replace("&amp;", "&").trim();
     }
 
     /**
@@ -764,7 +855,16 @@ public class SpiderFile extends Spider {
         // 转交线路里的油管源解析直链（含字幕）；没有或失败就
         // parse=1 交播放器内置 WebView 嗅探。
         if (isYoutubeUrl(url)) {
-            String delegated = delegateYoutube(url);
+            // yt-java-fix1: 内置引擎优先，失败再转交/嗅探
+            String engineJson = playByEngine(flag, url);
+            if (engineJson != null) return engineJson;
+            String delegated = null;
+            try {
+                delegated = delegateYoutube(url);
+            } catch (Throwable e) {
+                // file-yt3-fix1: jar 转交抛什么都不能崩，走嗅探兜底
+                SpiderLog.log("file-yt3-fix1 delegate throwable err=" + e);
+            }
             if (delegated != null) return delegated;
             SpiderLog.log("file-yt-fix1 fallback parse=1 url=" + url);
             JSONObject yt = new JSONObject();
@@ -835,10 +935,18 @@ public class SpiderFile extends Spider {
                     ? new String[]{url, vid} : new String[]{url};
             for (Site ytSite : sites) {
                 for (String tryId : tries) {
-                    SpiderLog.log("file-yt2-fix1 delegate site="
+                    SpiderLog.log("file-yt3-fix1 delegate site="
                             + ytSite.getKey() + " id=" + tryId);
-                    String json = api.playerContent(ytSite.getKey(), "",
-                            tryId, "[]", true);
+                    String json = null;
+                    try {
+                        json = api.playerContent(ytSite.getKey(), "",
+                                tryId, "[]", true);
+                    } catch (Throwable e) {
+                        // file-yt3-fix1: 单个油管源崩了试下一个
+                        SpiderLog.log("file-yt3-fix1 delegate throwable site="
+                                + ytSite.getKey() + " err=" + e);
+                        continue;
+                    }
                     if (json == null || json.length() == 0) continue;
                     try {
                         JSONObject o = new JSONObject(json);

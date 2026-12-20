@@ -147,6 +147,15 @@ public class SiteApi {
             }
             spider = null;
         }
+        if ("csp_YoutubeEngine".equals(site.getApi())) {
+            // yt-java-fix1: 内置油管源，纯 Java 引擎不进 jar。
+            SpiderYoutube yt = new SpiderYoutube();
+            yt.init(appContext, site.getExt());
+            spiders.put(site.getKey(), yt);
+            spiderExts.put(site.getKey(), site.getExt() == null ? "" : site.getExt());
+            SpiderLog.log("yt-java-fix1 spider create");
+            return yt;
+        }
         if ("csp_FileSpider".equals(site.getApi())) {
             // file-play-fix1: 内置文件播放，不进 jar；ext 是目录，
             // 目录改了靠上面 ext 变化检查重建实例。

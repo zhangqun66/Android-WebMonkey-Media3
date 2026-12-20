@@ -1,0 +1,115 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index d4971d0..e8affc8 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -120,12 +120,13 @@ public final class Media3Sniffer {
+     if (cut < 0) cut = lower.indexOf('#');
+     String path = (cut < 0) ? lower : lower.substring(0, cut);
+ 
+-    // sniff-main-fix1: drop ad direct links from sniff list
+-    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice|preview|trailer|sample|teaser)([./_-]|$).*")) return;
+     boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
+     boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
+       || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
+     if (!manifest && !file) return;
++    // sniff-main-fix1: drop ad direct links from sniff list
++    // browser-opt-fix1: 先判扩展名再跑广告正则，热路径省力
++    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice|preview|trailer|sample|teaser)([./_-]|$).*")) return;
+ 
+     long now = System.currentTimeMillis();
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+index 3c09dee..5ad5381 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/WebViewSettingsMgr.java
+@@ -131,14 +131,14 @@ public class WebViewSettingsMgr {
+       updateRemoteDebugger();
+       // 启动只清缓存，不清历史：clearHistory() 会把后退栈一起清掉，
+       // 历史记录功能（BrowserHistory）也要靠浏览记录留着。
+-      target.clearCache(true);
++      // browser-opt-fix1: 不再每次冷启动清 HTTP 缓存
+     }
+ 
+     WebSettings webSettings = target.getSettings();
+     webSettings.setLoadWithOverviewMode(true);
+     webSettings.setSupportZoom(true);
+     webSettings.setBuiltInZoomControls(true);
+-    webSettings.setDisplayZoomControls(true);
++    webSettings.setDisplayZoomControls(false); // browser-opt-fix1
+     // 桌面版开着时用宽视口（页面按桌面宽度排版再整体缩放），
+     // 关着跟以前一样不用宽视口。开关在 ⋮ 菜单，见 applyDesktopMode。
+     webSettings.setUseWideViewPort(SettingsUtils.isDesktopMode(context));
+diff --git a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+index 67beb98..48d2c87 100644
+--- a/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
++++ b/android-studio-project/WebMonkey/src/main/res/raw/media3_inject.js
+@@ -698,6 +698,17 @@
+       try { return !!(api.directPlay && api.directPlay()); }
+       catch (e) { return false; }
+     }
++    // auto-takeover-fix2: menu switch, live-read like directOn
++    // so toggling needs no page reload. On = an auto-playing
++    // main video is taken over too, through the same
++    // maybeDirect ready-wait/identity/dedupe path as a tap.
++    // Never launch straight from notify(): early notify can
++    // carry dur=0 before the stream is servable, and a second
++    // launch would follow from maybeDirect.
++    function autoOn() {
++      try { return !!(api.autoHandoff && api.autoHandoff()); }
++      catch (e) { return false; }
++    }
+     // sniff-tap-identity-fix1: point A play B root cause: the
+     // first stream seen after a tap was bound as the tapped
+     // video, but TG preloads neighbouring posts, so a preload
+@@ -728,7 +739,7 @@
+     }
+     function maybeDirect(payload, v) {
+       try {
+-        if (!directOn() || !payload || !payload.url) return false;
++        if ((!directOn() && !autoOn()) || !payload || !payload.url) return false;
+         // sniff-intro-eps-fix3: improved notify for the pending
+         // direct video must update the frozen first payload.
+         if (st.directPending && st.directPending.payload
+@@ -804,7 +815,7 @@
+         var directTick = function () {
+           st.directTimer = null;
+           var pend = st.directPending;
+-          if (!pend || !directOn()) { st.directPending = null; return; }
++          if (!pend || (!directOn() && !autoOn())) { st.directPending = null; return; }
+           // sniff-tap-identity-fix1: user tapped another video
+           // during the ready wait; the frozen pending payload is
+           // the old video and fallback used to launch it because
+@@ -2500,7 +2511,7 @@
+       // blocked by isAdVideo below.
+       if (isTg && st.tgIntent && (now() - st.tgIntent.at) < 120000
+           && (st.tgUrl || /^blob:/i.test(v.currentSrc || v.src || ''))) _main = true;
+-      if (!_main && !userWants() && !st.auto) return false;
++      if (!_main && !userWants() && !autoOn()) return false;
+       var url = pick(v);
+       if (!url) return false;
+       // sniff-eps-flow-fix1: same old-doc block on handoff path.
+@@ -2553,7 +2564,7 @@
+       var prevN = st.notified[url];
+       var improved = prevN && ((prevN.dur === 0 && payload.dur > 0)
+         || (payload.desc || '').length > (prevN.descLen || 0) + 20);
+-      if (prevN && !improved && (t - prevN.t) < 120000) { if (userWants()) return maybeDirect(payload, v); return false; }
++      if (prevN && !improved && (t - prevN.t) < 120000) { if (userWants() || (autoOn() && _main)) return maybeDirect(payload, v); return false; }
+       st.notified[url] = { t: t, dur: payload.dur, descLen: (payload.desc || '').length };
+       // sniff-main-fix1: hint only, web keeps playing; user opens
+       // sniff list manually to play in media3.
+@@ -2561,10 +2572,11 @@
+       try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
+       if (r === 'ok') {
+         st.last = url; st.lastTs = t;
+-        // sniff-direct-fix1: only a video the user just tapped
+-        // (fresh gesture) launches directly; autoplay/poll
+-        // discoveries stay hint-only even with the switch on.
+-        if ((!prevN && userWants()) || improved) return maybeDirect(payload, v);
++        // sniff-direct-fix1: a video the user just tapped
++        // (fresh gesture) launches directly. auto-takeover-fix2:
++        // with the auto switch on, an auto-playing main video
++        // launches too; non-main discoveries stay hint-only.
++        if ((!prevN || improved) && (userWants() || directOn() || (autoOn() && _main))) return maybeDirect(payload, v);
+       }
+       return false;
+     }

@@ -470,6 +470,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             it.flag = flag;
             it.epIndex = epIndex;
             it.epName = epName;
+            it.epUrl = epUrl; // play-history-fix2
             it.posMs = pos;
             it.durMs = historyDurationMs();
             PlayHistory.record(this, it);

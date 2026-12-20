@@ -153,8 +153,9 @@ public class PlayHistoryActivity extends Activity {
     }
 
     private void openHistory(PlayHistory.Item it) {
-        SpiderLog.log("play-history-fix1 open title=" + it.title
-                + " ep=" + it.epIndex + " posMs=" + it.posMs);
+        SpiderLog.log("play-history-fix2 open title=" + it.title
+                + " ep=" + it.epIndex + " epName=" + it.epName
+                + " epUrl=" + it.epUrl + " posMs=" + it.posMs);
         Intent in = new Intent(this, SpiderDetailActivity.class);
         in.putExtra("siteKey", it.siteKey);
         in.putExtra("vodId", it.vodId);
@@ -163,6 +164,8 @@ public class PlayHistoryActivity extends Activity {
         in.putExtra("resumeEpIndex", it.epIndex);
         in.putExtra("resumePosMs", it.posMs);
         in.putExtra("resumeFlag", it.flag);
+        in.putExtra("resumeEpName", it.epName); // play-history-fix2
+        in.putExtra("resumeEpUrl", it.epUrl);
         startActivity(in);
     }
 }

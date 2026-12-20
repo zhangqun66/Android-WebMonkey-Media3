@@ -58,6 +58,9 @@ public class SpiderDetailActivity extends Activity {
     private int resumeEpIndex = -1;
     private long resumePosMs = 0;
     private String resumeFlag;
+    // play-history-fix2: 续播先按集地址、再集名、最后集号匹配
+    private String resumeEpName;
+    private String resumeEpUrl;
 
     private SpiderHelper.Vod vod;
     private List<SpiderHelper.Source> sources = new ArrayList<SpiderHelper.Source>();
@@ -166,6 +169,8 @@ public class SpiderDetailActivity extends Activity {
         resumeEpIndex = in.getIntExtra("resumeEpIndex", -1);
         resumePosMs = in.getLongExtra("resumePosMs", 0);
         resumeFlag = in.getStringExtra("resumeFlag");
+        resumeEpName = in.getStringExtra("resumeEpName");
+        resumeEpUrl = in.getStringExtra("resumeEpUrl");
         if (siteKey == null) siteKey = "";
         if (vodId == null) vodId = "";
         if (vodName == null) vodName = "";
@@ -520,8 +525,40 @@ public class SpiderDetailActivity extends Activity {
                             err = api.getLastError();
                         }
                     }
+                    // play-history-fix2: 历史续播时详情可能被截断
+                    // （如红果只回 5 集 v1_ id，完整是 142 集），集数
+                    // 不够保存的集号且按地址/集名也匹配不到时，隔 1 秒
+                    // 重拉一次详情再续播，避免钳到错集播 v1_ 吃 400。
+                    SpiderHelper.Vod parsed = SpiderHelper.parseDetail(json);
+                    if (resumeEpIndex >= 0 && parsed != null
+                            && findResume(SpiderHelper.splitSources(
+                                    parsed.vod_play_from, parsed.vod_play_url)) == null
+                            && maxEpCount(SpiderHelper.splitSources(
+                                    parsed.vod_play_from, parsed.vod_play_url))
+                                    <= resumeEpIndex) {
+                        SpiderLog.log("play-history-fix2 detail short, retry in 1s"
+                                + " resumeEp=" + resumeEpIndex);
+                        try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
+                        String json2 = api.detailContent(siteKey, vodId);
+                        SpiderHelper.Vod parsed2 = SpiderHelper.parseDetail(json2);
+                        if (parsed2 != null) {
+                            int before = maxEpCount(SpiderHelper.splitSources(
+                                    parsed.vod_play_from, parsed.vod_play_url));
+                            int after = maxEpCount(SpiderHelper.splitSources(
+                                    parsed2.vod_play_from, parsed2.vod_play_url));
+                            SpiderLog.log("play-history-fix2 detail retry eps "
+                                    + before + "->" + after);
+                            if (after > before
+                                    || findResume(SpiderHelper.splitSources(
+                                            parsed2.vod_play_from,
+                                            parsed2.vod_play_url)) != null) {
+                                parsed = parsed2;
+                                err = api.getLastError();
+                            }
+                        }
+                    }
                     final String errFinal = err;
-                    final SpiderHelper.Vod v = SpiderHelper.parseDetail(json);
+                    final SpiderHelper.Vod v = parsed;
                     SpiderLog.log("native detail detailContent done hasVod=" + (v != null) + " err=" + errFinal);
                     runOnUiThread(new Runnable() {
                         @Override
@@ -546,6 +583,58 @@ public class SpiderDetailActivity extends Activity {
                 }
             }
         }).start();
+    }
+
+    private static int maxEpCount(List<SpiderHelper.Source> srcs) {
+        int max = 0;
+        if (srcs != null) {
+            for (SpiderHelper.Source s : srcs) {
+                if (s != null && s.eps != null) max = Math.max(max, s.eps.size());
+            }
+        }
+        return max;
+    }
+
+    /**
+     * play-history-fix2: 续播匹配。先集地址、再集名、最后集号；
+     * 每档先找保存的线路，再找其它线路。集号只在范围内用，绝不钳制
+     * 到最后一集（截断详情钳制就会播错集）。匹配不到返回 null。
+     * 返回 {srcIdx, epIdx, how}，how: 0=地址 1=集名 2=集号。
+     */
+    private int[] findResume(List<SpiderHelper.Source> srcs) {
+        if (srcs == null || srcs.isEmpty() || resumeEpIndex < 0) return null;
+        for (int how = 0; how < 3; how++) {
+            if (how == 0 && (resumeEpUrl == null || resumeEpUrl.length() == 0)) continue;
+            if (how == 1 && (resumeEpName == null || resumeEpName.length() == 0)) continue;
+            for (int pass = 0; pass < 2; pass++) {
+                for (int i = 0; i < srcs.size(); i++) {
+                    SpiderHelper.Source s = srcs.get(i);
+                    if (s == null || s.eps == null || s.eps.isEmpty()) continue;
+                    boolean flagMatch = resumeFlag != null
+                            && resumeFlag.length() > 0 && resumeFlag.equals(s.from);
+                    if (pass == 0 && resumeFlag != null
+                            && resumeFlag.length() > 0 && !flagMatch) continue;
+                    if (pass == 1 && flagMatch) continue;
+                    if (how == 2) {
+                        if (resumeEpIndex < s.eps.size()) {
+                            return new int[]{i, resumeEpIndex, how};
+                        }
+                        continue;
+                    }
+                    for (int j = 0; j < s.eps.size(); j++) {
+                        SpiderHelper.Episode ep = s.eps.get(j);
+                        if (ep == null) continue;
+                        if (how == 0 && resumeEpUrl.equals(ep.url)) {
+                            return new int[]{i, j, how};
+                        }
+                        if (how == 1 && resumeEpName.equals(ep.name)) {
+                            return new int[]{i, j, how};
+                        }
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private void postError(String msg) {
@@ -605,29 +694,26 @@ public class SpiderDetailActivity extends Activity {
         SpiderLog.log("player-lines-fix1 detail sources=" + sources.size()
                 + " srcIdx=" + srcIdx + " recalled=" + recalled);
         updatePlayEnabled();
-        // play-history-fix1: 从历史进来，线路一到自动续播该集该位置
+        // play-history-fix2: 从历史进来按地址/集名/集号匹配续播；
+        // 详情仍截断匹配不到就不自动播错集，停在详情页让用户选。
         if (resumeEpIndex >= 0 && !sources.isEmpty()) {
-            int rSrc = srcIdx;
-            if (resumeFlag != null && resumeFlag.length() > 0) {
-                for (int i = 0; i < sources.size(); i++) {
-                    if (resumeFlag.equals(sources.get(i).from)
-                            && sources.get(i).eps != null
-                            && !sources.get(i).eps.isEmpty()) { rSrc = i; break; }
-                }
-            }
-            SpiderHelper.Source rs = sources.get(rSrc);
-            if (rs.eps != null && !rs.eps.isEmpty()) {
-                int rEp = Math.min(resumeEpIndex, rs.eps.size() - 1);
-                srcIdx = rSrc;
-                SpiderLog.log("play-history-fix1 detail resume ep=" + rEp
-                        + " posMs=" + resumePosMs + " flag=" + rs.from);
-                openPlayer(rs, rs.eps.get(rEp), rEp);
+            int[] hit = findResume(sources);
+            if (hit != null) {
+                SpiderHelper.Source rs = sources.get(hit[0]);
+                srcIdx = hit[0];
+                SpiderLog.log("play-history-fix2 detail resume ep=" + hit[1]
+                        + " how=" + hit[2] + " posMs=" + resumePosMs
+                        + " flag=" + rs.from);
+                openPlayer(rs, rs.eps.get(hit[1]), hit[1]);
                 finish();
                 return;
             }
+            SpiderLog.log("play-history-fix2 resume no match, show detail"
+                    + " resumeEp=" + resumeEpIndex
+                    + " maxEps=" + maxEpCount(sources));
         }
         // direct-play-fix1: 设置开了直接播放就跳过 TMDB，线路一到进播放页。
-        if (!isMusicMode
+        if (!isMusicMode && resumeEpIndex < 0
                 && com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)
                 && !sources.isEmpty() && srcIdx < sources.size()
                 && sources.get(srcIdx).eps != null
@@ -648,7 +734,8 @@ public class SpiderDetailActivity extends Activity {
         // TMDB 增强：后台查，命中才动背景/meta/简介；无 key/无网/没
         // 匹配回调 null，头部保持列表海报直显+小卡（不虚化）。
         // 音乐模式不查（歌名查 TMDB 没意义）。
-        if (!isMusicMode && !com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)) {
+        if (!isMusicMode && (resumeEpIndex >= 0
+                || !com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this))) {
             TmdbClient.fetch(this, v.vod_name, v.vod_year,
                     new TmdbClient.Callback() {
                 @Override

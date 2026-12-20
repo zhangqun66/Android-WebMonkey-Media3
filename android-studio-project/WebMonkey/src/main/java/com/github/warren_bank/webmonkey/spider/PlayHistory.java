@@ -28,6 +28,8 @@ public final class PlayHistory {
         public String flag = "";
         public int epIndex = 0;
         public String epName = "";
+        // play-history-fix2: 集地址/ID，续播先按它匹配（集号会因详情截断错位）
+        public String epUrl = "";
         public long posMs = 0;
         public long durMs = 0;
         public long ts = 0;
@@ -61,6 +63,7 @@ public final class PlayHistory {
                 it.flag = o.optString("flag", "");
                 it.epIndex = o.optInt("epIndex", 0);
                 it.epName = o.optString("epName", "");
+                it.epUrl = o.optString("epUrl", "");
                 it.posMs = o.optLong("posMs", 0);
                 it.durMs = o.optLong("durMs", 0);
                 it.ts = o.optLong("ts", 0);
@@ -85,6 +88,7 @@ public final class PlayHistory {
                 o.put("flag", it.flag);
                 o.put("epIndex", it.epIndex);
                 o.put("epName", it.epName);
+                o.put("epUrl", it.epUrl == null ? "" : it.epUrl);
                 o.put("posMs", it.posMs);
                 o.put("durMs", it.durMs);
                 o.put("ts", it.ts);
@@ -109,8 +113,9 @@ public final class PlayHistory {
         }
         items.add(0, item);
         saveAll(ctx, items);
-        SpiderLog.log("play-history-fix1 record title=" + item.title
-                + " ep=" + item.epIndex + " posMs=" + item.posMs
+        SpiderLog.log("play-history-fix2 record title=" + item.title
+                + " ep=" + item.epIndex + " epName=" + item.epName
+                + " epUrl=" + item.epUrl + " posMs=" + item.posMs
                 + " durMs=" + item.durMs + " total=" + items.size());
     }
 

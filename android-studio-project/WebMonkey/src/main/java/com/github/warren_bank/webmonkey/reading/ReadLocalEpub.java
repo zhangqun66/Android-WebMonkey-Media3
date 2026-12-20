@@ -9,11 +9,11 @@ import org.xmlpull.v1.XmlPullParser;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -21,10 +21,10 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
 /**
- * ReadLocalEpub：本地 EPUB 导入（epub-fix1）。
+ * ReadLocalEpub：本地 EPUB 导入（epub-fix1，fix2 容忍 BOM 与重复 zip 条目）。
  *
  * EPUB 本质是 zip：META-INF/container.xml 指到 OPF，OPF 的 manifest 列文件、
  * spine 定章节顺序，nav（EPUB3）/ NCX（EPUB2）给章节名，dc:title/creator/
@@ -75,6 +75,17 @@ public class ReadLocalEpub {
         return book != null && book.bookUrl != null && book.bookUrl.indexOf("-epub/") >= 0;
     }
 
+    // fix2 诊断计数：BOM 剥除次数、重复条目数，导入成功日志里报内容证据。
+    private static int bomStrippedCount = 0;
+    private static int duplicateEntryCount = 0;
+
+    /** 顺序解包后的条目：内容落在生成名的临时文件，条目名永不当路径。 */
+    private static class EntryData {
+        String name = "";
+        File file;
+        long size = 0;
+    }
+
     private static class ManifestItem {
         String id = "";
         String href = "";      // 已归一化的包内路径
@@ -83,7 +94,9 @@ public class ReadLocalEpub {
     }
 
     /**
-     * 导入一本 EPUB：流先落临时文件再 ZipFile 随机读（图片多时不全塞内存）。
+     * 导入一本 EPUB：流先落临时文件再顺序解包（不用 ZipFile：Android 的
+     * ZipFile 构造时遇重复条目名直接抛 Duplicate entry，坏包常见的重复
+     * mimetype 会整本导不进；ZipInputStream 顺序读天然容忍，后者覆盖）。
      * 成功返回 ReadBook（local=true，章节已填），失败抛异常且清掉半成品目录。
      */
     public static ReadBook importEpub(Context ctx, String fallbackName, InputStream in) throws Exception {
@@ -109,30 +122,18 @@ public class ReadLocalEpub {
 
     private static ReadBook parse(Context ctx, String fallbackName, File epubFile,
                                   File bookDir, File imgDir, String id) throws Exception {
-        ZipFile zip = new ZipFile(epubFile);
+        bomStrippedCount = 0;
+        duplicateEntryCount = 0;
+        File entriesDir = new File(bookDir, "entries-tmp");
+        if (!entriesDir.mkdirs() && !entriesDir.exists()) throw new Exception("建目录失败");
         try {
-            Map<String, ZipEntry> entries = new HashMap<String, ZipEntry>();
-            long totalUncompressed = 0;
-            Enumeration<? extends ZipEntry> en = zip.entries();
-            int entryCount = 0;
-            while (en.hasMoreElements()) {
-                ZipEntry e = en.nextElement();
-                entryCount++;
-                if (entryCount > MAX_ENTRIES) throw new Exception("EPUB 条目过多");
-                if (e.isDirectory()) continue;
-                long size = e.getSize();
-                if (size > 0) {
-                    totalUncompressed += size;
-                    if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED) throw new Exception("EPUB 解压后过大");
-                }
-                entries.put(normalizePath(e.getName()), e);
-            }
+            Map<String, EntryData> entries = loadEntries(epubFile, entriesDir);
             boolean encrypted = entries.containsKey("META-INF/encryption.xml");
 
-            String opfPath = findOpfPath(zip, entries);
+            String opfPath = findOpfPath(entries);
             if (opfPath == null) throw new Exception("找不到 OPF 清单，不是标准 EPUB");
             String opfDir = dirOf(opfPath);
-            byte[] opfBytes = readEntry(zip, entries.get(opfPath), MAX_TEXT_ENTRY);
+            byte[] opfBytes = readEntry(entries.get(opfPath), MAX_TEXT_ENTRY);
             if (opfBytes == null) throw new Exception("OPF 读取失败");
 
             Opf opf = parseOpf(opfBytes, opfDir);
@@ -141,19 +142,19 @@ public class ReadLocalEpub {
             Map<String, String> tocTitles = new HashMap<String, String>();
             String tocKind = "none";
             if (opf.navHref != null && entries.containsKey(opf.navHref)) {
-                parseNav(readEntry(zip, entries.get(opf.navHref), MAX_TEXT_ENTRY), dirOf(opf.navHref), tocTitles);
+                parseNav(readEntry(entries.get(opf.navHref), MAX_TEXT_ENTRY), dirOf(opf.navHref), tocTitles);
                 tocKind = "nav";
             }
             if (tocTitles.isEmpty() && opf.ncxHref != null && entries.containsKey(opf.ncxHref)) {
-                parseNcx(readEntry(zip, entries.get(opf.ncxHref), MAX_TEXT_ENTRY), dirOf(opf.ncxHref), tocTitles);
+                parseNcx(readEntry(entries.get(opf.ncxHref), MAX_TEXT_ENTRY), dirOf(opf.ncxHref), tocTitles);
                 tocKind = "ncx";
             }
 
-            ImageExtractor images = new ImageExtractor(zip, entries, imgDir, id);
+            ImageExtractor images = new ImageExtractor(entries, imgDir, id);
 
             // 封面：meta cover / cover-image 属性优先，其次 guide 封面页首图，
             // 再其次文件名带 cover 的图片。封面也进 img 序号体系外单独存。
-            String coverRel = extractCover(zip, entries, opf, bookDir, id);
+            String coverRel = extractCover(entries, opf, bookDir, id);
 
             StringBuilder bookText = new StringBuilder();
             List<ReadBook.ReadChapter> chapters = new ArrayList<ReadBook.ReadChapter>();
@@ -162,9 +163,9 @@ public class ReadLocalEpub {
             String firstHead = "";
             for (int i = 0; i < opf.spine.size(); i++) {
                 ManifestItem item = opf.spine.get(i);
-                ZipEntry entry = entries.get(item.href);
+                EntryData entry = entries.get(item.href);
                 if (entry == null) { skipped++; continue; }
-                byte[] bytes = readEntry(zip, entry, MAX_TEXT_ENTRY);
+                byte[] bytes = readEntry(entry, MAX_TEXT_ENTRY);
                 if (bytes == null) { skipped++; continue; }
                 String html = decodeText(bytes);
                 String body = xhtmlToText(html, dirOf(item.href), images);
@@ -217,10 +218,12 @@ public class ReadLocalEpub {
                     + " toc=" + tocKind + " tocTitles=" + tocTitles.size()
                     + " spine=" + opf.spine.size() + " skipped=" + skipped
                     + " encrypted=" + encrypted
+                    + " bomStripped=" + bomStrippedCount + " dupEntries=" + duplicateEntryCount
                     + " firstTitle=" + firstTitle + " firstHead=" + firstHead);
             return book;
         } finally {
-            try { zip.close(); } catch (Throwable ignored) {}
+            // 顺序解包的临时条目用完即删，失败时上层还会清整个 bookDir。
+            deleteRecursive(entriesDir);
         }
     }
 
@@ -238,11 +241,11 @@ public class ReadLocalEpub {
         Map<String, ManifestItem> byId = new HashMap<String, ManifestItem>();
     }
 
-    private static String findOpfPath(ZipFile zip, Map<String, ZipEntry> entries) {
-        ZipEntry container = entries.get("META-INF/container.xml");
+    private static String findOpfPath(Map<String, EntryData> entries) {
+        EntryData container = entries.get("META-INF/container.xml");
         if (container != null) {
             try {
-                byte[] bytes = readEntry(zip, container, MAX_TEXT_ENTRY);
+                byte[] bytes = readEntry(container, MAX_TEXT_ENTRY);
                 if (bytes != null) {
                     XmlPullParser p = newParser(bytes);
                     int ev;
@@ -407,7 +410,7 @@ public class ReadLocalEpub {
 
     // ---------- 封面与图片解包 ----------
 
-    private static String extractCover(ZipFile zip, Map<String, ZipEntry> entries, Opf opf,
+    private static String extractCover(Map<String, EntryData> entries, Opf opf,
                                        File bookDir, String id) {
         String coverPath = null;
         if (opf.coverId.length() > 0 && opf.byId.containsKey(opf.coverId)) {
@@ -421,7 +424,7 @@ public class ReadLocalEpub {
         if (coverPath == null && opf.guideCoverHref != null && entries.containsKey(opf.guideCoverHref)) {
             // guide 封面指向的是 xhtml 页，取页里第一张图。
             try {
-                byte[] bytes = readEntry(zip, entries.get(opf.guideCoverHref), MAX_TEXT_ENTRY);
+                byte[] bytes = readEntry(entries.get(opf.guideCoverHref), MAX_TEXT_ENTRY);
                 if (bytes != null) {
                     Matcher m = IMG_TAG.matcher(decodeText(bytes));
                     if (m.find()) {
@@ -443,7 +446,7 @@ public class ReadLocalEpub {
         String ext = extOf(coverPath);
         File coverFile = new File(bookDir, "cover" + ext);
         try {
-            if (!copyEntry(zip, entries.get(coverPath), coverFile, MAX_IMAGE_BYTES)) return null;
+            if (!copyEntry(entries.get(coverPath), coverFile, MAX_IMAGE_BYTES)) return null;
             return id + "/cover" + ext;
         } catch (Throwable t) {
             SpiderLog.log("epub-fix1 cover extract fail path=" + coverPath + " err=" + t);
@@ -452,16 +455,14 @@ public class ReadLocalEpub {
     }
 
     private static class ImageExtractor {
-        private final ZipFile zip;
-        private final Map<String, ZipEntry> entries;
+        private final Map<String, EntryData> entries;
         private final File imgDir;
         private final String bookId;
         private final Map<String, String> done = new HashMap<String, String>();
         int count = 0;
         long totalBytes = 0;
 
-        ImageExtractor(ZipFile zip, Map<String, ZipEntry> entries, File imgDir, String bookId) {
-            this.zip = zip;
+        ImageExtractor(Map<String, EntryData> entries, File imgDir, String bookId) {
             this.entries = entries;
             this.imgDir = imgDir;
             this.bookId = bookId;
@@ -472,19 +473,19 @@ public class ReadLocalEpub {
             if (zipPath == null) return null;
             String rel = done.get(zipPath);
             if (rel != null) return MARKER_PREFIX + rel + MARKER_SUFFIX;
-            ZipEntry entry = entries.get(zipPath);
+            EntryData entry = entries.get(zipPath);
             if (entry == null || !isImagePath(zipPath.toLowerCase())) {
                 SpiderLog.log("epub-fix1 image skip path=" + zipPath + " found=" + (entry != null));
                 return null;
             }
-            if (entry.getSize() > MAX_IMAGE_BYTES || totalBytes + Math.max(0, entry.getSize()) > MAX_IMAGES_TOTAL) {
-                SpiderLog.log("epub-fix1 image skip too big path=" + zipPath + " size=" + entry.getSize());
+            if (entry.size > MAX_IMAGE_BYTES || totalBytes + Math.max(0, entry.size) > MAX_IMAGES_TOTAL) {
+                SpiderLog.log("epub-fix1 image skip too big path=" + zipPath + " size=" + entry.size);
                 return null;
             }
             String name = String.format(Locale.US, "%04d", count + 1) + extOf(zipPath);
             File out = new File(imgDir, name);
             try {
-                if (!copyEntry(zip, entry, out, MAX_IMAGE_BYTES)) return null;
+                if (!copyEntry(entry, out, MAX_IMAGE_BYTES)) return null;
             } catch (Throwable t) {
                 SpiderLog.log("epub-fix1 image extract fail path=" + zipPath + " err=" + t);
                 return null;
@@ -666,22 +667,53 @@ public class ReadLocalEpub {
         return p;
     }
 
-    /** 按 XML 声明的 encoding 解码，缺省 UTF-8；中文旧包常见 GBK 也认。 */
+    /**
+     * 按 XML 声明的 encoding 解码，缺省 UTF-8；中文旧包常见 GBK 也认。
+     * fix2：先剥 BOM 再解码——UTF-8 BOM 解出来是 U+FEFF 贴在 <?xml 前，
+     * XmlPullParser 直接报 Unexpected token @1:2（茶经实测）；UTF-16 的
+     * BOM 同时决定字节序。container/OPF/nav/NCX/XHTML 全走这里，一处兼容。
+     */
     private static String decodeText(byte[] bytes) {
-        String head = new String(bytes, 0, Math.min(bytes.length, 200),
+        if (bytes == null) return "";
+        int off = 0;
+        String bomCharset = null;
+        if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF
+                && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
+            off = 3;
+            bomCharset = "UTF-8";
+        } else if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
+            off = 2;
+            bomCharset = "UTF-16LE";
+        } else if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF) {
+            off = 2;
+            bomCharset = "UTF-16BE";
+        }
+        if (off > 0) bomStrippedCount++;
+        String head = new String(bytes, off, Math.min(bytes.length - off, 200),
                 java.nio.charset.Charset.forName("ISO-8859-1"));
-        String charset = "UTF-8";
-        Matcher m = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([^\"']+)[\"']").matcher(head);
-        if (m.find()) charset = m.group(1);
+        String charset = bomCharset != null ? bomCharset : "UTF-8";
+        if (bomCharset == null) {
+            Matcher m = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([^\"']+)[\"']").matcher(head);
+            if (m.find()) charset = m.group(1);
+        }
+        String text;
         try {
-            return new String(bytes, charset);
+            text = new String(bytes, off, bytes.length - off, charset);
         } catch (Throwable t) {
             try {
-                return new String(bytes, "UTF-8");
+                text = new String(bytes, off, bytes.length - off, "UTF-8");
             } catch (Throwable t2) {
-                return new String(bytes);
+                text = new String(bytes, off, bytes.length - off);
             }
         }
+        // 双保险：声明编码与实际不符时解出的 U+FEFF 也剥掉，别喂给 parser。
+        int start = 0;
+        while (start < text.length() && text.charAt(start) == '\uFEFF') start++;
+        if (start > 0) {
+            if (off == 0) bomStrippedCount++;
+            text = text.substring(start);
+        }
+        return text;
     }
 
     private static String localName(String name) {
@@ -702,10 +734,65 @@ public class ReadLocalEpub {
         return s == null ? "" : s;
     }
 
-    private static byte[] readEntry(ZipFile zip, ZipEntry entry, int cap) throws Exception {
+    /**
+     * 顺序解包全部条目到生成名临时文件。重复条目名容忍：后者覆盖前者
+     * （删旧临时文件），计数并打日志；mimetype 重复不再整本失败。
+     * 条目数/解压总量上限与 fix1 一致，超限明确失败。
+     */
+    private static Map<String, EntryData> loadEntries(File epubFile, File entriesDir) throws Exception {
+        Map<String, EntryData> entries = new HashMap<String, EntryData>();
+        ZipInputStream zin = new ZipInputStream(new FileInputStream(epubFile));
+        try {
+            long totalUncompressed = 0;
+            int entryCount = 0;
+            int seq = 0;
+            byte[] buf = new byte[16384];
+            ZipEntry e;
+            while ((e = zin.getNextEntry()) != null) {
+                entryCount++;
+                if (entryCount > MAX_ENTRIES) throw new Exception("EPUB 条目过多");
+                if (e.isDirectory()) continue;
+                String name = normalizePath(e.getName());
+                File out = new File(entriesDir, String.format(Locale.US, "%05d", seq++));
+                long size = 0;
+                FileOutputStream os = new FileOutputStream(out);
+                try {
+                    int n;
+                    while ((n = zin.read(buf)) != -1) {
+                        size += n;
+                        totalUncompressed += n;
+                        if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED) {
+                            throw new Exception("EPUB 解压后过大");
+                        }
+                        os.write(buf, 0, n);
+                    }
+                } finally {
+                    try { os.close(); } catch (Throwable ignored) {}
+                }
+                EntryData data = new EntryData();
+                data.name = name;
+                data.file = out;
+                data.size = size;
+                EntryData old = entries.put(name, data);
+                if (old != null) {
+                    duplicateEntryCount++;
+                    if (old.file != null) old.file.delete();
+                    SpiderLog.log("epub-fix2 duplicate entry tolerated name=" + name
+                            + " dupCount=" + duplicateEntryCount + " keptSize=" + size);
+                }
+            }
+        } finally {
+            try { zin.close(); } catch (Throwable ignored) {}
+        }
+        SpiderLog.log("epub-fix2 entries loaded count=" + entries.size()
+                + " dupEntries=" + duplicateEntryCount);
+        return entries;
+    }
+
+    private static byte[] readEntry(EntryData entry, int cap) throws Exception {
         if (entry == null) return null;
-        if (entry.getSize() > cap) throw new Exception("EPUB 内文件过大：" + entry.getName());
-        InputStream in = zip.getInputStream(entry);
+        if (entry.size > cap) throw new Exception("EPUB 内文件过大：" + entry.name);
+        InputStream in = new FileInputStream(entry.file);
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
@@ -713,7 +800,7 @@ public class ReadLocalEpub {
             long total = 0;
             while ((n = in.read(buf)) != -1) {
                 total += n;
-                if (total > cap) throw new Exception("EPUB 内文件过大：" + entry.getName());
+                if (total > cap) throw new Exception("EPUB 内文件过大：" + entry.name);
                 out.write(buf, 0, n);
             }
             return out.toByteArray();
@@ -722,8 +809,8 @@ public class ReadLocalEpub {
         }
     }
 
-    private static boolean copyEntry(ZipFile zip, ZipEntry entry, File out, long cap) throws Exception {
-        InputStream in = zip.getInputStream(entry);
+    private static boolean copyEntry(EntryData entry, File out, long cap) throws Exception {
+        InputStream in = new FileInputStream(entry.file);
         FileOutputStream os = new FileOutputStream(out);
         try {
             byte[] buf = new byte[16384];

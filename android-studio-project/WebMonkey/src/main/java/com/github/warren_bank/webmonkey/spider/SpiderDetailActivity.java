@@ -55,6 +55,9 @@ public class SpiderDetailActivity extends Activity {
     private String vodId;
     private String vodName;
     private String vodPic;
+    private int resumeEpIndex = -1;
+    private long resumePosMs = 0;
+    private String resumeFlag;
 
     private SpiderHelper.Vod vod;
     private List<SpiderHelper.Source> sources = new ArrayList<SpiderHelper.Source>();
@@ -159,6 +162,10 @@ public class SpiderDetailActivity extends Activity {
         vodId = in.getStringExtra("vodId");
         vodName = in.getStringExtra("vodName");
         vodPic = in.getStringExtra("vodPic");
+        // play-history-fix1: 历史续播（集号/位置/线路）
+        resumeEpIndex = in.getIntExtra("resumeEpIndex", -1);
+        resumePosMs = in.getLongExtra("resumePosMs", 0);
+        resumeFlag = in.getStringExtra("resumeFlag");
         if (siteKey == null) siteKey = "";
         if (vodId == null) vodId = "";
         if (vodName == null) vodName = "";
@@ -598,6 +605,27 @@ public class SpiderDetailActivity extends Activity {
         SpiderLog.log("player-lines-fix1 detail sources=" + sources.size()
                 + " srcIdx=" + srcIdx + " recalled=" + recalled);
         updatePlayEnabled();
+        // play-history-fix1: 从历史进来，线路一到自动续播该集该位置
+        if (resumeEpIndex >= 0 && !sources.isEmpty()) {
+            int rSrc = srcIdx;
+            if (resumeFlag != null && resumeFlag.length() > 0) {
+                for (int i = 0; i < sources.size(); i++) {
+                    if (resumeFlag.equals(sources.get(i).from)
+                            && sources.get(i).eps != null
+                            && !sources.get(i).eps.isEmpty()) { rSrc = i; break; }
+                }
+            }
+            SpiderHelper.Source rs = sources.get(rSrc);
+            if (rs.eps != null && !rs.eps.isEmpty()) {
+                int rEp = Math.min(resumeEpIndex, rs.eps.size() - 1);
+                srcIdx = rSrc;
+                SpiderLog.log("play-history-fix1 detail resume ep=" + rEp
+                        + " posMs=" + resumePosMs + " flag=" + rs.from);
+                openPlayer(rs, rs.eps.get(rEp), rEp);
+                finish();
+                return;
+            }
+        }
         // direct-play-fix1: 设置开了直接播放就跳过 TMDB，线路一到进播放页。
         if (!isMusicMode
                 && com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)
@@ -1143,6 +1171,7 @@ public class SpiderDetailActivity extends Activity {
         in.putExtra("sources", new ArrayList<SpiderHelper.Source>(sources));
         in.putExtra("srcIdx", srcIdx);
         in.putExtra("vodId", vodId);
+        if (resumePosMs > 0) in.putExtra("resumePosMs", resumePosMs); // play-history-fix1
         in.putExtra("vodContent", vod == null || vod.vod_content == null ? "" : vod.vod_content);
         in.putExtra("vodArea", vod == null || vod.vod_area == null ? "" : vod.vod_area);
         in.putExtra("vodActor", vod == null || vod.vod_actor == null ? "" : vod.vod_actor);

@@ -1,0 +1,943 @@
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+index 960f09a..08f3628 100644
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -161,6 +161,12 @@
+       </intent-filter>
+     </activity>
+ 
++    <activity
++      android:name=".spider.PlayHistoryActivity"
++      android:label="播放历史"
++      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
++      android:exported="false" />
++
+     <activity
+       android:name=".spider.SpiderDetailActivity"
+       android:label="影视"
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index fafb8a4..ecf43b9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -1788,6 +1788,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_remove_cookies) {
+       WebViewSettingsMgr.removeAllCookies();
+       return true;
++    } else if (item.getItemId() == R.id.menu_play_history) {
++      // play-history-fix1: 影视播放历史
++      startActivity(new Intent(BrowserActivity_Base.this,
++              com.github.warren_bank.webmonkey.spider.PlayHistoryActivity.class));
++      return true;
+     } else if (item.getItemId() == R.id.menu_media3_play) {
+       playCurrentVideoWithMedia3();
+       return true;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java
+new file mode 100644
+index 0000000..0fe459c
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java
+@@ -0,0 +1,132 @@
++package com.github.warren_bank.webmonkey.spider;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * play-history-fix1: 影视播放历史。JSON 存 SharedPreferences，
++ * 最多 100 条，按 siteKey+vodId 去重（vodId 空时 siteKey+title），
++ * 最新在前。播放页每 10 秒和暂停/退出时写入。
++ */
++public final class PlayHistory {
++
++    private static final String PREF = "play_history";
++    private static final String KEY = "items";
++    private static final int MAX = 100;
++
++    public static final class Item {
++        public String siteKey = "";
++        public String vodId = "";
++        public String title = "";
++        public String poster = "";
++        public String flag = "";
++        public int epIndex = 0;
++        public String epName = "";
++        public long posMs = 0;
++        public long durMs = 0;
++        public long ts = 0;
++
++        String dedupeKey() {
++            if (vodId != null && vodId.length() > 0) return siteKey + "|" + vodId;
++            return siteKey + "|t|" + title;
++        }
++    }
++
++    private PlayHistory() {}
++
++    private static SharedPreferences prefs(Context ctx) {
++        return ctx.getApplicationContext()
++                .getSharedPreferences(PREF, Context.MODE_PRIVATE);
++    }
++
++    public static synchronized List<Item> list(Context ctx) {
++        List<Item> out = new ArrayList<Item>();
++        try {
++            String raw = prefs(ctx).getString(KEY, "[]");
++            JSONArray arr = new JSONArray(raw == null ? "[]" : raw);
++            for (int i = 0; i < arr.length(); i++) {
++                JSONObject o = arr.optJSONObject(i);
++                if (o == null) continue;
++                Item it = new Item();
++                it.siteKey = o.optString("siteKey", "");
++                it.vodId = o.optString("vodId", "");
++                it.title = o.optString("title", "");
++                it.poster = o.optString("poster", "");
++                it.flag = o.optString("flag", "");
++                it.epIndex = o.optInt("epIndex", 0);
++                it.epName = o.optString("epName", "");
++                it.posMs = o.optLong("posMs", 0);
++                it.durMs = o.optLong("durMs", 0);
++                it.ts = o.optLong("ts", 0);
++                out.add(it);
++            }
++        } catch (Throwable e) {
++            SpiderLog.log("play-history-fix1 list fail " + e);
++        }
++        return out;
++    }
++
++    private static synchronized void saveAll(Context ctx, List<Item> items) {
++        try {
++            JSONArray arr = new JSONArray();
++            for (int i = 0; i < items.size() && i < MAX; i++) {
++                Item it = items.get(i);
++                JSONObject o = new JSONObject();
++                o.put("siteKey", it.siteKey);
++                o.put("vodId", it.vodId);
++                o.put("title", it.title);
++                o.put("poster", it.poster);
++                o.put("flag", it.flag);
++                o.put("epIndex", it.epIndex);
++                o.put("epName", it.epName);
++                o.put("posMs", it.posMs);
++                o.put("durMs", it.durMs);
++                o.put("ts", it.ts);
++                arr.put(o);
++            }
++            prefs(ctx).edit().putString(KEY, arr.toString()).apply();
++        } catch (Throwable e) {
++            SpiderLog.log("play-history-fix1 save fail " + e);
++        }
++    }
++
++    /** 记录一次播放进度；同片旧记录移除后置顶。 */
++    public static synchronized void record(Context ctx, Item item) {
++        if (ctx == null || item == null) return;
++        if ((item.title == null || item.title.length() == 0)
++                && (item.vodId == null || item.vodId.length() == 0)) return;
++        item.ts = System.currentTimeMillis();
++        List<Item> items = list(ctx);
++        String key = item.dedupeKey();
++        for (int i = items.size() - 1; i >= 0; i--) {
++            if (key.equals(items.get(i).dedupeKey())) items.remove(i);
++        }
++        items.add(0, item);
++        saveAll(ctx, items);
++        SpiderLog.log("play-history-fix1 record title=" + item.title
++                + " ep=" + item.epIndex + " posMs=" + item.posMs
++                + " durMs=" + item.durMs + " total=" + items.size());
++    }
++
++    public static synchronized void remove(Context ctx, Item item) {
++        if (ctx == null || item == null) return;
++        List<Item> items = list(ctx);
++        String key = item.dedupeKey();
++        for (int i = items.size() - 1; i >= 0; i--) {
++            if (key.equals(items.get(i).dedupeKey())) items.remove(i);
++        }
++        saveAll(ctx, items);
++    }
++
++    public static synchronized void clear(Context ctx) {
++        if (ctx == null) return;
++        prefs(ctx).edit().remove(KEY).apply();
++        SpiderLog.log("play-history-fix1 clear");
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistoryActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistoryActivity.java
+new file mode 100644
+index 0000000..81ddd4b
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistoryActivity.java
+@@ -0,0 +1,168 @@
++package com.github.warren_bank.webmonkey.spider;
++
++import android.app.Activity;
++import android.content.Intent;
++import android.graphics.Color;
++import android.os.Bundle;
++import android.view.Gravity;
++import android.view.View;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import java.text.SimpleDateFormat;
++import java.util.Date;
++import java.util.List;
++import java.util.Locale;
++
++/**
++ * play-history-fix1: 播放历史页。最新在前，海报+片名+第N集+进度%+时间；
++ * 点击进详情自动续播该集该位置，长按删一条，顶部清空全部。
++ */
++public class PlayHistoryActivity extends Activity {
++
++    private LinearLayout listBox;
++
++    private int dp(int v) {
++        return Math.round(v * getResources().getDisplayMetrics().density);
++    }
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        LinearLayout root = new LinearLayout(this);
++        root.setOrientation(LinearLayout.VERTICAL);
++        root.setBackgroundColor(Color.parseColor("#141414"));
++
++        LinearLayout bar = new LinearLayout(this);
++        bar.setOrientation(LinearLayout.HORIZONTAL);
++        bar.setGravity(Gravity.CENTER_VERTICAL);
++        bar.setPadding(dp(16), dp(12), dp(16), dp(12));
++        TextView title = new TextView(this);
++        title.setText("播放历史");
++        title.setTextColor(Color.WHITE);
++        title.setTextSize(18);
++        bar.addView(title, new LinearLayout.LayoutParams(
++                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
++        TextView clear = new TextView(this);
++        clear.setText("清空");
++        clear.setTextColor(Color.parseColor("#9E9E9E"));
++        clear.setTextSize(14);
++        clear.setPadding(dp(12), dp(6), dp(4), dp(6));
++        clear.setOnClickListener(new View.OnClickListener() {
++            @Override public void onClick(View v) {
++                PlayHistory.clear(PlayHistoryActivity.this);
++                render();
++                Toast.makeText(PlayHistoryActivity.this,
++                        "已清空播放历史", Toast.LENGTH_SHORT).show();
++            }
++        });
++        bar.addView(clear);
++        root.addView(bar);
++
++        ScrollView scroll = new ScrollView(this);
++        listBox = new LinearLayout(this);
++        listBox.setOrientation(LinearLayout.VERTICAL);
++        listBox.setPadding(dp(12), 0, dp(12), dp(16));
++        scroll.addView(listBox);
++        root.addView(scroll, new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
++        setContentView(root);
++    }
++
++    @Override
++    protected void onResume() {
++        super.onResume();
++        render();
++    }
++
++    private void render() {
++        if (listBox == null) return;
++        listBox.removeAllViews();
++        final List<PlayHistory.Item> items = PlayHistory.list(this);
++        if (items.isEmpty()) {
++            TextView empty = new TextView(this);
++            empty.setText("暂无播放历史");
++            empty.setTextColor(Color.parseColor("#9E9E9E"));
++            empty.setTextSize(15);
++            empty.setGravity(Gravity.CENTER);
++            empty.setPadding(0, dp(48), 0, 0);
++            listBox.addView(empty);
++            return;
++        }
++        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
++        for (final PlayHistory.Item it : items) {
++            LinearLayout row = new LinearLayout(this);
++            row.setOrientation(LinearLayout.HORIZONTAL);
++            row.setGravity(Gravity.CENTER_VERTICAL);
++            row.setPadding(dp(8), dp(8), dp(8), dp(8));
++
++            ImageView poster = new ImageView(this);
++            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
++            poster.setBackgroundColor(Color.parseColor("#2A2A2A"));
++            row.addView(poster, new LinearLayout.LayoutParams(dp(54), dp(76)));
++            if (it.poster != null && it.poster.length() > 0) {
++                PosterLoader.loadInto(poster, it.poster);
++            }
++
++            LinearLayout texts = new LinearLayout(this);
++            texts.setOrientation(LinearLayout.VERTICAL);
++            texts.setPadding(dp(12), 0, 0, 0);
++            TextView name = new TextView(this);
++            name.setText(it.title == null || it.title.length() == 0
++                    ? "(无标题)" : it.title);
++            name.setTextColor(Color.WHITE);
++            name.setTextSize(16);
++            name.setMaxLines(2);
++            texts.addView(name);
++
++            String ep = it.epName != null && it.epName.length() > 0
++                    ? it.epName : "第" + (it.epIndex + 1) + "集";
++            String pct = "";
++            if (it.durMs > 0 && it.posMs > 0) {
++                long p = Math.min(100, it.posMs * 100 / it.durMs);
++                pct = " · 已看 " + p + "%";
++            }
++            TextView sub = new TextView(this);
++            sub.setText(ep + pct + " · " + fmt.format(new Date(it.ts)));
++            sub.setTextColor(Color.parseColor("#9E9E9E"));
++            sub.setTextSize(13);
++            sub.setPadding(0, dp(4), 0, 0);
++            texts.addView(sub);
++            row.addView(texts, new LinearLayout.LayoutParams(
++                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
++
++            row.setOnClickListener(new View.OnClickListener() {
++                @Override public void onClick(View v) {
++                    openHistory(it);
++                }
++            });
++            row.setOnLongClickListener(new View.OnLongClickListener() {
++                @Override public boolean onLongClick(View v) {
++                    PlayHistory.remove(PlayHistoryActivity.this, it);
++                    render();
++                    Toast.makeText(PlayHistoryActivity.this,
++                            "已删除一条历史", Toast.LENGTH_SHORT).show();
++                    return true;
++                }
++            });
++            listBox.addView(row);
++        }
++    }
++
++    private void openHistory(PlayHistory.Item it) {
++        SpiderLog.log("play-history-fix1 open title=" + it.title
++                + " ep=" + it.epIndex + " posMs=" + it.posMs);
++        Intent in = new Intent(this, SpiderDetailActivity.class);
++        in.putExtra("siteKey", it.siteKey);
++        in.putExtra("vodId", it.vodId);
++        in.putExtra("vodName", it.title);
++        in.putExtra("vodPic", it.poster);
++        in.putExtra("resumeEpIndex", it.epIndex);
++        in.putExtra("resumePosMs", it.posMs);
++        in.putExtra("resumeFlag", it.flag);
++        startActivity(in);
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index d271aff..2de3ae1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -55,6 +55,9 @@ public class SpiderDetailActivity extends Activity {
+     private String vodId;
+     private String vodName;
+     private String vodPic;
++    private int resumeEpIndex = -1;
++    private long resumePosMs = 0;
++    private String resumeFlag;
+ 
+     private SpiderHelper.Vod vod;
+     private List<SpiderHelper.Source> sources = new ArrayList<SpiderHelper.Source>();
+@@ -159,6 +162,10 @@ public class SpiderDetailActivity extends Activity {
+         vodId = in.getStringExtra("vodId");
+         vodName = in.getStringExtra("vodName");
+         vodPic = in.getStringExtra("vodPic");
++        // play-history-fix1: 历史续播（集号/位置/线路）
++        resumeEpIndex = in.getIntExtra("resumeEpIndex", -1);
++        resumePosMs = in.getLongExtra("resumePosMs", 0);
++        resumeFlag = in.getStringExtra("resumeFlag");
+         if (siteKey == null) siteKey = "";
+         if (vodId == null) vodId = "";
+         if (vodName == null) vodName = "";
+@@ -598,6 +605,27 @@ public class SpiderDetailActivity extends Activity {
+         SpiderLog.log("player-lines-fix1 detail sources=" + sources.size()
+                 + " srcIdx=" + srcIdx + " recalled=" + recalled);
+         updatePlayEnabled();
++        // play-history-fix1: 从历史进来，线路一到自动续播该集该位置
++        if (resumeEpIndex >= 0 && !sources.isEmpty()) {
++            int rSrc = srcIdx;
++            if (resumeFlag != null && resumeFlag.length() > 0) {
++                for (int i = 0; i < sources.size(); i++) {
++                    if (resumeFlag.equals(sources.get(i).from)
++                            && sources.get(i).eps != null
++                            && !sources.get(i).eps.isEmpty()) { rSrc = i; break; }
++                }
++            }
++            SpiderHelper.Source rs = sources.get(rSrc);
++            if (rs.eps != null && !rs.eps.isEmpty()) {
++                int rEp = Math.min(resumeEpIndex, rs.eps.size() - 1);
++                srcIdx = rSrc;
++                SpiderLog.log("play-history-fix1 detail resume ep=" + rEp
++                        + " posMs=" + resumePosMs + " flag=" + rs.from);
++                openPlayer(rs, rs.eps.get(rEp), rEp);
++                finish();
++                return;
++            }
++        }
+         // direct-play-fix1: 设置开了直接播放就跳过 TMDB，线路一到进播放页。
+         if (!isMusicMode
+                 && com.github.warren_bank.webmonkey.settings.SettingsUtils.isDirectPlaySkipTmdb(this)
+@@ -1143,6 +1171,7 @@ public class SpiderDetailActivity extends Activity {
+         in.putExtra("sources", new ArrayList<SpiderHelper.Source>(sources));
+         in.putExtra("srcIdx", srcIdx);
+         in.putExtra("vodId", vodId);
++        if (resumePosMs > 0) in.putExtra("resumePosMs", resumePosMs); // play-history-fix1
+         in.putExtra("vodContent", vod == null || vod.vod_content == null ? "" : vod.vod_content);
+         in.putExtra("vodArea", vod == null || vod.vod_area == null ? "" : vod.vod_area);
+         in.putExtra("vodActor", vod == null || vod.vod_actor == null ? "" : vod.vod_actor);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderFile.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderFile.java
+index 9af138c..cb95188 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderFile.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderFile.java
+@@ -10,7 +10,14 @@ import org.json.JSONObject;
+ import java.io.BufferedReader;
+ import java.io.File;
+ import java.io.FileInputStream;
++import java.io.InputStream;
+ import java.io.InputStreamReader;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.util.Iterator;
++import java.util.LinkedHashMap;
++import java.util.Map;
++import java.util.zip.GZIPInputStream;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Comparator;
+@@ -39,6 +46,10 @@ public class SpiderFile extends Spider {
+     // 实例时注入）；appContext 留作兜底。
+     private Context appContext;
+     private SiteApi api;
++    // file-zx-fix1: zx.json 订阅内容缓存 10 分钟，key=root|index|url
++    private final Map<String, Object[]> zxCache =
++            new HashMap<String, Object[]>();
++    private long zxJsonMtime = -1L;
+ 
+     public void setApi(SiteApi api) {
+         this.api = api;
+@@ -48,7 +59,12 @@ public class SpiderFile extends Spider {
+     public void init(Context context, String extend) throws Exception {
+         if (context != null) appContext = context.getApplicationContext();
+         if (extend != null && extend.trim().length() > 0) {
+-            rootDir = extend.trim();
++            String nd = extend.trim();
++            if (!nd.equals(rootDir)) { // file-zx-fix1: 换目录失效缓存
++                zxCache.clear();
++                zxJsonMtime = -1L;
++            }
++            rootDir = nd;
+         }
+         SpiderLog.log("file-play-fix1 init dir=" + rootDir);
+     }
+@@ -70,7 +86,8 @@ public class SpiderFile extends Spider {
+ 
+     private static boolean isPlaylist(File f) {
+         String ext = extOf(f.getName());
+-        return ".m3u".equals(ext) || ".m3u8".equals(ext);
++        return ".m3u".equals(ext) || ".m3u8".equals(ext)
++                || ".txt".equals(ext); // file-zx-fix1
+     }
+ 
+     private static String baseName(String name) {
+@@ -159,7 +176,8 @@ public class SpiderFile extends Spider {
+             return list;
+         }
+         for (File f : files) {
+-            if (f.isDirectory() || isVideo(f) || isPlaylist(f)) {
++            if (f.isDirectory() || isVideo(f)
++                    || (isPlaylist(f) && !"zx.json".equalsIgnoreCase(f.getName()))) {
+                 list.put(vod(f));
+             }
+         }
+@@ -192,6 +210,14 @@ public class SpiderFile extends Spider {
+                 classes.put(c);
+             }
+         }
++        // file-zx-fix1: zx.json 订阅条目作分类（原 FileSpider 行为）
++        List<JSONObject> zx = zxEntries();
++        for (int i = 0; i < zx.size(); i++) {
++            JSONObject c = new JSONObject();
++            c.put("type_id", "zx:" + i);
++            c.put("type_name", zx.get(i).optString("name", "订阅" + (i + 1)));
++            classes.put(c);
++        }
+         obj.put("class", classes);
+         // 首页列表：根目录下的视频 + 播放列表（文件夹走分类进）。
+         JSONArray list = new JSONArray();
+@@ -204,6 +230,14 @@ public class SpiderFile extends Spider {
+                     list.put(vod(f));
+                 }
+             }
++            for (int i = 0; i < zx.size(); i++) {
++                JSONObject v = new JSONObject();
++                v.put("vod_id", "zx:" + i);
++                v.put("vod_name", zx.get(i).optString("name", "订阅" + (i + 1)));
++                v.put("vod_pic", "");
++                v.put("vod_remarks", "订阅");
++                list.put(v);
++            }
+             if (list.length() == 0) {
+                 list.put(placeholder("根目录没有视频，点上面分类进子文件夹"));
+             }
+@@ -217,10 +251,14 @@ public class SpiderFile extends Spider {
+     @Override
+     public String categoryContent(String tid, String pg, boolean filter,
+             HashMap<String, String> extend) throws Exception {
+-        File dir = (tid == null || tid.length() == 0)
+-                ? new File(rootDir) : new File(tid);
+         JSONObject obj = new JSONObject();
+-        obj.put("list", dirItems(dir));
++        if (tid != null && tid.startsWith("zx:")) {
++            obj.put("list", zxCategoryItems(tid));
++        } else {
++            File dir = (tid == null || tid.length() == 0)
++                    ? new File(rootDir) : new File(tid);
++            obj.put("list", dirItems(dir));
++        }
+         obj.put("page", 1);
+         obj.put("pagecount", 1);
+         obj.put("limit", 0);
+@@ -231,6 +269,7 @@ public class SpiderFile extends Spider {
+     @Override
+     public String detailContent(List<String> ids) throws Exception {
+         String id = (ids == null || ids.isEmpty()) ? "" : ids.get(0);
++        if (id != null && id.startsWith("zx:")) return zxDetail(id);
+         File f = new File(id == null ? "" : id);
+         JSONObject v = new JSONObject();
+         v.put("vod_id", id);
+@@ -239,13 +278,30 @@ public class SpiderFile extends Spider {
+         v.put("vod_play_from", "本地文件");
+         StringBuilder eps = new StringBuilder();
+         if (isPlaylist(f)) {
+-            List<String[]> channels = parsePlaylist(f);
+-            for (String[] ch : channels) {
+-                if (eps.length() > 0) eps.append('#');
+-                eps.append(epName(ch[0])).append('$').append(epUrl(ch[1]));
++            // file-zx-fix1: m3u/txt 按分组出多线路
++            Map<String, List<String[]>> groups =
++                    parseContent(readTextFile(f), baseName(f.getName()));
++            int total = 0;
++            StringBuilder from = new StringBuilder();
++            StringBuilder urls = new StringBuilder();
++            for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
++                if (from.length() > 0) { from.append("$$$"); urls.append("$$$"); }
++                from.append(epName(e.getKey()));
++                StringBuilder ge = new StringBuilder();
++                for (String[] ch : e.getValue()) {
++                    if (ge.length() > 0) ge.append('#');
++                    ge.append(epName(ch[0])).append('$').append(epUrl(ch[1]));
++                    total++;
++                }
++                urls.append(ge);
+             }
+-            v.put("vod_remarks", channels.size() + " 个频道");
++            v.put("vod_play_from", from.length() > 0 ? from.toString() : "本地文件");
++            v.put("vod_remarks", total + " 个频道");
+             v.put("vod_content", f.getAbsolutePath());
++            v.put("vod_play_url", urls.toString());
++            JSONArray l0 = new JSONArray(); l0.put(v);
++            JSONObject o0 = new JSONObject(); o0.put("list", l0);
++            return o0.toString();
+         } else {
+             // 同文件夹视频互为分集，点哪集播哪集、上下集顺着走。
+             File parent = f.getParentFile();
+@@ -309,6 +365,261 @@ public class SpiderFile extends Spider {
+         return out;
+     }
+ 
++
++    // ------------------------------------------------------------------
++    // file-zx-fix1: zx.json 订阅（原 FileSpider 行为）
++    // root/zx.json = [{name,url,header?}]，url http=远程订阅，
++    // 否则本地播放列表文件（相对 root）。内容 m3u 或 txt genre 格式。
++    // homeContent/category/detail 均在后台线程调用（loadHome/
++    // loadCategory/detail 都是 new Thread），可同步拉取。
++    // ------------------------------------------------------------------
++
++    private List<JSONObject> zxEntries() {
++        List<JSONObject> out = new ArrayList<JSONObject>();
++        File f = new File(rootDir, "zx.json");
++        if (!f.isFile()) return out;
++        if (f.lastModified() != zxJsonMtime) { // 改了 zx.json 失效
++            zxJsonMtime = f.lastModified();
++            zxCache.clear();
++        }
++        try {
++            String text = readTextFile(f);
++            if (text.startsWith("\uFEFF")) text = text.substring(1);
++            JSONArray arr = new JSONArray(text.trim());
++            for (int i = 0; i < arr.length(); i++) {
++                JSONObject e = arr.optJSONObject(i);
++                if (e != null && e.optString("url", "").length() > 0) out.add(e);
++            }
++            SpiderLog.log("file-zx-fix1 entries=" + out.size());
++        } catch (Throwable e) {
++            SpiderLog.log("file-zx-fix1 zx.json parse fail err=" + e);
++        }
++        return out;
++    }
++
++    private String zxContent(int index) {
++        List<JSONObject> entries = zxEntries();
++        if (index < 0 || index >= entries.size()) return "";
++        JSONObject e = entries.get(index);
++        String url = e.optString("url", "");
++        String key = rootDir + "|" + index + "|" + url;
++        Object[] hit = zxCache.get(key);
++        if (hit != null && System.currentTimeMillis() - (Long) hit[1] < 600000L) {
++            return (String) hit[0];
++        }
++        String content = "";
++        try {
++            if (url.startsWith("http://") || url.startsWith("https://")) {
++                content = fetchText(url, e.optJSONObject("header"));
++            } else {
++                File lf = new File(url);
++                if (!lf.isAbsolute()) lf = new File(rootDir, url);
++                content = readTextFile(lf);
++            }
++        } catch (Throwable ex) {
++            SpiderLog.log("file-zx-fix1 fetch fail url=" + url + " err=" + ex);
++        }
++        if (content != null && content.startsWith("\uFEFF")) {
++            content = content.substring(1);
++        }
++        if (content != null && content.length() > 0) {
++            zxCache.put(key, new Object[]{content, System.currentTimeMillis()});
++        }
++        SpiderLog.log("file-zx-fix1 content index=" + index
++                + " len=" + (content == null ? 0 : content.length()));
++        return content == null ? "" : content;
++    }
++
++    private String fetchText(String url, JSONObject header) throws Exception {
++        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
++        c.setConnectTimeout(10000);
++        c.setReadTimeout(10000);
++        c.setRequestProperty("User-Agent",
++                "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36");
++        c.setRequestProperty("Accept-Encoding", "gzip");
++        if (header != null) {
++            Iterator<String> keys = header.keys();
++            while (keys.hasNext()) {
++                String k = keys.next();
++                c.setRequestProperty(k, header.optString(k, ""));
++            }
++        }
++        InputStream in = c.getInputStream();
++        if ("gzip".equalsIgnoreCase(c.getContentEncoding())) {
++            in = new GZIPInputStream(in);
++        }
++        try {
++            return readStream(in);
++        } finally {
++            c.disconnect();
++        }
++    }
++
++    private static String readStream(InputStream in) throws Exception {
++        StringBuilder sb = new StringBuilder();
++        BufferedReader br = new BufferedReader(
++                new InputStreamReader(in, "UTF-8"));
++        String line;
++        while ((line = br.readLine()) != null && sb.length() < 8000000) {
++            sb.append(line).append('\n');
++        }
++        br.close();
++        return sb.toString();
++    }
++
++    private static String readTextFile(File f) {
++        try {
++            return readStream(new FileInputStream(f));
++        } catch (Throwable e) {
++            SpiderLog.log("file-zx-fix1 read fail " + f + " err=" + e);
++            return "";
++        }
++    }
++
++    /** 解析 m3u（group-title 分组）或 txt（组名,#genre# / 名,url）。 */
++    private Map<String, List<String[]>> parseContent(String content,
++            String fallbackGroup) {
++        Map<String, List<String[]>> groups =
++                new LinkedHashMap<String, List<String[]>>();
++        if (content == null) return groups;
++        if (content.startsWith("\uFEFF")) content = content.substring(1);
++        boolean isM3u = content.contains("#EXTINF")
++                || content.trim().startsWith("#EXTM3U");
++        String genre = fallbackGroup;
++        String pendingName = null;
++        String pendingGroup = null;
++        int count = 0;
++        for (String raw : content.split("\n")) {
++            if (count >= 5000) break;
++            String line = raw.trim();
++            if (line.length() == 0) continue;
++            if (isM3u) {
++                if (line.startsWith("#EXTINF")) {
++                    int comma = line.lastIndexOf(',');
++                    pendingName = comma >= 0
++                            ? line.substring(comma + 1).trim() : null;
++                    pendingGroup = null;
++                    int gi = line.indexOf("group-title=\"");
++                    if (gi >= 0) {
++                        int end = line.indexOf('"', gi + 13);
++                        if (end > gi) pendingGroup =
++                                line.substring(gi + 13, end).trim();
++                    }
++                } else if (!line.startsWith("#")) {
++                    String g = pendingGroup == null || pendingGroup.length() == 0
++                            ? fallbackGroup : pendingGroup;
++                    String name = pendingName == null || pendingName.length() == 0
++                            ? "频道" + (count + 1) : pendingName;
++                    addChannel(groups, g, name, line);
++                    count++;
++                    pendingName = null;
++                    pendingGroup = null;
++                }
++            } else {
++                if (line.contains(",#genre#")) {
++                    genre = line.substring(0, line.indexOf(",#genre#")).trim();
++                    if (genre.length() == 0) genre = fallbackGroup;
++                    continue;
++                }
++                int comma = line.indexOf(',');
++                if (comma <= 0) continue;
++                String name = line.substring(0, comma).trim();
++                String url = line.substring(comma + 1).trim();
++                // 原格式 url 里可能带 # 多地址，取第一条
++                if (url.length() == 0) continue;
++                addChannel(groups, genre, name, url);
++                count++;
++            }
++        }
++        return groups;
++    }
++
++    private static void addChannel(Map<String, List<String[]>> groups,
++            String genre, String name, String url) {
++        List<String[]> list = groups.get(genre);
++        if (list == null) {
++            list = new ArrayList<String[]>();
++            groups.put(genre, list);
++        }
++        list.add(new String[]{name, url});
++    }
++
++    private JSONArray zxCategoryItems(String tid) throws Exception {
++        JSONArray list = new JSONArray();
++        int index = parseZxIndex(tid);
++        List<JSONObject> entries = zxEntries();
++        String name = index >= 0 && index < entries.size()
++                ? entries.get(index).optString("name", "订阅") : "订阅";
++        Map<String, List<String[]>> groups =
++                parseContent(zxContent(index), name);
++        int gi = 0;
++        for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
++            JSONObject v = new JSONObject();
++            v.put("vod_id", "zx:" + index + ":" + gi);
++            v.put("vod_name", e.getKey());
++            v.put("vod_pic", "");
++            v.put("vod_remarks", e.getValue().size() + " 个频道");
++            list.put(v);
++            gi++;
++        }
++        if (list.length() == 0) {
++            list.put(placeholder("订阅拉取失败或无频道：" + name));
++        }
++        return list;
++    }
++
++    private static int parseZxIndex(String id) {
++        try {
++            return Integer.parseInt(id.split(":")[1]);
++        } catch (Throwable e) {
++            return -1;
++        }
++    }
++
++    private String zxDetail(String id) throws Exception {
++        String[] parts = id.split(":");
++        int index = parseZxIndex(id);
++        int genreIdx = -1;
++        if (parts.length > 2) {
++            try { genreIdx = Integer.parseInt(parts[2]); }
++            catch (Throwable ignored) {}
++        }
++        List<JSONObject> entries = zxEntries();
++        String name = index >= 0 && index < entries.size()
++                ? entries.get(index).optString("name", "订阅") : "订阅";
++        Map<String, List<String[]>> groups =
++                parseContent(zxContent(index), name);
++        StringBuilder from = new StringBuilder();
++        StringBuilder urls = new StringBuilder();
++        int total = 0, gi = 0;
++        for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
++            if (genreIdx >= 0 && gi != genreIdx) { gi++; continue; }
++            if (from.length() > 0) { from.append("$$$"); urls.append("$$$"); }
++            from.append(epName(e.getKey()));
++            StringBuilder ge = new StringBuilder();
++            for (String[] ch : e.getValue()) {
++                if (ge.length() > 0) ge.append('#');
++                ge.append(epName(ch[0])).append('$').append(epUrl(ch[1]));
++                total++;
++            }
++            urls.append(ge);
++            gi++;
++        }
++        JSONObject v = new JSONObject();
++        v.put("vod_id", id);
++        v.put("vod_name", name);
++        v.put("vod_pic", "");
++        v.put("vod_play_from", from.length() > 0 ? from.toString() : "订阅");
++        v.put("vod_play_url", urls.toString());
++        v.put("vod_remarks", total + " 个频道");
++        v.put("vod_content", index >= 0 && index < entries.size()
++                ? entries.get(index).optString("url", "") : "");
++        JSONArray list = new JSONArray(); list.put(v);
++        JSONObject obj = new JSONObject(); obj.put("list", list);
++        SpiderLog.log("file-zx-fix1 detail id=" + id + " channels=" + total);
++        return obj.toString();
++    }
++
+     @Override
+     public String playerContent(String flag, String id,
+             List<String> vipFlags) throws Exception {
+@@ -460,6 +771,7 @@ public class SpiderFile extends Spider {
+             if (f.isDirectory()) {
+                 searchDir(f, kw, depth + 1, out);
+             } else if ((isVideo(f) || isPlaylist(f))
++                    && !"zx.json".equalsIgnoreCase(f.getName())
+                     && f.getName().toLowerCase(Locale.US).contains(kw)) {
+                 out.put(vod(f));
+             }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index d508876..2450352 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -435,6 +435,49 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+     };
+ 
++    // play-history-fix1: 每 10 秒记一次播放历史（暂停/退出另记）
++    private Runnable historyRecorder = new Runnable() {
++        @Override
++        public void run() {
++            recordPlayHistory();
++            handler.postDelayed(this, 10000);
++        }
++    };
++
++    private long historyDurationMs() {
++        try {
++            if (isExoActive() && exoPlayer != null) {
++                long d = exoPlayer.getDuration();
++                return d > 0 ? d : 0;
++            }
++            double d = propDouble("duration");
++            return d > 0 ? (long) (d * 1000) : 0;
++        } catch (Throwable ignored) {
++            return 0;
++        }
++    }
++
++    private void recordPlayHistory() {
++        try {
++            if (!fileLoaded) return;
++            long pos = sttCurrentPosMs();
++            if (pos < 3000) return;
++            PlayHistory.Item it = new PlayHistory.Item();
++            it.siteKey = siteKey;
++            it.vodId = vodId;
++            it.title = title;
++            it.poster = posterUrl;
++            it.flag = flag;
++            it.epIndex = epIndex;
++            it.epName = epName;
++            it.posMs = pos;
++            it.durMs = historyDurationMs();
++            PlayHistory.record(this, it);
++        } catch (Throwable e) {
++            SpiderLog.log("play-history-fix1 record fail " + e);
++        }
++    }
++
+     // 详情页传进来的源信息（下一集、内置播放回跳都需要）。
+     private String siteKey = "";
+     private String flag = "";
+@@ -630,6 +673,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             vodTag = safeStr(in.getStringExtra("vodTag"));
+             srcIdx = in.getIntExtra("srcIdx", 0);
+             vodId = safeStr(in.getStringExtra("vodId"));
++            // play-history-fix1: 历史续播位置，起播就绪后 seek 过去
++            long resumePosMs = in.getLongExtra("resumePosMs", 0);
++            if (resumePosMs > 3000) {
++                pendingSeekMs = resumePosMs;
++                SpiderLog.log("play-history-fix1 resume seek ms=" + resumePosMs);
++            }
+             // 详情页传来的海报主色（没有就是 0，后面按海报自己算）。
+             ambientTop = in.getIntExtra("ambientTop", 0);
+             ambientBottom = in.getIntExtra("ambientBottom", 0);
+@@ -1097,6 +1146,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         applyFullscreenLayout();
+         showControls();
+         handler.post(progressUpdater);
++        handler.postDelayed(historyRecorder, 10000); // play-history-fix1
+ 
+         holder = surfaceView.getHolder();
+         holder.addCallback(this);
+@@ -9499,6 +9549,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     protected void onPause() {
+         super.onPause();
++        recordPlayHistory(); // play-history-fix1
+         // fix16（B）：先记一次回调时的真实状态，下轮日志定“关小窗后声音
+         // 还在播”到底是哪条路漏了暂停（onPause 早退 / 没走到 onStop）。
+         boolean inPipPause = false;
+@@ -9673,6 +9724,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     @Override
+     protected void onDestroy() {
++        recordPlayHistory(); // play-history-fix1
+         if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
+             try {
+                 getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+@@ -9699,6 +9751,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         }
+         // 第 8 期：进度轮询和自动隐藏的 Handler 必须在这里撤掉，不许泄漏。
+         handler.removeCallbacks(progressUpdater);
++        handler.removeCallbacks(historyRecorder); // play-history-fix1
+         handler.removeCallbacks(hideControlsRunnable);
+         handler.removeCallbacks(themeRotateRunnable);
+         // 语音转文字：先把记录存进文件，再停识别、释放模型。
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 4f116b1..11d3349 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -17,6 +17,7 @@
+             <item android:id="@+id/menu_pref_ai_key" android:title="AI Key" />
+             <item android:id="@+id/menu_pref_ai_model" android:title="AI模型" />
+             <item android:id="@+id/menu_pref_file_dir" android:title="文件播放目录" />
++            <item android:id="@+id/menu_play_history" android:title="播放历史" />
+         </menu>
+     </item>
+     <item android:id="@+id/menu_group_browser" android:title="浏览器">

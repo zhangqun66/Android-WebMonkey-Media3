@@ -435,6 +435,49 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
     };
 
+    // play-history-fix1: 每 10 秒记一次播放历史（暂停/退出另记）
+    private Runnable historyRecorder = new Runnable() {
+        @Override
+        public void run() {
+            recordPlayHistory();
+            handler.postDelayed(this, 10000);
+        }
+    };
+
+    private long historyDurationMs() {
+        try {
+            if (isExoActive() && exoPlayer != null) {
+                long d = exoPlayer.getDuration();
+                return d > 0 ? d : 0;
+            }
+            double d = propDouble("duration");
+            return d > 0 ? (long) (d * 1000) : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private void recordPlayHistory() {
+        try {
+            if (!fileLoaded) return;
+            long pos = sttCurrentPosMs();
+            if (pos < 3000) return;
+            PlayHistory.Item it = new PlayHistory.Item();
+            it.siteKey = siteKey;
+            it.vodId = vodId;
+            it.title = title;
+            it.poster = posterUrl;
+            it.flag = flag;
+            it.epIndex = epIndex;
+            it.epName = epName;
+            it.posMs = pos;
+            it.durMs = historyDurationMs();
+            PlayHistory.record(this, it);
+        } catch (Throwable e) {
+            SpiderLog.log("play-history-fix1 record fail " + e);
+        }
+    }
+
     // 详情页传进来的源信息（下一集、内置播放回跳都需要）。
     private String siteKey = "";
     private String flag = "";
@@ -630,6 +673,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             vodTag = safeStr(in.getStringExtra("vodTag"));
             srcIdx = in.getIntExtra("srcIdx", 0);
             vodId = safeStr(in.getStringExtra("vodId"));
+            // play-history-fix1: 历史续播位置，起播就绪后 seek 过去
+            long resumePosMs = in.getLongExtra("resumePosMs", 0);
+            if (resumePosMs > 3000) {
+                pendingSeekMs = resumePosMs;
+                SpiderLog.log("play-history-fix1 resume seek ms=" + resumePosMs);
+            }
             // 详情页传来的海报主色（没有就是 0，后面按海报自己算）。
             ambientTop = in.getIntExtra("ambientTop", 0);
             ambientBottom = in.getIntExtra("ambientBottom", 0);
@@ -1097,6 +1146,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         applyFullscreenLayout();
         showControls();
         handler.post(progressUpdater);
+        handler.postDelayed(historyRecorder, 10000); // play-history-fix1
 
         holder = surfaceView.getHolder();
         holder.addCallback(this);
@@ -9499,6 +9549,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     protected void onPause() {
         super.onPause();
+        recordPlayHistory(); // play-history-fix1
         // fix16（B）：先记一次回调时的真实状态，下轮日志定“关小窗后声音
         // 还在播”到底是哪条路漏了暂停（onPause 早退 / 没走到 onStop）。
         boolean inPipPause = false;
@@ -9673,6 +9724,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     @Override
     protected void onDestroy() {
+        recordPlayHistory(); // play-history-fix1
         if (backCallback != null && Build.VERSION.SDK_INT >= 33) {
             try {
                 getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
@@ -9699,6 +9751,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         }
         // 第 8 期：进度轮询和自动隐藏的 Handler 必须在这里撤掉，不许泄漏。
         handler.removeCallbacks(progressUpdater);
+        handler.removeCallbacks(historyRecorder); // play-history-fix1
         handler.removeCallbacks(hideControlsRunnable);
         handler.removeCallbacks(themeRotateRunnable);
         // 语音转文字：先把记录存进文件，再停识别、释放模型。

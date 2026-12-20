@@ -162,6 +162,12 @@
     </activity>
 
     <activity
+      android:name=".spider.PlayHistoryActivity"
+      android:label="播放历史"
+      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+      android:exported="false" />
+
+    <activity
       android:name=".spider.SpiderDetailActivity"
       android:label="影视"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"

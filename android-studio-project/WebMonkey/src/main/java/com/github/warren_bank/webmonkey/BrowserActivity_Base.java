@@ -1788,6 +1788,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_remove_cookies) {
       WebViewSettingsMgr.removeAllCookies();
       return true;
+    } else if (item.getItemId() == R.id.menu_play_history) {
+      // play-history-fix1: 影视播放历史
+      startActivity(new Intent(BrowserActivity_Base.this,
+              com.github.warren_bank.webmonkey.spider.PlayHistoryActivity.class));
+      return true;
     } else if (item.getItemId() == R.id.menu_media3_play) {
       playCurrentVideoWithMedia3();
       return true;

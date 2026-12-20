@@ -10,7 +10,14 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -39,6 +46,10 @@ public class SpiderFile extends Spider {
     // 实例时注入）；appContext 留作兜底。
     private Context appContext;
     private SiteApi api;
+    // file-zx-fix1: zx.json 订阅内容缓存 10 分钟，key=root|index|url
+    private final Map<String, Object[]> zxCache =
+            new HashMap<String, Object[]>();
+    private long zxJsonMtime = -1L;
 
     public void setApi(SiteApi api) {
         this.api = api;
@@ -48,7 +59,12 @@ public class SpiderFile extends Spider {
     public void init(Context context, String extend) throws Exception {
         if (context != null) appContext = context.getApplicationContext();
         if (extend != null && extend.trim().length() > 0) {
-            rootDir = extend.trim();
+            String nd = extend.trim();
+            if (!nd.equals(rootDir)) { // file-zx-fix1: 换目录失效缓存
+                zxCache.clear();
+                zxJsonMtime = -1L;
+            }
+            rootDir = nd;
         }
         SpiderLog.log("file-play-fix1 init dir=" + rootDir);
     }
@@ -70,7 +86,8 @@ public class SpiderFile extends Spider {
 
     private static boolean isPlaylist(File f) {
         String ext = extOf(f.getName());
-        return ".m3u".equals(ext) || ".m3u8".equals(ext);
+        return ".m3u".equals(ext) || ".m3u8".equals(ext)
+                || ".txt".equals(ext); // file-zx-fix1
     }
 
     private static String baseName(String name) {
@@ -159,7 +176,8 @@ public class SpiderFile extends Spider {
             return list;
         }
         for (File f : files) {
-            if (f.isDirectory() || isVideo(f) || isPlaylist(f)) {
+            if (f.isDirectory() || isVideo(f)
+                    || (isPlaylist(f) && !"zx.json".equalsIgnoreCase(f.getName()))) {
                 list.put(vod(f));
             }
         }
@@ -192,6 +210,14 @@ public class SpiderFile extends Spider {
                 classes.put(c);
             }
         }
+        // file-zx-fix1: zx.json 订阅条目作分类（原 FileSpider 行为）
+        List<JSONObject> zx = zxEntries();
+        for (int i = 0; i < zx.size(); i++) {
+            JSONObject c = new JSONObject();
+            c.put("type_id", "zx:" + i);
+            c.put("type_name", zx.get(i).optString("name", "订阅" + (i + 1)));
+            classes.put(c);
+        }
         obj.put("class", classes);
         // 首页列表：根目录下的视频 + 播放列表（文件夹走分类进）。
         JSONArray list = new JSONArray();
@@ -203,6 +229,14 @@ public class SpiderFile extends Spider {
                 if (f.isFile() && (isVideo(f) || isPlaylist(f))) {
                     list.put(vod(f));
                 }
+            }
+            for (int i = 0; i < zx.size(); i++) {
+                JSONObject v = new JSONObject();
+                v.put("vod_id", "zx:" + i);
+                v.put("vod_name", zx.get(i).optString("name", "订阅" + (i + 1)));
+                v.put("vod_pic", "");
+                v.put("vod_remarks", "订阅");
+                list.put(v);
             }
             if (list.length() == 0) {
                 list.put(placeholder("根目录没有视频，点上面分类进子文件夹"));
@@ -217,10 +251,14 @@ public class SpiderFile extends Spider {
     @Override
     public String categoryContent(String tid, String pg, boolean filter,
             HashMap<String, String> extend) throws Exception {
-        File dir = (tid == null || tid.length() == 0)
-                ? new File(rootDir) : new File(tid);
         JSONObject obj = new JSONObject();
-        obj.put("list", dirItems(dir));
+        if (tid != null && tid.startsWith("zx:")) {
+            obj.put("list", zxCategoryItems(tid));
+        } else {
+            File dir = (tid == null || tid.length() == 0)
+                    ? new File(rootDir) : new File(tid);
+            obj.put("list", dirItems(dir));
+        }
         obj.put("page", 1);
         obj.put("pagecount", 1);
         obj.put("limit", 0);
@@ -231,6 +269,7 @@ public class SpiderFile extends Spider {
     @Override
     public String detailContent(List<String> ids) throws Exception {
         String id = (ids == null || ids.isEmpty()) ? "" : ids.get(0);
+        if (id != null && id.startsWith("zx:")) return zxDetail(id);
         File f = new File(id == null ? "" : id);
         JSONObject v = new JSONObject();
         v.put("vod_id", id);
@@ -239,13 +278,30 @@ public class SpiderFile extends Spider {
         v.put("vod_play_from", "本地文件");
         StringBuilder eps = new StringBuilder();
         if (isPlaylist(f)) {
-            List<String[]> channels = parsePlaylist(f);
-            for (String[] ch : channels) {
-                if (eps.length() > 0) eps.append('#');
-                eps.append(epName(ch[0])).append('$').append(epUrl(ch[1]));
+            // file-zx-fix1: m3u/txt 按分组出多线路
+            Map<String, List<String[]>> groups =
+                    parseContent(readTextFile(f), baseName(f.getName()));
+            int total = 0;
+            StringBuilder from = new StringBuilder();
+            StringBuilder urls = new StringBuilder();
+            for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
+                if (from.length() > 0) { from.append("$$$"); urls.append("$$$"); }
+                from.append(epName(e.getKey()));
+                StringBuilder ge = new StringBuilder();
+                for (String[] ch : e.getValue()) {
+                    if (ge.length() > 0) ge.append('#');
+                    ge.append(epName(ch[0])).append('$').append(epUrl(ch[1]));
+                    total++;
+                }
+                urls.append(ge);
             }
-            v.put("vod_remarks", channels.size() + " 个频道");
+            v.put("vod_play_from", from.length() > 0 ? from.toString() : "本地文件");
+            v.put("vod_remarks", total + " 个频道");
             v.put("vod_content", f.getAbsolutePath());
+            v.put("vod_play_url", urls.toString());
+            JSONArray l0 = new JSONArray(); l0.put(v);
+            JSONObject o0 = new JSONObject(); o0.put("list", l0);
+            return o0.toString();
         } else {
             // 同文件夹视频互为分集，点哪集播哪集、上下集顺着走。
             File parent = f.getParentFile();
@@ -307,6 +363,261 @@ public class SpiderFile extends Spider {
             }
         }
         return out;
+    }
+
+
+    // ------------------------------------------------------------------
+    // file-zx-fix1: zx.json 订阅（原 FileSpider 行为）
+    // root/zx.json = [{name,url,header?}]，url http=远程订阅，
+    // 否则本地播放列表文件（相对 root）。内容 m3u 或 txt genre 格式。
+    // homeContent/category/detail 均在后台线程调用（loadHome/
+    // loadCategory/detail 都是 new Thread），可同步拉取。
+    // ------------------------------------------------------------------
+
+    private List<JSONObject> zxEntries() {
+        List<JSONObject> out = new ArrayList<JSONObject>();
+        File f = new File(rootDir, "zx.json");
+        if (!f.isFile()) return out;
+        if (f.lastModified() != zxJsonMtime) { // 改了 zx.json 失效
+            zxJsonMtime = f.lastModified();
+            zxCache.clear();
+        }
+        try {
+            String text = readTextFile(f);
+            if (text.startsWith("\uFEFF")) text = text.substring(1);
+            JSONArray arr = new JSONArray(text.trim());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject e = arr.optJSONObject(i);
+                if (e != null && e.optString("url", "").length() > 0) out.add(e);
+            }
+            SpiderLog.log("file-zx-fix1 entries=" + out.size());
+        } catch (Throwable e) {
+            SpiderLog.log("file-zx-fix1 zx.json parse fail err=" + e);
+        }
+        return out;
+    }
+
+    private String zxContent(int index) {
+        List<JSONObject> entries = zxEntries();
+        if (index < 0 || index >= entries.size()) return "";
+        JSONObject e = entries.get(index);
+        String url = e.optString("url", "");
+        String key = rootDir + "|" + index + "|" + url;
+        Object[] hit = zxCache.get(key);
+        if (hit != null && System.currentTimeMillis() - (Long) hit[1] < 600000L) {
+            return (String) hit[0];
+        }
+        String content = "";
+        try {
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                content = fetchText(url, e.optJSONObject("header"));
+            } else {
+                File lf = new File(url);
+                if (!lf.isAbsolute()) lf = new File(rootDir, url);
+                content = readTextFile(lf);
+            }
+        } catch (Throwable ex) {
+            SpiderLog.log("file-zx-fix1 fetch fail url=" + url + " err=" + ex);
+        }
+        if (content != null && content.startsWith("\uFEFF")) {
+            content = content.substring(1);
+        }
+        if (content != null && content.length() > 0) {
+            zxCache.put(key, new Object[]{content, System.currentTimeMillis()});
+        }
+        SpiderLog.log("file-zx-fix1 content index=" + index
+                + " len=" + (content == null ? 0 : content.length()));
+        return content == null ? "" : content;
+    }
+
+    private String fetchText(String url, JSONObject header) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(10000);
+        c.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36");
+        c.setRequestProperty("Accept-Encoding", "gzip");
+        if (header != null) {
+            Iterator<String> keys = header.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                c.setRequestProperty(k, header.optString(k, ""));
+            }
+        }
+        InputStream in = c.getInputStream();
+        if ("gzip".equalsIgnoreCase(c.getContentEncoding())) {
+            in = new GZIPInputStream(in);
+        }
+        try {
+            return readStream(in);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String readStream(InputStream in) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        BufferedReader br = new BufferedReader(
+                new InputStreamReader(in, "UTF-8"));
+        String line;
+        while ((line = br.readLine()) != null && sb.length() < 8000000) {
+            sb.append(line).append('\n');
+        }
+        br.close();
+        return sb.toString();
+    }
+
+    private static String readTextFile(File f) {
+        try {
+            return readStream(new FileInputStream(f));
+        } catch (Throwable e) {
+            SpiderLog.log("file-zx-fix1 read fail " + f + " err=" + e);
+            return "";
+        }
+    }
+
+    /** 解析 m3u（group-title 分组）或 txt（组名,#genre# / 名,url）。 */
+    private Map<String, List<String[]>> parseContent(String content,
+            String fallbackGroup) {
+        Map<String, List<String[]>> groups =
+                new LinkedHashMap<String, List<String[]>>();
+        if (content == null) return groups;
+        if (content.startsWith("\uFEFF")) content = content.substring(1);
+        boolean isM3u = content.contains("#EXTINF")
+                || content.trim().startsWith("#EXTM3U");
+        String genre = fallbackGroup;
+        String pendingName = null;
+        String pendingGroup = null;
+        int count = 0;
+        for (String raw : content.split("\n")) {
+            if (count >= 5000) break;
+            String line = raw.trim();
+            if (line.length() == 0) continue;
+            if (isM3u) {
+                if (line.startsWith("#EXTINF")) {
+                    int comma = line.lastIndexOf(',');
+                    pendingName = comma >= 0
+                            ? line.substring(comma + 1).trim() : null;
+                    pendingGroup = null;
+                    int gi = line.indexOf("group-title=\"");
+                    if (gi >= 0) {
+                        int end = line.indexOf('"', gi + 13);
+                        if (end > gi) pendingGroup =
+                                line.substring(gi + 13, end).trim();
+                    }
+                } else if (!line.startsWith("#")) {
+                    String g = pendingGroup == null || pendingGroup.length() == 0
+                            ? fallbackGroup : pendingGroup;
+                    String name = pendingName == null || pendingName.length() == 0
+                            ? "频道" + (count + 1) : pendingName;
+                    addChannel(groups, g, name, line);
+                    count++;
+                    pendingName = null;
+                    pendingGroup = null;
+                }
+            } else {
+                if (line.contains(",#genre#")) {
+                    genre = line.substring(0, line.indexOf(",#genre#")).trim();
+                    if (genre.length() == 0) genre = fallbackGroup;
+                    continue;
+                }
+                int comma = line.indexOf(',');
+                if (comma <= 0) continue;
+                String name = line.substring(0, comma).trim();
+                String url = line.substring(comma + 1).trim();
+                // 原格式 url 里可能带 # 多地址，取第一条
+                if (url.length() == 0) continue;
+                addChannel(groups, genre, name, url);
+                count++;
+            }
+        }
+        return groups;
+    }
+
+    private static void addChannel(Map<String, List<String[]>> groups,
+            String genre, String name, String url) {
+        List<String[]> list = groups.get(genre);
+        if (list == null) {
+            list = new ArrayList<String[]>();
+            groups.put(genre, list);
+        }
+        list.add(new String[]{name, url});
+    }
+
+    private JSONArray zxCategoryItems(String tid) throws Exception {
+        JSONArray list = new JSONArray();
+        int index = parseZxIndex(tid);
+        List<JSONObject> entries = zxEntries();
+        String name = index >= 0 && index < entries.size()
+                ? entries.get(index).optString("name", "订阅") : "订阅";
+        Map<String, List<String[]>> groups =
+                parseContent(zxContent(index), name);
+        int gi = 0;
+        for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
+            JSONObject v = new JSONObject();
+            v.put("vod_id", "zx:" + index + ":" + gi);
+            v.put("vod_name", e.getKey());
+            v.put("vod_pic", "");
+            v.put("vod_remarks", e.getValue().size() + " 个频道");
+            list.put(v);
+            gi++;
+        }
+        if (list.length() == 0) {
+            list.put(placeholder("订阅拉取失败或无频道：" + name));
+        }
+        return list;
+    }
+
+    private static int parseZxIndex(String id) {
+        try {
+            return Integer.parseInt(id.split(":")[1]);
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    private String zxDetail(String id) throws Exception {
+        String[] parts = id.split(":");
+        int index = parseZxIndex(id);
+        int genreIdx = -1;
+        if (parts.length > 2) {
+            try { genreIdx = Integer.parseInt(parts[2]); }
+            catch (Throwable ignored) {}
+        }
+        List<JSONObject> entries = zxEntries();
+        String name = index >= 0 && index < entries.size()
+                ? entries.get(index).optString("name", "订阅") : "订阅";
+        Map<String, List<String[]>> groups =
+                parseContent(zxContent(index), name);
+        StringBuilder from = new StringBuilder();
+        StringBuilder urls = new StringBuilder();
+        int total = 0, gi = 0;
+        for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
+            if (genreIdx >= 0 && gi != genreIdx) { gi++; continue; }
+            if (from.length() > 0) { from.append("$$$"); urls.append("$$$"); }
+            from.append(epName(e.getKey()));
+            StringBuilder ge = new StringBuilder();
+            for (String[] ch : e.getValue()) {
+                if (ge.length() > 0) ge.append('#');
+                ge.append(epName(ch[0])).append('$').append(epUrl(ch[1]));
+                total++;
+            }
+            urls.append(ge);
+            gi++;
+        }
+        JSONObject v = new JSONObject();
+        v.put("vod_id", id);
+        v.put("vod_name", name);
+        v.put("vod_pic", "");
+        v.put("vod_play_from", from.length() > 0 ? from.toString() : "订阅");
+        v.put("vod_play_url", urls.toString());
+        v.put("vod_remarks", total + " 个频道");
+        v.put("vod_content", index >= 0 && index < entries.size()
+                ? entries.get(index).optString("url", "") : "");
+        JSONArray list = new JSONArray(); list.put(v);
+        JSONObject obj = new JSONObject(); obj.put("list", list);
+        SpiderLog.log("file-zx-fix1 detail id=" + id + " channels=" + total);
+        return obj.toString();
     }
 
     @Override
@@ -460,6 +771,7 @@ public class SpiderFile extends Spider {
             if (f.isDirectory()) {
                 searchDir(f, kw, depth + 1, out);
             } else if ((isVideo(f) || isPlaylist(f))
+                    && !"zx.json".equalsIgnoreCase(f.getName())
                     && f.getName().toLowerCase(Locale.US).contains(kw)) {
                 out.put(vod(f));
             }

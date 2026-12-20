@@ -1,0 +1,160 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderFile.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderFile.java
+index f72f455..d0c524d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderFile.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderFile.java
+@@ -26,6 +26,10 @@ import java.util.List;
+ import java.util.Locale;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
++import java.util.Set;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
+ 
+ /**
+  * file-play-fix1: 内置文件播放源（原 jar 里 FileSpider 的功能做进
+@@ -52,9 +56,15 @@ public class SpiderFile extends Spider {
+     private final Map<String, Object[]> zxCache =
+             new HashMap<String, Object[]>();
+     private long zxJsonMtime = -1L;
+-    // file-yt3-fix1: 油管合集 RSS 展开缓存 10 分钟，key=listId
+-    private final Map<String, Object[]> ytPlaylistCache =
+-            new HashMap<String, Object[]>();
++    // file-yt3-fix1: 油管合集展开缓存 10 分钟，key=listId。
++    // file-yt5-fix1: 静态并发缓存（后台线程填、详情只读），
++    // 实例重建不丢；inflight 防同一合集重复排队。
++    private static final Map<String, Object[]> ytPlaylistCache =
++            new ConcurrentHashMap<String, Object[]>();
++    private static final Set<String> ytInflight =
++            ConcurrentHashMap.newKeySet();
++    private static final ExecutorService ytPool =
++            Executors.newFixedThreadPool(4);
+ 
+     public void setApi(SiteApi api) {
+         this.api = api;
+@@ -624,7 +634,13 @@ public class SpiderFile extends Spider {
+         for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
+             if (genreIdx >= 0 && gi != genreIdx) { gi++; continue; }
+             for (String[] ch : e.getValue()) {
+-                List<String[]> expanded = expandYoutubePlaylist(ch[1]);
++                // file-yt5-fix1: 详情绝不阻塞展开（129 个合集
++                // 串行展开要几分钟）。只用已缓存的展开结果；
++                // 未缓存的保留合集本身作一集，后台 4 线程预展开
++                // 填缓存，下次进详情就是展开好的分集。点合集集
++                // 播放时 playerContent 单独展开那一个播第一集。
++                List<String[]> expanded = cachedPlaylist(ch[1]);
++                if (expanded == null) queuePlaylistExpand(ch[1]);
+                 if (expanded != null && !expanded.isEmpty()) {
+                     for (String[] ep : expanded) {
+                         if (urls.length() > 0) urls.append('#');
+@@ -675,6 +691,49 @@ public class SpiderFile extends Spider {
+     private static final Pattern YT_TITLE =
+             Pattern.compile("<title>(.*?)</title>", Pattern.DOTALL);
+ 
++    /** file-yt5-fix1: 只读缓存，不触发网络。 */
++    private List<String[]> cachedPlaylist(String url) {
++        if (!isYoutubePlaylist(url)) return null;
++        String listId = youtubeListId(url);
++        if (listId.length() == 0) return null;
++        Object[] hit = ytPlaylistCache.get(listId);
++        if (hit == null
++                || System.currentTimeMillis() - (Long) hit[1] >= 600000L) {
++            return null;
++        }
++        @SuppressWarnings("unchecked")
++        List<String[]> cached = (List<String[]>) hit[0];
++        return cached.isEmpty() ? null : cached;
++    }
++
++    /** file-yt5-fix1: 后台预展开填缓存，详情不等待。 */
++    private void queuePlaylistExpand(final String url) {
++        if (!isYoutubePlaylist(url)) return;
++        final String listId = youtubeListId(url);
++        if (listId.length() == 0
++                || !listId.matches("[A-Za-z0-9_-]+")) return;
++        if (!ytInflight.add(listId)) return;
++        try {
++            ytPool.execute(new Runnable() {
++                @Override public void run() {
++                    try {
++                        List<String[]> eps = expandYoutubePlaylist(url);
++                        SpiderLog.log("file-yt5-fix1 bg expanded eps="
++                                + (eps == null ? 0 : eps.size())
++                                + " list=" + listId);
++                    } catch (Throwable e) {
++                        SpiderLog.log("file-yt5-fix1 bg fail list="
++                                + listId + " err=" + e);
++                    } finally {
++                        ytInflight.remove(listId);
++                    }
++                }
++            });
++        } catch (Throwable e) {
++            ytInflight.remove(listId);
++        }
++    }
++
+     private List<String[]> expandYoutubePlaylist(String url) {
+         if (!isYoutubePlaylist(url)) return null;
+         try {
+@@ -855,6 +914,19 @@ public class SpiderFile extends Spider {
+         // 转交线路里的油管源解析直链（含字幕）；没有或失败就
+         // parse=1 交播放器内置 WebView 嗅探。
+         if (isYoutubeUrl(url)) {
++            // file-yt5-fix1: 点的是合集集——只展开这一个
++            // （快），播展开后的第一集。
++            if (isYoutubePlaylist(url)) {
++                List<String[]> eps = expandYoutubePlaylist(url);
++                if (eps != null && !eps.isEmpty()) {
++                    String first = eps.get(0)[1];
++                    SpiderLog.log("file-yt5-fix1 playlist play first eps="
++                            + eps.size() + " url=" + first);
++                    String firstJson = playByEngine(flag, first);
++                    if (firstJson != null) return firstJson;
++                    url = first;
++                }
++            }
+             // yt-java-fix1: 内置引擎优先，失败再转交/嗅探
+             String engineJson = playByEngine(flag, url);
+             if (engineJson != null) return engineJson;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderYoutube.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderYoutube.java
+index 637243b..9596e85 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderYoutube.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderYoutube.java
+@@ -9,7 +9,7 @@ import java.util.List;
+ 
+ /**
+  * yt-java-fix1: 内置油管源（YoutubeEngine，Go 引擎纯 Java 移植），
+- * 不用 JSON/线路、不用 yt64.so。分类读 lz/youtube.txt 的
++ * 不用 JSON/线路、不用 yt64.so。分类读 lz/youtube.json 的
+  * class/filters，没有就用原版默认三类。
+  */
+ public class SpiderYoutube extends Spider {
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/YoutubeEngine.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/YoutubeEngine.java
+index 93a283f..874374a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/YoutubeEngine.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/YoutubeEngine.java
+@@ -1648,8 +1648,8 @@ public final class YoutubeEngine {
+ 
+     // ---------- spider surface (nInit/nHome/nCate/nSearch/nDetail/nPlayer) ----------
+ 
+-    /** extend: {"youtube_txt":"<url>"} 或直接 url；本地兜底
+-     *  /storage/emulated/0/lz/youtube.txt（原 Go 同路径）。 */
++    /** extend: {"youtube_txt":"<url>"} 或直接 url；本地默认读
++     *  /storage/emulated/0/lz/youtube.json，没有再兜底 youtube.txt。 */
+     public static synchronized void init(String extend) {
+         if (configLoaded) return;
+         configLoaded = true;
+@@ -1666,10 +1666,10 @@ public final class YoutubeEngine {
+         }
+         if (configUrl.length() > 0) jsonStr = fetchGet(configUrl);
+         if (jsonStr.length() == 0) {
+-            jsonStr = readFile("/storage/emulated/0/lz/youtube.txt");
++            jsonStr = readFile("/storage/emulated/0/lz/youtube.json");
+         }
+         if (jsonStr.length() == 0) {
+-            jsonStr = readFile("/storage/emulated/0/lz/youtube.json");
++            jsonStr = readFile("/storage/emulated/0/lz/youtube.txt");
+         }
+         if (jsonStr.length() > 0) {
+             JSONObject root = parseJson(jsonStr);

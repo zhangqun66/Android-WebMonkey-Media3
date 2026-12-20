@@ -1,0 +1,129 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/YoutubeEngine.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/YoutubeEngine.java
+index 93a283f..673ace6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/YoutubeEngine.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/YoutubeEngine.java
+@@ -280,13 +280,43 @@ public final class YoutubeEngine {
+ 
+     private static String getApiKey() {
+         if (innerTubeApiKey.length() > 0) return innerTubeApiKey;
+-        String html = fetchGet(HOME_URL);
+-        Matcher m = Pattern.compile("\"INNERTUBE_API_KEY\":\"(.*?)\"")
+-                .matcher(html);
+-        if (m.find()) innerTubeApiKey = m.group(1);
++        // yt-search-fix1: 首页偶尔回同意页/空页抓不到 key，搜索就
++        // 直接 0 条；多试两个页面再放弃。
++        String[] pages = {HOME_URL, HOME_URL + "/embed/",
++                HOME_URL + "/results?search_query=test"};
++        for (String page : pages) {
++            String html = fetchGet(page);
++            Matcher m = Pattern.compile(
++                    "\"INNERTUBE_API_KEY\":\"(.*?)\"").matcher(html);
++            if (m.find() && m.group(1).length() > 0) {
++                innerTubeApiKey = m.group(1);
++                break;
++            }
++            SpiderLog.log("yt-search-fix1 apiKey miss page=" + page
++                    + " htmlLen=" + html.length());
++        }
+         return innerTubeApiKey;
+     }
+ 
++    private static String searchPayload(String query, String params) {
++        try {
++            JSONObject client = new JSONObject();
++            client.put("clientName", "WEB");
++            client.put("clientVersion", WEB_CLIENT_VERSION);
++            JSONObject context = new JSONObject();
++            context.put("client", client);
++            JSONObject p = new JSONObject();
++            p.put("context", context);
++            p.put("query", query);
++            if (params != null && params.length() > 0) {
++                p.put("params", params);
++            }
++            return p.toString();
++        } catch (Throwable e) {
++            return "";
++        }
++    }
++
+     private static String findThumbnailUrl(Object obj) {
+         if (obj == null) return "";
+         JSONObject m = asObj(obj);
+@@ -933,6 +963,7 @@ public final class YoutubeEngine {
+         }
+         String apiUrl = HOME_URL + "/youtubei/v1/search?key=" + apiKey;
+         String payload;
++        String usedParams = "";
+         if (page == 1) {
+             String params = SP_PARAMS.get(mediaType);
+             if (params == null) params = "";
+@@ -951,18 +982,9 @@ public final class YoutubeEngine {
+                 }
+             }
+             if (isPlaylist) params = "EgIQAw==";
+-            try {
+-                JSONObject client = new JSONObject();
+-                client.put("clientName", "WEB");
+-                client.put("clientVersion", WEB_CLIENT_VERSION);
+-                JSONObject context = new JSONObject();
+-                context.put("client", client);
+-                JSONObject p = new JSONObject();
+-                p.put("context", context);
+-                p.put("query", query);
+-                if (params.length() > 0) p.put("params", params);
+-                payload = p.toString();
+-            } catch (Throwable e) {
++            usedParams = params;
++            payload = searchPayload(query, params);
++            if (payload.length() == 0) {
+                 return resultJson(page, page, -1, list);
+             }
+         } else {
+@@ -973,9 +995,36 @@ public final class YoutubeEngine {
+             payload = browsePayload(null, token);
+         }
+ 
+-        JSONObject jsonObj = parseJson(fetchPost(apiUrl, payload));
++        String resp = fetchPost(apiUrl, payload);
++        JSONObject jsonObj = parseJson(resp);
+         List<RenderNode> nodes = new ArrayList<RenderNode>();
+         findRenderNodes(jsonObj, nodes);
++        SpiderLog.log("yt-search-fix1 query=" + query + " sp=" + usedParams
++                + " media=" + mediaType + " page=" + page
++                + " apiKeyLen=" + apiKey.length()
++                + " respLen=" + resp.length()
++                + " nodes=" + nodes.size());
++        // yt-search-fix1: PL 搜索 0 节点时换 spParams 的 playlist
++        // 参数再试，再不行不带 params 试（沙箱实测两种 sp 都回
++        // ~20 个 lockup 合集，0 节点说明手机端响应异常）。
++        if (page == 1 && nodes.isEmpty() && isPlaylist) {
++            String[] retryParams = {"CAISAhAD", ""};
++            for (String rp : retryParams) {
++                String r2 = fetchPost(apiUrl, searchPayload(query, rp));
++                JSONObject j2 = parseJson(r2);
++                List<RenderNode> n2 = new ArrayList<RenderNode>();
++                findRenderNodes(j2, n2);
++                SpiderLog.log("yt-search-fix1 retry query=" + query
++                        + " sp=" + rp + " respLen=" + r2.length()
++                        + " nodes=" + n2.size());
++                if (!n2.isEmpty()) {
++                    resp = r2;
++                    jsonObj = j2;
++                    nodes = n2;
++                    break;
++                }
++            }
++        }
+ 
+         Set<String> seen = new HashSet<String>();
+         for (RenderNode item : nodes) {
+@@ -1025,6 +1074,8 @@ public final class YoutubeEngine {
+         }
+ 
+         cacheNextToken(jsonObj, cachePrefix + finalQuery + "_" + (page + 1));
++        SpiderLog.log("yt-search-fix1 result query=" + query
++                + " list=" + list.length());
+         return resultJson(page, page + 1, 9999, list);
+     }
+ 

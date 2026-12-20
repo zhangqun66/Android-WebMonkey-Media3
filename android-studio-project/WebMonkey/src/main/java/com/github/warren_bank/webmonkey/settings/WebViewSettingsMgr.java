@@ -131,14 +131,14 @@ public class WebViewSettingsMgr {
       updateRemoteDebugger();
       // 启动只清缓存，不清历史：clearHistory() 会把后退栈一起清掉，
       // 历史记录功能（BrowserHistory）也要靠浏览记录留着。
-      target.clearCache(true);
+      // browser-opt-fix1: 不再每次冷启动清 HTTP 缓存
     }
 
     WebSettings webSettings = target.getSettings();
     webSettings.setLoadWithOverviewMode(true);
     webSettings.setSupportZoom(true);
     webSettings.setBuiltInZoomControls(true);
-    webSettings.setDisplayZoomControls(true);
+    webSettings.setDisplayZoomControls(false); // browser-opt-fix1
     // 桌面版开着时用宽视口（页面按桌面宽度排版再整体缩放），
     // 关着跟以前一样不用宽视口。开关在 ⋮ 菜单，见 applyDesktopMode。
     webSettings.setUseWideViewPort(SettingsUtils.isDesktopMode(context));

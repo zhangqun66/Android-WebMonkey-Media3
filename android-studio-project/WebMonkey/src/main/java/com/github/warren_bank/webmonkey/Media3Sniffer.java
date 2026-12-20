@@ -120,12 +120,13 @@ public final class Media3Sniffer {
     if (cut < 0) cut = lower.indexOf('#');
     String path = (cut < 0) ? lower : lower.substring(0, cut);
 
-    // sniff-main-fix1: drop ad direct links from sniff list
-    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice|preview|trailer|sample|teaser)([./_-]|$).*")) return;
     boolean manifest = path.endsWith(".m3u8") || path.endsWith(".mpd");
     boolean file = path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mkv")
       || path.endsWith(".flv") || path.endsWith(".m4v") || path.endsWith(".mov");
     if (!manifest && !file) return;
+    // sniff-main-fix1: drop ad direct links from sniff list
+    // browser-opt-fix1: 先判扩展名再跑广告正则，热路径省力
+    if (path.matches(".*(^|[./_-])(ad|ads|advert|banner|promo|preroll|vast|doubleclick|googlesyndication|adservice|preview|trailer|sample|teaser)([./_-]|$).*")) return;
 
     long now = System.currentTimeMillis();
 

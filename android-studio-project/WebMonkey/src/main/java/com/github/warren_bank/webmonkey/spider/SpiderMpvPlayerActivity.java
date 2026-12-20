@@ -377,6 +377,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             "望庐山瀑布 · 李白", "日照香炉生紫烟，", "遥看瀑布挂前川。", "飞流直下三千尺，", "疑是银河落九天。"
     };
     private TextView tvTitle;
+    // player-title-fix1：视频下方常显片名行 + 集名次行（顶栏会随控制条自动隐藏，
+    // 且旧逻辑顶栏只显示集名，片名在播放页无处可见）。
+    private TextView tvFilmTitle;
+    private TextView tvFilmEp;
+    private String lastTitleLog = "";
     private TextView tvCur;
     private TextView tvTotal;
     private SeekBar seekBar;
@@ -4000,6 +4005,27 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         infoSection.setOrientation(LinearLayout.VERTICAL);
         infoSection.setPadding(0, dp(8), 0, 0);
 
+        // player-title-fix1：片名常显在详情区最上面（不随控制条隐藏、不遮画面），
+        // 集名次行；颜色走主题，深浅都可读；单行省略防长名撑版。
+        tvFilmTitle = new TextView(this);
+        tvFilmTitle.setTextSize(17);
+        tvFilmTitle.setTextColor(theme.text);
+        try {
+            tvFilmTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        } catch (Throwable ignored) {
+        }
+        tvFilmTitle.setSingleLine(true);
+        tvFilmTitle.setEllipsize(TextUtils.TruncateAt.END);
+        tvFilmTitle.setPadding(0, dp(8), 0, 0);
+        detailInner.addView(tvFilmTitle);
+        tvFilmEp = new TextView(this);
+        tvFilmEp.setTextSize(13);
+        tvFilmEp.setTextColor(theme.textSub);
+        tvFilmEp.setSingleLine(true);
+        tvFilmEp.setEllipsize(TextUtils.TruncateAt.END);
+        tvFilmEp.setPadding(0, dp(2), 0, 0);
+        detailInner.addView(tvFilmEp);
+
         // 第 11 期 fix8：顺序改成信息 → 线路 → 选集 → 简介。
         detailInner.addView(infoSection);
         detailInner.addView(makeDivider());
@@ -4012,6 +4038,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         renderEpsGrid();
         renderSrcRow();
         renderDescInfo();
+        updateTitle();
     }
 
     /** 分区标题：15sp 加粗，主题文字色。 */
@@ -8543,11 +8570,39 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         return tv;
     }
 
-    /** 顶部标题：有集名用集名，没有用片名。 */
+    /**
+     * player-title-fix1：片名必须常显。旧逻辑顶栏有集名就只显示集名
+     * （电影常是“正片/HD”，片名被顶掉），且顶栏随控制条 4 秒自动隐藏，
+     * 下方信息区又没有片名行——播放页等于没有电影名字。
+     * 现在：顶栏同行“片名 · 集名”；视频下方常显片名行 + 集名次行。
+     * 本页是影视播放页，片名来自详情页传的 title extra（vod_name），
+     * 与嗅探页（Media3PlayerActivity 自有标题）互不串。
+     */
     private void updateTitle() {
-        if (tvTitle == null) return;
-        String t = epName != null && epName.length() > 0 ? epName : title;
-        tvTitle.setText(t == null ? "" : t);
+        String film = title == null ? "" : title.trim();
+        String ep = epName == null ? "" : epName.trim();
+        boolean showEp = ep.length() > 0 && !ep.equals(film);
+        if (tvTitle != null) {
+            String t = film.length() > 0
+                    ? (showEp ? film + " · " + ep : film)
+                    : ep;
+            tvTitle.setText(t);
+        }
+        if (tvFilmTitle != null) {
+            tvFilmTitle.setText(film.length() > 0 ? film : ep);
+            tvFilmTitle.setVisibility(
+                    film.length() > 0 || ep.length() > 0 ? View.VISIBLE : View.GONE);
+        }
+        if (tvFilmEp != null) {
+            tvFilmEp.setText(showEp ? ep : "");
+            tvFilmEp.setVisibility(showEp && film.length() > 0 ? View.VISIBLE : View.GONE);
+        }
+        String logKey = film + "|" + ep;
+        if (!logKey.equals(lastTitleLog)) {
+            lastTitleLog = logKey;
+            SpiderLog.log("player-title-fix1 film=[" + film + "] ep=[" + ep
+                    + "] src=title-extra");
+        }
     }
 
     /** 播放/暂停图标跟着 paused 状态变；暂停时画面中央显示大 ▶，播起来就藏。 */

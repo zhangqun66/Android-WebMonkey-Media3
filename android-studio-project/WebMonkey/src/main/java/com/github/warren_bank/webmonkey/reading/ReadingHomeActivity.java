@@ -63,7 +63,7 @@ public class ReadingHomeActivity extends Activity {
         // 注意：root 不留边距，标签栏要沾满屏幕宽度（跟浏览器/影视一样）。
         // 以前 root 留了 16dp 边距，标签栏被包在里面，左右各缩 16dp，
         // 看起来像个背景框，不沾满屏幕。内容另外包一层 content 再留边距。
-        int pad = dp(this, ReadTheme.PAD_PAGE);
+        int pad = dp(this, 12); // shelf-ui-fix1 首页边距收紧
 
         // 顶部标签栏（浏览/影视/阅读），当前页是“阅读”。
         // fix41：背景用页面底 BG（#080808）不是卡片 CARD（#141416）。
@@ -89,15 +89,15 @@ public class ReadingHomeActivity extends Activity {
         searchBox.setBackgroundDrawable(ReadUi.inputBackground(this));
         ReadUi.cardShadow(searchBox, this);
         searchBox.setPadding(dp(this, 12), 0, dp(this, 4), 0);
-        searchBox.setMinimumHeight(dp(this, 48));
+        searchBox.setMinimumHeight(dp(this, 44));
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sbLp.setMargins(0, dp(this, ReadTheme.GAP_LARGE), 0, dp(this, ReadTheme.GAP_LARGE));
+        sbLp.setMargins(0, dp(this, 8), 0, dp(this, 8));
         searchBox.setLayoutParams(sbLp);
         etSearch = new EditText(this);
         etSearch.setHint("搜书名、作者…");
         etSearch.setTextColor(ReadTheme.TEXT);
         etSearch.setHintTextColor(ReadTheme.TEXT_SUB);
-        etSearch.setTextSize(ReadTheme.SIZE_BOOK);
+        etSearch.setTextSize(14);
         etSearch.setBackground(null);
         etSearch.setFocusable(true);
         etSearch.setFocusableInTouchMode(true);
@@ -162,7 +162,7 @@ public class ReadingHomeActivity extends Activity {
                 startActivity(new Intent(ReadingHomeActivity.this, ReadingExploreActivity.class));
             }
         });
-        Button btnTxt = ReadUi.secondaryButton(this, "导入 TXT/EPUB");
+        Button btnTxt = ReadUi.secondaryButton(this, "导入 TXT·EPUB");
         btnTxt.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -182,38 +182,50 @@ public class ReadingHomeActivity extends Activity {
                 }
             }
         });
-        LinearLayout.LayoutParams bpSearch = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bpSearch.setMargins(dp(this, 4), 0, dp(this, 4), 0);
+        // shelf-ui-fix1：四按钮等高 44dp、单行不换行；导入钮文字长，
+        // 字号降到 12sp 并多分一点宽度，TXT·EPUB 一行放得下。
+        Button[] homeBtns = new Button[]{btnSearch, btnSource, btnExplore, btnTxt};
+        for (int i = 0; i < homeBtns.length; i++) {
+            homeBtns[i].setSingleLine(true);
+            homeBtns[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
+            homeBtns[i].setPadding(dp(this, 2), 0, dp(this, 2), 0);
+            homeBtns[i].setMinHeight(dp(this, 44));
+            homeBtns[i].setTextSize(i == 3 ? 12 : 13);
+        }
+        LinearLayout.LayoutParams bpSearch = new LinearLayout.LayoutParams(0, dp(this, 44), 1f);
+        bpSearch.setMargins(dp(this, 3), 0, dp(this, 3), 0);
         btnSearch.setLayoutParams(bpSearch);
-        LinearLayout.LayoutParams bpSource = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bpSource.setMargins(dp(this, 4), 0, dp(this, 4), 0);
+        LinearLayout.LayoutParams bpSource = new LinearLayout.LayoutParams(0, dp(this, 44), 1f);
+        bpSource.setMargins(dp(this, 3), 0, dp(this, 3), 0);
         btnSource.setLayoutParams(bpSource);
-        LinearLayout.LayoutParams bpExplore = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bpExplore.setMargins(dp(this, 4), 0, dp(this, 4), 0);
+        LinearLayout.LayoutParams bpExplore = new LinearLayout.LayoutParams(0, dp(this, 44), 1f);
+        bpExplore.setMargins(dp(this, 3), 0, dp(this, 3), 0);
         btnExplore.setLayoutParams(bpExplore);
-        LinearLayout.LayoutParams bpTxt = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bpTxt.setMargins(dp(this, 4), 0, dp(this, 4), 0);
+        LinearLayout.LayoutParams bpTxt = new LinearLayout.LayoutParams(0, dp(this, 44), 1.45f);
+        bpTxt.setMargins(dp(this, 3), 0, dp(this, 3), 0);
         btnTxt.setLayoutParams(bpTxt);
         row.addView(btnSearch);
         row.addView(btnSource);
         row.addView(btnExplore);
         row.addView(btnTxt);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowLp.setMargins(0, 0, 0, dp(this, ReadTheme.GAP_LARGE));
+        rowLp.setMargins(0, 0, 0, dp(this, 8));
         row.setLayoutParams(rowLp);
         content.addView(row);
 
         // 空状态：书架空时显示，代替原来常驻的那行提示
         emptyView = ReadUi.emptyView(this, "书架还是空的",
-                "先点“书源”导入书源（Legado 格式 JSON），\n或点“导入 TXT/EPUB”加本地小说");
+                "先点“书源”导入书源（Legado 格式 JSON），\n或点“导入 TXT·EPUB”加本地小说");
         emptyView.setVisibility(View.GONE);
         content.addView(emptyView);
 
         listView = new ListView(this);
         adapter = new ReadBookAdapter(this, shelf);
         adapter.setShowProgress(true);
+        adapter.setCompact(true); // shelf-ui-fix1 书架卡片紧凑
         listView.setAdapter(adapter);
         ReadUi.styleCardList(listView, this);
+        listView.setDividerHeight(dp(this, 6));
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {

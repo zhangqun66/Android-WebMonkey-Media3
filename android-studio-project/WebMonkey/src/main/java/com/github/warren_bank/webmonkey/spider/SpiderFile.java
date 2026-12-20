@@ -278,24 +278,13 @@ public class SpiderFile extends Spider {
         v.put("vod_play_from", "本地文件");
         StringBuilder eps = new StringBuilder();
         if (isPlaylist(f)) {
-            // file-zx-fix1: m3u/txt 按分组出多线路
+            // file-yt2-fix1: 一条线路、全部频道作分集（原来每组一
+            // 线路，129 条线路每条 1 集，没法展开选集）
             Map<String, List<String[]>> groups =
                     parseContent(readTextFile(f), baseName(f.getName()));
-            int total = 0;
-            StringBuilder from = new StringBuilder();
             StringBuilder urls = new StringBuilder();
-            for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
-                if (from.length() > 0) { from.append("$$$"); urls.append("$$$"); }
-                from.append(epName(e.getKey()));
-                StringBuilder ge = new StringBuilder();
-                for (String[] ch : e.getValue()) {
-                    if (ge.length() > 0) ge.append('#');
-                    ge.append(epName(ch[0])).append('$').append(epUrl(ch[1]));
-                    total++;
-                }
-                urls.append(ge);
-            }
-            v.put("vod_play_from", from.length() > 0 ? from.toString() : "本地文件");
+            int total = appendChannels(urls, groups, -1);
+            v.put("vod_play_from", epName(baseName(f.getName())));
             v.put("vod_remarks", total + " 个频道");
             v.put("vod_content", f.getAbsolutePath());
             v.put("vod_play_url", urls.toString());
@@ -589,27 +578,23 @@ public class SpiderFile extends Spider {
                 ? entries.get(index).optString("name", "订阅") : "订阅";
         Map<String, List<String[]>> groups =
                 parseContent(zxContent(index), name);
-        StringBuilder from = new StringBuilder();
-        StringBuilder urls = new StringBuilder();
-        int total = 0, gi = 0;
-        for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
-            if (genreIdx >= 0 && gi != genreIdx) { gi++; continue; }
-            if (from.length() > 0) { from.append("$$$"); urls.append("$$$"); }
-            from.append(epName(e.getKey()));
-            StringBuilder ge = new StringBuilder();
-            for (String[] ch : e.getValue()) {
-                if (ge.length() > 0) ge.append('#');
-                ge.append(epName(ch[0])).append('$').append(epUrl(ch[1]));
-                total++;
+        // file-yt2-fix1: 一条线路（分组详情用组名，否则订阅名），
+        // 频道全作分集
+        String flag = name;
+        if (genreIdx >= 0) {
+            int gi = 0;
+            for (String g : groups.keySet()) {
+                if (gi == genreIdx) { flag = g; break; }
+                gi++;
             }
-            urls.append(ge);
-            gi++;
         }
+        StringBuilder urls = new StringBuilder();
+        int total = appendChannels(urls, groups, genreIdx);
         JSONObject v = new JSONObject();
         v.put("vod_id", id);
         v.put("vod_name", name);
         v.put("vod_pic", "");
-        v.put("vod_play_from", from.length() > 0 ? from.toString() : "订阅");
+        v.put("vod_play_from", epName(flag));
         v.put("vod_play_url", urls.toString());
         v.put("vod_remarks", total + " 个频道");
         v.put("vod_content", index >= 0 && index < entries.size()
@@ -618,6 +603,157 @@ public class SpiderFile extends Spider {
         JSONObject obj = new JSONObject(); obj.put("list", list);
         SpiderLog.log("file-zx-fix1 detail id=" + id + " channels=" + total);
         return obj.toString();
+    }
+
+
+    /**
+     * file-yt2-fix1: 把分组频道拼成一条线路的分集串。
+     * genreIdx>=0 只拼该组；多组时集名前加 [组名]。
+     * 油管播放列表链接尝试展开成里面的视频集。
+     */
+    private int appendChannels(StringBuilder urls,
+            Map<String, List<String[]>> groups, int genreIdx) {
+        int total = 0, gi = 0;
+        boolean multi = groups.size() > 1 && genreIdx < 0;
+        for (Map.Entry<String, List<String[]>> e : groups.entrySet()) {
+            if (genreIdx >= 0 && gi != genreIdx) { gi++; continue; }
+            for (String[] ch : e.getValue()) {
+                List<String[]> expanded = expandYoutubePlaylist(ch[1]);
+                if (expanded != null && !expanded.isEmpty()) {
+                    for (String[] ep : expanded) {
+                        if (urls.length() > 0) urls.append('#');
+                        urls.append(epName(ep[0])).append('$')
+                                .append(epUrl(ep[1]));
+                        total++;
+                    }
+                    continue;
+                }
+                if (urls.length() > 0) urls.append('#');
+                String nm = multi ? "[" + e.getKey() + "] " + ch[0] : ch[0];
+                urls.append(epName(nm)).append('$').append(epUrl(ch[1]));
+                total++;
+            }
+            gi++;
+        }
+        return total;
+    }
+
+    private static boolean isYoutubePlaylist(String url) {
+        return url != null && isYoutubeUrl(url)
+                && (url.contains("playlist?list=")
+                    || url.contains("/playlist/"));
+    }
+
+    private static String youtubeListId(String url) {
+        int i = url.indexOf("list=");
+        if (i >= 0) {
+            String rest = url.substring(i + 5);
+            int amp = rest.indexOf('&');
+            return amp >= 0 ? rest.substring(0, amp) : rest;
+        }
+        return "";
+    }
+
+    /**
+     * file-yt2-fix1: 油管播放列表转交油管源 detailContent 展开。
+     * 失败返回 null，保留原链接走 playerContent 兜底。
+     */
+    private List<String[]> expandYoutubePlaylist(String url) {
+        if (!isYoutubePlaylist(url)) return null;
+        try {
+            String listId = youtubeListId(url);
+            String[] tries = listId.length() > 0
+                    ? new String[]{url, listId} : new String[]{url};
+            for (Site site : youtubeSites()) {
+                for (String tryId : tries) {
+                    SpiderLog.log("file-yt2-fix1 playlist detail site="
+                            + site.getKey() + " id=" + tryId);
+                    String json = api.detailContent(site.getKey(), tryId);
+                    List<String[]> eps = parseDetailEpisodes(json);
+                    if (eps != null && !eps.isEmpty()) {
+                        SpiderLog.log("file-yt2-fix1 playlist expanded eps="
+                                + eps.size());
+                        return eps;
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            SpiderLog.log("file-yt2-fix1 playlist expand fail err=" + e);
+        }
+        return null;
+    }
+
+    private static List<String[]> parseDetailEpisodes(String json) {
+        try {
+            if (json == null || json.length() == 0) return null;
+            JSONArray list = new JSONObject(json).optJSONArray("list");
+            if (list == null || list.length() == 0) return null;
+            String playUrl = list.getJSONObject(0)
+                    .optString("vod_play_url", "");
+            if (playUrl.length() == 0) return null;
+            List<String[]> out = new ArrayList<String[]>();
+            for (String src : playUrl.split("\\$\\$\\$")) {
+                for (String ep : src.split("#")) {
+                    int d = ep.indexOf('$');
+                    if (d <= 0) continue;
+                    String nm = ep.substring(0, d).trim();
+                    String u = ep.substring(d + 1).trim();
+                    if (u.length() == 0) continue;
+                    if (!u.startsWith("http")) {
+                        // 油管源集地址可能是纯 videoId
+                        u = "https://www.youtube.com/watch?v=" + u;
+                    }
+                    out.add(new String[]{nm, u});
+                    if (out.size() >= 500) return out;
+                }
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * file-yt2-fix1: 线路里全部油管源，非「推流」的排前面
+     * （推流那个返回 127.0.0.1 本地服务地址，服务没起就 502）。
+     */
+    private List<Site> youtubeSites() {
+        List<Site> out = new ArrayList<Site>();
+        try {
+            if (api == null || api.getConfig() == null
+                    || api.getConfig().getSites() == null) return out;
+            for (Site site : api.getConfig().getSites()) {
+                if (site == null) continue;
+                String hay = ((site.getApi() == null ? "" : site.getApi())
+                        + " " + (site.getName() == null ? "" : site.getName())
+                        + " " + (site.getKey() == null ? "" : site.getKey()))
+                        .toLowerCase(Locale.US);
+                if (hay.contains("filespider")) continue;
+                if (hay.contains("\u6cb9\u7ba1") || hay.contains("youtube")) {
+                    out.add(site);
+                }
+            }
+        } catch (Throwable ignored) {}
+        // 推流类排最后
+        List<Site> sorted = new ArrayList<Site>();
+        for (Site site : out) {
+            String nm = site.getName() == null ? "" : site.getName();
+            if (!nm.contains("\u63a8\u6d41")) sorted.add(site);
+        }
+        for (Site site : out) {
+            String nm = site.getName() == null ? "" : site.getName();
+            if (nm.contains("\u63a8\u6d41")) sorted.add(site);
+        }
+        return sorted;
+    }
+
+    private static boolean isLocalhostUrl(String url) {
+        if (url == null) return false;
+        String low = url.toLowerCase(Locale.US);
+        return low.startsWith("http://127.0.0.1")
+                || low.startsWith("https://127.0.0.1")
+                || low.startsWith("http://localhost")
+                || low.startsWith("https://localhost");
     }
 
     @Override
@@ -689,53 +825,44 @@ public class SpiderFile extends Spider {
      */
     private String delegateYoutube(String url) {
         try {
-            if (api == null || api.getConfig() == null
-                    || api.getConfig().getSites() == null) {
-                SpiderLog.log("file-yt-fix1 no api/config");
-                return null;
-            }
-            Site ytSite = null;
-            for (Site site : api.getConfig().getSites()) {
-                if (site == null) continue;
-                String hay = ((site.getApi() == null ? "" : site.getApi())
-                        + " " + (site.getName() == null ? "" : site.getName())
-                        + " " + (site.getKey() == null ? "" : site.getKey()))
-                        .toLowerCase(Locale.US);
-                if (hay.contains("filespider")) continue;
-                if (hay.contains("\u6cb9\u7ba1") || hay.contains("youtube")) {
-                    ytSite = site;
-                    break;
-                }
-            }
-            if (ytSite == null) {
-                SpiderLog.log("file-yt-fix1 no youtube site in line");
+            List<Site> sites = youtubeSites();
+            if (sites.isEmpty()) {
+                SpiderLog.log("file-yt2-fix1 no youtube site in line");
                 return null;
             }
             String vid = youtubeVideoId(url);
             String[] tries = vid.length() > 0 && !vid.equals(url)
                     ? new String[]{url, vid} : new String[]{url};
-            for (String tryId : tries) {
-                SpiderLog.log("file-yt-fix1 delegate site=" + ytSite.getKey()
-                        + " id=" + tryId);
-                String json = api.playerContent(ytSite.getKey(), "",
-                        tryId, "[]", true);
-                if (json == null || json.length() == 0) continue;
-                try {
-                    JSONObject o = new JSONObject(json);
-                    String playUrl = o.optString("url", "");
-                    if (playUrl.length() > 0 && !isYoutubeUrl(playUrl)) {
-                        SpiderLog.log("file-yt-fix1 delegate ok site="
-                                + ytSite.getKey());
-                        return json;
+            for (Site ytSite : sites) {
+                for (String tryId : tries) {
+                    SpiderLog.log("file-yt2-fix1 delegate site="
+                            + ytSite.getKey() + " id=" + tryId);
+                    String json = api.playerContent(ytSite.getKey(), "",
+                            tryId, "[]", true);
+                    if (json == null || json.length() == 0) continue;
+                    try {
+                        JSONObject o = new JSONObject(json);
+                        String playUrl = o.optString("url", "");
+                        // file-yt2-fix1: 本地推流地址服务没起必 502，跳过
+                        if (isLocalhostUrl(playUrl)) {
+                            SpiderLog.log("file-yt2-fix1 skip localhost site="
+                                    + ytSite.getKey());
+                            continue;
+                        }
+                        if (playUrl.length() > 0 && !isYoutubeUrl(playUrl)) {
+                            SpiderLog.log("file-yt2-fix1 delegate ok site="
+                                    + ytSite.getKey());
+                            return json;
+                        }
+                    } catch (Throwable parseErr) {
+                        SpiderLog.log("file-yt2-fix1 delegate bad json err="
+                                + parseErr);
                     }
-                } catch (Throwable parseErr) {
-                    SpiderLog.log("file-yt-fix1 delegate bad json err="
-                            + parseErr);
                 }
             }
-            SpiderLog.log("file-yt-fix1 delegate empty site=" + ytSite.getKey());
+            SpiderLog.log("file-yt2-fix1 delegate empty all sites");
         } catch (Throwable e) {
-            SpiderLog.log("file-yt-fix1 delegate fail err=" + e);
+            SpiderLog.log("file-yt2-fix1 delegate fail err=" + e);
         }
         return null;
     }

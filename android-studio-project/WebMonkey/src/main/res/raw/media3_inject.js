@@ -698,6 +698,17 @@
       try { return !!(api.directPlay && api.directPlay()); }
       catch (e) { return false; }
     }
+    // auto-takeover-fix2: menu switch, live-read like directOn
+    // so toggling needs no page reload. On = an auto-playing
+    // main video is taken over too, through the same
+    // maybeDirect ready-wait/identity/dedupe path as a tap.
+    // Never launch straight from notify(): early notify can
+    // carry dur=0 before the stream is servable, and a second
+    // launch would follow from maybeDirect.
+    function autoOn() {
+      try { return !!(api.autoHandoff && api.autoHandoff()); }
+      catch (e) { return false; }
+    }
     // sniff-tap-identity-fix1: point A play B root cause: the
     // first stream seen after a tap was bound as the tapped
     // video, but TG preloads neighbouring posts, so a preload
@@ -728,7 +739,7 @@
     }
     function maybeDirect(payload, v) {
       try {
-        if (!directOn() || !payload || !payload.url) return false;
+        if ((!directOn() && !autoOn()) || !payload || !payload.url) return false;
         // sniff-intro-eps-fix3: improved notify for the pending
         // direct video must update the frozen first payload.
         if (st.directPending && st.directPending.payload
@@ -804,7 +815,7 @@
         var directTick = function () {
           st.directTimer = null;
           var pend = st.directPending;
-          if (!pend || !directOn()) { st.directPending = null; return; }
+          if (!pend || (!directOn() && !autoOn())) { st.directPending = null; return; }
           // sniff-tap-identity-fix1: user tapped another video
           // during the ready wait; the frozen pending payload is
           // the old video and fallback used to launch it because
@@ -2500,7 +2511,7 @@
       // blocked by isAdVideo below.
       if (isTg && st.tgIntent && (now() - st.tgIntent.at) < 120000
           && (st.tgUrl || /^blob:/i.test(v.currentSrc || v.src || ''))) _main = true;
-      if (!_main && !userWants() && !st.auto) return false;
+      if (!_main && !userWants() && !autoOn()) return false;
       var url = pick(v);
       if (!url) return false;
       // sniff-eps-flow-fix1: same old-doc block on handoff path.
@@ -2553,7 +2564,7 @@
       var prevN = st.notified[url];
       var improved = prevN && ((prevN.dur === 0 && payload.dur > 0)
         || (payload.desc || '').length > (prevN.descLen || 0) + 20);
-      if (prevN && !improved && (t - prevN.t) < 120000) { if (userWants()) return maybeDirect(payload, v); return false; }
+      if (prevN && !improved && (t - prevN.t) < 120000) { if (userWants() || (autoOn() && _main)) return maybeDirect(payload, v); return false; }
       st.notified[url] = { t: t, dur: payload.dur, descLen: (payload.desc || '').length };
       // sniff-main-fix1: hint only, web keeps playing; user opens
       // sniff list manually to play in media3.
@@ -2561,10 +2572,11 @@
       try { r = api.notify ? api.notify(JSON.stringify(payload)) : ''; } catch (e) { r = ''; }
       if (r === 'ok') {
         st.last = url; st.lastTs = t;
-        // sniff-direct-fix1: only a video the user just tapped
-        // (fresh gesture) launches directly; autoplay/poll
-        // discoveries stay hint-only even with the switch on.
-        if ((!prevN && userWants()) || improved) return maybeDirect(payload, v);
+        // sniff-direct-fix1: a video the user just tapped
+        // (fresh gesture) launches directly. auto-takeover-fix2:
+        // with the auto switch on, an auto-playing main video
+        // launches too; non-main discoveries stay hint-only.
+        if ((!prevN || improved) && (userWants() || directOn() || (autoOn() && _main))) return maybeDirect(payload, v);
       }
       return false;
     }

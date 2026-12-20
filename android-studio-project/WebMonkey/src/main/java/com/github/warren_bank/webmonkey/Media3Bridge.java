@@ -332,12 +332,6 @@ public final class Media3Bridge {
       }
       Media3Sniffer.noteCandidate(webView, url, o.optString("title", ""),
               o.optString("desc", ""), o.optString("source", ""), dur, o.optString("poster", ""));
-      // auto-takeover-fix1: 接管自动播放开着就直接进播放器，
-      // 不用再点嗅探列表；短预览上面已挡掉
-      if (autoHandoff() && enabled()) {
-        SpiderLog.log("auto-takeover-fix1 launch durMs=" + dur);
-        return play(json);
-      }
       long now = System.currentTimeMillis();
       if (now - lastNotifyTs > 8000L) {
         lastNotifyTs = now;

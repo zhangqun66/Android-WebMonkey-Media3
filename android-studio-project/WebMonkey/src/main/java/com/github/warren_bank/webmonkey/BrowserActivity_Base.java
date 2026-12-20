@@ -2099,10 +2099,14 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
               : "pref_sharedsecret".equals(key) ? "共享密钥"
               : "pref_ai_base_url_entry".equals(key) ? "AI地址"
               : "pref_ai_key_entry".equals(key) ? "AI Key"
-              : "pref_ai_model_entry".equals(key) ? "AI模型" : key;
+              : "pref_ai_model_entry".equals(key) ? "AI模型"
+              : "pref_file_play_dir".equals(key) ? "文件播放目录" : key;
       final android.widget.EditText input = new android.widget.EditText(this);
       input.setSingleLine(true);
-      input.setText(store.getString(storeKey, ""));
+      // file-play-fix1: 文件播放目录预填当前值/默认值，不用从头打。
+      input.setText(store.getString(storeKey,
+              "pref_file_play_dir".equals(key)
+                      ? "/storage/emulated/0/Movies" : ""));
       new android.app.AlertDialog.Builder(this)
               .setTitle(editTitle)
               .setView(input)
@@ -2138,6 +2142,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     if (id == R.id.menu_pref_secret) return "pref_sharedsecret";
     if (id == R.id.menu_pref_debugger) return "pref_enableremotedebugger";
     if (id == R.id.menu_pref_reading) return "pref_reading_open";
+    if (id == R.id.menu_pref_file_dir) return "pref_file_play_dir";
     return null;
   }
 

@@ -147,6 +147,17 @@ public class SiteApi {
             }
             spider = null;
         }
+        if ("csp_FileSpider".equals(site.getApi())) {
+            // file-play-fix1: 内置文件播放，不进 jar；ext 是目录，
+            // 目录改了靠上面 ext 变化检查重建实例。
+            SpiderFile file = new SpiderFile();
+            file.setApi(this);
+            file.init(appContext, site.getExt());
+            spiders.put(site.getKey(), file);
+            spiderExts.put(site.getKey(), site.getExt() == null ? "" : site.getExt());
+            SpiderLog.log("file-play-fix1 spider create dir=" + site.getExt());
+            return file;
+        }
         if (site.getType() == Site.TYPE_CMS) {
             // 第 11 期 fix4：SpiderCms 构造改成 (key, api, ext)，和原版
             // CmsExternalSpider(key) + initConfig(siteObj) 对上；key 只用来

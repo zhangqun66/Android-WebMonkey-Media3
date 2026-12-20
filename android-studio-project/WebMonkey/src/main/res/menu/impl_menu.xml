@@ -16,6 +16,7 @@
             <item android:id="@+id/menu_pref_ai_url" android:title="AI地址" />
             <item android:id="@+id/menu_pref_ai_key" android:title="AI Key" />
             <item android:id="@+id/menu_pref_ai_model" android:title="AI模型" />
+            <item android:id="@+id/menu_pref_file_dir" android:title="文件播放目录" />
         </menu>
     </item>
     <item android:id="@+id/menu_group_browser" android:title="浏览器">

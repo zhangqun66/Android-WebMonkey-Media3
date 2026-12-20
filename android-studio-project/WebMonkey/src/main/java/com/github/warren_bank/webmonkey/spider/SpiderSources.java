@@ -2,6 +2,7 @@ package com.github.warren_bank.webmonkey.spider;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.preference.PreferenceManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -49,6 +50,29 @@ public class SpiderSources {
     public static final String PY_DIR = "/storage/emulated/0/lz/py/sy/";
     public static final String JS_DIR = "/storage/emulated/0/lz/js/";
     public static final String CJ_FILE = "/storage/emulated/0/lz/cj.json";
+
+    /** file-play-fix1: 内置文件播放源（SpiderFile），目录在影视设置改。 */
+    public static final String FILE_KEY = "wm_file";
+    public static final String PREF_FILE_DIR = "pref_file_play_dir";
+    // findDynamicSite 没有 Context，记住 scanGroups 最近读到的目录。
+    private static volatile String lastFileDir = SpiderFile.DEFAULT_DIR;
+
+    /** 现拼文件播放源：目录每次读默认偏好，改完设置不用重启就生效。 */
+    public static Site fileSite(Context ctx) {
+        String dir = SpiderFile.DEFAULT_DIR;
+        try {
+            if (ctx != null) {
+                String v = PreferenceManager.getDefaultSharedPreferences(ctx)
+                        .getString(PREF_FILE_DIR, "");
+                if (v != null && v.trim().length() > 0) dir = v.trim();
+            } else {
+                dir = lastFileDir;
+            }
+        } catch (Throwable ignored) {
+        }
+        lastFileDir = dir;
+        return new Site(FILE_KEY, "文件播放", 3, "csp_FileSpider", dir);
+    }
 
     public static final String PREF_LAST_TYPE = "last_source_type";
     public static final String PREF_LAST_KEY = "last_source_key";
@@ -106,6 +130,12 @@ public class SpiderSources {
                 String name = site.getName() == null ? site.getKey() : site.getName();
                 host.add(new Source(TYPE_HOST, site.getKey(), name, site, null));
             }
+        }
+        // file-play-fix1: 文件播放源挂宿主组最前面，现拼现读目录偏好。
+        try {
+            Site fileSite = fileSite(ctx);
+            host.add(0, new Source(TYPE_HOST, FILE_KEY, "文件播放", fileSite, null));
+        } catch (Throwable ignored) {
         }
         groups.add(new Group(TYPE_HOST, "宿主", host));
 
@@ -374,6 +404,8 @@ public class SpiderSources {
      * key 为 null 或三组里都没有时返回 null。 */
     public static Site findDynamicSite(String key) {
         if (key == null) return null;
+        // file-play-fix1: 文件播放源不在配置/缓存里，按 key 现拼。
+        if (FILE_KEY.equals(key)) return fileSite(null);
         try {
             ensureDynamicScanned();
             Site s = findInCached(cachedPy, key);

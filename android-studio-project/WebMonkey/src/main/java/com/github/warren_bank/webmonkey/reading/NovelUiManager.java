@@ -27,6 +27,7 @@ import android.text.style.AbsoluteSizeSpan;
 import android.text.style.AlignmentSpan;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.ImageSpan;
 import android.view.ActionMode;
 import android.view.GestureDetector;
 import android.util.Log;
@@ -78,6 +79,8 @@ public class NovelUiManager {
     private Spannable readerSpannable;
     // 朗读段在显示文本里的字符区间，与 ttsSegments 一一对应（renderText 时算）。
     private List<int[]> segmentRanges = new ArrayList<>();
+    // EPUB 内嵌图在显示文本里的区间 [start, end, 相对路径]，点图看大图用。
+    private List<Object[]> epubImageRanges = new ArrayList<>();
     private Object currentHighlightSpan;
     private Object currentHighlightTextSpan;
     private PopupWindow translatePopup;
@@ -876,7 +879,8 @@ public class NovelUiManager {
                     // 谷歌翻译支持将多段文本用换行符拼接后一次性翻译，且译文也会保留换行结构
                     StringBuilder sbText = new StringBuilder();
                     for(int j = 0; j < chunk.size(); j++) {
-                        sbText.append(chunk.get(j));
+                        // EPUB 图片标记不送翻译，占位保段数对齐，渲染时跳过。
+                        sbText.append(ReadLocalEpub.isImageMarker(chunk.get(j)) ? "[图片]" : chunk.get(j));
                         if(j < chunk.size() - 1) sbText.append("\n");
                     }
 
@@ -962,7 +966,31 @@ public class NovelUiManager {
         sb.setSpan(new AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), titleStart, titleStart + title.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         sb.setSpan(new ForegroundColorSpan(0xFF888888), titleStart, titleStart + title.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         sb.setSpan(new AbsoluteSizeSpan(Math.round(fontSize * 1.1f), true), titleStart, titleStart + title.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        epubImageRanges.clear();
+        int epubImagesShown = 0;
         for (int i = 0; i < currentSegments.size(); i++) {
+            if (ReadLocalEpub.isImageMarker(currentSegments.get(i))) {
+                // EPUB 图片：独占一段按正文宽缩放内嵌，不缩进、不进朗读区间。
+                String rel = ReadLocalEpub.markerPath(currentSegments.get(i));
+                Bitmap bm = decodeEpubImage(rel, false);
+                if (bm != null) {
+                    int imgStart = sb.length();
+                    sb.append("\uFFFC");
+                    BitmapDrawable drawable = new BitmapDrawable(readerText.getResources(), bm);
+                    drawable.setBounds(0, 0, bm.getWidth(), bm.getHeight());
+                    sb.setSpan(new ImageSpan(drawable, ImageSpan.ALIGN_BASELINE),
+                            imgStart, imgStart + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    sb.setSpan(new AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER),
+                            imgStart, imgStart + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    epubImageRanges.add(new Object[]{imgStart, imgStart + 1, rel});
+                    epubImagesShown++;
+                } else {
+                    sb.append("[图片]");
+                }
+                sb.append("\n");
+                for (int k = 0; k < paragraphSpacing; k++) sb.append("\n");
+                continue;
+            }
             for (int k = 0; k < indentChars; k++) sb.append((char) 0x3000);
             int textStart = sb.length();
             sb.append(currentSegments.get(i));
@@ -986,6 +1014,9 @@ public class NovelUiManager {
         // 那份（用 Spannable 接口接）；用 Builder 类型 instanceof 判定会
         // 失败退回 sb 原件，高亮加在原件上永远不上屏（fix2 栽在这里，
         // 日志 highlight range 都对、就是看不见）。
+        if (epubImagesShown > 0) {
+            SpiderLog.log("epub-fix1 render images=" + epubImagesShown + " ranges=" + epubImageRanges.size());
+        }
         readerText.setText(sb, TextView.BufferType.SPANNABLE);
         CharSequence shown = readerText.getText();
         readerSpannable = (shown instanceof Spannable) ? (Spannable) shown : sb;
@@ -1224,7 +1255,10 @@ public class NovelUiManager {
                 }
             }
         }
+        int epubImages = 0;
         for (String seg : currentSegments) {
+            // EPUB 图片标记只显示不朗读，跳过保 ttsSegments 与 segmentRanges 对齐。
+            if (ReadLocalEpub.isImageMarker(seg)) { epubImages++; continue; }
             // 朗读段再按句细分到约 280 字（显示段已约 240 时即整段）。
             for (int[] off : splitTtsOffsets(seg)) {
                 ttsSegments.add(seg.substring(off[0], off[1]));
@@ -1233,7 +1267,7 @@ public class NovelUiManager {
         currentSegmentIndex = 0;
         SpiderLog.log("content-para-fix5 segments rawLines=" + rawLines
                 + " maxLine=" + maxLine + " display=" + currentSegments.size()
-                + " tts=" + ttsSegments.size());
+                + " tts=" + ttsSegments.size() + " epubImages=" + epubImages);
     }
 
     /**
@@ -1448,8 +1482,90 @@ public class NovelUiManager {
 
     /** 点按分区（和原来 WebView 版一样）：中间呼出/隐藏菜单，上部/左部上一页，
      *  下部/右部下一页。用屏幕绝对坐标算位置，两个视图共用。 */
+    /** EPUB 图片解码：正文内按可用宽缩放（大图降采样），看大图时上限放宽。 */
+    private Bitmap decodeEpubImage(String rel, boolean big) {
+        try {
+            File f = new File(new File(mContext.getFilesDir(), "reading"), rel);
+            if (!f.exists()) {
+                SpiderLog.log("epub-fix1 image missing rel=" + rel);
+                return null;
+            }
+            int targetW;
+            if (big) {
+                targetW = mContext.getResources().getDisplayMetrics().widthPixels;
+            } else {
+                targetW = readerText != null && readerText.getWidth() > 0
+                        ? readerText.getWidth() - readerText.getPaddingLeft() - readerText.getPaddingRight()
+                        : mContext.getResources().getDisplayMetrics().widthPixels - dpToPx(mContext, 40);
+            }
+            if (targetW <= 0) targetW = 800;
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getAbsolutePath(), bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int sample = 1;
+            while (bounds.outWidth / sample > targetW * 2) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bm = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            if (bm == null) return null;
+            if (bm.getWidth() > targetW) {
+                int targetH = Math.max(1, (int) ((long) bm.getHeight() * targetW / bm.getWidth()));
+                Bitmap scaled = Bitmap.createScaledBitmap(bm, targetW, targetH, true);
+                if (scaled != bm) bm.recycle();
+                bm = scaled;
+            }
+            return bm;
+        } catch (Throwable t) {
+            SpiderLog.log("epub-fix1 image decode fail rel=" + rel + " err=" + t);
+            return null;
+        }
+    }
+
+    /** 点图看大图：全屏宽显示，点一下关闭。 */
+    private void showEpubImage(String rel) {
+        Activity act = getActivity();
+        if (act == null) return;
+        Bitmap bm = decodeEpubImage(rel, true);
+        if (bm == null) {
+            Toast.makeText(mContext, "图片打不开", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ImageView iv = new ImageView(act);
+        iv.setImageBitmap(bm);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setAdjustViewBounds(true);
+        final AlertDialog dialog = new AlertDialog.Builder(act).setView(iv).create();
+        iv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        dialog.show();
+        SpiderLog.log("epub-fix1 image big rel=" + rel + " w=" + bm.getWidth() + " h=" + bm.getHeight());
+    }
+
     private void handleTap(MotionEvent e) {
         if (readerScroll == null) return;
+        // 点在 EPUB 内嵌图上先看大图，不触发翻页/菜单分区。
+        if (!epubImageRanges.isEmpty() && readerText != null && readerText.getLayout() != null) {
+            int[] tloc = new int[2];
+            readerText.getLocationOnScreen(tloc);
+            float tx = e.getRawX() - tloc[0] - readerText.getPaddingLeft();
+            float ty = e.getRawY() - tloc[1] - readerText.getPaddingTop();
+            Layout layout = readerText.getLayout();
+            int line = layout.getLineForVertical((int) ty);
+            int offset = layout.getOffsetForHorizontal(line, tx);
+            for (int i = 0; i < epubImageRanges.size(); i++) {
+                Object[] range = epubImageRanges.get(i);
+                if (offset >= (Integer) range[0] && offset <= (Integer) range[1]) {
+                    clearTextSelection();
+                    showEpubImage((String) range[2]);
+                    return;
+                }
+            }
+        }
         clearTextSelection(); // 点按清掉选词，和原来 WebView 版一样
         int[] loc = new int[2];
         readerScroll.getLocationOnScreen(loc);

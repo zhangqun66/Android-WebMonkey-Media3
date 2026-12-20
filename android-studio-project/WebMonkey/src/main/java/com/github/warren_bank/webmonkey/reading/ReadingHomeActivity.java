@@ -30,8 +30,9 @@ import java.util.List;
  * ReadingHomeActivity：轻量阅读模块的书架首页，菜单「阅读」进这里。
  * 布局全部代码建，不加 layout xml，和 Spider 的做法一致。
  * 功能：书架列表（点一本继续读）、搜索框（多书源并行搜，结果进搜索页）、
- * 书源管理、导入本地 TXT（按“第X章”分章，存到书架）。
- * 本地 TXT 不走 SAF，用 ACTION_GET_CONTENT 选文件，读完就存在
+ * 书源管理、导入本地 TXT/EPUB（TXT 按“第X章”分章，EPUB 按 spine 顺序
+ * 解析、图片解包内嵌显示，存到书架）。
+ * 本地书不走 SAF，用 ACTION_GET_CONTENT 选文件，读完就存在
  * getFilesDir()/reading/ 下，书架里记文件名。
  *
  * 外观走 ReadTheme 浅色暖纸主题：暖纸底、卡片书行、主次按钮、空状态。
@@ -161,16 +162,21 @@ public class ReadingHomeActivity extends Activity {
                 startActivity(new Intent(ReadingHomeActivity.this, ReadingExploreActivity.class));
             }
         });
-        Button btnTxt = ReadUi.secondaryButton(this, "导入 TXT");
+        Button btnTxt = ReadUi.secondaryButton(this, "导入 TXT/EPUB");
         btnTxt.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 Intent in = new Intent(Intent.ACTION_GET_CONTENT);
-                in.setType("text/*");
+                // epub 的 MIME 各文件管理器标得不一致（epub+zip/octet-stream/空），
+                // 只放 text/* 时 epub 根本选不到；放开 */*，导入时按扩展名和
+                // 文件头魔数判类型，选错文件会明确报导入失败。
+                in.setType("*/*");
+                in.putExtra(Intent.EXTRA_MIME_TYPES,
+                        new String[]{"text/plain", "application/epub+zip", "application/octet-stream"});
                 in.addCategory(Intent.CATEGORY_OPENABLE);
                 in.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 try {
-                    startActivityForResult(Intent.createChooser(in, "选择 TXT 小说（可多选）"), REQ_TXT);
+                    startActivityForResult(Intent.createChooser(in, "选择 TXT/EPUB 小说（可多选）"), REQ_TXT);
                 } catch (Throwable t) {
                     Toast.makeText(ReadingHomeActivity.this, "没有可用的文件选择器", Toast.LENGTH_SHORT).show();
                 }
@@ -199,7 +205,7 @@ public class ReadingHomeActivity extends Activity {
 
         // 空状态：书架空时显示，代替原来常驻的那行提示
         emptyView = ReadUi.emptyView(this, "书架还是空的",
-                "先点“书源”导入书源（Legado 格式 JSON），\n或点“导入 TXT”加本地小说");
+                "先点“书源”导入书源（Legado 格式 JSON），\n或点“导入 TXT/EPUB”加本地小说");
         emptyView.setVisibility(View.GONE);
         content.addView(emptyView);
 
@@ -221,7 +227,9 @@ public class ReadingHomeActivity extends Activity {
             public boolean onItemLongClick(AdapterView<?> parent, View view, final int position, long id) {
                 if (position < 0 || position >= shelf.size()) return true;
                 final ReadBook book = shelf.get(position);
-                final String[] items = book.local
+                // EPUB 章节是 spine 顺序定的，重新分章只对 TXT 有意义。
+                final boolean canResplit = book.local && !ReadLocalEpub.isEpubBook(book);
+                final String[] items = canResplit
                         ? new String[]{"继续阅读", "查看目录", "重新分章", "从书架移除"}
                         : new String[]{"继续阅读", "查看目录", "从书架移除"};
                 ReadUi.showItemDialog(ReadingHomeActivity.this, book.name, items, new DialogInterface.OnClickListener() {
@@ -233,7 +241,7 @@ public class ReadingHomeActivity extends Activity {
                             Intent in = new Intent(ReadingHomeActivity.this, ReadingDetailActivity.class);
                             ReadBookHolder.putIntent(in, book, 0);
                             startActivity(in);
-                        } else if (book.local && which == 2) {
+                        } else if (canResplit && which == 2) {
                             resplitBook(book);
                         } else {
                             ReadStore.removeFromShelf(ReadingHomeActivity.this, book.bookUrl);
@@ -329,9 +337,9 @@ public class ReadingHomeActivity extends Activity {
             uris.add(data.getData());
         }
         if (uris.isEmpty()) return;
-        SpiderLog.log("native reading import txt start count=" + uris.size());
-        Toast.makeText(this, "正在导入 " + uris.size() + " 个 TXT，请稍等…", Toast.LENGTH_SHORT).show();
-        // 大 TXT 不能在主线程读 + 分章，会 ANR 闪退重启；放后台线程做。多个文件放一个线程里顺序导。
+        SpiderLog.log("epub-fix1 import start count=" + uris.size());
+        Toast.makeText(this, "正在导入 " + uris.size() + " 本本地书，请稍等…", Toast.LENGTH_SHORT).show();
+        // 大文件不能在主线程读 + 解析，会 ANR 闪退重启；放后台线程做。多个文件放一个线程里顺序导。
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -341,39 +349,56 @@ public class ReadingHomeActivity extends Activity {
                 for (int i = 0; i < uris.size(); i++) {
                     android.net.Uri uri = uris.get(i);
                     try {
-                        InputStream in = getContentResolver().openInputStream(uri);
-                        ByteArrayOutputStream out = new ByteArrayOutputStream();
-                        byte[] buf = new byte[8192];
-                        int n;
-                        long total = 0;
-                        while ((n = in.read(buf)) != -1) {
-                            out.write(buf, 0, n);
-                            total += n;
+                        String displayName = queryDisplayName(uri);
+                        String lower = displayName.toLowerCase();
+                        InputStream raw = getContentResolver().openInputStream(uri);
+                        if (raw == null) throw new Exception("打不开文件");
+                        // 按扩展名 + 文件头魔数判类型：epub 是 zip（PK\\x03\\x04），
+                        // 改了扩展名也能认；txt 走原链不变。
+                        java.io.PushbackInputStream in = new java.io.PushbackInputStream(raw, 4);
+                        byte[] magic = new byte[4];
+                        int magicLen = 0;
+                        while (magicLen < 4) {
+                            int n = in.read(magic, magicLen, 4 - magicLen);
+                            if (n < 0) break;
+                            magicLen += n;
                         }
-                        in.close();
-                        SpiderLog.log("native reading import txt read bytes=" + total);
-                        String text = new String(out.toByteArray(), "UTF-8");
-                        String name = "本地小说";
-                        String path = uri.getLastPathSegment();
-                        if (path != null && path.length() > 0) {
-                            int slash = path.lastIndexOf('/');
-                            name = slash >= 0 ? path.substring(slash + 1) : path;
-                            if (name.endsWith(".txt")) name = name.substring(0, name.length() - 4);
-                            try { name = java.net.URLDecoder.decode(name, "UTF-8"); } catch (Throwable ignored) {}
+                        if (magicLen > 0) in.unread(magic, 0, magicLen);
+                        boolean isZip = magicLen == 4 && magic[0] == 'P' && magic[1] == 'K'
+                                && magic[2] == 3 && magic[3] == 4;
+                        ReadBook book;
+                        if (lower.endsWith(".epub") || isZip) {
+                            String name = stripExt(displayName);
+                            book = ReadLocalEpub.importEpub(ReadingHomeActivity.this, name, in);
+                            in.close();
+                        } else {
+                            ByteArrayOutputStream out = new ByteArrayOutputStream();
+                            byte[] buf = new byte[8192];
+                            int n;
+                            long total = 0;
+                            while ((n = in.read(buf)) != -1) {
+                                out.write(buf, 0, n);
+                                total += n;
+                                if (total > 100L * 1024 * 1024) throw new Exception("TXT 文件过大");
+                            }
+                            in.close();
+                            SpiderLog.log("native reading import txt read bytes=" + total);
+                            String text = new String(out.toByteArray(), "UTF-8");
+                            book = ReadLocalTxt.importText(ReadingHomeActivity.this, stripExt(displayName), text);
                         }
-                        ReadBook book = ReadLocalTxt.importText(ReadingHomeActivity.this, name, text);
                         if (book == null) {
-                            SpiderLog.log("native reading import txt fail empty text uri=" + uri);
+                            SpiderLog.log("epub-fix1 import fail empty uri=" + uri + " name=" + displayName);
                             fail++;
                             continue;
                         }
                         ReadStore.addToShelf(ReadingHomeActivity.this, book);
-                        SpiderLog.log("native reading import txt ok name=" + book.name + " chapters=" + book.chapters.size());
+                        SpiderLog.log("epub-fix1 import ok name=" + book.name + " chapters=" + book.chapters.size()
+                                + " local=" + book.local + " cover=" + (book.coverUrl != null && book.coverUrl.length() > 0));
                         ok++;
                         if (names.length() > 0) names.append("、");
                         names.append(book.name);
                     } catch (Throwable t) {
-                        SpiderLog.log("native reading import txt fail uri=" + uri + " err=" + t);
+                        SpiderLog.log("epub-fix1 import fail uri=" + uri + " err=" + t);
                         fail++;
                     }
                 }
@@ -394,6 +419,36 @@ public class ReadingHomeActivity extends Activity {
                     }
                 });
             }
-        }).start();
+                }).start();
+    }
+
+    /** 文件显示名：优先 OpenableColumns，拿不到退回 uri 末段。 */
+    private String queryDisplayName(android.net.Uri uri) {
+        String name = null;
+        android.database.Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+        } catch (Throwable ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        if (name == null || name.length() == 0) {
+            String path = uri.getLastPathSegment();
+            if (path != null && path.length() > 0) {
+                int slash = path.lastIndexOf('/');
+                name = slash >= 0 ? path.substring(slash + 1) : path;
+                try { name = java.net.URLDecoder.decode(name, "UTF-8"); } catch (Throwable ignored) {}
+            }
+        }
+        return name == null || name.length() == 0 ? "本地小说" : name;
+    }
+
+    private static String stripExt(String name) {
+        String lower = name.toLowerCase();
+        if (lower.endsWith(".epub")) return name.substring(0, name.length() - 5);
+        if (lower.endsWith(".txt")) return name.substring(0, name.length() - 4);
+        return name;
     }
 }

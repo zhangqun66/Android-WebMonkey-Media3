@@ -44,6 +44,12 @@ public class ReadLocalTxt {
     /** 已在书架里的旧书重新分章：不用删了重导，直接读存着的文件按新规则重切目录。 */
     public static java.util.List<ReadBook.ReadChapter> resplit(Context ctx, ReadBook book) throws Exception {
         if (book == null || book.bookUrl == null || !book.bookUrl.startsWith("local:")) return null;
+        // EPUB 章节按 spine 顺序定的，按标题重切会把目录切乱；原样返回现有章节。
+        if (ReadLocalEpub.isEpubBook(book)) {
+            com.github.warren_bank.webmonkey.spider.SpiderLog.log("epub-fix1 resplit skip epub book=" + book.name
+                    + " chapters=" + (book.chapters == null ? 0 : book.chapters.size()));
+            return book.chapters;
+        }
         String fileName = book.bookUrl.substring("local:".length());
         int hash = fileName.indexOf('#');
         if (hash >= 0) fileName = fileName.substring(0, hash);

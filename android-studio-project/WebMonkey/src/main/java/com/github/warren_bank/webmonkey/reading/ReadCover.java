@@ -57,6 +57,22 @@ public class ReadCover {
     }
 
     private static Bitmap download(String urlSpec) {
+        // 本地书封面（EPUB 解包的 file:// 路径）直接读文件，降采样防大图爆内存。
+        if (urlSpec.startsWith("file://") || urlSpec.startsWith("/")) {
+            try {
+                String path = urlSpec.startsWith("file://") ? urlSpec.substring(7) : urlSpec;
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(path, bounds);
+                int sample = 1;
+                while (bounds.outWidth / sample > 400 || bounds.outHeight / sample > 560) sample *= 2;
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                return BitmapFactory.decodeFile(path, opts);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
         HttpURLConnection c = null;
         InputStream in = null;
         try {

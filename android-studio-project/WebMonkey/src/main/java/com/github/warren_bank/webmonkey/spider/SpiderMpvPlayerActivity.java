@@ -4871,6 +4871,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * （INVISIBLE），不闪退、不弹错；音频继续正常播。
      */
     private void showCover() {
+        // music-bg-fix1: 音乐只用动态渐变背景，不再显示封面图。
+        hideCover();
+        if (true) return;
         if (ivCover == null) return;
         if (posterUrl == null || posterUrl.length() == 0) return;
         // fix57：上集可能是 showCoverTop() 留下的半区尺寸，切集时先恢复全屏尺寸。
@@ -4888,6 +4891,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * 只改尺寸和位置）；没图时 loadInto 自己把图藏起来。
      */
     private void showCoverTop() {
+        // music-bg-fix1: 同 showCover，歌词上方也不放封面图。
+        hideCover();
+        if (true) return;
         if (ivCover == null) return;
         if (posterUrl == null || posterUrl.length() == 0) return;
         int boxH = videoBoxHeight();
@@ -5765,6 +5771,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * 拿不到就继续用渐变，绝不因为一张图失败就黑掉。只在浮层显示时调。
      */
     private void maybeSetBgCover() {
+        // music-bg-fix1: 不再拿封面模糊铺满，清掉旧图只留动态渐变。
+        if (lyricsBg != null && lyricsBg.getCoverBitmap() != null) {
+            lyricsBg.setCoverBitmap(null);
+        }
+        if (true) return;
         if (lyricsBg == null || lyricsBg.getCoverBitmap() != null) return;
         if (posterUrl == null || posterUrl.length() == 0) return;
         Bitmap src = null;
@@ -5786,6 +5797,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
      * 回 UI 线程换上；中途换集了就把旧图丢掉。
      */
     private void fetchRandomBg() {
+        // music-bg-fix1: 不再拉 picsum 随机图，动态渐变+意境粒子就是背景。
+        SpiderLog.log("music-bg-fix1 gradient only, no cover/random image");
+        if (lyricsBg != null && lyricsBg.getCoverBitmap() != null) {
+            lyricsBg.setCoverBitmap(null);
+        }
+        if (true) return;
         if (lyricsBg == null) return;
         final String epKey = (epUrl != null && epUrl.length() > 0) ? epUrl
                 : (currentPlayUrl != null ? currentPlayUrl : "");
@@ -6602,33 +6619,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             int w = getWidth();
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
-            // 有封面时先铺满（CENTER_CROP），再压一层深色渐变（半透明，封面隐约透出）；
-            // 没封面时渐变不透明，就是纯深色底。换图时新图 800ms 从透明淡入。
-            coverPaint.setAlpha(255);
-            boolean hasCover = false;
-            if (coverBitmap != null && !coverBitmap.isRecycled()) {
-                drawCoverCenterCrop(canvas, coverBitmap, w, h);
-                hasCover = true;
-            }
-            if (nextCoverBitmap != null && !nextCoverBitmap.isRecycled()) {
-                float progress = (SystemClock.uptimeMillis() - coverFadeStartMs) / (float) COVER_FADE_MS;
-                if (progress >= 1f) {
-                    try { coverBitmap.recycle(); } catch (Throwable ignored) {}
-                    coverBitmap = nextCoverBitmap;
-                    nextCoverBitmap = null;
-                    coverFadeStartMs = 0;
-                    coverPaint.setAlpha(255);
-                    drawCoverCenterCrop(canvas, coverBitmap, w, h);
-                    hasCover = true;
-                } else {
-                    if (progress < 0f) progress = 0f;
-                    coverPaint.setAlpha((int) (progress * 255));
-                    drawCoverCenterCrop(canvas, nextCoverBitmap, w, h);
-                    coverPaint.setAlpha(255);
-                    hasCover = true;
-                }
-            }
-            gradPaint.setAlpha(hasCover ? 200 : 255);
+            // music-bg-fix1: 只画动态渐变（不透明）+光斑/意境粒子，
+            // 封面/随机图一律不画，哪怕还有旧 bitmap 没清掉。
+            gradPaint.setAlpha(255);
             canvas.drawRect(0, 0, w, h, gradPaint);
             float t = (SystemClock.uptimeMillis() - startMs) / 1000f;
             for (int i = 0; i < SPOT_COUNT; i++) {

@@ -1,0 +1,217 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayerPayloadHolder.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayerPayloadHolder.java
+new file mode 100644
+index 0000000..100cceb
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayerPayloadHolder.java
+@@ -0,0 +1,75 @@
++package com.github.warren_bank.webmonkey.spider;
++
++import java.util.ArrayList;
++
++/** parcel-fix1: 大分集/线路数据不进 Intent（TransactionTooLargeException，
++ * Binder 事务上限约 1MB，文件播放大合集 detail 可达数百 KB、集名又长，
++ * eps+sources 重复序列化直接超限崩溃）。改静态内存 holder 交接：
++ * 发送方 set() 拿 token 只把 token 放 Intent，播放页 take(token) 取走并清空。
++ * 进程被杀重建时 holder 为空，播放页回落到 Intent 里的 epUrl 单集播放。 */
++public final class PlayerPayloadHolder {
++
++    public static final class Payload {
++        public final ArrayList<SpiderHelper.Episode> eps;
++        public final ArrayList<SpiderHelper.Source> sources;
++        Payload(ArrayList<SpiderHelper.Episode> eps,
++                ArrayList<SpiderHelper.Source> sources) {
++            this.eps = eps;
++            this.sources = sources;
++        }
++    }
++
++    private static volatile Payload pending;
++    private static volatile long pendingToken;
++    private static long nextToken = 1;
++
++    private PlayerPayloadHolder() {}
++
++    public static synchronized long set(ArrayList<SpiderHelper.Episode> eps,
++                                        ArrayList<SpiderHelper.Source> sources) {
++        pending = new Payload(eps, sources);
++        pendingToken = nextToken++;
++        long bytes = 0;
++        int epCount = 0;
++        if (eps != null) {
++            epCount = eps.size();
++            for (SpiderHelper.Episode e : eps) {
++                if (e != null) bytes += len(e.name) + len(e.url);
++            }
++        }
++        int srcCount = 0;
++        if (sources != null) {
++            srcCount = sources.size();
++            for (SpiderHelper.Source s : sources) {
++                if (s == null) continue;
++                bytes += len(s.from);
++                if (s.eps != null) {
++                    for (SpiderHelper.Episode e : s.eps) {
++                        if (e != null) bytes += len(e.name) + len(e.url);
++                    }
++                }
++            }
++        }
++        SpiderLog.log("parcel-fix1 payload set token=" + pendingToken
++                + " eps=" + epCount + " sources=" + srcCount
++                + " approxChars=" + bytes);
++        return pendingToken;
++    }
++
++    /** 取走并清空；token 对不上（旧 Intent 重建/进程重启）返回 null。 */
++    public static synchronized Payload take(long token) {
++        if (token == 0 || token != pendingToken || pending == null) {
++            SpiderLog.log("parcel-fix1 payload miss token=" + token);
++            return null;
++        }
++        Payload p = pending;
++        pending = null;
++        pendingToken = 0;
++        SpiderLog.log("parcel-fix1 payload taken eps="
++                + (p.eps == null ? 0 : p.eps.size())
++                + " sources=" + (p.sources == null ? 0 : p.sources.size()));
++        return p;
++    }
++
++    private static int len(String s) { return s == null ? 0 : s.length(); }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index 05d4554..5bd8e49 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -1256,14 +1256,18 @@ public class SpiderDetailActivity extends Activity {
+         in.putExtra("epUrl", ep.url);
+         in.putExtra("title", vod == null ? vodName : vod.vod_name);
+         in.putExtra("epName", ep.name);
+-        in.putExtra("eps", new ArrayList<SpiderHelper.Episode>(src.eps));
++        // parcel-fix1: eps/sources 走静态 holder，Intent 只带 token，
++        // 防大合集 TransactionTooLargeException 崩溃。
++        long payloadToken = PlayerPayloadHolder.set(
++                new ArrayList<SpiderHelper.Episode>(src.eps),
++                new ArrayList<SpiderHelper.Source>(sources));
++        in.putExtra("payloadToken", payloadToken);
+         in.putExtra("epIndex", epIndex);
+         // 第 9 期：下面详情区要用的数据（线路列表、简介、地区、演员、年份、导演）。
+-        in.putExtra("sources", new ArrayList<SpiderHelper.Source>(sources));
+         in.putExtra("srcIdx", srcIdx);
+         in.putExtra("vodId", vodId);
+         if (resumePosMs > 0) in.putExtra("resumePosMs", resumePosMs); // play-history-fix1
+-        in.putExtra("vodContent", vod == null || vod.vod_content == null ? "" : vod.vod_content);
++        in.putExtra("vodContent", capStr(vod == null ? null : vod.vod_content, 8000)); // parcel-fix1
+         in.putExtra("vodArea", vod == null || vod.vod_area == null ? "" : vod.vod_area);
+         in.putExtra("vodActor", vod == null || vod.vod_actor == null ? "" : vod.vod_actor);
+         in.putExtra("vodYear", vod == null || vod.vod_year == null ? "" : vod.vod_year);
+@@ -1281,6 +1285,12 @@ public class SpiderDetailActivity extends Activity {
+         startActivity(in);
+     }
+ 
++    // parcel-fix1: Intent 里的长文本截断，防 parcel 超限。
++    private static String capStr(String s, int max) {
++        if (s == null) return "";
++        return s.length() > max ? s.substring(0, max) : s;
++    }
++
+     private int dp(int v) {
+         return Math.round(v * getResources().getDisplayMetrics().density);
+     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index b096364..fe7ce67 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -662,12 +662,30 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             if (forceMpvEngine) {
+                 SpiderLog.log("sniff-live-mpvfallback force mpv direct play");
+             }
+-            try {
+-                Object o = in.getSerializableExtra("eps");
+-                if (o instanceof ArrayList) {
+-                    eps = (ArrayList<SpiderHelper.Episode>) o;
++            // parcel-fix1: 大数据从静态 holder 取；进程重建取不到时
++            // 回落旧 Intent extra，再不行用 epUrl 拼单集，不崩。
++            PlayerPayloadHolder.Payload payload =
++                    PlayerPayloadHolder.take(in.getLongExtra("payloadToken", 0));
++            if (payload != null) {
++                eps = payload.eps;
++                sources = payload.sources;
++            } else {
++                try {
++                    Object o = in.getSerializableExtra("eps");
++                    if (o instanceof ArrayList) {
++                        eps = (ArrayList<SpiderHelper.Episode>) o;
++                    }
++                } catch (Throwable ignored) {
+                 }
+-            } catch (Throwable ignored) {
++            }
++            if ((eps == null || eps.isEmpty()) && epUrl.length() > 0) {
++                eps = new ArrayList<SpiderHelper.Episode>();
++                SpiderHelper.Episode single = new SpiderHelper.Episode();
++                single.name = epName.length() > 0 ? epName : "播放";
++                single.url = epUrl;
++                eps.add(single);
++                epIndex = 0;
++                SpiderLog.log("parcel-fix1 payload fallback single ep");
+             }
+             // 第 9 期：详情页传进来的线路和简介信息；缺哪个下面对应区就隐藏，不崩。
+             vodContent = safeStr(in.getStringExtra("vodContent"));
+@@ -689,12 +707,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             ambientBottom = in.getIntExtra("ambientBottom", 0);
+             ambientChipBg = in.getIntExtra("ambientChipBg", 0);
+             ambientChipStroke = in.getIntExtra("ambientChipStroke", 0);
+-            try {
+-                Object so = in.getSerializableExtra("sources");
+-                if (so instanceof ArrayList) {
+-                    sources = (ArrayList<SpiderHelper.Source>) so;
++            if (sources == null) {
++                try {
++                    Object so = in.getSerializableExtra("sources");
++                    if (so instanceof ArrayList) {
++                        sources = (ArrayList<SpiderHelper.Source>) so;
++                    }
++                } catch (Throwable ignored) {
+                 }
+-            } catch (Throwable ignored) {
+             }
+         }
+         String logUrl = epUrl.length() > 0 ? epUrl : playUrl;
+@@ -8569,7 +8589,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             in.putExtra("epUrl", epUrl);
+             in.putExtra("title", title);
+             in.putExtra("epName", epName);
+-            in.putExtra("eps", eps);
++            in.putExtra("payloadToken", PlayerPayloadHolder.set(eps, sources)); // parcel-fix1
+             in.putExtra("epIndex", epIndex);
+             startActivity(in);
+             if (finishAfter) finish();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
+index 8dbf97d..387a89b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlayerActivity.java
+@@ -336,11 +336,18 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
+         if (epUrl == null) epUrl = "";
+         if (title == null) title = "";
+         if (epName == null) epName = "";
+-        try {
+-            ArrayList<SpiderHelper.Episode> got =
+-                    (ArrayList<SpiderHelper.Episode>) in.getSerializableExtra("eps");
+-            if (got != null) eps = got;
+-        } catch (Throwable ignored) {
++        // parcel-fix1: 先取静态 holder，取不到回落旧 Intent extra。
++        PlayerPayloadHolder.Payload payload =
++                PlayerPayloadHolder.take(in.getLongExtra("payloadToken", 0));
++        if (payload != null && payload.eps != null) {
++            eps = payload.eps;
++        } else {
++            try {
++                ArrayList<SpiderHelper.Episode> got =
++                        (ArrayList<SpiderHelper.Episode>) in.getSerializableExtra("eps");
++                if (got != null) eps = got;
++            } catch (Throwable ignored) {
++            }
+         }
+         epIndex = in.getIntExtra("epIndex", -1);
+         SpiderLog.log("native player onCreate flag=" + flag + " title=" + title

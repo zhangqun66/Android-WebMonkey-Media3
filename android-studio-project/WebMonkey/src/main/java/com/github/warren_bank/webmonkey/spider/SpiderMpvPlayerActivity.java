@@ -662,12 +662,30 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             if (forceMpvEngine) {
                 SpiderLog.log("sniff-live-mpvfallback force mpv direct play");
             }
-            try {
-                Object o = in.getSerializableExtra("eps");
-                if (o instanceof ArrayList) {
-                    eps = (ArrayList<SpiderHelper.Episode>) o;
+            // parcel-fix1: 大数据从静态 holder 取；进程重建取不到时
+            // 回落旧 Intent extra，再不行用 epUrl 拼单集，不崩。
+            PlayerPayloadHolder.Payload payload =
+                    PlayerPayloadHolder.take(in.getLongExtra("payloadToken", 0));
+            if (payload != null) {
+                eps = payload.eps;
+                sources = payload.sources;
+            } else {
+                try {
+                    Object o = in.getSerializableExtra("eps");
+                    if (o instanceof ArrayList) {
+                        eps = (ArrayList<SpiderHelper.Episode>) o;
+                    }
+                } catch (Throwable ignored) {
                 }
-            } catch (Throwable ignored) {
+            }
+            if ((eps == null || eps.isEmpty()) && epUrl.length() > 0) {
+                eps = new ArrayList<SpiderHelper.Episode>();
+                SpiderHelper.Episode single = new SpiderHelper.Episode();
+                single.name = epName.length() > 0 ? epName : "播放";
+                single.url = epUrl;
+                eps.add(single);
+                epIndex = 0;
+                SpiderLog.log("parcel-fix1 payload fallback single ep");
             }
             // 第 9 期：详情页传进来的线路和简介信息；缺哪个下面对应区就隐藏，不崩。
             vodContent = safeStr(in.getStringExtra("vodContent"));
@@ -689,12 +707,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             ambientBottom = in.getIntExtra("ambientBottom", 0);
             ambientChipBg = in.getIntExtra("ambientChipBg", 0);
             ambientChipStroke = in.getIntExtra("ambientChipStroke", 0);
-            try {
-                Object so = in.getSerializableExtra("sources");
-                if (so instanceof ArrayList) {
-                    sources = (ArrayList<SpiderHelper.Source>) so;
+            if (sources == null) {
+                try {
+                    Object so = in.getSerializableExtra("sources");
+                    if (so instanceof ArrayList) {
+                        sources = (ArrayList<SpiderHelper.Source>) so;
+                    }
+                } catch (Throwable ignored) {
                 }
-            } catch (Throwable ignored) {
             }
         }
         String logUrl = epUrl.length() > 0 ? epUrl : playUrl;
@@ -8569,7 +8589,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             in.putExtra("epUrl", epUrl);
             in.putExtra("title", title);
             in.putExtra("epName", epName);
-            in.putExtra("eps", eps);
+            in.putExtra("payloadToken", PlayerPayloadHolder.set(eps, sources)); // parcel-fix1
             in.putExtra("epIndex", epIndex);
             startActivity(in);
             if (finishAfter) finish();

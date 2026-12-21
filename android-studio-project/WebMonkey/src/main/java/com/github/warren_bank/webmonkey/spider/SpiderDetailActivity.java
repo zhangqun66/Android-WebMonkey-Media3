@@ -1256,14 +1256,18 @@ public class SpiderDetailActivity extends Activity {
         in.putExtra("epUrl", ep.url);
         in.putExtra("title", vod == null ? vodName : vod.vod_name);
         in.putExtra("epName", ep.name);
-        in.putExtra("eps", new ArrayList<SpiderHelper.Episode>(src.eps));
+        // parcel-fix1: eps/sources 走静态 holder，Intent 只带 token，
+        // 防大合集 TransactionTooLargeException 崩溃。
+        long payloadToken = PlayerPayloadHolder.set(
+                new ArrayList<SpiderHelper.Episode>(src.eps),
+                new ArrayList<SpiderHelper.Source>(sources));
+        in.putExtra("payloadToken", payloadToken);
         in.putExtra("epIndex", epIndex);
         // 第 9 期：下面详情区要用的数据（线路列表、简介、地区、演员、年份、导演）。
-        in.putExtra("sources", new ArrayList<SpiderHelper.Source>(sources));
         in.putExtra("srcIdx", srcIdx);
         in.putExtra("vodId", vodId);
         if (resumePosMs > 0) in.putExtra("resumePosMs", resumePosMs); // play-history-fix1
-        in.putExtra("vodContent", vod == null || vod.vod_content == null ? "" : vod.vod_content);
+        in.putExtra("vodContent", capStr(vod == null ? null : vod.vod_content, 8000)); // parcel-fix1
         in.putExtra("vodArea", vod == null || vod.vod_area == null ? "" : vod.vod_area);
         in.putExtra("vodActor", vod == null || vod.vod_actor == null ? "" : vod.vod_actor);
         in.putExtra("vodYear", vod == null || vod.vod_year == null ? "" : vod.vod_year);
@@ -1279,6 +1283,12 @@ public class SpiderDetailActivity extends Activity {
             in.putExtra("ambientChipStroke", ambientColors[AmbientColor.CHIP_STROKE]);
         }
         startActivity(in);
+    }
+
+    // parcel-fix1: Intent 里的长文本截断，防 parcel 超限。
+    private static String capStr(String s, int max) {
+        if (s == null) return "";
+        return s.length() > max ? s.substring(0, max) : s;
     }
 
     private int dp(int v) {

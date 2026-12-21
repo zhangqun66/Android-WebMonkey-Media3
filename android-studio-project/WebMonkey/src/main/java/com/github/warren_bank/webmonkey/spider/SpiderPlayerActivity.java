@@ -336,11 +336,18 @@ public class SpiderPlayerActivity extends Activity implements SurfaceHolder.Call
         if (epUrl == null) epUrl = "";
         if (title == null) title = "";
         if (epName == null) epName = "";
-        try {
-            ArrayList<SpiderHelper.Episode> got =
-                    (ArrayList<SpiderHelper.Episode>) in.getSerializableExtra("eps");
-            if (got != null) eps = got;
-        } catch (Throwable ignored) {
+        // parcel-fix1: 先取静态 holder，取不到回落旧 Intent extra。
+        PlayerPayloadHolder.Payload payload =
+                PlayerPayloadHolder.take(in.getLongExtra("payloadToken", 0));
+        if (payload != null && payload.eps != null) {
+            eps = payload.eps;
+        } else {
+            try {
+                ArrayList<SpiderHelper.Episode> got =
+                        (ArrayList<SpiderHelper.Episode>) in.getSerializableExtra("eps");
+                if (got != null) eps = got;
+            } catch (Throwable ignored) {
+            }
         }
         epIndex = in.getIntExtra("epIndex", -1);
         SpiderLog.log("native player onCreate flag=" + flag + " title=" + title

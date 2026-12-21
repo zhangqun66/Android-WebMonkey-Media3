@@ -617,6 +617,15 @@ public class SpiderHelper {
                             : subsArr.optString(i, "");
                     if (u.length() == 0) continue;
                     String nm = o != null ? o.optString("name", "") : "";
+                    // subs-lyrics-fix1: 歌词条目不进字幕列表/叠加层，
+                    // 我们自己有滚动歌词（lrc），重复了。
+                    String nmLow = nm.toLowerCase(java.util.Locale.ROOT);
+                    String uLow = u.toLowerCase(java.util.Locale.ROOT);
+                    if (nm.contains("歌词") || nmLow.contains("lyric")
+                            || nmLow.equals("lrc") || uLow.contains(".lrc")) {
+                        SpiderLog.log("subs-lyrics-fix1 excluded name=" + nm);
+                        continue;
+                    }
                     if (nm.length() == 0 && o != null) nm = o.optString("lang", "");
                     info.subsNames.add(nm.length() > 0 ? nm : ("字幕" + (i + 1)));
                     info.subsUrls.add(u);
@@ -633,7 +642,13 @@ public class SpiderHelper {
                         + " urlLen=" + info.subsUrl.length());
             } else {
                 String subsStr = obj.optString("subs", "");
-                if (subsStr.startsWith("http")) info.subsUrl = subsStr;
+                // subs-lyrics-fix1: 字符串形态的 .lrc 也不当字幕
+                if (subsStr.startsWith("http")
+                        && !subsStr.toLowerCase(java.util.Locale.ROOT).contains(".lrc")) {
+                    info.subsUrl = subsStr;
+                } else if (subsStr.length() > 0) {
+                    SpiderLog.log("subs-lyrics-fix1 excluded subsStr");
+                }
             }
             // fix53：歌词诊断——源既没给 subs 也没给 lrc 时记一行，下次看日志
             // 就能一眼确认这个源到底给没给歌词字段（而不是播放器没加上）。

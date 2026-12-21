@@ -2577,10 +2577,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             builder.setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder()
                     .setTitle(showTitle).build());
         }
+        // subs-lyrics-fix1: 内联 lrc 不再当字幕轨挂进 Media3，
+        // 我们自己有滚动歌词，挂了就重复一行歌词字幕。
         String subtitle = null;
-        if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
-            subtitle = "file://" + currentLrcSrtPath;
-        }
         // subs-overlay-fix1: http 字幕不进 MediaItem，自己叠加
         if (subtitle != null && (subtitle.startsWith("http") || subtitle.startsWith("file://"))) {
             MediaItem.SubtitleConfiguration sub =
@@ -2694,10 +2693,30 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 上一集的歌词先藏起来（新一集起播时 refreshLyricsOverlay 再决定显/隐）。
         hideLyricsOverlay();
         currentSubsUrl = (info == null || info.subsUrl == null) ? "" : info.subsUrl;
-        currentSubsNames = (info == null || info.subsNames == null)
-                ? new java.util.ArrayList<String>() : info.subsNames;
-        currentSubsUrls = (info == null || info.subsUrls == null)
-                ? new java.util.ArrayList<String>() : info.subsUrls;
+        // subs-lyrics-fix1: 播放页再滤一遍歌词条目（防其它路径塞进来），
+        // 字幕选择列表和字幕叠加层都不出现歌词；滚动歌词走 lrc 不受影响。
+        currentSubsNames = new java.util.ArrayList<String>();
+        currentSubsUrls = new java.util.ArrayList<String>();
+        if (info != null && info.subsNames != null && info.subsUrls != null) {
+            for (int i = 0; i < info.subsNames.size() && i < info.subsUrls.size(); i++) {
+                String nm = info.subsNames.get(i);
+                String u = info.subsUrls.get(i);
+                String nmLow = nm == null ? "" : nm.toLowerCase(java.util.Locale.ROOT);
+                String uLow = u == null ? "" : u.toLowerCase(java.util.Locale.ROOT);
+                if ((nm != null && nm.contains("歌词")) || nmLow.contains("lyric")
+                        || nmLow.equals("lrc") || uLow.contains(".lrc")) {
+                    SpiderLog.log("subs-lyrics-fix1 excluded in player name=" + nm);
+                    if (u != null && u.equals(currentSubsUrl)) currentSubsUrl = "";
+                    continue;
+                }
+                currentSubsNames.add(nm);
+                currentSubsUrls.add(u);
+            }
+        }
+        if (currentSubsUrl.length() > 0 && !currentSubsUrls.contains(currentSubsUrl)
+                && currentSubsUrls.size() > 0) {
+            currentSubsUrl = currentSubsUrls.get(0);
+        }
         loadSubsOverlay(currentSubsUrl);
         currentLrc = (info == null || info.lrc == null) ? "" : info.lrc;
         // 先清掉上一集的临时 SRT 路径（写新文件前删掉旧文件，避免缓存越积越多）。
@@ -3249,15 +3268,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         // 命令，set 的用法和换声道/改比例那几处一样）。切音质线路后
                         // FILE_LOADED 再触发，路径还在，自动重新加一次。加失败只记
                         // 日志不崩。只记 SRT 文本长度，不记路径里的敏感内容。
-                        if (currentLrcSrtPath != null && currentLrcSrtPath.length() > 0) {
-                            try {
-                                mpv.command(new String[]{"sub-add", currentLrcSrtPath, "select"});
-                                try { mpv.command(new String[]{"set", "sub-visibility", "yes"}); } catch (Throwable ignored) {}
-                                SpiderLog.log("native mpvplayer lrc srt file len=" + currentLrcSrtLen);
-                            } catch (Throwable e) {
-                                SpiderLog.log("native mpvplayer sub-add fail: " + e);
-                            }
-                        } else if (currentSubsUrl != null && currentSubsUrl.length() > 0) {
+                        // subs-lyrics-fix1: lrc 不再 sub-add 当字幕，
+                        // 滚动歌词已显示；只加真正的字幕 subsUrl。
+                        if (currentSubsUrl != null && currentSubsUrl.length() > 0) {
                             try {
                                 mpv.command(new String[]{"sub-add", currentSubsUrl, "select"});
                                 try { mpv.command(new String[]{"set", "sub-visibility", "yes"}); } catch (Throwable ignored) {}

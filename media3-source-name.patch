@@ -1,0 +1,214 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java
+index 8e5fbf7..df5adec 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java
+@@ -22,6 +22,8 @@ public final class PlayHistory {
+ 
+     public static final class Item {
+         public String siteKey = "";
++        // source-name-fix1: 源显示名（记录时定格，旧记录靠 displayName 兜底）
++        public String siteName = "";
+         public String vodId = "";
+         public String title = "";
+         public String poster = "";
+@@ -34,6 +36,21 @@ public final class PlayHistory {
+         public long durMs = 0;
+         public long ts = 0;
+ 
++        /** source-name-fix1: 显示用源名；没存过就用 siteKey 的文件名部分。 */
++        public String displayName() {
++            if (siteName != null && siteName.trim().length() > 0) return siteName.trim();
++            return fallbackName(siteKey);
++        }
++
++        public static String fallbackName(String key) {
++            if (key == null) return "";
++            String k = key.trim();
++            int slash = Math.max(k.lastIndexOf('/'), k.lastIndexOf('\\'));
++            if (slash >= 0 && slash + 1 < k.length()) k = k.substring(slash + 1);
++            if (k.endsWith(".py") || k.endsWith(".js")) k = k.substring(0, k.length() - 3);
++            return k;
++        }
++
+         String dedupeKey() {
+             if (vodId != null && vodId.length() > 0) return siteKey + "|" + vodId;
+             return siteKey + "|t|" + title;
+@@ -57,6 +74,7 @@ public final class PlayHistory {
+                 if (o == null) continue;
+                 Item it = new Item();
+                 it.siteKey = o.optString("siteKey", "");
++                it.siteName = o.optString("siteName", ""); // source-name-fix1
+                 it.vodId = o.optString("vodId", "");
+                 it.title = o.optString("title", "");
+                 it.poster = o.optString("poster", "");
+@@ -82,6 +100,7 @@ public final class PlayHistory {
+                 Item it = items.get(i);
+                 JSONObject o = new JSONObject();
+                 o.put("siteKey", it.siteKey);
++                o.put("siteName", it.siteName == null ? "" : it.siteName); // source-name-fix1
+                 o.put("vodId", it.vodId);
+                 o.put("title", it.title);
+                 o.put("poster", it.poster);
+@@ -113,7 +132,7 @@ public final class PlayHistory {
+         }
+         items.add(0, item);
+         saveAll(ctx, items);
+-        SpiderLog.log("play-history-fix2 record title=" + item.title
++        SpiderLog.log("source-name-fix1 record site=" + item.displayName() + " title=" + item.title
+                 + " ep=" + item.epIndex + " epName=" + item.epName
+                 + " epUrl=" + item.epUrl + " posMs=" + item.posMs
+                 + " durMs=" + item.durMs + " total=" + items.size());
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistoryActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistoryActivity.java
+index 37769d3..c4f81c9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistoryActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistoryActivity.java
+@@ -125,8 +125,19 @@ public class PlayHistoryActivity extends Activity {
+                 long p = Math.min(100, it.posMs * 100 / it.durMs);
+                 pct = " · 已看 " + p + "%";
+             }
++            // source-name-fix1: 源名 · 线路 · 集名
++            String src = it.displayName();
++            String line = it.flag == null ? "" : it.flag.trim();
++            StringBuilder subText = new StringBuilder();
++            if (src.length() > 0) subText.append(src);
++            if (line.length() > 0 && !line.equals(src)) {
++                if (subText.length() > 0) subText.append(" · ");
++                subText.append(line);
++            }
++            if (subText.length() > 0) subText.append(" · ");
++            subText.append(ep).append(pct).append(" · ").append(fmt.format(new Date(it.ts)));
+             TextView sub = new TextView(this);
+-            sub.setText(ep + pct + " · " + fmt.format(new Date(it.ts)));
++            sub.setText(subText.toString());
+             sub.setTextColor(Color.parseColor("#9E9E9E"));
+             sub.setTextSize(13);
+             sub.setPadding(0, dp(4), 0, 0);
+@@ -158,6 +169,7 @@ public class PlayHistoryActivity extends Activity {
+                 + " epUrl=" + it.epUrl + " posMs=" + it.posMs);
+         Intent in = new Intent(this, SpiderDetailActivity.class);
+         in.putExtra("siteKey", it.siteKey);
++        in.putExtra("siteName", it.displayName()); // source-name-fix1
+         in.putExtra("vodId", it.vodId);
+         in.putExtra("vodName", it.title);
+         in.putExtra("vodPic", it.poster);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index b2dc5ff..05d4554 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -52,6 +52,7 @@ import java.util.List;
+ public class SpiderDetailActivity extends Activity {
+ 
+     private String siteKey;
++    private String siteName = ""; // source-name-fix1
+     private String vodId;
+     private String vodName;
+     private String vodPic;
+@@ -162,6 +163,7 @@ public class SpiderDetailActivity extends Activity {
+ 
+         Intent in = getIntent();
+         siteKey = in.getStringExtra("siteKey");
++        siteName = in.getStringExtra("siteName"); // source-name-fix1
+         vodId = in.getStringExtra("vodId");
+         vodName = in.getStringExtra("vodName");
+         vodPic = in.getStringExtra("vodPic");
+@@ -172,6 +174,7 @@ public class SpiderDetailActivity extends Activity {
+         resumeEpName = in.getStringExtra("resumeEpName");
+         resumeEpUrl = in.getStringExtra("resumeEpUrl");
+         if (siteKey == null) siteKey = "";
++        if (siteName == null) siteName = PlayHistory.fallbackName(siteKey); // source-name-fix1
+         if (vodId == null) vodId = "";
+         if (vodName == null) vodName = "";
+         // 音乐模式：Intent 带 vodMusic="1" + 整份搜索列表；列表没拿到就回退普通详情。
+@@ -1248,6 +1251,7 @@ public class SpiderDetailActivity extends Activity {
+         SpiderLog.log("native detail openPlayer flag=" + src.from + " ep=" + ep.name + " idx=" + epIndex);
+         Intent in = new Intent(this, SpiderMpvPlayerActivity.class);
+         in.putExtra("siteKey", siteKey);
++        in.putExtra("siteName", siteName); // source-name-fix1
+         in.putExtra("flag", src.from);
+         in.putExtra("epUrl", ep.url);
+         in.putExtra("title", vod == null ? vodName : vod.vod_name);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index d6843f3..5010a8d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -1753,6 +1753,10 @@ public class SpiderHomeActivity extends Activity {
+         SpiderLog.log("native home openDetail id=" + v.vod_id);
+         Intent in = new Intent(this, SpiderDetailActivity.class);
+         in.putExtra("siteKey", currentSite == null ? "" : currentSite.getKey());
++        // source-name-fix1: 源显示名一路传到播放页和历史
++        in.putExtra("siteName", currentSite == null ? ""
++                : (currentSite.getName() != null && currentSite.getName().length() > 0
++                        ? currentSite.getName() : currentSite.getKey()));
+         in.putExtra("vodId", v.vod_id);
+         in.putExtra("vodName", v.vod_name);
+         in.putExtra("vodPic", v.vod_pic);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 83ed127..fdb267a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -464,6 +464,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             if (pos < 3000) return;
+             PlayHistory.Item it = new PlayHistory.Item();
+             it.siteKey = siteKey;
++            it.siteName = siteName; // source-name-fix1
+             it.vodId = vodId;
+             it.title = title;
+             it.poster = posterUrl;
+@@ -481,6 +482,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+ 
+     // 详情页传进来的源信息（下一集、内置播放回跳都需要）。
+     private String siteKey = "";
++    private String siteName = ""; // source-name-fix1
+     private String flag = "";
+     private String epUrl = "";
+     private String title = "";
+@@ -634,6 +636,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         Intent in = getIntent();
+         if (in != null) {
+             siteKey = safeStr(in.getStringExtra("siteKey"));
++            siteName = safeStr(in.getStringExtra("siteName")); // source-name-fix1
++            if (siteName.length() == 0) siteName = PlayHistory.fallbackName(siteKey);
+             flag = safeStr(in.getStringExtra("flag"));
+             epUrl = safeStr(in.getStringExtra("epUrl"));
+             title = safeStr(in.getStringExtra("title"));
+@@ -7208,7 +7212,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         StringBuilder sb = new StringBuilder();
+         sb.append("\u6807\u9898\uff1a").append(title.length() > 0 ? title : "\u2014").append("\n");
+         sb.append("\u5267\u96c6\uff1a").append(epName.length() > 0 ? epName : "\u2014").append("\n");
+-        sb.append("\u7ad9\u70b9\uff1a").append(siteKey.length() > 0 ? siteKey : "\u2014").append("\n");
++        sb.append("\u7ad9\u70b9\uff1a").append(siteName.length() > 0 ? siteName : (siteKey.length() > 0 ? siteKey : "\u2014")) // source-name-fix1.append("\n");
+         sb.append("\u7ebf\u8def\uff1a").append(flag.length() > 0 ? flag : "\u2014").append("\n");
+         sb.append("\u64ad\u653e\u65b9\u5f0f\uff1a").append(sniffed ? "\u55c5\u63a2" : "\u76f4\u94fe").append("\n");
+         sb.append("\u64ad\u653e\u5668\uff1a").append(exo ? "Media3" : "mpv").append("\n");
+@@ -8560,6 +8564,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         try {
+             Intent in = new Intent(this, SpiderPlayerActivity.class);
+             in.putExtra("siteKey", siteKey);
++            in.putExtra("siteName", siteName); // source-name-fix1
+             in.putExtra("flag", flag);
+             in.putExtra("epUrl", epUrl);
+             in.putExtra("title", title);
+@@ -8645,8 +8650,21 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     film.length() > 0 || ep.length() > 0 ? View.VISIBLE : View.GONE);
+         }
+         if (tvFilmEp != null) {
+-            tvFilmEp.setText(showEp ? ep : "");
+-            tvFilmEp.setVisibility(showEp && film.length() > 0 ? View.VISIBLE : View.GONE);
++            // source-name-fix1: 集名次行带源名和线路，播放页一眼看出哪个源
++            StringBuilder sub = new StringBuilder();
++            if (showEp) sub.append(ep);
++            String src = siteName == null ? "" : siteName.trim();
++            String line = flag == null ? "" : flag.trim();
++            if (src.length() > 0) {
++                if (sub.length() > 0) sub.append(" · ");
++                sub.append(src);
++            }
++            if (line.length() > 0 && !line.equals(src)) {
++                if (sub.length() > 0) sub.append(" · ");
++                sub.append(line);
++            }
++            tvFilmEp.setText(sub.toString());
++            tvFilmEp.setVisibility(sub.length() > 0 ? View.VISIBLE : View.GONE);
+         }
+         String logKey = film + "|" + ep;
+         if (!logKey.equals(lastTitleLog)) {

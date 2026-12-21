@@ -22,6 +22,8 @@ public final class PlayHistory {
 
     public static final class Item {
         public String siteKey = "";
+        // source-name-fix1: 源显示名（记录时定格，旧记录靠 displayName 兜底）
+        public String siteName = "";
         public String vodId = "";
         public String title = "";
         public String poster = "";
@@ -33,6 +35,21 @@ public final class PlayHistory {
         public long posMs = 0;
         public long durMs = 0;
         public long ts = 0;
+
+        /** source-name-fix1: 显示用源名；没存过就用 siteKey 的文件名部分。 */
+        public String displayName() {
+            if (siteName != null && siteName.trim().length() > 0) return siteName.trim();
+            return fallbackName(siteKey);
+        }
+
+        public static String fallbackName(String key) {
+            if (key == null) return "";
+            String k = key.trim();
+            int slash = Math.max(k.lastIndexOf('/'), k.lastIndexOf('\\'));
+            if (slash >= 0 && slash + 1 < k.length()) k = k.substring(slash + 1);
+            if (k.endsWith(".py") || k.endsWith(".js")) k = k.substring(0, k.length() - 3);
+            return k;
+        }
 
         String dedupeKey() {
             if (vodId != null && vodId.length() > 0) return siteKey + "|" + vodId;
@@ -57,6 +74,7 @@ public final class PlayHistory {
                 if (o == null) continue;
                 Item it = new Item();
                 it.siteKey = o.optString("siteKey", "");
+                it.siteName = o.optString("siteName", ""); // source-name-fix1
                 it.vodId = o.optString("vodId", "");
                 it.title = o.optString("title", "");
                 it.poster = o.optString("poster", "");
@@ -82,6 +100,7 @@ public final class PlayHistory {
                 Item it = items.get(i);
                 JSONObject o = new JSONObject();
                 o.put("siteKey", it.siteKey);
+                o.put("siteName", it.siteName == null ? "" : it.siteName); // source-name-fix1
                 o.put("vodId", it.vodId);
                 o.put("title", it.title);
                 o.put("poster", it.poster);
@@ -113,7 +132,7 @@ public final class PlayHistory {
         }
         items.add(0, item);
         saveAll(ctx, items);
-        SpiderLog.log("play-history-fix2 record title=" + item.title
+        SpiderLog.log("source-name-fix1 record site=" + item.displayName() + " title=" + item.title
                 + " ep=" + item.epIndex + " epName=" + item.epName
                 + " epUrl=" + item.epUrl + " posMs=" + item.posMs
                 + " durMs=" + item.durMs + " total=" + items.size());

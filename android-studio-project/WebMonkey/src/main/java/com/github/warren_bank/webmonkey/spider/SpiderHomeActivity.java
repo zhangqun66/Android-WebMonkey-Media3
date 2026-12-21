@@ -1753,6 +1753,10 @@ public class SpiderHomeActivity extends Activity {
         SpiderLog.log("native home openDetail id=" + v.vod_id);
         Intent in = new Intent(this, SpiderDetailActivity.class);
         in.putExtra("siteKey", currentSite == null ? "" : currentSite.getKey());
+        // source-name-fix1: 源显示名一路传到播放页和历史
+        in.putExtra("siteName", currentSite == null ? ""
+                : (currentSite.getName() != null && currentSite.getName().length() > 0
+                        ? currentSite.getName() : currentSite.getKey()));
         in.putExtra("vodId", v.vod_id);
         in.putExtra("vodName", v.vod_name);
         in.putExtra("vodPic", v.vod_pic);

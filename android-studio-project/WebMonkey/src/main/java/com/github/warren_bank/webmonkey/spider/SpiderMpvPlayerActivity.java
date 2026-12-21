@@ -464,6 +464,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             if (pos < 3000) return;
             PlayHistory.Item it = new PlayHistory.Item();
             it.siteKey = siteKey;
+            it.siteName = siteName; // source-name-fix1
             it.vodId = vodId;
             it.title = title;
             it.poster = posterUrl;
@@ -481,6 +482,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
 
     // 详情页传进来的源信息（下一集、内置播放回跳都需要）。
     private String siteKey = "";
+    private String siteName = ""; // source-name-fix1
     private String flag = "";
     private String epUrl = "";
     private String title = "";
@@ -634,6 +636,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         Intent in = getIntent();
         if (in != null) {
             siteKey = safeStr(in.getStringExtra("siteKey"));
+            siteName = safeStr(in.getStringExtra("siteName")); // source-name-fix1
+            if (siteName.length() == 0) siteName = PlayHistory.fallbackName(siteKey);
             flag = safeStr(in.getStringExtra("flag"));
             epUrl = safeStr(in.getStringExtra("epUrl"));
             title = safeStr(in.getStringExtra("title"));
@@ -7208,7 +7212,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         StringBuilder sb = new StringBuilder();
         sb.append("\u6807\u9898\uff1a").append(title.length() > 0 ? title : "\u2014").append("\n");
         sb.append("\u5267\u96c6\uff1a").append(epName.length() > 0 ? epName : "\u2014").append("\n");
-        sb.append("\u7ad9\u70b9\uff1a").append(siteKey.length() > 0 ? siteKey : "\u2014").append("\n");
+        sb.append("\u7ad9\u70b9\uff1a").append(siteName.length() > 0 ? siteName : (siteKey.length() > 0 ? siteKey : "\u2014")) // source-name-fix1.append("\n");
         sb.append("\u7ebf\u8def\uff1a").append(flag.length() > 0 ? flag : "\u2014").append("\n");
         sb.append("\u64ad\u653e\u65b9\u5f0f\uff1a").append(sniffed ? "\u55c5\u63a2" : "\u76f4\u94fe").append("\n");
         sb.append("\u64ad\u653e\u5668\uff1a").append(exo ? "Media3" : "mpv").append("\n");
@@ -8560,6 +8564,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         try {
             Intent in = new Intent(this, SpiderPlayerActivity.class);
             in.putExtra("siteKey", siteKey);
+            in.putExtra("siteName", siteName); // source-name-fix1
             in.putExtra("flag", flag);
             in.putExtra("epUrl", epUrl);
             in.putExtra("title", title);
@@ -8645,8 +8650,21 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                     film.length() > 0 || ep.length() > 0 ? View.VISIBLE : View.GONE);
         }
         if (tvFilmEp != null) {
-            tvFilmEp.setText(showEp ? ep : "");
-            tvFilmEp.setVisibility(showEp && film.length() > 0 ? View.VISIBLE : View.GONE);
+            // source-name-fix1: 集名次行带源名和线路，播放页一眼看出哪个源
+            StringBuilder sub = new StringBuilder();
+            if (showEp) sub.append(ep);
+            String src = siteName == null ? "" : siteName.trim();
+            String line = flag == null ? "" : flag.trim();
+            if (src.length() > 0) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append(src);
+            }
+            if (line.length() > 0 && !line.equals(src)) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append(line);
+            }
+            tvFilmEp.setText(sub.toString());
+            tvFilmEp.setVisibility(sub.length() > 0 ? View.VISIBLE : View.GONE);
         }
         String logKey = film + "|" + ep;
         if (!logKey.equals(lastTitleLog)) {

@@ -125,8 +125,19 @@ public class PlayHistoryActivity extends Activity {
                 long p = Math.min(100, it.posMs * 100 / it.durMs);
                 pct = " · 已看 " + p + "%";
             }
+            // source-name-fix1: 源名 · 线路 · 集名
+            String src = it.displayName();
+            String line = it.flag == null ? "" : it.flag.trim();
+            StringBuilder subText = new StringBuilder();
+            if (src.length() > 0) subText.append(src);
+            if (line.length() > 0 && !line.equals(src)) {
+                if (subText.length() > 0) subText.append(" · ");
+                subText.append(line);
+            }
+            if (subText.length() > 0) subText.append(" · ");
+            subText.append(ep).append(pct).append(" · ").append(fmt.format(new Date(it.ts)));
             TextView sub = new TextView(this);
-            sub.setText(ep + pct + " · " + fmt.format(new Date(it.ts)));
+            sub.setText(subText.toString());
             sub.setTextColor(Color.parseColor("#9E9E9E"));
             sub.setTextSize(13);
             sub.setPadding(0, dp(4), 0, 0);
@@ -158,6 +169,7 @@ public class PlayHistoryActivity extends Activity {
                 + " epUrl=" + it.epUrl + " posMs=" + it.posMs);
         Intent in = new Intent(this, SpiderDetailActivity.class);
         in.putExtra("siteKey", it.siteKey);
+        in.putExtra("siteName", it.displayName()); // source-name-fix1
         in.putExtra("vodId", it.vodId);
         in.putExtra("vodName", it.title);
         in.putExtra("vodPic", it.poster);

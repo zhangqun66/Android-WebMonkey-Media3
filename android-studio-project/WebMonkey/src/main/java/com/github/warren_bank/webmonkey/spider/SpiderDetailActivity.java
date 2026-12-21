@@ -52,6 +52,7 @@ import java.util.List;
 public class SpiderDetailActivity extends Activity {
 
     private String siteKey;
+    private String siteName = ""; // source-name-fix1
     private String vodId;
     private String vodName;
     private String vodPic;
@@ -162,6 +163,7 @@ public class SpiderDetailActivity extends Activity {
 
         Intent in = getIntent();
         siteKey = in.getStringExtra("siteKey");
+        siteName = in.getStringExtra("siteName"); // source-name-fix1
         vodId = in.getStringExtra("vodId");
         vodName = in.getStringExtra("vodName");
         vodPic = in.getStringExtra("vodPic");
@@ -172,6 +174,7 @@ public class SpiderDetailActivity extends Activity {
         resumeEpName = in.getStringExtra("resumeEpName");
         resumeEpUrl = in.getStringExtra("resumeEpUrl");
         if (siteKey == null) siteKey = "";
+        if (siteName == null) siteName = PlayHistory.fallbackName(siteKey); // source-name-fix1
         if (vodId == null) vodId = "";
         if (vodName == null) vodName = "";
         // 音乐模式：Intent 带 vodMusic="1" + 整份搜索列表；列表没拿到就回退普通详情。
@@ -1248,6 +1251,7 @@ public class SpiderDetailActivity extends Activity {
         SpiderLog.log("native detail openPlayer flag=" + src.from + " ep=" + ep.name + " idx=" + epIndex);
         Intent in = new Intent(this, SpiderMpvPlayerActivity.class);
         in.putExtra("siteKey", siteKey);
+        in.putExtra("siteName", siteName); // source-name-fix1
         in.putExtra("flag", src.from);
         in.putExtra("epUrl", ep.url);
         in.putExtra("title", vod == null ? vodName : vod.vod_name);

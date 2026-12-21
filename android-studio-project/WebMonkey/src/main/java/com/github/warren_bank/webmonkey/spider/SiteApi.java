@@ -921,6 +921,31 @@ public class SiteApi {
                             + " kept=" + vipFlags.size() + " err=" + vipError);
                 }
             }
+            // yt-route-fix1: 油管地址/id 一律走自有 YoutubeEngine，
+            // 不交给源（youtube.js 的 playerContent 返回空 url）。
+            // 引擎失败才回退源自己的 playerContent。
+            String ytId = youtubeVideoId(site, flag, id);
+            if (ytId != null) {
+                SpiderLog.log("yt-route-fix1 route site=" + siteKey
+                        + " flag=" + flag + " videoId=" + ytId);
+                try {
+                    String ytJson = YoutubeEngine.player(flag, ytId);
+                    JSONObject ytObj = (ytJson == null || ytJson.length() == 0)
+                            ? null : new JSONObject(ytJson);
+                    if (ytObj != null
+                            && ytObj.optString("url", "").length() > 0) {
+                        SpiderLog.log("yt-route-fix1 engine ok len="
+                                + ytJson.length());
+                        playerCache.put(cacheKey, new Object[]{ytJson,
+                                Long.valueOf(System.currentTimeMillis())});
+                        return ytJson;
+                    }
+                    SpiderLog.log("yt-route-fix1 engine empty, fallback source");
+                } catch (Throwable ytError) {
+                    SpiderLog.log("yt-route-fix1 engine fail " + ytError
+                            + ", fallback source");
+                }
+            }
             String json = spider.playerContent(flag, id, vipFlags);
             SpiderLog.log("SiteApi playerContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
             if (json != null && json.length() > 20 && json.contains("\"url\"")) {
@@ -935,6 +960,41 @@ public class SiteApi {
             Log.e(TAG, "playerContent failed: " + siteKey, e);
             return "{}";
         }
+    }
+
+
+    /** yt-route-fix1: 识别油管视频。返回 videoId，不是油管返回 null。
+     *  规则：youtube/youtu.be 链接直接认；VD@@@ 前缀认；裸 11 位 id
+     *  必须 flag 或源名带 youtube 才认（防别的源 11 位 id 误伤）；
+     *  合集链接（只有 list= 没有 v=）不认，交给文件播放展开。 */
+    private static String youtubeVideoId(Site site, String flag, String id) {
+        if (id == null || id.length() == 0) return null;
+        if (site != null && "csp_YoutubeEngine".equals(site.getApi())) {
+            return null; // 内置油管源本身就是引擎
+        }
+        String lower = id.toLowerCase(java.util.Locale.US);
+        if (lower.contains("youtube.com/") || lower.contains("youtu.be/")
+                || lower.contains("youtube-nocookie.com/")) {
+            if (lower.contains("list=") && !lower.contains("v=")
+                    && !lower.contains("youtu.be/")) {
+                return null; // 纯合集
+            }
+            String vid = YoutubeEngine.extractVideoId(id);
+            return (vid != null && vid.matches("^[A-Za-z0-9_-]{11}$"))
+                    ? vid : null;
+        }
+        if (id.startsWith("VD@@@")) {
+            String vid = id.substring(5);
+            return vid.matches("^[A-Za-z0-9_-]{11}$") ? vid : null;
+        }
+        boolean hint = (flag != null && flag.toLowerCase(java.util.Locale.US)
+                        .contains("youtube"))
+                || (site != null && ((site.getKey() != null && site.getKey()
+                        .toLowerCase(java.util.Locale.US).contains("youtube"))
+                    || (site.getName() != null && site.getName()
+                        .toLowerCase(java.util.Locale.US).contains("youtube"))));
+        if (hint && id.matches("^[A-Za-z0-9_-]{11}$")) return id;
+        return null;
     }
 
     /** 搜索：quick 是否快速搜索；pg 为空时默认第 1 页。 */

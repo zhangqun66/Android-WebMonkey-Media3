@@ -7212,7 +7212,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         StringBuilder sb = new StringBuilder();
         sb.append("\u6807\u9898\uff1a").append(title.length() > 0 ? title : "\u2014").append("\n");
         sb.append("\u5267\u96c6\uff1a").append(epName.length() > 0 ? epName : "\u2014").append("\n");
-        sb.append("\u7ad9\u70b9\uff1a").append(siteName.length() > 0 ? siteName : (siteKey.length() > 0 ? siteKey : "\u2014")) // source-name-fix1.append("\n");
+        sb.append("\u7ad9\u70b9\uff1a").append(siteName.length() > 0 ? siteName : (siteKey.length() > 0 ? siteKey : "\u2014")).append("\n"); // source-name-fix1
         sb.append("\u7ebf\u8def\uff1a").append(flag.length() > 0 ? flag : "\u2014").append("\n");
         sb.append("\u64ad\u653e\u65b9\u5f0f\uff1a").append(sniffed ? "\u55c5\u63a2" : "\u76f4\u94fe").append("\n");
         sb.append("\u64ad\u653e\u5668\uff1a").append(exo ? "Media3" : "mpv").append("\n");

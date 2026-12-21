@@ -1,0 +1,16 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java
+index df5adec..9c46494 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PlayHistory.java
+@@ -57,6 +57,11 @@ public final class PlayHistory {
+         }
+     }
+ 
++    /** source-name-fix2: 外层入口，详情/播放页直接调 PlayHistory.fallbackName。 */
++    public static String fallbackName(String key) {
++        return Item.fallbackName(key);
++    }
++
+     private PlayHistory() {}
+ 
+     private static SharedPreferences prefs(Context ctx) {

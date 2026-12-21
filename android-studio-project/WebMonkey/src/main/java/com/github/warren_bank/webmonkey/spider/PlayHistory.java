@@ -57,6 +57,11 @@ public final class PlayHistory {
         }
     }
 
+    /** source-name-fix2: 外层入口，详情/播放页直接调 PlayHistory.fallbackName。 */
+    public static String fallbackName(String key) {
+        return Item.fallbackName(key);
+    }
+
     private PlayHistory() {}
 
     private static SharedPreferences prefs(Context ctx) {

@@ -1,0 +1,201 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index ea499a5..b7447b5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -52,6 +52,10 @@ public class SiteApi {
+     // from UI/bridge threads; volatile so a stale error is not shown.
+     private volatile String lastError = "";
+ 
++    // music-bridge-fix1: last song list per site, for playlist/playIndex
++    private static final ConcurrentHashMap<String, JSONArray> musicPlaylists =
++            new ConcurrentHashMap<String, JSONArray>();
++
+     // py-proxy-fix6: process-wide cache for direct py/js file spiders.
+     // The per-instance spiders map above dies with its SiteApi, and
+     // SiteApi is rebuilt on every line apply / cold-start forced
+@@ -735,6 +739,10 @@ public class SiteApi {
+                             + " err=" + extendError + " using empty extend");
+                 }
+             }
++            // music-bridge-fix1: song folder click (see handleMusicSong)
++            if (isMusicSongTid(tid) && hasMusicFetch(spider)) {
++                return handleMusicSong(siteKey, spider, tid);
++            }
+             String json = spider.categoryContent(tid, pg, filter, extend);
+             SpiderLog.log("SiteApi categoryContent " + siteKey + " tid=" + tid + " pg=" + pg + " ok len=" + (json == null ? -1 : json.length()));
+             // jar-category-fix1（2026-12-08 23:12 日志）：homeContent 正常出
+@@ -777,13 +785,14 @@ public class SiteApi {
+                             + " tid=" + tid + " len="
+                             + (retryJson == null ? -1 : retryJson.length())
+                             + " stillEmpty=" + isEmptyCategory(retryJson));
+-                    if (!isEmptyCategory(retryJson)) return retryJson;
++                    if (!isEmptyCategory(retryJson)) { cacheMusicPlaylist(siteKey, retryJson); return retryJson; }
+                     if (retryJson != null) json = retryJson;
+                 } catch (Throwable retryError) {
+                     SpiderLog.log("jar-category-fix1 retry fail site=" + siteKey
+                             + " tid=" + tid + " err=" + retryError);
+                 }
+             }
++            cacheMusicPlaylist(siteKey, json);
+             return json == null ? "{}" : json;
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);
+@@ -794,6 +803,150 @@ public class SiteApi {
+         }
+     }
+ 
++
++    // music-bridge-fix1: Music1 (jar Go spider) song items are folders
++    // with vod_id songId@@@title@@@cover@@@cacheKey. Clicking one calls
++    // categoryContent, Go fetches url+lyric then calls Java bridge
++    // openMusicPlayer via GoBridgeHelper.executeFromGo -- but the jar's
++    // GoBridgeHelper switch has no openMusicPlayer case, so it returns
++    // unknown-action and nothing opens; category result is empty.
++    // Intercept here: fetch via the spider's own nFetchMedia (through
++    // its private callNativeFetchMedia delegate helper when present),
++    // then open our MusicUiManager with playlist + playIndex.
++    private static boolean isMusicSongTid(String tid) {
++        if (tid == null) return false;
++        String[] parts = tid.split("@@@", -1);
++        if (parts.length < 4) return false;
++        if (!parts[0].matches("[0-9]+")) return false;
++        return parts[2].startsWith("http") || parts[2].length() == 0;
++    }
++
++    private static boolean hasMusicFetch(Spider spider) {
++        try {
++            spider.getClass().getDeclaredMethod("nFetchMedia", String.class);
++            return true;
++        } catch (Throwable ignored) {
++            return false;
++        }
++    }
++
++    private static String fetchMusicMediaJson(Spider spider, String songId) throws Exception {
++        try {
++            java.lang.reflect.Method m =
++                    spider.getClass().getDeclaredMethod("callNativeFetchMedia", String.class);
++            m.setAccessible(true);
++            Object r = m.invoke(spider, songId);
++            return r == null ? "" : String.valueOf(r);
++        } catch (NoSuchMethodException noHelper) {
++            java.lang.reflect.Method m =
++                    spider.getClass().getDeclaredMethod("nFetchMedia", String.class);
++            m.setAccessible(true);
++            Object r = m.invoke(spider, songId);
++            return r == null ? "" : String.valueOf(r);
++        }
++    }
++
++    private static void cacheMusicPlaylist(String siteKey, String json) {
++        try {
++            if (json == null) return;
++            JSONArray list = new JSONObject(json).optJSONArray("list");
++            if (list == null || list.length() == 0) return;
++            JSONArray playlist = new JSONArray();
++            for (int i = 0; i < list.length(); i++) {
++                JSONObject item = list.optJSONObject(i);
++                if (item == null) continue;
++                String vodId = item.optString("vod_id", "");
++                if (!isMusicSongTid(vodId)) continue;
++                String[] parts = vodId.split("@@@", -1);
++                JSONObject song = new JSONObject();
++                song.put("id", parts[0]);
++                song.put("title", item.optString("vod_name", parts.length > 1 ? parts[1] : ""));
++                song.put("cover", item.optString("vod_pic", parts.length > 2 ? parts[2] : ""));
++                playlist.put(song);
++            }
++            if (playlist.length() > 0) {
++                musicPlaylists.put(siteKey, playlist);
++                SpiderLog.log("music-bridge-fix1 playlist cached site=" + siteKey
++                        + " songs=" + playlist.length());
++            }
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private String handleMusicSong(String siteKey, final Spider spider, String tid) {
++        String empty = "{\"page\":1,\"pagecount\":1,\"list\":[]}";
++        try {
++            String[] parts = tid.split("@@@", -1);
++            final String songId = parts[0];
++            String title = parts.length > 1 ? parts[1] : "";
++            String cover = parts.length > 2 ? parts[2] : "";
++            SpiderLog.log("music-bridge-fix1 song click site=" + siteKey
++                    + " id=" + songId + " title=" + title);
++            JSONObject media = new JSONObject(fetchMusicMediaJson(spider, songId));
++            String realUrl = media.optString("url", "");
++            String lrc = media.optString("lrc", "");
++            SpiderLog.log("music-bridge-fix1 fetchMedia id=" + songId
++                    + " urlLen=" + realUrl.length() + " lrcLen=" + lrc.length());
++            if (realUrl.length() == 0) {
++                SpiderLog.log("music-bridge-fix1 no url, not opening player id=" + songId);
++                return empty;
++            }
++            JSONArray playlist = musicPlaylists.get(siteKey);
++            int playIndex = 0;
++            if (playlist == null || playlist.length() == 0) {
++                playlist = new JSONArray();
++                JSONObject song = new JSONObject();
++                song.put("id", songId);
++                song.put("title", title);
++                song.put("cover", cover);
++                playlist.put(song);
++            } else {
++                for (int i = 0; i < playlist.length(); i++) {
++                    JSONObject song = playlist.optJSONObject(i);
++                    if (song != null && songId.equals(song.optString("id", ""))) {
++                        playIndex = i;
++                        break;
++                    }
++                }
++            }
++            JSONObject params = new JSONObject();
++            params.put("title", title);
++            params.put("cover", cover);
++            params.put("realUrl", realUrl);
++            params.put("lrcContent", lrc);
++            params.put("playlist", playlist.toString());
++            params.put("playIndex", playIndex);
++            final MusicUiManager mgr = MusicBridgeServer.getMusicUiManager();
++            if (mgr == null) {
++                SpiderLog.log("music-bridge-fix1 MusicUiManager not initialized");
++                return empty;
++            }
++            // next/prev inside the player fetches through the same spider
++            mgr.setMediaProvider(new MusicUiManager.MediaProvider() {
++                @Override
++                public String[] fetchMedia(String id) {
++                    try {
++                        JSONObject m = new JSONObject(fetchMusicMediaJson(spider, id));
++                        SpiderLog.log("music-bridge-fix1 provider id=" + id
++                                + " urlLen=" + m.optString("url", "").length());
++                        return new String[]{m.optString("url", ""), m.optString("lrc", "")};
++                    } catch (Throwable t) {
++                        SpiderLog.log("music-bridge-fix1 provider fail id=" + id + " err=" + t);
++                        return new String[]{"", ""};
++                    }
++                }
++            });
++            SpiderLog.log("music-bridge-fix1 open player title=" + title
++                    + " index=" + playIndex + " songs=" + playlist.length());
++            mgr.openMusicPlayer(params.toString());
++            return empty;
++        } catch (Throwable t) {
++            SpiderLog.log("music-bridge-fix1 fail tid=" + tid + " err=" + t);
++            Log.e(TAG, "music-bridge-fix1 failed", t);
++            return empty;
++        }
++    }
++
+     /** jar-category-fix1：categoryContent 返回算不算空——list 缺失或为空数组。
+      * 解析不了的返回也算空（蜘蛛回的不是正常 JSON 时同样值得重建重试一次）。 */
+     private static boolean isEmptyCategory(String json) {
+@@ -1027,6 +1180,7 @@ public class SiteApi {
+                 }
+             }
+             SpiderLog.log("SiteApi searchContent " + siteKey + " ok len=" + (json == null ? -1 : json.length()));
++            cacheMusicPlaylist(siteKey, json);
+             return json == null ? "{}" : json;
+         } catch (Throwable e) {
+             lastError = String.valueOf(e);

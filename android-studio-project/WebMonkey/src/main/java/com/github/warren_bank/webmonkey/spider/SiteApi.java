@@ -1,6 +1,7 @@
 package com.github.warren_bank.webmonkey.spider;
 
 import android.content.Context;
+import android.content.Intent;
 import android.util.Log;
 
 import com.github.catvod.crawler.JarLoader;
@@ -909,39 +910,65 @@ public class SiteApi {
                     }
                 }
             }
-            JSONObject params = new JSONObject();
-            params.put("title", title);
-            params.put("cover", cover);
-            params.put("realUrl", realUrl);
-            params.put("lrcContent", lrc);
-            params.put("playlist", playlist.toString());
-            params.put("playIndex", playIndex);
-            final MusicUiManager mgr = MusicBridgeServer.getMusicUiManager();
-            if (mgr == null) {
-                SpiderLog.log("music-bridge-fix1 MusicUiManager not initialized");
-                return empty;
+            // music-ours-fix1: 点歌进我们的影视播放页（动态渐变背景 +
+            // 滚动歌词，整份列表作分集、从点的那首起播），不再直接开
+            // MusicUiManager 对话框。播放页顶栏 ♪ / ⚙「音乐播放器」
+            // 仍可切到音乐播放器（enterMusicPlayer，经 playerContent
+            // 拦截解析切歌）。已取到的 url/lrc 预填 playerCache，
+            // 播放页解析本集不再重复打 GD。
+            JSONObject playJson = new JSONObject();
+            playJson.put("parse", 0);
+            playJson.put("url", realUrl);
+            playJson.put("lrc", lrc);
+            playJson.put("cover", cover);
+            playerCache.put(siteKey + "\n音乐\n" + songId + "\n[]",
+                    new Object[]{playJson.toString(),
+                            Long.valueOf(System.currentTimeMillis())});
+            ArrayList<SpiderHelper.Episode> eps =
+                    new ArrayList<SpiderHelper.Episode>();
+            for (int i = 0; i < playlist.length(); i++) {
+                JSONObject song = playlist.optJSONObject(i);
+                if (song == null) continue;
+                SpiderHelper.Episode ep = new SpiderHelper.Episode();
+                ep.name = song.optString("title", "");
+                ep.url = song.optString("id", "");
+                if (ep.url.length() > 0) eps.add(ep);
             }
-            // next/prev inside the player fetches through the same spider
-            mgr.setMediaProvider(new MusicUiManager.MediaProvider() {
-                @Override
-                public String[] fetchMedia(String id) {
-                    try {
-                        JSONObject m = new JSONObject(fetchMusicMediaJson(spider, id));
-                        SpiderLog.log("music-bridge-fix1 provider id=" + id
-                                + " urlLen=" + m.optString("url", "").length());
-                        return new String[]{m.optString("url", ""), m.optString("lrc", "")};
-                    } catch (Throwable t) {
-                        SpiderLog.log("music-bridge-fix1 provider fail id=" + id + " err=" + t);
-                        return new String[]{"", ""};
-                    }
-                }
-            });
-            SpiderLog.log("music-bridge-fix1 open player title=" + title
-                    + " index=" + playIndex + " songs=" + playlist.length());
-            mgr.openMusicPlayer(params.toString());
+            if (eps.isEmpty()) {
+                SpiderHelper.Episode ep = new SpiderHelper.Episode();
+                ep.name = title;
+                ep.url = songId;
+                eps.add(ep);
+                playIndex = 0;
+            }
+            SpiderHelper.Source src = new SpiderHelper.Source();
+            src.from = "音乐";
+            src.eps = eps;
+            ArrayList<SpiderHelper.Source> sources =
+                    new ArrayList<SpiderHelper.Source>();
+            sources.add(src);
+            Site site = config.getSite(siteKey);
+            Intent in = new Intent(appContext, SpiderMpvPlayerActivity.class);
+            in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            in.putExtra("siteKey", siteKey);
+            in.putExtra("siteName", site != null && site.getName() != null
+                    ? site.getName() : siteKey);
+            in.putExtra("flag", "音乐");
+            in.putExtra("epUrl", songId);
+            in.putExtra("title", title);
+            in.putExtra("epName", title);
+            in.putExtra("poster", cover);
+            in.putExtra("vodId", tid);
+            in.putExtra("srcIdx", 0);
+            in.putExtra("epIndex", playIndex);
+            in.putExtra("musicOurs", true);
+            in.putExtra("payloadToken", PlayerPayloadHolder.set(eps, sources));
+            SpiderLog.log("music-ours-fix1 open native player title=" + title
+                    + " index=" + playIndex + " songs=" + eps.size());
+            appContext.startActivity(in);
             return empty;
         } catch (Throwable t) {
-            SpiderLog.log("music-bridge-fix1 fail tid=" + tid + " err=" + t);
+            SpiderLog.log("music-ours-fix1 fail tid=" + tid + " err=" + t);
             Log.e(TAG, "music-bridge-fix1 failed", t);
             return empty;
         }
@@ -1073,6 +1100,31 @@ public class SiteApi {
                             + " len=" + vipFlagsJson.length()
                             + " kept=" + vipFlags.size() + " err=" + vipError);
                 }
+            }
+            // music-ours-fix1: 捡的音乐so 分集 url 是纯数字 songId
+            // （或原始 songId@@@... 形态），蜘蛛自己的 playerContent
+            // 不认，统一走 nFetchMedia 拿直链+歌词，组标准 play JSON。
+            // 只拦有 nFetchMedia 的蜘蛛，其它源数字 id 不受影响。
+            if (hasMusicFetch(spider)
+                    && (isMusicSongTid(id) || id.matches("[0-9]+"))) {
+                String musicSongId = id.split("@@@", -1)[0];
+                JSONObject media = new JSONObject(
+                        fetchMusicMediaJson(spider, musicSongId));
+                String musicUrl = media.optString("url", "");
+                SpiderLog.log("music-ours-fix1 playerContent id=" + musicSongId
+                        + " urlLen=" + musicUrl.length()
+                        + " lrcLen=" + media.optString("lrc", "").length());
+                if (musicUrl.length() > 0) {
+                    JSONObject musicJson = new JSONObject();
+                    musicJson.put("parse", 0);
+                    musicJson.put("url", musicUrl);
+                    musicJson.put("lrc", media.optString("lrc", ""));
+                    String musicResult = musicJson.toString();
+                    playerCache.put(cacheKey, new Object[]{musicResult,
+                            Long.valueOf(System.currentTimeMillis())});
+                    return musicResult;
+                }
+                return "{}";
             }
             // yt-route-fix1: 油管地址/id 一律走自有 YoutubeEngine，
             // 不交给源（youtube.js 的 playerContent 返回空 url）。

@@ -989,6 +989,30 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             @Override public void onClick(View v) { setSttEnabled(!sttEnabled); }
         });
         topBar.addView(btnStt);
+        // music-ours-fix1: 捡的音乐so 走我们的播放页时，顶栏 ♪
+        // 一键切到音乐播放器（MusicUiManager，整份歌单切歌）；
+        // ⚙ 里原有的「音乐播放器」入口保留。
+        if (getIntent() != null
+                && getIntent().getBooleanExtra("musicOurs", false)) {
+            Button btnMusicPlayer = new Button(this);
+            btnMusicPlayer.setText("\u266a");
+            btnMusicPlayer.setTextSize(18);
+            btnMusicPlayer.setTextColor(0xFFFFFFFF);
+            btnMusicPlayer.setBackgroundColor(0x00000000);
+            btnMusicPlayer.setMinHeight(0);
+            btnMusicPlayer.setMinWidth(0);
+            btnMusicPlayer.setPadding(dp(4), 0, dp(6), 0);
+            btnMusicPlayer.setLayoutParams(new LinearLayout.LayoutParams(
+                    dp(40), ViewGroup.LayoutParams.MATCH_PARENT));
+            btnMusicPlayer.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    SpiderLog.log("music-ours-fix1 switch to music player ep="
+                            + epName + " idx=" + epIndex);
+                    enterMusicPlayer();
+                }
+            });
+            topBar.addView(btnMusicPlayer);
+        }
         updateEngineButton();
         videoBox.addView(topBar, topLp);
         updateTitle();

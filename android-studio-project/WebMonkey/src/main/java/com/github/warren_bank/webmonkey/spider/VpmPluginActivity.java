@@ -1,0 +1,411 @@
+package com.github.warren_bank.webmonkey.spider;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.os.Environment;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.fongmi.vodplus.module.ExternalResult;
+import com.fongmi.vodplus.module.ModuleEntry;
+import com.fongmi.vodplus.module.ModuleEnvironment;
+import com.fongmi.vodplus.module.ModulePage;
+import com.fongmi.vodplus.module.PageHost;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.security.KeyFactory;
+import java.security.MessageDigest;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import dalvik.system.DexClassLoader;
+
+/**
+ * vpm-host-fix1: .vpm plugin host, compatible with FongMi vodplus modules.
+ * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+ * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+ * Plugins live in Download/lz/plugins (also scanned: Download root).
+ * Tap a plugin to verify, extract and open its page in this activity.
+ */
+public class VpmPluginActivity extends Activity implements PageHost {
+
+    private static final int REQ_LAUNCH = 7101;
+    private static final int REQ_PERM = 7102;
+
+    private LinearLayout listBox;
+    private ModuleEntry entry;
+    private ModulePage page;
+    private Consumer<ExternalResult> launchCallback;
+    private Consumer<boolean[]> permCallback;
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private void log(String msg) {
+        try { SpiderLog.log("vpm-host-fix1 " + msg); } catch (Throwable ignored) {}
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#141414"));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(16), dp(12), dp(16), dp(12));
+        TextView title = new TextView(this);
+        title.setText("插件 (.vpm)");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(18);
+        bar.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(bar);
+
+        TextView hint = new TextView(this);
+        hint.setText("把 .vpm 放到 Download/lz/plugins/，点开即可用");
+        hint.setTextColor(Color.parseColor("#9E9E9E"));
+        hint.setTextSize(13);
+        hint.setPadding(dp(16), 0, dp(16), dp(8));
+        root.addView(hint);
+
+        ScrollView scroll = new ScrollView(this);
+        listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        listBox.setPadding(dp(12), 0, dp(12), dp(16));
+        scroll.addView(listBox);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+        render();
+    }
+
+    private List<File> scanPlugins() {
+        List<File> out = new ArrayList<>();
+        File dl = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS);
+        File[] dirs = new File[]{new File(dl, "lz/plugins"), dl};
+        for (File dir : dirs) {
+            try {
+                File[] fs = dir.listFiles();
+                if (fs == null) continue;
+                for (File f : fs) {
+                    if (f.isFile() && f.getName().toLowerCase().endsWith(".vpm")
+                            && !out.contains(f)) {
+                        out.add(f);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return out;
+    }
+
+    private void render() {
+        listBox.removeAllViews();
+        List<File> plugins = scanPlugins();
+        if (plugins.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无插件");
+            empty.setTextColor(Color.parseColor("#9E9E9E"));
+            empty.setTextSize(15);
+            empty.setPadding(dp(4), dp(16), dp(4), dp(16));
+            listBox.addView(empty);
+            return;
+        }
+        for (final File f : plugins) {
+            TextView row = new TextView(this);
+            row.setText(f.getName());
+            row.setTextColor(Color.WHITE);
+            row.setTextSize(16);
+            row.setPadding(dp(12), dp(14), dp(12), dp(14));
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    openPlugin(f);
+                }
+            });
+            listBox.addView(row);
+        }
+    }
+
+    private static byte[] readAll(InputStream in) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+        return bos.toByteArray();
+    }
+
+    private static String sha256Hex(byte[] data) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+        StringBuilder sb = new StringBuilder();
+        for (byte b : digest) sb.append(String.format("%02x", b & 0xff));
+        return sb.toString();
+    }
+
+    private void openPlugin(final File vpm) {
+        Toast.makeText(this, "加载插件…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final ModuleEntry loaded = loadPlugin(vpm);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            showPlugin(loaded);
+                        }
+                    });
+                } catch (final Throwable e) {
+                    log("load fail " + vpm.getName() + " " + e);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(VpmPluginActivity.this,
+                                    "插件加载失败: " + e.getMessage(),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private ModuleEntry loadPlugin(File vpm) throws Exception {
+        ZipFile zip = new ZipFile(vpm);
+        try {
+            ZipEntry manifestEntry = zip.getEntry("manifest.json");
+            if (manifestEntry == null) throw new Exception("no manifest.json");
+            byte[] manifestBytes = readAll(zip.getInputStream(manifestEntry));
+            JSONObject manifest = new JSONObject(new String(manifestBytes, "UTF-8"));
+            String id = manifest.optString("id", vpm.getName());
+            String entryClass = manifest.optString("entry", "");
+            if (entryClass.length() == 0) throw new Exception("no entry in manifest");
+
+            // Verify per-file hashes from the manifest.
+            JSONObject files = manifest.optJSONObject("files");
+            if (files != null) {
+                Iterator<String> keys = files.keys();
+                while (keys.hasNext()) {
+                    String name = keys.next();
+                    ZipEntry ze = zip.getEntry(name);
+                    if (ze == null) throw new Exception("missing " + name);
+                    String actual = sha256Hex(readAll(zip.getInputStream(ze)));
+                    if (!actual.equalsIgnoreCase(files.optString(name))) {
+                        throw new Exception("hash mismatch " + name);
+                    }
+                }
+            }
+
+            // Verify RSA signature over manifest.json when present.
+            ZipEntry sigEntry = zip.getEntry("signature.sig");
+            ZipEntry pubEntry = zip.getEntry("signer.pub");
+            if (sigEntry != null && pubEntry != null) {
+                byte[] sig = Base64.decode(
+                        new String(readAll(zip.getInputStream(sigEntry)), "UTF-8").trim(),
+                        Base64.DEFAULT);
+                byte[] pub = Base64.decode(
+                        new String(readAll(zip.getInputStream(pubEntry)), "UTF-8").trim(),
+                        Base64.DEFAULT);
+                PublicKey key = KeyFactory.getInstance("RSA")
+                        .generatePublic(new X509EncodedKeySpec(pub));
+                Signature verifier = Signature.getInstance("SHA256withRSA");
+                verifier.initVerify(key);
+                verifier.update(manifestBytes);
+                if (!verifier.verify(sig)) throw new Exception("signature invalid");
+                log("signature ok " + id);
+            }
+
+            // Extract to private storage.
+            File dir = new File(getFilesDir(), "vpm/" + id.replaceAll("[^A-Za-z0-9_.-]", "_"));
+            java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry ze = entries.nextElement();
+                if (ze.isDirectory()) continue;
+                File out = new File(dir, ze.getName());
+                String canonicalDir = dir.getCanonicalPath();
+                if (!out.getCanonicalPath().startsWith(canonicalDir)) continue;
+                File parent = out.getParentFile();
+                if (parent != null) parent.mkdirs();
+                if (out.exists()) out.setWritable(true);
+                FileOutputStream fos = new FileOutputStream(out);
+                fos.write(readAll(zip.getInputStream(ze)));
+                fos.close();
+            }
+            File dex = new File(dir, "classes.dex");
+            if (!dex.exists()) throw new Exception("no classes.dex");
+            dex.setReadOnly();
+            File optDir = new File(dir, "opt");
+            optDir.mkdirs();
+            DexClassLoader loader = new DexClassLoader(
+                    dex.getAbsolutePath(), optDir.getAbsolutePath(), null,
+                    getClassLoader());
+            Class<?> cls = loader.loadClass(entryClass);
+            Object obj = cls.getDeclaredConstructor().newInstance();
+            if (!(obj instanceof ModuleEntry)) {
+                throw new Exception("entry does not implement ModuleEntry");
+            }
+            final File assetsDir = new File(dir, "assets");
+            ModuleEntry moduleEntry = (ModuleEntry) obj;
+            moduleEntry.attach(new ModuleEnvironment() {
+                @Override public Context context() {
+                    return VpmPluginActivity.this;
+                }
+                @Override public File assetsDirectory() {
+                    return assetsDir;
+                }
+            });
+            log("loaded " + id + " entry=" + entryClass);
+            return moduleEntry;
+        } finally {
+            try { zip.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void showPlugin(ModuleEntry loaded) {
+        try {
+            closePlugin();
+            entry = loaded;
+            String route = "home";
+            try {
+                if (entry.pages() != null && entry.pages().tabs() != null
+                        && !entry.pages().tabs().isEmpty()
+                        && entry.pages().tabs().get(0).route != null) {
+                    route = entry.pages().tabs().get(0).route;
+                }
+            } catch (Throwable ignored) {}
+            page = entry.pages().create(route, "");
+            View view = page.createView(this, null);
+            if (view == null) throw new Exception("plugin returned no view");
+            setContentView(view);
+            try { page.onVisible(); } catch (Throwable ignored) {}
+            log("page shown route=" + route);
+        } catch (Throwable e) {
+            log("show fail " + e);
+            Toast.makeText(this, "插件打开失败: " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void closePlugin() {
+        if (page != null) {
+            try { page.onHidden(); } catch (Throwable ignored) {}
+            try { page.destroy(); } catch (Throwable ignored) {}
+            page = null;
+        }
+        if (entry != null) {
+            try { entry.close(); } catch (Throwable ignored) {}
+            entry = null;
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (page != null) {
+            boolean handled = false;
+            try { handled = page.onBack(); } catch (Throwable ignored) {}
+            if (handled) return;
+            closePlugin();
+            recreate();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (page != null) {
+            try { page.onVisible(); } catch (Throwable ignored) {}
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (page != null) {
+            try { page.onHidden(); } catch (Throwable ignored) {}
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        closePlugin();
+        super.onDestroy();
+    }
+
+    // PageHost
+
+    @Override
+    public Context context() {
+        return this;
+    }
+
+    @Override
+    public void launch(Intent intent, Consumer<ExternalResult> callback) {
+        launchCallback = callback;
+        try {
+            startActivityForResult(intent, REQ_LAUNCH);
+        } catch (Throwable e) {
+            if (callback != null) callback.accept(new ExternalResult(RESULT_CANCELED, null));
+        }
+    }
+
+    @Override
+    public void permissions(String[] permissions, Consumer<boolean[]> callback) {
+        permCallback = callback;
+        try {
+            requestPermissions(permissions, REQ_PERM);
+        } catch (Throwable e) {
+            if (callback != null) {
+                callback.accept(new boolean[permissions == null ? 0 : permissions.length]);
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_LAUNCH && launchCallback != null) {
+            Consumer<ExternalResult> cb = launchCallback;
+            launchCallback = null;
+            cb.accept(new ExternalResult(resultCode, data));
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERM && permCallback != null) {
+            boolean[] out = new boolean[grantResults.length];
+            for (int i = 0; i < grantResults.length; i++) {
+                out[i] = grantResults[i] == PackageManager.PERMISSION_GRANTED;
+            }
+            Consumer<boolean[]> cb = permCallback;
+            permCallback = null;
+            cb.accept(out);
+        }
+    }
+}

@@ -10,6 +10,7 @@
             <item android:id="@+id/menu_select_line" android:title="@string/menu_select_line" />
             <item android:id="@+id/menu_pref_file_dir" android:title="文件播放目录" />
             <item android:id="@+id/menu_play_history" android:title="播放历史" />
+            <item android:id="@+id/menu_vpm_plugins" android:title="插件" />
             <item android:id="@+id/menu_pref_player_bg" android:title="播放背景" />
             <item android:id="@+id/menu_pref_tmdb" android:title="TMDB Key" />
             <item android:id="@+id/menu_pref_direct" android:title="点视频直接播放" />

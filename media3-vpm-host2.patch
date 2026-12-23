@@ -1,0 +1,97 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+index ee0618f..49e8fca 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+@@ -7,6 +7,7 @@ import java.util.function.Consumer;
+ 
+ public interface PageHost {
+     Context context();
++    ModuleEnvironment environment();
+     void launch(Intent intent, Consumer<ExternalResult> callback);
+     void permissions(String[] permissions, Consumer<boolean[]> callback);
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 13837f5..b0af66f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -43,7 +43,7 @@ import java.util.zip.ZipFile;
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+- * vpm-host-fix1: .vpm plugin host, compatible with FongMi vodplus modules.
++ * vpm-host-fix2: .vpm plugin host, compatible with FongMi vodplus modules.
+  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+  * Plugins live in Download/lz/plugins (also scanned: Download root).
+@@ -59,13 +59,14 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     private ModulePage page;
+     private Consumer<ExternalResult> launchCallback;
+     private Consumer<boolean[]> permCallback;
++    private ModuleEnvironment environment;
+ 
+     private int dp(int v) {
+         return Math.round(v * getResources().getDisplayMetrics().density);
+     }
+ 
+     private void log(String msg) {
+-        try { SpiderLog.log("vpm-host-fix1 " + msg); } catch (Throwable ignored) {}
++        try { SpiderLog.log("vpm-host-fix2 " + msg); } catch (Throwable ignored) {}
+     }
+ 
+     @Override
+@@ -255,11 +256,23 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             }
+             File dex = new File(dir, "classes.dex");
+             if (!dex.exists()) throw new Exception("no classes.dex");
+-            dex.setReadOnly();
++            StringBuilder dexPath = new StringBuilder();
++            File[] dexFiles = dir.listFiles();
++            if (dexFiles != null) {
++                java.util.Arrays.sort(dexFiles);
++                for (File df : dexFiles) {
++                    if (df.getName().matches("classes\\d*\\.dex")) {
++                        df.setReadOnly();
++                        if (dexPath.length() > 0) dexPath.append(File.pathSeparator);
++                        dexPath.append(df.getAbsolutePath());
++                    }
++                }
++            }
++            if (dexPath.length() == 0) dexPath.append(dex.getAbsolutePath());
+             File optDir = new File(dir, "opt");
+             optDir.mkdirs();
+             DexClassLoader loader = new DexClassLoader(
+-                    dex.getAbsolutePath(), optDir.getAbsolutePath(), null,
++                    dexPath.toString(), optDir.getAbsolutePath(), null,
+                     getClassLoader());
+             Class<?> cls = loader.loadClass(entryClass);
+             Object obj = cls.getDeclaredConstructor().newInstance();
+@@ -268,14 +281,15 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             }
+             final File assetsDir = new File(dir, "assets");
+             ModuleEntry moduleEntry = (ModuleEntry) obj;
+-            moduleEntry.attach(new ModuleEnvironment() {
++            environment = new ModuleEnvironment() {
+                 @Override public Context context() {
+                     return VpmPluginActivity.this;
+                 }
+                 @Override public File assetsDirectory() {
+                     return assetsDir;
+                 }
+-            });
++            };
++            moduleEntry.attach(environment);
+             log("loaded " + id + " entry=" + entryClass);
+             return moduleEntry;
+         } finally {
+@@ -362,6 +376,11 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         return this;
+     }
+ 
++    @Override
++    public ModuleEnvironment environment() {
++        return environment;
++    }
++
+     @Override
+     public void launch(Intent intent, Consumer<ExternalResult> callback) {
+         launchCallback = callback;

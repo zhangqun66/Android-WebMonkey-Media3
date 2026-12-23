@@ -43,7 +43,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix1: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix2: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -59,13 +59,14 @@ public class VpmPluginActivity extends Activity implements PageHost {
     private ModulePage page;
     private Consumer<ExternalResult> launchCallback;
     private Consumer<boolean[]> permCallback;
+    private ModuleEnvironment environment;
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix1 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix2 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
@@ -255,11 +256,23 @@ public class VpmPluginActivity extends Activity implements PageHost {
             }
             File dex = new File(dir, "classes.dex");
             if (!dex.exists()) throw new Exception("no classes.dex");
-            dex.setReadOnly();
+            StringBuilder dexPath = new StringBuilder();
+            File[] dexFiles = dir.listFiles();
+            if (dexFiles != null) {
+                java.util.Arrays.sort(dexFiles);
+                for (File df : dexFiles) {
+                    if (df.getName().matches("classes\\d*\\.dex")) {
+                        df.setReadOnly();
+                        if (dexPath.length() > 0) dexPath.append(File.pathSeparator);
+                        dexPath.append(df.getAbsolutePath());
+                    }
+                }
+            }
+            if (dexPath.length() == 0) dexPath.append(dex.getAbsolutePath());
             File optDir = new File(dir, "opt");
             optDir.mkdirs();
             DexClassLoader loader = new DexClassLoader(
-                    dex.getAbsolutePath(), optDir.getAbsolutePath(), null,
+                    dexPath.toString(), optDir.getAbsolutePath(), null,
                     getClassLoader());
             Class<?> cls = loader.loadClass(entryClass);
             Object obj = cls.getDeclaredConstructor().newInstance();
@@ -268,14 +281,15 @@ public class VpmPluginActivity extends Activity implements PageHost {
             }
             final File assetsDir = new File(dir, "assets");
             ModuleEntry moduleEntry = (ModuleEntry) obj;
-            moduleEntry.attach(new ModuleEnvironment() {
+            environment = new ModuleEnvironment() {
                 @Override public Context context() {
                     return VpmPluginActivity.this;
                 }
                 @Override public File assetsDirectory() {
                     return assetsDir;
                 }
-            });
+            };
+            moduleEntry.attach(environment);
             log("loaded " + id + " entry=" + entryClass);
             return moduleEntry;
         } finally {
@@ -360,6 +374,11 @@ public class VpmPluginActivity extends Activity implements PageHost {
     @Override
     public Context context() {
         return this;
+    }
+
+    @Override
+    public ModuleEnvironment environment() {
+        return environment;
     }
 
     @Override

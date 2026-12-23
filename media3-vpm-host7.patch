@@ -1,0 +1,183 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/CrawlerEngine.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/CrawlerEngine.java
+new file mode 100644
+index 0000000..8de11f7
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/CrawlerEngine.java
+@@ -0,0 +1,15 @@
++package com.fongmi.vodplus.module;
++
++import com.github.catvod.crawler.Spider;
++
++import java.util.Map;
++
++public interface CrawlerEngine {
++    boolean supports(SourceRequest request);
++    Spider create(SourceRequest request);
++    String homeRoute(String route);
++    boolean isReadingSource(String key);
++    String normalizeConfig(String key, String config);
++    Object[] proxy(String key, Map<String, String> params);
++    boolean supportsVodPlacement();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostServices.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostServices.java
+new file mode 100644
+index 0000000..89a2271
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostServices.java
+@@ -0,0 +1,6 @@
++package com.fongmi.vodplus.module;
++
++public interface HostServices {
++    void registerSource(ModuleSource source);
++    void removeSource(String key, String name);
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEntry.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEntry.java
+index 2a5b9e5..64922fd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEntry.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEntry.java
+@@ -4,5 +4,6 @@ public interface ModuleEntry {
+     void attach(ModuleEnvironment environment);
+     PageProvider pages();
+     String settingsRoute();
++    default CrawlerEngine engine() { return null; }
+     void close();
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
+index 7340587..f25cb53 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
+@@ -10,4 +10,5 @@ public interface ModuleEnvironment {
+     File assetsDirectory();
+     File dataDirectory();
+     String moduleId();
++    HostServices host();
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleSource.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleSource.java
+new file mode 100644
+index 0000000..2ea4170
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleSource.java
+@@ -0,0 +1,17 @@
++package com.fongmi.vodplus.module;
++
++public class ModuleSource {
++    public final String key;
++    public final String name;
++    public final String api;
++    public final String type;
++    public final String ext;
++
++    public ModuleSource(String key, String name, String api, String type, String ext) {
++        this.key = key;
++        this.name = name;
++        this.api = api;
++        this.type = type;
++        this.ext = ext;
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+index dce8227..f52bd80 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+@@ -12,6 +12,7 @@ public interface PageHost {
+     void back();
+     void message(String message);
+     void image(String url, ImageView view);
++    void openDetail(String siteKey, String vodId, String name, String pic);
+     void launch(Intent intent, Consumer<ExternalResult> callback);
+     void permissions(String[] permissions, Consumer<boolean[]> callback);
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/SourceRequest.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/SourceRequest.java
+new file mode 100644
+index 0000000..2137286
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/SourceRequest.java
+@@ -0,0 +1,11 @@
++package com.fongmi.vodplus.module;
++
++public class SourceRequest {
++    public final String key;
++    public final String api;
++
++    public SourceRequest(String key, String api) {
++        this.key = key;
++        this.api = api;
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index ac8b9d0..de5cb15 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -19,6 +19,8 @@ import android.widget.TextView;
+ import android.widget.Toast;
+ 
+ import com.fongmi.vodplus.module.ExternalResult;
++import com.fongmi.vodplus.module.HostServices;
++import com.fongmi.vodplus.module.ModuleSource;
+ import com.fongmi.vodplus.module.ModuleEntry;
+ import com.fongmi.vodplus.module.ModuleEnvironment;
+ import com.fongmi.vodplus.module.ModulePage;
+@@ -46,7 +48,7 @@ import java.util.zip.ZipFile;
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+- * vpm-host-fix6: .vpm plugin host, compatible with FongMi vodplus modules.
++ * vpm-host-fix7: .vpm plugin host, compatible with FongMi vodplus modules.
+  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+  * Plugins live in Download/lz/plugins (also scanned: Download root).
+@@ -72,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     }
+ 
+     private void log(String msg) {
+-        try { SpiderLog.log("vpm-host-fix6 " + msg); } catch (Throwable ignored) {}
++        try { SpiderLog.log("vpm-host-fix7 " + msg); } catch (Throwable ignored) {}
+     }
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+-        // vpm-host-fix6: gradient backdrop with a floating card window.
++        // vpm-host-fix7: gradient backdrop with a floating card window.
+         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
+         GradientDrawable bg = new GradientDrawable(
+                 GradientDrawable.Orientation.TL_BR,
+@@ -392,6 +394,16 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 @Override public String moduleId() {
+                     return moduleId;
+                 }
++                @Override public HostServices host() {
++                    return new HostServices() {
++                        @Override public void registerSource(ModuleSource source) {
++                            log("registerSource " + (source == null ? "" : source.key));
++                        }
++                        @Override public void removeSource(String key, String name) {
++                            log("removeSource " + key);
++                        }
++                    };
++                }
+             };
+             moduleEntry.attach(pendingEnvironment);
+             log("loaded " + id + " entry=" + entryClass);
+@@ -441,7 +453,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         }
+         if (hadPlugin) environment = null;
+         if (hadPlugin && pluginDir != null) {
+-            // vpm-host-fix6: exiting a plugin clears all its extracted
++            // vpm-host-fix7: exiting a plugin clears all its extracted
+             // files and data; the .vpm package itself stays.
+             deleteTree(pluginDir);
+             log("plugin data cleared " + pluginDir.getName());
+@@ -545,6 +557,12 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         }).start();
+     }
+ 
++    @Override
++    public void openDetail(String siteKey, String vodId, String name, String pic) {
++        log("openDetail " + siteKey + " " + vodId + " " + name);
++        Toast.makeText(this, name == null ? "详情" : name, Toast.LENGTH_SHORT).show();
++    }
++
+     @Override
+     public void message(String message) {
+         if (message != null && message.length() > 0) {

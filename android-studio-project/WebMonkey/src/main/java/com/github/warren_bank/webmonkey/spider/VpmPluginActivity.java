@@ -19,6 +19,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.fongmi.vodplus.module.ExternalResult;
+import com.fongmi.vodplus.module.HostServices;
+import com.fongmi.vodplus.module.ModuleSource;
 import com.fongmi.vodplus.module.ModuleEntry;
 import com.fongmi.vodplus.module.ModuleEnvironment;
 import com.fongmi.vodplus.module.ModulePage;
@@ -46,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix6: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix7: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -72,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix6 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix7 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix6: gradient backdrop with a floating card window.
+        // vpm-host-fix7: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -392,6 +394,16 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 @Override public String moduleId() {
                     return moduleId;
                 }
+                @Override public HostServices host() {
+                    return new HostServices() {
+                        @Override public void registerSource(ModuleSource source) {
+                            log("registerSource " + (source == null ? "" : source.key));
+                        }
+                        @Override public void removeSource(String key, String name) {
+                            log("removeSource " + key);
+                        }
+                    };
+                }
             };
             moduleEntry.attach(pendingEnvironment);
             log("loaded " + id + " entry=" + entryClass);
@@ -441,7 +453,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix6: exiting a plugin clears all its extracted
+            // vpm-host-fix7: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());
@@ -543,6 +555,12 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 } catch (Throwable ignored) {}
             }
         }).start();
+    }
+
+    @Override
+    public void openDetail(String siteKey, String vodId, String name, String pic) {
+        log("openDetail " + siteKey + " " + vodId + " " + name);
+        Toast.makeText(this, name == null ? "详情" : name, Toast.LENGTH_SHORT).show();
     }
 
     @Override

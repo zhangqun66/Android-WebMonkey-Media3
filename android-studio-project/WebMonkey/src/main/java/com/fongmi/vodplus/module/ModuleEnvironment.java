@@ -10,4 +10,5 @@ public interface ModuleEnvironment {
     File assetsDirectory();
     File dataDirectory();
     String moduleId();
+    HostServices host();
 }

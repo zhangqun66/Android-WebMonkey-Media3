@@ -12,6 +12,7 @@ public interface PageHost {
     void back();
     void message(String message);
     void image(String url, ImageView view);
+    void openDetail(String siteKey, String vodId, String name, String pic);
     void launch(Intent intent, Consumer<ExternalResult> callback);
     void permissions(String[] permissions, Consumer<boolean[]> callback);
 }

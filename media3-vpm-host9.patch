@@ -1,0 +1,75 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index f48f71e..d26c477 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+- * vpm-host-fix8: .vpm plugin host, compatible with FongMi vodplus modules.
++ * vpm-host-fix9: .vpm plugin host, compatible with FongMi vodplus modules.
+  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+  * Plugins live in Download/lz/plugins (also scanned: Download root).
+@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     }
+ 
+     private void log(String msg) {
+-        try { SpiderLog.log("vpm-host-fix8 " + msg); } catch (Throwable ignored) {}
++        try { SpiderLog.log("vpm-host-fix9 " + msg); } catch (Throwable ignored) {}
+     }
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+-        // vpm-host-fix8: gradient backdrop with a floating card window.
++        // vpm-host-fix9: gradient backdrop with a floating card window.
+         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
+         GradientDrawable bg = new GradientDrawable(
+                 GradientDrawable.Orientation.TL_BR,
+@@ -368,9 +368,34 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             if (dexPath.length() == 0) dexPath.append(dex.getAbsolutePath());
+             File optDir = new File(dir, "opt");
+             optDir.mkdirs();
++            File nativeDirEarly = new File(dir, "native");
++            nativeDirEarly.mkdirs();
++            File libDir = new File(dir, "lib");
++            java.util.ArrayDeque<File> stack = new java.util.ArrayDeque<File>();
++            if (libDir.exists()) stack.push(libDir);
++            while (!stack.isEmpty()) {
++                File cur = stack.pop();
++                File[] kids = cur.listFiles();
++                if (kids == null) continue;
++                for (File kid : kids) {
++                    if (kid.isDirectory()) {
++                        stack.push(kid);
++                    } else if (kid.getName().endsWith(".so")) {
++                        File dst = new File(nativeDirEarly, kid.getName());
++                        if (dst.exists()) dst.setWritable(true);
++                        java.io.FileInputStream in = new java.io.FileInputStream(kid);
++                        FileOutputStream out = new FileOutputStream(dst);
++                        out.write(readAll(in));
++                        in.close();
++                        out.close();
++                        dst.setExecutable(true, false);
++                        log("native lib " + dst.getName() + " bytes=" + dst.length());
++                    }
++                }
++            }
+             DexClassLoader loader = new DexClassLoader(
+-                    dexPath.toString(), optDir.getAbsolutePath(), null,
+-                    getClassLoader());
++                    dexPath.toString(), optDir.getAbsolutePath(),
++                    nativeDirEarly.getAbsolutePath(), getClassLoader());
+             Class<?> cls = loader.loadClass(entryClass);
+             Object obj = cls.getDeclaredConstructor().newInstance();
+             if (!(obj instanceof ModuleEntry)) {
+@@ -462,7 +487,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         }
+         if (hadPlugin) environment = null;
+         if (hadPlugin && pluginDir != null) {
+-            // vpm-host-fix8: exiting a plugin clears all its extracted
++            // vpm-host-fix9: exiting a plugin clears all its extracted
+             // files and data; the .vpm package itself stays.
+             deleteTree(pluginDir);
+             log("plugin data cleared " + pluginDir.getName());

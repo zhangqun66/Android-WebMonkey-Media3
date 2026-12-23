@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix16: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix17: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix16 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix17 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix16: gradient backdrop with a floating card window.
+        // vpm-host-fix17: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -539,7 +539,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix16: exiting a plugin clears all its extracted
+            // vpm-host-fix17: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());
@@ -639,6 +639,30 @@ public class VpmPluginActivity extends Activity implements PageHost {
                         }
                     });
                 } catch (Throwable ignored) {}
+            }
+        }).start();
+    }
+
+    @Override
+    public <T> void request(final java.util.concurrent.Callable<T> task,
+                            final java.util.function.Consumer<T> onSuccess,
+                            final java.util.function.Consumer<Throwable> onError) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final T result = task.call();
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (onSuccess != null) onSuccess.accept(result);
+                        }
+                    });
+                } catch (final Throwable e) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (onError != null) onError.accept(e);
+                        }
+                    });
+                }
             }
         }).start();
     }

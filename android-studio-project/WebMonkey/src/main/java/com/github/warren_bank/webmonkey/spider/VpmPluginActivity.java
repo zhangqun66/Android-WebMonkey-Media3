@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix11: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix12: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix11 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix12 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix11: gradient backdrop with a floating card window.
+        // vpm-host-fix12: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -466,6 +466,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
             if (view == null) throw new Exception("plugin returned no view");
             setContentView(view);
             fixPluginWebViews(view);
+            final View pluginView = view;
+            view.postDelayed(new Runnable() {
+                @Override public void run() { fixPluginWebViews(pluginView); }
+            }, 3000);
+            view.postDelayed(new Runnable() {
+                @Override public void run() { fixPluginWebViews(pluginView); }
+            }, 8000);
             try { page.onVisible(); } catch (Throwable ignored) {}
             log("page shown route=" + route);
             probeLocalBackends();
@@ -488,7 +495,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 ws.setAllowFileAccess(true);
                 ws.setAllowContentAccess(true);
                 ws.setMediaPlaybackRequiresUserGesture(false);
-                log("webview settings fixed url=" + wv.getUrl());
+                log("webview settings fixed url=" + wv.getUrl() + " progress=" + wv.getProgress());
             }
             if (root instanceof android.view.ViewGroup) {
                 android.view.ViewGroup group = (android.view.ViewGroup) root;
@@ -546,7 +553,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix11: exiting a plugin clears all its extracted
+            // vpm-host-fix12: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());

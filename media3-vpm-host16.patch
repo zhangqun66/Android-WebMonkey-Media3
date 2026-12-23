@@ -1,0 +1,73 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 83e8ae0..d8f95cc 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+- * vpm-host-fix15: .vpm plugin host, compatible with FongMi vodplus modules.
++ * vpm-host-fix16: .vpm plugin host, compatible with FongMi vodplus modules.
+  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+  * Plugins live in Download/lz/plugins (also scanned: Download root).
+@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     }
+ 
+     private void log(String msg) {
+-        try { SpiderLog.log("vpm-host-fix15 " + msg); } catch (Throwable ignored) {}
++        try { SpiderLog.log("vpm-host-fix16 " + msg); } catch (Throwable ignored) {}
+     }
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+-        // vpm-host-fix15: gradient backdrop with a floating card window.
++        // vpm-host-fix16: gradient backdrop with a floating card window.
+         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
+         GradientDrawable bg = new GradientDrawable(
+                 GradientDrawable.Orientation.TL_BR,
+@@ -473,6 +473,9 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             view.postDelayed(new Runnable() {
+                 @Override public void run() { fixPluginWebViews(pluginView); }
+             }, 8000);
++            view.postDelayed(new Runnable() {
++                @Override public void run() { stopStuckWebViews(pluginView); }
++            }, 12000);
+             try { page.onVisible(); } catch (Throwable ignored) {}
+             log("page shown route=" + route);
+         } catch (Throwable e) {
+@@ -505,6 +508,24 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         } catch (Throwable ignored) {}
+     }
+ 
++    private void stopStuckWebViews(View root) {
++        try {
++            if (root instanceof android.webkit.WebView) {
++                android.webkit.WebView wv = (android.webkit.WebView) root;
++                if (wv.getUrl() != null && wv.getProgress() < 100) {
++                    log("webview stop stuck progress=" + wv.getProgress());
++                    wv.stopLoading();
++                }
++            }
++            if (root instanceof android.view.ViewGroup) {
++                android.view.ViewGroup group = (android.view.ViewGroup) root;
++                for (int i = 0; i < group.getChildCount(); i++) {
++                    stopStuckWebViews(group.getChildAt(i));
++                }
++            }
++        } catch (Throwable ignored) {}
++    }
++
+     private void closePlugin() {
+         boolean hadPlugin = page != null || entry != null;
+         if (page != null) {
+@@ -518,7 +539,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         }
+         if (hadPlugin) environment = null;
+         if (hadPlugin && pluginDir != null) {
+-            // vpm-host-fix15: exiting a plugin clears all its extracted
++            // vpm-host-fix16: exiting a plugin clears all its extracted
+             // files and data; the .vpm package itself stays.
+             deleteTree(pluginDir);
+             log("plugin data cleared " + pluginDir.getName());

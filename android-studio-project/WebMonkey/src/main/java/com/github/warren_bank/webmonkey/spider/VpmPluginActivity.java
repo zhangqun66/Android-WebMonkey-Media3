@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix18: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix19: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix18 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix19 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix18: gradient backdrop with a floating card window.
+        // vpm-host-fix19: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -461,6 +461,18 @@ public class VpmPluginActivity extends Activity implements PageHost {
                     route = entry.pages().tabs().get(0).route;
                 }
             } catch (Throwable ignored) {}
+            try {
+                android.media.AudioManager am = (android.media.AudioManager)
+                        getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    am.dispatchMediaKeyEvent(new android.view.KeyEvent(
+                            android.view.KeyEvent.ACTION_DOWN,
+                            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE));
+                    am.dispatchMediaKeyEvent(new android.view.KeyEvent(
+                            android.view.KeyEvent.ACTION_UP,
+                            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE));
+                }
+            } catch (Throwable ignored) {}
             page = entry.pages().create(route, "");
             View view = page.createView(this, new android.os.Bundle());
             if (view == null) throw new Exception("plugin returned no view");
@@ -539,7 +551,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix18: exiting a plugin clears all its extracted
+            // vpm-host-fix19: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());

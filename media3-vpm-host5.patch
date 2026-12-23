@@ -1,0 +1,85 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 601dee7..ed33d22 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -46,7 +46,7 @@ import java.util.zip.ZipFile;
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+- * vpm-host-fix4: .vpm plugin host, compatible with FongMi vodplus modules.
++ * vpm-host-fix5: .vpm plugin host, compatible with FongMi vodplus modules.
+  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+  * Plugins live in Download/lz/plugins (also scanned: Download root).
+@@ -64,19 +64,21 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     private Consumer<boolean[]> permCallback;
+     private ModuleEnvironment environment;
+     private File pluginDir;
++    private File pendingDir;
++    private ModuleEnvironment pendingEnvironment;
+ 
+     private int dp(int v) {
+         return Math.round(v * getResources().getDisplayMetrics().density);
+     }
+ 
+     private void log(String msg) {
+-        try { SpiderLog.log("vpm-host-fix4 " + msg); } catch (Throwable ignored) {}
++        try { SpiderLog.log("vpm-host-fix5 " + msg); } catch (Throwable ignored) {}
+     }
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+-        // vpm-host-fix4: gradient backdrop with a floating card window.
++        // vpm-host-fix5: gradient backdrop with a floating card window.
+         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
+         GradientDrawable bg = new GradientDrawable(
+                 GradientDrawable.Orientation.TL_BR,
+@@ -332,7 +334,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+ 
+             // Extract to private storage.
+             File dir = new File(getFilesDir(), "vpm/" + id.replaceAll("[^A-Za-z0-9_.-]", "_"));
+-            pluginDir = dir;
++            pendingDir = dir;
+             java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
+             while (entries.hasMoreElements()) {
+                 ZipEntry ze = entries.nextElement();
+@@ -377,7 +379,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             dataDir.mkdirs();
+             final String moduleId = id;
+             ModuleEntry moduleEntry = (ModuleEntry) obj;
+-            environment = new ModuleEnvironment() {
++            pendingEnvironment = new ModuleEnvironment() {
+                 @Override public Context context() {
+                     return VpmPluginActivity.this;
+                 }
+@@ -391,7 +393,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                     return moduleId;
+                 }
+             };
+-            moduleEntry.attach(environment);
++            moduleEntry.attach(pendingEnvironment);
+             log("loaded " + id + " entry=" + entryClass);
+             return moduleEntry;
+         } finally {
+@@ -403,6 +405,8 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         try {
+             closePlugin();
+             entry = loaded;
++            pluginDir = pendingDir;
++            environment = pendingEnvironment;
+             String route = "home";
+             try {
+                 if (entry.pages() != null && entry.pages().tabs() != null
+@@ -435,9 +439,9 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             try { entry.close(); } catch (Throwable ignored) {}
+             entry = null;
+         }
+-        environment = null;
++        if (hadPlugin) environment = null;
+         if (hadPlugin && pluginDir != null) {
+-            // vpm-host-fix4: exiting a plugin clears all its extracted
++            // vpm-host-fix5: exiting a plugin clears all its extracted
+             // files and data; the .vpm package itself stays.
+             deleteTree(pluginDir);
+             log("plugin data cleared " + pluginDir.getName());

@@ -11,4 +11,6 @@ public interface ModuleEnvironment {
     File dataDirectory();
     String moduleId();
     HostServices host();
+    File nativeDirectory();
+    File archive();
 }

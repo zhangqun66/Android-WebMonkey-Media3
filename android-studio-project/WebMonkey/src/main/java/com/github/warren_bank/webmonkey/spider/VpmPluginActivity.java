@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix7: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix8: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix7 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix8 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix7: gradient backdrop with a floating card window.
+        // vpm-host-fix8: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -376,6 +376,9 @@ public class VpmPluginActivity extends Activity implements PageHost {
             if (!(obj instanceof ModuleEntry)) {
                 throw new Exception("entry does not implement ModuleEntry");
             }
+            final File archiveFile = vpm;
+            final File nativeDir = new File(dir, "native");
+            nativeDir.mkdirs();
             final File assetsDir = new File(dir, "assets");
             final File dataDir = new File(dir, "data");
             dataDir.mkdirs();
@@ -393,6 +396,12 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 }
                 @Override public String moduleId() {
                     return moduleId;
+                }
+                @Override public File nativeDirectory() {
+                    return nativeDir;
+                }
+                @Override public File archive() {
+                    return archiveFile;
                 }
                 @Override public HostServices host() {
                     return new HostServices() {
@@ -453,7 +462,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix7: exiting a plugin clears all its extracted
+            // vpm-host-fix8: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());

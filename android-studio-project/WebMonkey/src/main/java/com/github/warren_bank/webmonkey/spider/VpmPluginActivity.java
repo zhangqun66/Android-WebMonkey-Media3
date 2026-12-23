@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix17: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix18: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -63,7 +63,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
     private ModuleEntry entry;
     private ModulePage page;
     private Consumer<ExternalResult> launchCallback;
-    private Consumer<boolean[]> permCallback;
+    private Consumer<java.util.Map<String, Boolean>> permCallback;
     private ModuleEnvironment environment;
     private File pluginDir;
     private File pendingDir;
@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix17 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix18 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix17: gradient backdrop with a floating card window.
+        // vpm-host-fix18: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -539,7 +539,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix17: exiting a plugin clears all its extracted
+            // vpm-host-fix18: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());
@@ -691,13 +691,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     @Override
-    public void permissions(String[] permissions, Consumer<boolean[]> callback) {
+    public void permissions(String[] permissions, Consumer<java.util.Map<String, Boolean>> callback) {
         permCallback = callback;
         try {
             requestPermissions(permissions, REQ_PERM);
         } catch (Throwable e) {
             if (callback != null) {
-                callback.accept(new boolean[permissions == null ? 0 : permissions.length]);
+                callback.accept(new java.util.HashMap<String, Boolean>());
             }
         }
     }
@@ -717,11 +717,12 @@ public class VpmPluginActivity extends Activity implements PageHost {
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_PERM && permCallback != null) {
-            boolean[] out = new boolean[grantResults.length];
-            for (int i = 0; i < grantResults.length; i++) {
-                out[i] = grantResults[i] == PackageManager.PERMISSION_GRANTED;
+            java.util.Map<String, Boolean> out = new java.util.HashMap<String, Boolean>();
+            for (int i = 0; i < permissions.length; i++) {
+                out.put(permissions[i], i < grantResults.length
+                        && grantResults[i] == PackageManager.PERMISSION_GRANTED);
             }
-            Consumer<boolean[]> cb = permCallback;
+            Consumer<java.util.Map<String, Boolean>> cb = permCallback;
             permCallback = null;
             cb.accept(out);
         }

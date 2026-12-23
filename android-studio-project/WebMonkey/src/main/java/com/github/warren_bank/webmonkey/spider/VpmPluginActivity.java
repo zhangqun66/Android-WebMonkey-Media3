@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix9: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix10: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix9 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix10 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix9: gradient backdrop with a floating card window.
+        // vpm-host-fix10: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -462,16 +462,45 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 }
             } catch (Throwable ignored) {}
             page = entry.pages().create(route, "");
-            View view = page.createView(this, null);
+            View view = page.createView(this, new android.os.Bundle());
             if (view == null) throw new Exception("plugin returned no view");
             setContentView(view);
             try { page.onVisible(); } catch (Throwable ignored) {}
             log("page shown route=" + route);
+            probeLocalBackends();
         } catch (Throwable e) {
             log("show fail " + e);
             Toast.makeText(this, "插件打开失败: " + e.getMessage(),
                     Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void probeLocalBackends() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                int[] ports = {2593, 2594, 2595};
+                for (int i = 0; i < ports.length; i++) {
+                    for (int attempt = 0; attempt < 3; attempt++) {
+                        try {
+                            Thread.sleep(attempt == 0 ? 1500 : 4000);
+                            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                                    new java.net.URL("http://127.0.0.1:" + ports[i] + "/")
+                                            .openConnection();
+                            conn.setConnectTimeout(3000);
+                            conn.setReadTimeout(3000);
+                            int code = conn.getResponseCode();
+                            byte[] body = readAll(code >= 400
+                                    ? conn.getErrorStream() : conn.getInputStream());
+                            log("probe port=" + ports[i] + " code=" + code
+                                    + " len=" + body.length);
+                            break;
+                        } catch (Throwable e) {
+                            if (attempt == 2) log("probe port=" + ports[i] + " fail " + e);
+                        }
+                    }
+                }
+            }
+        }).start();
     }
 
     private void closePlugin() {
@@ -487,7 +516,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix9: exiting a plugin clears all its extracted
+            // vpm-host-fix10: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());

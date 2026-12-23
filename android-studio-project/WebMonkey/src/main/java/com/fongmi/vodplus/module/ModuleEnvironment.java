@@ -8,4 +8,6 @@ import java.io.File;
 public interface ModuleEnvironment {
     Context context();
     File assetsDirectory();
+    File dataDirectory();
+    String moduleId();
 }

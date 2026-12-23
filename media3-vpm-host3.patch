@@ -1,0 +1,88 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
+index 93298d9..7340587 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
+@@ -8,4 +8,6 @@ import java.io.File;
+ public interface ModuleEnvironment {
+     Context context();
+     File assetsDirectory();
++    File dataDirectory();
++    String moduleId();
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+index 49e8fca..5578eda 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+@@ -8,6 +8,8 @@ import java.util.function.Consumer;
+ public interface PageHost {
+     Context context();
+     ModuleEnvironment environment();
++    void back();
++    void message(String message);
+     void launch(Intent intent, Consumer<ExternalResult> callback);
+     void permissions(String[] permissions, Consumer<boolean[]> callback);
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index b0af66f..caf14eb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -43,7 +43,7 @@ import java.util.zip.ZipFile;
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+- * vpm-host-fix2: .vpm plugin host, compatible with FongMi vodplus modules.
++ * vpm-host-fix3: .vpm plugin host, compatible with FongMi vodplus modules.
+  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+  * Plugins live in Download/lz/plugins (also scanned: Download root).
+@@ -66,7 +66,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     }
+ 
+     private void log(String msg) {
+-        try { SpiderLog.log("vpm-host-fix2 " + msg); } catch (Throwable ignored) {}
++        try { SpiderLog.log("vpm-host-fix3 " + msg); } catch (Throwable ignored) {}
+     }
+ 
+     @Override
+@@ -280,6 +280,9 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 throw new Exception("entry does not implement ModuleEntry");
+             }
+             final File assetsDir = new File(dir, "assets");
++            final File dataDir = new File(dir, "data");
++            dataDir.mkdirs();
++            final String moduleId = id;
+             ModuleEntry moduleEntry = (ModuleEntry) obj;
+             environment = new ModuleEnvironment() {
+                 @Override public Context context() {
+@@ -288,6 +291,12 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 @Override public File assetsDirectory() {
+                     return assetsDir;
+                 }
++                @Override public File dataDirectory() {
++                    return dataDir;
++                }
++                @Override public String moduleId() {
++                    return moduleId;
++                }
+             };
+             moduleEntry.attach(environment);
+             log("loaded " + id + " entry=" + entryClass);
+@@ -381,6 +390,18 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         return environment;
+     }
+ 
++    @Override
++    public void back() {
++        onBackPressed();
++    }
++
++    @Override
++    public void message(String message) {
++        if (message != null && message.length() > 0) {
++            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
++        }
++    }
++
+     @Override
+     public void launch(Intent intent, Consumer<ExternalResult> callback) {
+         launchCallback = callback;

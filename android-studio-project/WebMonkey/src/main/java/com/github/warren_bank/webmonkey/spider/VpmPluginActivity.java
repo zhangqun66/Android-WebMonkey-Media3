@@ -43,7 +43,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix2: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix3: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -66,7 +66,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix2 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix3 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
@@ -280,6 +280,9 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 throw new Exception("entry does not implement ModuleEntry");
             }
             final File assetsDir = new File(dir, "assets");
+            final File dataDir = new File(dir, "data");
+            dataDir.mkdirs();
+            final String moduleId = id;
             ModuleEntry moduleEntry = (ModuleEntry) obj;
             environment = new ModuleEnvironment() {
                 @Override public Context context() {
@@ -287,6 +290,12 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 }
                 @Override public File assetsDirectory() {
                     return assetsDir;
+                }
+                @Override public File dataDirectory() {
+                    return dataDir;
+                }
+                @Override public String moduleId() {
+                    return moduleId;
                 }
             };
             moduleEntry.attach(environment);
@@ -379,6 +388,18 @@ public class VpmPluginActivity extends Activity implements PageHost {
     @Override
     public ModuleEnvironment environment() {
         return environment;
+    }
+
+    @Override
+    public void back() {
+        onBackPressed();
+    }
+
+    @Override
+    public void message(String message) {
+        if (message != null && message.length() > 0) {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override

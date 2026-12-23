@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix14: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix15: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix14 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix15 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix14: gradient backdrop with a floating card window.
+        // vpm-host-fix15: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -475,7 +475,6 @@ public class VpmPluginActivity extends Activity implements PageHost {
             }, 8000);
             try { page.onVisible(); } catch (Throwable ignored) {}
             log("page shown route=" + route);
-            probeLocalBackends();
         } catch (Throwable e) {
             log("show fail " + e);
             Toast.makeText(this, "插件打开失败: " + e.getMessage(),
@@ -496,15 +495,6 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 ws.setAllowContentAccess(true);
                 ws.setMediaPlaybackRequiresUserGesture(false);
                 log("webview settings fixed url=" + wv.getUrl() + " progress=" + wv.getProgress());
-                if (wv.getUrl() != null && wv.getProgress() < 100) {
-                    wv.evaluateJavascript(
-                            "document.readyState+'|'+performance.getEntriesByType('resource').filter(function(r){return !r.responseEnd}).map(function(r){return r.name}).join(',')",
-                            new android.webkit.ValueCallback<String>() {
-                                @Override public void onReceiveValue(String value) {
-                                    log("webview js state " + value);
-                                }
-                            });
-                }
             }
             if (root instanceof android.view.ViewGroup) {
                 android.view.ViewGroup group = (android.view.ViewGroup) root;
@@ -513,40 +503,6 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 }
             }
         } catch (Throwable ignored) {}
-    }
-
-    private void probeLocalBackends() {
-        new Thread(new Runnable() {
-            @Override public void run() {
-                int[] ports = {2593, 2594, 2595};
-                for (int i = 0; i < ports.length; i++) {
-                    for (int attempt = 0; attempt < 3; attempt++) {
-                        try {
-                            Thread.sleep(attempt == 0 ? 1500 : 4000);
-                            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
-                                    new java.net.URL("http://127.0.0.1:" + ports[i] + "/")
-                                            .openConnection();
-                            conn.setConnectTimeout(3000);
-                            conn.setReadTimeout(3000);
-                            int code = conn.getResponseCode();
-                            byte[] body = readAll(code >= 400
-                                    ? conn.getErrorStream() : conn.getInputStream());
-                            log("probe port=" + ports[i] + " code=" + code
-                                    + " len=" + body.length);
-                            if (ports[i] == 2593) {
-                                String html = new String(body, "UTF-8");
-                                log("probe html " + html.substring(0,
-                                        Math.min(1500, html.length()))
-                                        .replace("\n", " "));
-                            }
-                            break;
-                        } catch (Throwable e) {
-                            if (attempt == 2) log("probe port=" + ports[i] + " fail " + e);
-                        }
-                    }
-                }
-            }
-        }).start();
     }
 
     private void closePlugin() {
@@ -562,7 +518,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix14: exiting a plugin clears all its extracted
+            // vpm-host-fix15: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());

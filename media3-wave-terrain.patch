@@ -1,0 +1,32 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index c7d2878..9565617 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -6661,6 +6661,27 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             gradPaint.setAlpha(255);
+             canvas.drawRect(0, 0, w, h, gradPaint);
+             float t = (SystemClock.uptimeMillis() - startMs) / 1000f;
++            // wave-terrain-fix1: smooth water-wave terrain, layered sine
++            // ridges flowing like water (smoother than block terrain).
++            Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++            for (int layer = 0; layer < 4; layer++) {
++                android.graphics.Path path = new android.graphics.Path();
++                float baseY = h * (0.62f + layer * 0.09f);
++                float amp = h * (0.045f + layer * 0.012f);
++                path.moveTo(0, h);
++                for (int x = 0; x <= w; x += 8) {
++                    float u = (float) x / w;
++                    float y = baseY
++                        + amp * (float) Math.sin(u * 9.0 + t * (0.7 + layer * 0.18) + layer * 1.7)
++                        + amp * 0.55f * (float) Math.sin(u * 17.0 - t * (0.45 + layer * 0.12) + layer);
++                    if (x == 0) path.lineTo(0, y); else path.lineTo(x, y);
++                }
++                path.lineTo(w, h); path.close();
++                int[] g = THEME_GRADIENTS[theme];
++                wavePaint.setColor(g[1]);
++                wavePaint.setAlpha(55 + layer * 38);
++                canvas.drawPath(path, wavePaint);
++            }
+             for (int i = 0; i < SPOT_COUNT; i++) {
+                 // 上漂，到顶后回到下面；横向正弦摇摆；透明度轻微呼吸。
+                 float y = (spotY[i] - spotVy[i] * t) % 1.0f;

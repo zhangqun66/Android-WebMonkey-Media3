@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
 import dalvik.system.DexClassLoader;
 
 /**
- * vpm-host-fix24: .vpm plugin host, compatible with FongMi vodplus modules.
+ * vpm-host-fix25: .vpm plugin host, compatible with FongMi vodplus modules.
  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
  * Plugins live in Download/lz/plugins (also scanned: Download root).
@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
     }
 
     private void log(String msg) {
-        try { SpiderLog.log("vpm-host-fix24 " + msg); } catch (Throwable ignored) {}
+        try { SpiderLog.log("vpm-host-fix25 " + msg); } catch (Throwable ignored) {}
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // vpm-host-fix24: gradient backdrop with a floating card window.
+        // vpm-host-fix25: gradient backdrop with a floating card window.
         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -552,7 +552,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
         }
         if (hadPlugin) environment = null;
         if (hadPlugin && pluginDir != null) {
-            // vpm-host-fix24: exiting a plugin clears all its extracted
+            // vpm-host-fix25: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());

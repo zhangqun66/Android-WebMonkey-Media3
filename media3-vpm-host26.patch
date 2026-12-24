@@ -1,0 +1,47 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 12dcdaa..042dae1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+- * vpm-host-fix25: .vpm plugin host, compatible with FongMi vodplus modules.
++ * vpm-host-fix26: .vpm plugin host, compatible with FongMi vodplus modules.
+  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+  * Plugins live in Download/lz/plugins (also scanned: Download root).
+@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     }
+ 
+     private void log(String msg) {
+-        try { SpiderLog.log("vpm-host-fix25 " + msg); } catch (Throwable ignored) {}
++        try { SpiderLog.log("vpm-host-fix26 " + msg); } catch (Throwable ignored) {}
+     }
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+-        // vpm-host-fix25: gradient backdrop with a floating card window.
++        // vpm-host-fix26: gradient backdrop with a floating card window.
+         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
+         GradientDrawable bg = new GradientDrawable(
+                 GradientDrawable.Orientation.TL_BR,
+@@ -474,6 +474,8 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 }
+             } catch (Throwable ignored) {}
+             com.fongmi.android.tv.player.PlayerManager.getInstance().getPlayer(this);
++            try { stopService(new Intent(this,
++                    com.github.warren_bank.webmonkey.BrowserKeepAliveService.class)); } catch (Throwable ignored) {}
+             page = entry.pages().create(route, "");
+             View view = page.createView(this, new android.os.Bundle());
+             if (view == null) throw new Exception("plugin returned no view");
+@@ -552,7 +554,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         }
+         if (hadPlugin) environment = null;
+         if (hadPlugin && pluginDir != null) {
+-            // vpm-host-fix25: exiting a plugin clears all its extracted
++            // vpm-host-fix26: exiting a plugin clears all its extracted
+             // files and data; the .vpm package itself stays.
+             deleteTree(pluginDir);
+             log("plugin data cleared " + pluginDir.getName());

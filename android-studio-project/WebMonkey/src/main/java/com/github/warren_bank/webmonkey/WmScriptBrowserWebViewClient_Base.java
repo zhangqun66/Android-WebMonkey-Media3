@@ -590,7 +590,10 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     // 按 WebView 分键记，后台标签的地址不会混进当前标签的嗅探列表。
     try {
       if (request != null && request.getUrl() != null) {
-        Media3Sniffer.note(view, request.getUrl().toString());
+        String sniffUrl = request.getUrl().toString();
+        if (!sniffUrl.contains(":2593") && !sniffUrl.contains(":2595") && !sniffUrl.contains(":2577")) {
+            Media3Sniffer.note(view, sniffUrl);
+        }
       }
     } catch (Throwable ignored) {
     }

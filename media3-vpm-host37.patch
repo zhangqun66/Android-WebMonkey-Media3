@@ -1,0 +1,53 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index d463886..5f1b593 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -48,7 +48,7 @@ import java.util.zip.ZipFile;
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+- * vpm-host-fix35: .vpm plugin host, compatible with FongMi vodplus modules.
++ * vpm-host-fix37: .vpm plugin host, compatible with FongMi vodplus modules.
+  * A .vpm is a zip: manifest.json + classes.dex + assets + signer.pub +
+  * signature.sig (RSA over manifest.json, manifest carries per-file SHA-256).
+  * Plugins live in Download/lz/plugins (also scanned: Download root).
+@@ -74,13 +74,13 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     }
+ 
+     private void log(String msg) {
+-        try { SpiderLog.log("vpm-host-fix35 " + msg); } catch (Throwable ignored) {}
++        try { SpiderLog.log("vpm-host-fix37 " + msg); } catch (Throwable ignored) {}
+     }
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+-        // vpm-host-fix35: gradient backdrop with a floating card window.
++        // vpm-host-fix37: gradient backdrop with a floating card window.
+         android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
+         GradientDrawable bg = new GradientDrawable(
+                 GradientDrawable.Orientation.TL_BR,
+@@ -535,14 +535,6 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             if (root instanceof android.webkit.WebView) {
+                 android.webkit.WebView wv = (android.webkit.WebView) root;
+                 if (wv.getUrl() != null && wv.getUrl().contains("127.0.0.1")) {
+-                    log("webview local, open in browser " + wv.getUrl());
+-                    Intent in = new Intent(Intent.ACTION_VIEW,
+-                            android.net.Uri.parse(wv.getUrl()));
+-                    in.setClassName(getPackageName(),
+-                            "com.github.warren_bank.webmonkey.BrowserActivity");
+-                    in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+-                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+-                    startActivity(in);
+                 }
+             }
+             if (root instanceof android.view.ViewGroup) {
+@@ -567,7 +559,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         }
+         if (hadPlugin) environment = null;
+         if (hadPlugin && pluginDir != null) {
+-            // vpm-host-fix35: exiting a plugin clears all its extracted
++            // vpm-host-fix37: exiting a plugin clears all its extracted
+             // files and data; the .vpm package itself stays.
+             deleteTree(pluginDir);
+             log("plugin data cleared " + pluginDir.getName());

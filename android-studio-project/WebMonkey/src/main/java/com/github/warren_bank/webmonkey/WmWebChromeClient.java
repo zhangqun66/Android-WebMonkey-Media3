@@ -255,6 +255,9 @@ public class WmWebChromeClient extends WebChromeClient implements FileUriListene
       return false;
     }
 
+    try { String pu = webView.getUrl();
+      if (pu != null && (pu.contains(":2593") || pu.contains(":2595") || pu.contains(":2577"))) return false;
+    } catch (Throwable ignored) {}
     String mediaUrl = Media3Sniffer.recent(webView);
     if (mediaUrl == null) return false;
 

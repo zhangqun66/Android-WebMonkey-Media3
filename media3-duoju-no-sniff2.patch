@@ -1,0 +1,24 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+index e8affc8..675741e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3Sniffer.java
+@@ -114,6 +114,9 @@ public final class Media3Sniffer {
+ 
+   public static void note(WebView view, String url) {
+     if ((view == null) || (url == null) || url.isEmpty()) return;
++    try { String pu = view.getUrl();
++      if (pu != null && (pu.contains(":2593") || pu.contains(":2595") || pu.contains(":2577"))) return;
++    } catch (Throwable ignored) {}
+ 
+     String lower = url.toLowerCase();
+     int cut = lower.indexOf('?');
+@@ -163,6 +166,9 @@ public final class Media3Sniffer {
+                                    String desc, String source, long durMs,
+                                    String poster) {
+     if (view == null || url == null || url.isEmpty()) return;
++    try { String pu = view.getUrl();
++      if (pu != null && (pu.contains(":2593") || pu.contains(":2595") || pu.contains(":2577"))) return;
++    } catch (Throwable ignored) {}
+     synchronized (states) {
+       State state = stateFor(view, true);
+       // tg-takeover-fix2: a stream candidate replaces any earlier

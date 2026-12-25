@@ -439,7 +439,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
                     };
                 }
             };
-            moduleEntry.attach(pendingEnvironment);
+            moduleEntry.attach(pendingEnvironment); try { VpmEngineRegistry.register(moduleEntry.engine()); } catch (Throwable ignored) {}
             log("loaded " + id + " entry=" + entryClass);
             return moduleEntry;
         } finally {
@@ -577,7 +577,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
             page = null;
         }
         if (entry != null) {
-            try { entry.close(); } catch (Throwable ignored) {}
+            try { if (entry.engine() == null) entry.close(); } catch (Throwable ignored) {}
             entry = null;
         }
         if (hadPlugin) environment = null;

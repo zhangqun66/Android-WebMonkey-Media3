@@ -1,0 +1,37 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index b10f6ee..8189b10 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -152,6 +152,10 @@ public class SiteApi {
+             }
+             spider = null;
+         }
++        if (site.getApi() != null && site.getApi().contains("://")) {
++            Spider vpm = VpmEngineRegistry.create(site.getKey(), site.getApi());
++            if (vpm != null) { vpm.init(appContext, site.getExt()); spiders.put(site.getKey(), vpm); spiderExts.put(site.getKey(), site.getExt()==null?"":site.getExt()); SpiderLog.log("vpm-engine-fix1 spider create api="+site.getApi()); return vpm; }
++        }
+         if ("csp_YoutubeEngine".equals(site.getApi())) {
+             // yt-java-fix1: 内置油管源，纯 Java 引擎不进 jar。
+             SpiderYoutube yt = new SpiderYoutube();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 50bbd71..5e8cc7e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -439,7 +439,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                     };
+                 }
+             };
+-            moduleEntry.attach(pendingEnvironment);
++            moduleEntry.attach(pendingEnvironment); try { VpmEngineRegistry.register(moduleEntry.engine()); } catch (Throwable ignored) {}
+             log("loaded " + id + " entry=" + entryClass);
+             return moduleEntry;
+         } finally {
+@@ -577,7 +577,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             page = null;
+         }
+         if (entry != null) {
+-            try { entry.close(); } catch (Throwable ignored) {}
++            try { if (entry.engine() == null) entry.close(); } catch (Throwable ignored) {}
+             entry = null;
+         }
+         if (hadPlugin) environment = null;

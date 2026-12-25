@@ -152,6 +152,10 @@ public class SiteApi {
             }
             spider = null;
         }
+        if (site.getApi() != null && site.getApi().contains("://")) {
+            Spider vpm = VpmEngineRegistry.create(site.getKey(), site.getApi());
+            if (vpm != null) { vpm.init(appContext, site.getExt()); spiders.put(site.getKey(), vpm); spiderExts.put(site.getKey(), site.getExt()==null?"":site.getExt()); SpiderLog.log("vpm-engine-fix1 spider create api="+site.getApi()); return vpm; }
+        }
         if ("csp_YoutubeEngine".equals(site.getApi())) {
             // yt-java-fix1: 内置油管源，纯 Java 引擎不进 jar。
             SpiderYoutube yt = new SpiderYoutube();

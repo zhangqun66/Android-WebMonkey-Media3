@@ -1,0 +1,102 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+index b10f6ee..8189b10 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+@@ -152,6 +152,10 @@ public class SiteApi {
+             }
+             spider = null;
+         }
++        if (site.getApi() != null && site.getApi().contains("://")) {
++            Spider vpm = VpmEngineRegistry.create(site.getKey(), site.getApi());
++            if (vpm != null) { vpm.init(appContext, site.getExt()); spiders.put(site.getKey(), vpm); spiderExts.put(site.getKey(), site.getExt()==null?"":site.getExt()); SpiderLog.log("vpm-engine-fix1 spider create api="+site.getApi()); return vpm; }
++        }
+         if ("csp_YoutubeEngine".equals(site.getApi())) {
+             // yt-java-fix1: 内置油管源，纯 Java 引擎不进 jar。
+             SpiderYoutube yt = new SpiderYoutube();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
+new file mode 100644
+index 0000000..99f41a3
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
+@@ -0,0 +1,14 @@
++package com.github.warren_bank.webmonkey.spider;
++import com.fongmi.vodplus.module.CrawlerEngine;
++import com.fongmi.vodplus.module.SourceRequest;
++import com.github.catvod.crawler.Spider;
++import java.util.*;
++public class VpmEngineRegistry {
++    private static final List<CrawlerEngine> engines = new ArrayList<>();
++    public static synchronized void register(CrawlerEngine e){ if(e!=null && !engines.contains(e)) engines.add(e); }
++    public static synchronized Spider create(String key,String api){
++        SourceRequest r=new SourceRequest(key, api);
++        for(CrawlerEngine e: engines){ try{ if(e.supports(r)) return e.create(r);}catch(Throwable ignored){} }
++        return null;
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 1e007fd..28196a3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -439,7 +439,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                     };
+                 }
+             };
+-            moduleEntry.attach(pendingEnvironment);
++            moduleEntry.attach(pendingEnvironment); try { VpmEngineRegistry.register(moduleEntry.engine()); } catch (Throwable ignored) {}
+             log("loaded " + id + " entry=" + entryClass);
+             return moduleEntry;
+         } finally {
+diff --git a/media3-vpm-engine.patch b/media3-vpm-engine.patch
+new file mode 100644
+index 0000000..273f1cf
+--- /dev/null
++++ b/media3-vpm-engine.patch
+@@ -0,0 +1,48 @@
++diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++index b10f6ee..8189b10 100644
++--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
+++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SiteApi.java
++@@ -152,6 +152,10 @@ public class SiteApi {
++             }
++             spider = null;
++         }
+++        if (site.getApi() != null && site.getApi().contains("://")) {
+++            Spider vpm = VpmEngineRegistry.create(site.getKey(), site.getApi());
+++            if (vpm != null) { vpm.init(appContext, site.getExt()); spiders.put(site.getKey(), vpm); spiderExts.put(site.getKey(), site.getExt()==null?"":site.getExt()); SpiderLog.log("vpm-engine-fix1 spider create api="+site.getApi()); return vpm; }
+++        }
++         if ("csp_YoutubeEngine".equals(site.getApi())) {
++             // yt-java-fix1: 内置油管源，纯 Java 引擎不进 jar。
++             SpiderYoutube yt = new SpiderYoutube();
++diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
++new file mode 100644
++index 0000000..dcddda3
++--- /dev/null
+++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
++@@ -0,0 +1,14 @@
+++package com.github.warren_bank.webmonkey.spider;
+++import com.fongmi.vodplus.module.CrawlerEngine;
+++import com.fongmi.vodplus.module.SourceRequest;
+++import com.github.catvod.crawler.Spider;
+++import java.util.*;
+++public class VpmEngineRegistry {
+++    private static final List<CrawlerEngine> engines = new ArrayList<>();
+++    public static synchronized void register(CrawlerEngine e){ if(e!=null && !engines.contains(e)) engines.add(e); }
+++    public static synchronized Spider create(String key,String api){
+++        SourceRequest r=new SourceRequest(); r.key=key; r.api=api;
+++        for(CrawlerEngine e: engines){ try{ if(e.supports(r)) return e.create(r);}catch(Throwable ignored){} }
+++        return null;
+++    }
+++}
++diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++index 1e007fd..28196a3 100644
++--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++@@ -439,7 +439,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
++                     };
++                 }
++             };
++-            moduleEntry.attach(pendingEnvironment);
+++            moduleEntry.attach(pendingEnvironment); try { VpmEngineRegistry.register(moduleEntry.engine()); } catch (Throwable ignored) {}
++             log("loaded " + id + " entry=" + entryClass);
++             return moduleEntry;
++         } finally {

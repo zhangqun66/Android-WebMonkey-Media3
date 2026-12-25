@@ -1,0 +1,131 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index ac4b670..2b0304b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -83,48 +83,45 @@ public class VpmPluginActivity extends Activity implements PageHost {
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+-        // vpm-host-fix38: gradient backdrop with a floating card window.
+-        android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
+-        GradientDrawable bg = new GradientDrawable(
+-                GradientDrawable.Orientation.TL_BR,
+-                new int[]{Color.parseColor("#1B2A4A"), Color.parseColor("#3A1C5C"),
+-                        Color.parseColor("#0E3A3A")});
+-        backdrop.setBackground(bg);
+-
+-        LinearLayout card = new LinearLayout(this);
+-        card.setOrientation(LinearLayout.VERTICAL);
+-        GradientDrawable cardBg = new GradientDrawable();
+-        cardBg.setColor(Color.parseColor("#E61E1E24"));
+-        cardBg.setCornerRadius(dp(20));
+-        card.setBackground(cardBg);
+-        card.setPadding(dp(18), dp(16), dp(18), dp(12));
+-        android.widget.FrameLayout.LayoutParams cardLp =
+-                new android.widget.FrameLayout.LayoutParams(
+-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT);
+-        cardLp.setMargins(dp(14), dp(36), dp(14), dp(36));
+-        backdrop.addView(card, cardLp);
+-
++        // 现代风格窗体（同 SFTP）：蓝青渐变顶栏 + 白底白卡片。
++        LinearLayout root = new LinearLayout(this);
++        root.setOrientation(LinearLayout.VERTICAL);
++        root.setBackgroundColor(Color.parseColor("#eef2f7"));
++        root.setPadding(0, dp(28), 0, dp(12));
++        if (getActionBar() != null) getActionBar().hide();
++
++        LinearLayout header = new LinearLayout(this);
++        header.setOrientation(LinearLayout.VERTICAL);
++        header.setPadding(dp(24), dp(20), dp(24), dp(18));
++        GradientDrawable hg = new GradientDrawable(
++                GradientDrawable.Orientation.LEFT_RIGHT,
++                new int[]{Color.parseColor("#2563eb"), Color.parseColor("#0ea5b7")});
++        float hr = dp(24);
++        hg.setCornerRadii(new float[]{hr, hr, hr, hr, 0, 0, 0, 0});
++        header.setBackground(hg);
+         TextView title = new TextView(this);
+         title.setText("插件");
+         title.setTextColor(Color.WHITE);
+-        title.setTextSize(22);
++        title.setTextSize(20);
+         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+-        card.addView(title);
+-
++        header.addView(title);
+         TextView hint = new TextView(this);
+         hint.setText(".vpm 放到 Download/lz/plugins/，点卡片打开，退出自动清数据");
+-        hint.setTextColor(Color.parseColor("#B0BEC5"));
++        hint.setTextColor(Color.parseColor("#dbeafe"));
+         hint.setTextSize(12);
+-        hint.setPadding(0, dp(4), 0, dp(12));
+-        card.addView(hint);
++        hint.setPadding(0, dp(4), 0, 0);
++        header.addView(hint);
++        root.addView(header);
+ 
+         ScrollView scroll = new ScrollView(this);
+         listBox = new LinearLayout(this);
+         listBox.setOrientation(LinearLayout.VERTICAL);
++        listBox.setPadding(dp(12), dp(12), dp(12), dp(12));
+         scroll.addView(listBox);
+-        card.addView(scroll, new LinearLayout.LayoutParams(
++        root.addView(scroll, new LinearLayout.LayoutParams(
+                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
++        android.widget.FrameLayout backdrop = new android.widget.FrameLayout(this);
++        backdrop.addView(root);
+         setContentView(backdrop);
+         render();
+         // a=lz action=plugin：带 pluginKey 直接打开那个插件窗体，
+@@ -191,7 +188,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         if (plugins.isEmpty()) {
+             TextView empty = new TextView(this);
+             empty.setText("暂无插件");
+-            empty.setTextColor(Color.parseColor("#B0BEC5"));
++            empty.setTextColor(Color.parseColor("#6b7280"));
+             empty.setTextSize(15);
+             empty.setGravity(Gravity.CENTER);
+             empty.setPadding(dp(4), dp(32), dp(4), dp(32));
+@@ -234,7 +231,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         row.setOrientation(LinearLayout.HORIZONTAL);
+         row.setGravity(Gravity.CENTER_VERTICAL);
+         GradientDrawable rowBg = new GradientDrawable();
+-        rowBg.setColor(Color.parseColor("#2A2A33"));
++        rowBg.setColor(Color.WHITE);
+         rowBg.setCornerRadius(dp(14));
+         row.setBackground(rowBg);
+         row.setPadding(dp(14), dp(12), dp(14), dp(12));
+@@ -249,7 +246,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             iv.setImageBitmap(icon);
+         } else {
+             GradientDrawable ph = new GradientDrawable();
+-            ph.setColor(Color.parseColor("#455A64"));
++            ph.setColor(Color.parseColor("#5b7a8c"));
+             ph.setCornerRadius(dp(10));
+             iv.setBackground(ph);
+         }
+@@ -260,21 +257,21 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         texts.setPadding(dp(12), 0, 0, 0);
+         TextView nameView = new TextView(this);
+         nameView.setText(version.length() > 0 ? name + "  v" + version : name);
+-        nameView.setTextColor(Color.WHITE);
++        nameView.setTextColor(Color.parseColor("#111827"));
+         nameView.setTextSize(16);
+         nameView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+         texts.addView(nameView);
+         if (desc.length() > 0) {
+             TextView descView = new TextView(this);
+             descView.setText(desc);
+-            descView.setTextColor(Color.parseColor("#B0BEC5"));
++            descView.setTextColor(Color.parseColor("#6b7280"));
+             descView.setTextSize(12);
+             descView.setMaxLines(2);
+             texts.addView(descView);
+         }
+         TextView fileView = new TextView(this);
+         fileView.setText(f.getName());
+-        fileView.setTextColor(Color.parseColor("#78909C"));
++        fileView.setTextColor(Color.parseColor("#9ca3af"));
+         fileView.setTextSize(11);
+         texts.addView(fileView);
+         row.addView(texts, new LinearLayout.LayoutParams(

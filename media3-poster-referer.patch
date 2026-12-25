@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PosterLoader.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PosterLoader.java
+index 68788ba..efca43f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PosterLoader.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/PosterLoader.java
+@@ -131,6 +131,8 @@ public class PosterLoader {
+     }
+ 
+     private static Bitmap download(String urlStr, int targetWidth) {
++        int at = urlStr == null ? -1 : urlStr.indexOf("@Referer=");
++        if (at > 0) return downloadOnce(urlStr.substring(0, at), urlStr.substring(at + 9), targetWidth);
+         // 先按原来方式下一遍（不带 Referer）；很多源的图这样就能下。
+         Bitmap bmp = downloadOnce(urlStr, null, targetWidth);
+         if (bmp != null) return bmp;

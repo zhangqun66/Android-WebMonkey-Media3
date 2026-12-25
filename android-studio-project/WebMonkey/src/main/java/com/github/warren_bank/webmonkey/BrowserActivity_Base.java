@@ -1798,6 +1798,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       startActivity(new Intent(BrowserActivity_Base.this,
               com.github.warren_bank.webmonkey.spider.VpmPluginActivity.class));
       return true;
+    } else if (item.getItemId() == R.id.menu_sftp) {
+      startActivity(new Intent(BrowserActivity_Base.this, com.github.warren_bank.webmonkey.spider.SftpActivity.class));
+      return true;
     } else if (item.getItemId() == R.id.menu_media3_play) {
       playCurrentVideoWithMedia3();
       return true;

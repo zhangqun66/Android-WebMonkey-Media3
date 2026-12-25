@@ -1,0 +1,62 @@
+package com.github.warren_bank.webmonkey.spider;
+import android.app.*;
+import android.content.*;
+import android.graphics.Color;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import com.jcraft.jsch.*;
+import java.io.*;
+import java.util.*;
+public class SftpActivity extends Activity {
+    private TextView leftPath, rightPath, status;
+    private ListView leftList, rightList;
+    private File localDir = new File("/storage/emulated/0/Download");
+    private String remoteDir = ".";
+    private ChannelSftp sftp;
+    private List<File> localFiles = new ArrayList<>();
+    private List<ChannelSftp.LsEntry> remoteFiles = new ArrayList<>();
+    private File selectedLocal; private ChannelSftp.LsEntry selectedRemote;
+    protected void onCreate(Bundle b){ super.onCreate(b);
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#14161c"));
+        LinearLayout top=new LinearLayout(this);
+        Button conn=new Button(this); conn.setText("连接SFTP"); conn.setOnClickListener(v->showConnect());
+        Button up=new Button(this); up.setText("上传→"); up.setOnClickListener(v->upload());
+        Button down=new Button(this); down.setText("←下载"); down.setOnClickListener(v->download());
+        top.addView(conn); top.addView(up); top.addView(down); root.addView(top);
+        status=new TextView(this); status.setTextColor(Color.WHITE); status.setText("未连接"); root.addView(status);
+        LinearLayout cols=new LinearLayout(this); cols.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout lc=new LinearLayout(this); lc.setOrientation(LinearLayout.VERTICAL);
+        leftPath=new TextView(this); leftPath.setTextColor(Color.CYAN); lc.addView(leftPath);
+        leftList=new ListView(this); lc.addView(leftList,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout rc=new LinearLayout(this); rc.setOrientation(LinearLayout.VERTICAL);
+        rightPath=new TextView(this); rightPath.setTextColor(Color.CYAN); rc.addView(rightPath);
+        rightList=new ListView(this); rc.addView(rightList,new LinearLayout.LayoutParams(-1,0,1));
+        cols.addView(lc,new LinearLayout.LayoutParams(0,-1,1)); cols.addView(rc,new LinearLayout.LayoutParams(0,-1,1));
+        root.addView(cols,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(root);
+        leftList.setOnItemClickListener((p,v,i,id)->{ File f=localFiles.get(i); if(f.isDirectory()){localDir=f;refreshLocal();} else selectedLocal=f; });
+        rightList.setOnItemClickListener((p,v,i,id)->{ ChannelSftp.LsEntry e=remoteFiles.get(i); if(e.getAttrs().isDir()){remoteDir=remoteDir+"/"+e.getFilename();refreshRemote();} else selectedRemote=e; });
+        refreshLocal();
+    }
+    void refreshLocal(){ leftPath.setText(localDir.getAbsolutePath()); File[] fs=localDir.listFiles(); localFiles.clear(); if(localDir.getParentFile()!=null) localFiles.add(localDir.getParentFile()); if(fs!=null){Arrays.sort(fs,(a,c)->a.getName().compareToIgnoreCase(c.getName())); localFiles.addAll(Arrays.asList(fs));}
+        List<String> names=new ArrayList<>(); for(File f:localFiles) names.add((f.isDirectory()?"📁 ":"📄 ")+f.getName());
+        leftList.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,names)); }
+    void refreshRemote(){ if(sftp==null) return; new Thread(()->{ try{ Vector<ChannelSftp.LsEntry> v=sftp.ls(remoteDir); remoteFiles.clear(); remoteFiles.addAll(v); List<String> names=new ArrayList<>(); for(ChannelSftp.LsEntry e:remoteFiles) names.add((e.getAttrs().isDir()?"📁 ":"📄 ")+e.getFilename());
+        runOnUiThread(()->{rightPath.setText(remoteDir); rightList.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,names));}); }catch(Exception e){ runOnUiThread(()->status.setText("远程失败 "+e.getMessage())); } }).start(); }
+    void showConnect(){ SharedPreferences sp=getPreferences(MODE_PRIVATE);
+        LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL);
+        EditText host=new EditText(this); host.setHint("主机"); host.setText(sp.getString("h",""));
+        EditText port=new EditText(this); port.setHint("端口22"); port.setText(sp.getString("p","22"));
+        EditText user=new EditText(this); user.setHint("用户"); user.setText(sp.getString("u",""));
+        EditText pass=new EditText(this); pass.setHint("密码"); pass.setInputType(129);
+        l.addView(host);l.addView(port);l.addView(user);l.addView(pass);
+        new AlertDialog.Builder(this).setTitle("SFTP连接").setView(l).setPositiveButton("连接",(d,w)->{
+            sp.edit().putString("h",host.getText().toString()).putString("p",port.getText().toString()).putString("u",user.getText().toString()).apply();
+            connect(host.getText().toString(),Integer.parseInt(port.getText().toString()),user.getText().toString(),pass.getText().toString());
+        }).setNegativeButton("取消",null).show(); }
+    void connect(String h,int p,String u,String pw){ status.setText("连接中..."); new Thread(()->{ try{ JSch j=new JSch(); Session s=j.getSession(u,h,p); s.setPassword(pw); s.setConfig("StrictHostKeyChecking","no"); s.connect(15000); Channel c=s.openChannel("sftp"); c.connect(); sftp=(ChannelSftp)c; remoteDir=sftp.pwd();
+        runOnUiThread(()->status.setText("已连接 "+h)); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("连接失败 "+e.getMessage())); } }).start(); }
+    void upload(){ if(sftp==null||selectedLocal==null){status.setText("先选本地文件");return;} new Thread(()->{ try{ sftp.put(selectedLocal.getAbsolutePath(),remoteDir+"/"+selectedLocal.getName()); runOnUiThread(()->status.setText("上传完成")); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("上传失败 "+e.getMessage())); } }).start(); }
+    void download(){ if(sftp==null||selectedRemote==null){status.setText("先选远程文件");return;} new Thread(()->{ try{ sftp.get(remoteDir+"/"+selectedRemote.getFilename(),localDir.getAbsolutePath()+"/"+selectedRemote.getFilename()); runOnUiThread(()->{status.setText("下载完成");refreshLocal();}); }catch(Exception e){ runOnUiThread(()->status.setText("下载失败 "+e.getMessage())); } }).start(); }
+}

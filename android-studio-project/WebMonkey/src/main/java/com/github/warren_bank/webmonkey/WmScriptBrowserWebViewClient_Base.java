@@ -116,6 +116,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     }
     // cctv-page-ab: skip all inject on cctv, webpage descramble test
     if (isCctvUrl(url)) { Media3Injector.injectCdrm(view); notifyNavBar(view); return; }
+    if (url != null && (url.contains(":2593") || url.contains(":2595") || url.contains(":2577"))) { notifyNavBar(view); return; }
     injectAntiWebdriver(view);
     // Media3：早注视频拦截脚本，免得页面自己的脚本先抢 play()。
     // sniff-cdrm-js-fix2: 同步注 + 400ms 再注，document 还没建好

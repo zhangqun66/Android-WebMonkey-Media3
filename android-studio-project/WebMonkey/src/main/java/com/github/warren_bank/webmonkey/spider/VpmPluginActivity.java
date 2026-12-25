@@ -431,7 +431,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 @Override public HostServices host() {
                     return new HostServices() {
                         @Override public void registerSource(ModuleSource source) {
-                            log("registerSource " + (source == null ? "" : source.key));
+                            log("registerSource " + (source == null ? "" : source.key)); VpmEngineRegistry.registerSource(source);
                         }
                         @Override public void removeSource(String key, String name) {
                             log("removeSource " + key);

@@ -143,6 +143,10 @@ public class SpiderSources {
             host.add(0, new Source(TYPE_HOST, FILE_KEY, "文件播放", fileSite, null));
             // yt-java-fix1: 内置油管源紧跟文件播放。
             host.add(1, new Source(TYPE_HOST, YOUTUBE_KEY, "油管", youtubeSite(), null));
+            for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) {
+                Site vs = new Site(ms.key, ms.name, 3, ms.api, ms.ext == null ? "" : ms.ext);
+                host.add(new Source(TYPE_HOST, ms.key, ms.name, vs, null));
+            }
         } catch (Throwable ignored) {
         }
         groups.add(new Group(TYPE_HOST, "宿主", host));
@@ -415,6 +419,7 @@ public class SpiderSources {
         // file-play-fix1: 文件播放源不在配置/缓存里，按 key 现拼。
         if (FILE_KEY.equals(key)) return fileSite(null);
         if (YOUTUBE_KEY.equals(key)) return youtubeSite();
+        for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) if (ms.key.equals(key)) return new Site(ms.key, ms.name, 3, ms.api, ms.ext == null ? "" : ms.ext);
         try {
             ensureDynamicScanned();
             Site s = findInCached(cachedPy, key);

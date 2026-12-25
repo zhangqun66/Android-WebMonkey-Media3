@@ -1,0 +1,54 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+index 7b6548f..595301b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+@@ -143,6 +143,10 @@ public class SpiderSources {
+             host.add(0, new Source(TYPE_HOST, FILE_KEY, "文件播放", fileSite, null));
+             // yt-java-fix1: 内置油管源紧跟文件播放。
+             host.add(1, new Source(TYPE_HOST, YOUTUBE_KEY, "油管", youtubeSite(), null));
++            for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) {
++                Site vs = new Site(ms.key, ms.name, 3, ms.api, ms.ext == null ? "" : ms.ext);
++                host.add(new Source(TYPE_HOST, ms.key, ms.name, vs, null));
++            }
+         } catch (Throwable ignored) {
+         }
+         groups.add(new Group(TYPE_HOST, "宿主", host));
+@@ -415,6 +419,7 @@ public class SpiderSources {
+         // file-play-fix1: 文件播放源不在配置/缓存里，按 key 现拼。
+         if (FILE_KEY.equals(key)) return fileSite(null);
+         if (YOUTUBE_KEY.equals(key)) return youtubeSite();
++        for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) if (ms.key.equals(key)) return new Site(ms.key, ms.name, 3, ms.api, ms.ext == null ? "" : ms.ext);
+         try {
+             ensureDynamicScanned();
+             Site s = findInCached(cachedPy, key);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
+new file mode 100644
+index 0000000..8775c56
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
+@@ -0,0 +1,12 @@
++package com.github.warren_bank.webmonkey.spider;
++import com.fongmi.vodplus.module.*;
++import com.github.catvod.crawler.Spider;
++import java.util.*;
++public class VpmEngineRegistry {
++    private static final List<CrawlerEngine> engines=new ArrayList<>();
++    private static final List<ModuleSource> sources=new ArrayList<>();
++    public static synchronized void register(CrawlerEngine e){ if(e!=null&&!engines.contains(e)) engines.add(e); }
++    public static synchronized void registerSource(ModuleSource s){ if(s!=null){ for(ModuleSource x:sources) if(x.key.equals(s.key)) return; sources.add(s);} }
++    public static synchronized List<ModuleSource> sources(){ return new ArrayList<>(sources); }
++    public static synchronized Spider create(String key,String api){ SourceRequest r=new SourceRequest(key,api); for(CrawlerEngine e:engines){ try{ if(e.supports(r)) return e.create(r);}catch(Throwable ignored){} } return null; }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 1e007fd..50bbd71 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -431,7 +431,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 @Override public HostServices host() {
+                     return new HostServices() {
+                         @Override public void registerSource(ModuleSource source) {
+-                            log("registerSource " + (source == null ? "" : source.key));
++                            log("registerSource " + (source == null ? "" : source.key)); VpmEngineRegistry.registerSource(source);
+                         }
+                         @Override public void removeSource(String key, String name) {
+                             log("removeSource " + key);

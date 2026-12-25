@@ -148,7 +148,7 @@ public class WmScriptBrowserWebViewClient_Base extends ScriptBrowser.ScriptBrows
     if (!isCctvUrl(url)) injectAntiWebdriver(view);
     // sniff-cdrm-js-fix3: cctv/cntv 只在 onPageStarted 注 hook，
     // 加载完不再注，免得打扰页面自己的播放器；其他站照旧。
-    if (!isCctvUrl(url)) {
+    if (!isCctvUrl(url) && !(url != null && (url.contains(":2593") || url.contains(":2595") || url.contains(":2577")))) {
       try {
         Media3Injector.inject(view, 150);
       } catch (Throwable e) {

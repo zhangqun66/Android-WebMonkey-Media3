@@ -1,0 +1,12 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+index e698159..d21da3d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+@@ -15,6 +15,7 @@ public interface PageHost {
+     void message(String message);
+     void image(String url, ImageView view);
+     void openDetail(String siteKey, String vodId, String name, String pic);
++    default void openPage(String route, String title) {}
+     <T> void request(Callable<T> task, Consumer<T> onSuccess, Consumer<Throwable> onError);
+     void launch(Intent intent, Consumer<ExternalResult> callback);
+     void permissions(String[] permissions, Consumer<Map<String, Boolean>> callback);

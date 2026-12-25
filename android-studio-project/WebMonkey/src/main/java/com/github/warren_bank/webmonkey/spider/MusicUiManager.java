@@ -24,6 +24,7 @@ import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.audiofx.Visualizer;
 import android.net.Uri;
 import android.graphics.Outline;
 import android.graphics.PixelFormat;
@@ -106,6 +107,7 @@ public class MusicUiManager {
     // 和 mpv 一样能播。WebView 只留着显示歌词和歌单，声音走原生。
     // 位置每 250ms 回传给页面，歌词高亮和进度条照常走。
     private MediaPlayer nativePlayer;
+    private Visualizer visualizer;
     private boolean nativePrepared = false;
     private String nativeCurrentUrl = "";
     /** fix：播完自动切歌的兜底。原生 onCompletion 对部分流式 MP3 不可靠，
@@ -204,6 +206,7 @@ public class MusicUiManager {
                         } else {
                             nativePlayer.setAudioStreamType(AudioManager.STREAM_MUSIC);
                         }
+                        try { visualizer = new Visualizer(nativePlayer.getAudioSessionId()); visualizer.setCaptureSize(Visualizer.getCaptureSizeRange()[0]); visualizer.setDataCaptureListener(new Visualizer.OnDataCaptureListener() { public void onWaveFormDataCapture(Visualizer v, byte[] w, int rate) { double sum=0; for(byte b:w){int d=(b&0xFF)-128; sum+=d*d;} double rms=Math.sqrt(sum/w.length)/64.0; if(webView!=null) webView.post(() -> webView.evaluateJavascript("window.__level=" + Math.min(1.5,rms), null)); } public void onFftDataCapture(Visualizer v, byte[] f, int rate) {} }, Visualizer.getMaxCaptureRate()/2, true, false); visualizer.setEnabled(true); } catch (Throwable ignored) {}
                         nativePlayer.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                             @Override public void onPrepared(MediaPlayer mp) {
                                 nativePrepared = true;
@@ -1530,6 +1533,6 @@ public class MusicUiManager {
                 "}else if(playlistData && playlistData.length > 0){" +
                 "playIndex(currentPlayIndex);" +
                 "}" +
-                "</script><script>(function(){var c=document.createElement('canvas');c.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;z-index:1;pointer-events:none;opacity:.85';document.body.appendChild(c);var b=document.createElement('button');b.textContent='播放器二';b.style.cssText='position:fixed;top:70px;right:16px;z-index:9999;background:rgba(0,0,0,.35);color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:16px;padding:6px 12px;font-size:13px';b.onclick=function(){var on=c.style.display!=='none';c.style.display=on?'none':'block';b.textContent=on?'播放器一':'播放器二'};document.body.appendChild(b);var x=c.getContext('2d');c.width=innerWidth;c.height=innerHeight;var t=0;function d(){t+=0.045;var beat=0.7+0.5*Math.abs(Math.sin(t*2.2));x.clearRect(0,0,c.width,c.height);var rows=36,cols=44,pts=[];for(var r=0;r<rows;r++){pts[r]=[];for(var col=0;col<cols;col++){var u=col/(cols-1),v=r/(rows-1);var dist=Math.hypot(u-0.5,(v-0.5)*1.4);var h=Math.sin(dist*34-t*4)*Math.exp(-dist*2.2)*beat;pts[r][col]=[u*c.width,c.height*0.32+v*c.height*0.6-h*c.height*0.07*(0.4+v),h]}}for(var r2=0;r2<rows-1;r2++){for(var c2=0;c2<cols-1;c2++){var h2=pts[r2][c2][2];x.beginPath();x.moveTo(pts[r2][c2][0],pts[r2][c2][1]);x.lineTo(pts[r2][c2+1][0],pts[r2][c2+1][1]);x.lineTo(pts[r2+1][c2+1][0],pts[r2+1][c2+1][1]);x.lineTo(pts[r2+1][c2][0],pts[r2+1][c2][1]);x.closePath();x.fillStyle='rgba('+(20+Math.max(0,h2)*170)+','+(110+Math.max(0,h2)*130)+',235,0.9)';x.fill()}}requestAnimationFrame(d)}d()})();</script></body></html>";
+                "</script><script>(function(){var c=document.createElement('canvas');c.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;z-index:1;pointer-events:none;opacity:.85';document.body.appendChild(c);var b=document.createElement('button');b.textContent='播放器二';b.style.cssText='position:fixed;top:70px;right:16px;z-index:9999;background:rgba(0,0,0,.35);color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:16px;padding:6px 12px;font-size:13px';b.onclick=function(){var on=c.style.display!=='none';c.style.display=on?'none':'block';b.textContent=on?'播放器一':'播放器二'};document.body.appendChild(b);var x=c.getContext('2d');c.width=innerWidth;c.height=innerHeight;var t=0;function d(){t+=0.045;var beat=0.3+(window.__level||0.5)*1.4;x.clearRect(0,0,c.width,c.height);var rows=36,cols=44,pts=[];for(var r=0;r<rows;r++){pts[r]=[];for(var col=0;col<cols;col++){var u=col/(cols-1),v=r/(rows-1);var dist=Math.hypot(u-0.5,(v-0.5)*1.4);var h=Math.sin(dist*34-t*4)*Math.exp(-dist*2.2)*beat;pts[r][col]=[u*c.width,c.height*0.32+v*c.height*0.6-h*c.height*0.07*(0.4+v),h]}}for(var r2=0;r2<rows-1;r2++){for(var c2=0;c2<cols-1;c2++){var h2=pts[r2][c2][2];x.beginPath();x.moveTo(pts[r2][c2][0],pts[r2][c2][1]);x.lineTo(pts[r2][c2+1][0],pts[r2][c2+1][1]);x.lineTo(pts[r2+1][c2+1][0],pts[r2+1][c2+1][1]);x.lineTo(pts[r2+1][c2][0],pts[r2+1][c2][1]);x.closePath();x.fillStyle='rgba('+(20+Math.max(0,h2)*170)+','+(110+Math.max(0,h2)*130)+',235,0.9)';x.fill()}}requestAnimationFrame(d)}d()})();</script></body></html>";
     }
 }

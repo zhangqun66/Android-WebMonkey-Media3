@@ -59,7 +59,7 @@ public class SftpActivity extends Activity {
         runOnUiThread(()->{rightPath.setText(remoteDir); rightList.setAdapter(whiteAdapter(names));}); }catch(Exception e){ runOnUiThread(()->status.setText("远程失败 "+e.getMessage())); } }).start(); }
     void showConnect(){ SharedPreferences sp=getPreferences(MODE_PRIVATE);
         String saved=sp.getString("profiles","");
-        if(!saved.isEmpty()){ String[] items=saved.split("\n"); new AlertDialog.Builder(this).setTitle("选择服务器").setItems(items,(d,w)->{ String[] f=items[w].split("\|",-1); if(f.length>=4) connect(f[0],Integer.parseInt(f[1]),f[2],f[3]); }).setPositiveButton("新建",(d,w)->showConnectForm()).setNegativeButton("取消",null).show(); return; }
+        if(!saved.isEmpty()){ String[] items=saved.split("\n"); new AlertDialog.Builder(this).setTitle("选择服务器").setItems(items,(d,w)->{ String[] f=items[w].split("\\|",-1); if(f.length>=4) connect(f[0],Integer.parseInt(f[1]),f[2],f[3]); }).setPositiveButton("新建",(d,w)->showConnectForm()).setNegativeButton("取消",null).show(); return; }
         showConnectForm(); }
     void showConnectForm(){ SharedPreferences sp=getPreferences(MODE_PRIVATE);
         LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL);

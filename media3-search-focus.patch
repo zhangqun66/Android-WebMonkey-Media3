@@ -1,0 +1,54 @@
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+index 6ad2cfd..fdc59d2 100644
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -152,6 +152,7 @@
+     <activity
+       android:name=".spider.SpiderHomeActivity"
+       android:label="影视"
++      android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:enableOnBackInvokedCallback="true"
+       android:exported="true">
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index 5010a8d..3fe13a9 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -494,9 +494,29 @@ public class SpiderHomeActivity extends Activity {
+         doSearch();
+     }
+ 
++
++    // 回到分类列表时焦点不要落在搜索框：清焦点 + 收键盘，
++    // 焦点给列表。点搜索框/搜索 chip 时才弹键盘。
++    private void clearSearchFocus() {
++        try {
++            if (etSearch != null && etSearch.hasFocus()) etSearch.clearFocus();
++            InputMethodManager imm = (InputMethodManager) getSystemService(
++                    INPUT_METHOD_SERVICE);
++            if (imm != null && etSearch != null) {
++                imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
++            }
++            if (grid != null) {
++                grid.setFocusable(true);
++                grid.setFocusableInTouchMode(true);
++                grid.requestFocus();
++            }
++        } catch (Throwable ignored) {}
++    }
++
+     @Override
+     protected void onResume() {
+         super.onResume();
++        clearSearchFocus();
+         // tab 切换 CLEAR_TOP|SINGLE_TOP 复用实例不走 onCreate，回调注册
+         // 在这里再确保一次（registerBackCallback 内部先注销旧的，不重复）。
+         registerBackCallback();
+@@ -1750,6 +1770,7 @@ public class SpiderHomeActivity extends Activity {
+     }
+ 
+     private void openDetail(SpiderHelper.Vod v) {
++        clearSearchFocus();
+         SpiderLog.log("native home openDetail id=" + v.vod_id);
+         Intent in = new Intent(this, SpiderDetailActivity.class);
+         in.putExtra("siteKey", currentSite == null ? "" : currentSite.getKey());

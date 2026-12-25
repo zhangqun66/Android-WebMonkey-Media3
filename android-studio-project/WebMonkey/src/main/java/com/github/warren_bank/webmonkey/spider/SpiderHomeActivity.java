@@ -494,9 +494,29 @@ public class SpiderHomeActivity extends Activity {
         doSearch();
     }
 
+
+    // 回到分类列表时焦点不要落在搜索框：清焦点 + 收键盘，
+    // 焦点给列表。点搜索框/搜索 chip 时才弹键盘。
+    private void clearSearchFocus() {
+        try {
+            if (etSearch != null && etSearch.hasFocus()) etSearch.clearFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(
+                    INPUT_METHOD_SERVICE);
+            if (imm != null && etSearch != null) {
+                imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
+            }
+            if (grid != null) {
+                grid.setFocusable(true);
+                grid.setFocusableInTouchMode(true);
+                grid.requestFocus();
+            }
+        } catch (Throwable ignored) {}
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        clearSearchFocus();
         // tab 切换 CLEAR_TOP|SINGLE_TOP 复用实例不走 onCreate，回调注册
         // 在这里再确保一次（registerBackCallback 内部先注销旧的，不重复）。
         registerBackCallback();
@@ -1750,6 +1770,7 @@ public class SpiderHomeActivity extends Activity {
     }
 
     private void openDetail(SpiderHelper.Vod v) {
+        clearSearchFocus();
         SpiderLog.log("native home openDetail id=" + v.vod_id);
         Intent in = new Intent(this, SpiderDetailActivity.class);
         in.putExtra("siteKey", currentSite == null ? "" : currentSite.getKey());

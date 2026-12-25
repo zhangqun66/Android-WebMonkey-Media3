@@ -18,12 +18,12 @@ public class SftpActivity extends Activity {
     private List<ChannelSftp.LsEntry> remoteFiles = new ArrayList<>();
     private File selectedLocal; private ChannelSftp.LsEntry selectedRemote;
     protected void onCreate(Bundle b){ super.onCreate(b);
-        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#14161c")); root.setPadding(8,200,8,160);
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#14161c")); root.setPadding(8,24,8,24); if(getActionBar()!=null) getActionBar().hide();
         LinearLayout top=new LinearLayout(this);
-        Button conn=new Button(this); conn.setText("连接SFTP"); conn.setOnClickListener(v->showConnect());
-        Button up=new Button(this); up.setText("上传→"); up.setOnClickListener(v->upload());
-        Button down=new Button(this); down.setText("←下载"); down.setOnClickListener(v->download());
-        top.addView(conn); top.addView(up); top.addView(down); root.addView(top);
+        Button conn=new Button(this); conn.setTextColor(Color.WHITE); conn.setBackgroundColor(Color.parseColor("#2a2f3a")); conn.setText("连接SFTP"); conn.setOnClickListener(v->showConnect());
+        Button up=new Button(this); up.setTextColor(Color.WHITE); up.setBackgroundColor(Color.parseColor("#2a2f3a")); up.setText("上传→"); up.setOnClickListener(v->upload());
+        Button down=new Button(this); down.setTextColor(Color.WHITE); down.setBackgroundColor(Color.parseColor("#2a2f3a")); down.setText("←下载"); down.setOnClickListener(v->download());
+        top.addView(conn); top.addView(up); top.addView(down);
         status=new TextView(this); status.setTextColor(Color.WHITE); status.setText("未连接"); root.addView(status);
         LinearLayout cols=new LinearLayout(this); cols.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout lc=new LinearLayout(this); lc.setOrientation(LinearLayout.VERTICAL);
@@ -33,7 +33,7 @@ public class SftpActivity extends Activity {
         rightPath=new TextView(this); rightPath.setTextColor(Color.CYAN); rc.addView(rightPath);
         rightList=new ListView(this); rc.addView(rightList,new LinearLayout.LayoutParams(-1,0,1));
         cols.addView(lc,new LinearLayout.LayoutParams(0,-1,1)); cols.addView(rc,new LinearLayout.LayoutParams(0,-1,1));
-        root.addView(cols,new LinearLayout.LayoutParams(-1,0,1));
+        root.addView(cols,new LinearLayout.LayoutParams(-1,0,1)); root.addView(top);
         setContentView(root);
         leftList.setOnItemClickListener((p,v,i,id)->{ File f=localFiles.get(i); if(f.isDirectory()){localDir=f;refreshLocal();} else selectedLocal=f; });
         rightList.setOnItemClickListener((p,v,i,id)->{ ChannelSftp.LsEntry e=remoteFiles.get(i); if(e.getAttrs().isDir()){remoteDir=remoteDir+"/"+e.getFilename();refreshRemote();} else selectedRemote=e; });

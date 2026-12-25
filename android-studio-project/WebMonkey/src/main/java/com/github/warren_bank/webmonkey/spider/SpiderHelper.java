@@ -1,6 +1,10 @@
 package com.github.warren_bank.webmonkey.spider;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.widget.Toast;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -78,10 +82,18 @@ public class SpiderHelper {
         public String text = "";
         public String typeId = "";
         public String typeName = "";
+        // a=lz 扩展：action=search/category/detail/play/copy，
+        // 全部在影视壳内完成，不跳浏览器。以后加动作只加这里。
+        public String action = "";
+        public String keyword = "";
+        public String siteKey = "";
+        public String vodId = "";
+        public String url = "";
+        public String plugin = "";
     }
 
     private static final Pattern VOD_LINK =
-            Pattern.compile("\\[a=cr:(\\{.*?\\})/\\](.*?)\\[/a\\]");
+            Pattern.compile("\\[a=(cr|lz):(\\{.*?\\})/\\](.*?)\\[/a\\]");
 
     public static List<LinkSeg> parseLinkSegs(String s) {
         List<LinkSeg> out = new ArrayList<LinkSeg>();
@@ -95,11 +107,22 @@ public class SpiderHelper {
                 out.add(seg);
             }
             LinkSeg seg = new LinkSeg();
-            seg.text = m.group(2) == null ? "" : m.group(2).trim();
+            seg.text = m.group(3) == null ? "" : m.group(3).trim();
             try {
-                JSONObject o = new JSONObject(m.group(1));
+                JSONObject o = new JSONObject(m.group(2));
                 seg.typeId = o.optString("id", o.optString("type_id", ""));
                 seg.typeName = o.optString("name", o.optString("type_name", seg.text));
+                if ("lz".equals(m.group(1))) {
+                    seg.action = o.optString("action", "");
+                    seg.keyword = o.optString("keyword", o.optString("wd", ""));
+                    seg.siteKey = o.optString("siteKey", o.optString("site", ""));
+                    seg.vodId = o.optString("vodId", o.optString("vod_id", ""));
+                    seg.url = o.optString("url", "");
+                    seg.plugin = o.optString("plugin", o.optString("pluginId", ""));
+                    if (seg.action.length() == 0 && seg.typeId.length() > 0) {
+                        seg.action = "category";
+                    }
+                }
             } catch (Exception ignored) {}
             if (seg.text.length() > 0) out.add(seg);
             last = m.end();
@@ -119,6 +142,67 @@ public class SpiderHelper {
 
     public static boolean hasVodLink(String s) {
         return s != null && VOD_LINK.matcher(s).find();
+    }
+
+    /** a=lz / a=cr 点击：全部在影视壳内打开，不跳浏览器。 */
+    public static void handleLink(Context ctx, LinkSeg seg,
+            String curSiteKey, String curSiteName) {
+        if (ctx == null || seg == null) return;
+        String action = seg.action == null ? "" : seg.action;
+        SpiderLog.log("lz-link action=" + action + " text=" + seg.text);
+        try {
+            if ("search".equals(action)) {
+                Intent in = new Intent(ctx, SpiderHomeActivity.class);
+                in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                in.putExtra("searchKeyword",
+                        seg.keyword.length() > 0 ? seg.keyword : seg.text);
+                ctx.startActivity(in);
+            } else if ("detail".equals(action)) {
+                Intent in = new Intent(ctx, SpiderDetailActivity.class);
+                in.putExtra("siteKey",
+                        seg.siteKey.length() > 0 ? seg.siteKey : curSiteKey);
+                in.putExtra("siteName", curSiteName);
+                in.putExtra("vodId", seg.vodId.length() > 0 ? seg.vodId : seg.typeId);
+                in.putExtra("vodName", seg.text);
+                ctx.startActivity(in);
+            } else if ("play".equals(action)) {
+                Intent in = new Intent(ctx, SpiderMpvPlayerActivity.class);
+                in.putExtra("siteKey",
+                        seg.siteKey.length() > 0 ? seg.siteKey : curSiteKey);
+                in.putExtra("siteName", curSiteName);
+                in.putExtra("flag", "推送");
+                in.putExtra("epUrl", seg.url.length() > 0 ? seg.url : seg.typeId);
+                in.putExtra("title", seg.text);
+                in.putExtra("epName", seg.text);
+                ctx.startActivity(in);
+            } else if ("plugin".equals(action)) {
+                // 唤起插件窗体：带 plugin 就直接打开那个插件，
+                // 不带就打开插件选择窗。
+                Intent in = new Intent(ctx, VpmPluginActivity.class);
+                if (seg.plugin.length() > 0) in.putExtra("pluginKey", seg.plugin);
+                ctx.startActivity(in);
+            } else if ("copy".equals(action)) {
+                ClipboardManager cm = (ClipboardManager)
+                        ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("lz",
+                            seg.url.length() > 0 ? seg.url : seg.text));
+                    Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                // category 或原版 a=cr：壳内打开分类列表
+                Intent in = new Intent(ctx, SpiderHomeActivity.class);
+                in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                in.putExtra("openTid", seg.typeId);
+                in.putExtra("openTidName",
+                        seg.typeName.length() > 0 ? seg.typeName : seg.text);
+                ctx.startActivity(in);
+            }
+        } catch (Throwable e) {
+            SpiderLog.log("lz-link fail " + e);
+        }
     }
 
     /** 只留显示名（播放页信息区等不做点击的地方用）。 */

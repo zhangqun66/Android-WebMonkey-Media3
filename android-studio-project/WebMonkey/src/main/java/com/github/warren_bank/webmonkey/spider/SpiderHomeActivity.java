@@ -181,6 +181,19 @@ public class SpiderHomeActivity extends Activity {
     private List<SpiderHelper.Vod> homeList = new ArrayList<SpiderHelper.Vod>();
     /** 第 11 期：只有第一次 loadHome 才用上次选中的源恢复；换源/换线路后不再回读。 */
     private boolean firstHomeLoad = true;
+    // 后台回来同线路同源直接恢复上次列表，不重载 jar/home；
+    // 后台静默刷新。进程被杀则缓存不在，正常冷启动。
+    private static String snapLine;
+    private static Site snapSite;
+    private static String snapType;
+    private static List<SpiderHelper.Category> snapCats;
+    private static List<SpiderHelper.Vod> snapHome;
+    private static List<SpiderHelper.Vod> snapVideos;
+    private static Map<String, List<SpiderHelper.Filter>> snapFilters;
+    private static String snapTid;
+    private static String snapTidName;
+    private static long snapTime;
+    private boolean silentHome = false;
     /** fix60：上次 loadHome 时应用的线路（保存的线路 pref 串）。浏览器菜单
      * 里切了线路再回影视时，onResume 拿它和保存的线路比，变了就重载，
      * 不然首页还停在旧线路（tab 切换是 SINGLE_TOP，不走 onCreate）。
@@ -304,6 +317,17 @@ public class SpiderHomeActivity extends Activity {
                     float dx = event.getX() - downX;
                     float dy = event.getY() - downY;
                     float threshold = dp(55);
+                    // 第一页向下拉 = 刷新，重载当前源。
+                    if (!searchMode && dy > dp(90)
+                            && Math.abs(dy) > Math.abs(dx) * 1.5f
+                            && grid.getFirstVisiblePosition() == 0) {
+                        SpiderLog.log("native home pull refresh site="
+                                + (currentSite == null ? "" : currentSite.getKey()));
+                        Toast.makeText(SpiderHomeActivity.this, "刷新中…",
+                                Toast.LENGTH_SHORT).show();
+                        loadHome();
+                        return false;
+                    }
                     if (!searchMode && cats != null && cats.size() > 1
                             && Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                         int idx = -1;
@@ -463,7 +487,10 @@ public class SpiderHomeActivity extends Activity {
             pendingOpenTid = getIntent().getStringExtra("openTid");
             pendingOpenTidName = getIntent().getStringExtra("openTidName");
         }
-        loadHome();
+        // 后台回来用缓存，不刷新；下拉列表才重载源。
+        if (!restoreSnapshot()) {
+            loadHome();
+        }
     }
 
     /** 详情页相关推荐点击：CLEAR_TOP|SINGLE_TOP 回到已有主页实例，
@@ -511,6 +538,66 @@ public class SpiderHomeActivity extends Activity {
                 grid.requestFocus();
             }
         } catch (Throwable ignored) {}
+    }
+
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        try {
+            if (currentSite != null && cats != null && !cats.isEmpty()
+                    && lastAppliedLinePref != null) {
+                snapLine = lastAppliedLinePref;
+                snapSite = currentSite;
+                snapType = currentSourceType;
+                snapCats = new ArrayList<SpiderHelper.Category>(cats);
+                snapHome = new ArrayList<SpiderHelper.Vod>(homeList);
+                snapVideos = new ArrayList<SpiderHelper.Vod>(videos);
+                snapFilters = new HashMap<String, List<SpiderHelper.Filter>>(filtersByTid);
+                snapTid = currentTid;
+                snapTidName = currentTidName;
+                snapTime = System.currentTimeMillis();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean restoreSnapshot() {
+        try {
+            if (snapSite == null || snapCats == null || snapCats.isEmpty()) return false;
+            if (System.currentTimeMillis() - snapTime > 30L * 60L * 1000L) return false;
+            String line = SpiderLine.getSavedLine(this).toPref();
+            if (!line.equals(snapLine)) return false;
+            if (pendingSearchKeyword != null || pendingOpenTid != null) return false;
+            currentSite = snapSite;
+            currentSourceType = snapType;
+            cats = new ArrayList<SpiderHelper.Category>(snapCats);
+            homeList = new ArrayList<SpiderHelper.Vod>(snapHome);
+            videos.clear();
+            videos.addAll(snapVideos);
+            filtersByTid = new HashMap<String, List<SpiderHelper.Filter>>(snapFilters);
+            currentTid = snapTid;
+            currentTidName = snapTidName;
+            lastAppliedLinePref = snapLine;
+            firstHomeLoad = false;
+            api = SpiderHelper.getApi(this);
+            if (api != null && api.getConfig() != null) {
+                sites = api.getConfig().getSites();
+            }
+            updateSitePill();
+            renderChips();
+            renderChipsSelected();
+            adapter.notifyDataSetChanged();
+            showLoading(false);
+            hideError();
+            emptyView.setVisibility(videos.isEmpty() ? View.VISIBLE : View.GONE);
+            updateFilterFab();
+            SpiderLog.log("native home snapshot restore site=" + snapSite.getKey()
+                    + " list=" + videos.size());
+            return true;
+        } catch (Throwable e) {
+            SpiderLog.log("native home snapshot restore fail " + e);
+            return false;
+        }
     }
 
     @Override
@@ -684,8 +771,10 @@ public class SpiderHomeActivity extends Activity {
         // fix80k：换源也清空分类缓存。
         catCache.clear();
         final int seq = ++homeSeq;
-        SpiderLog.log("native home loadHome start seq=" + seq);
-        showLoading(true);
+        SpiderLog.log("native home loadHome start seq=" + seq
+                + (silentHome ? " silent" : ""));
+        if (!silentHome) showLoading(true);
+        silentHome = false;
         hideError();
         new Thread(new Runnable() {
             @Override
@@ -735,9 +824,16 @@ public class SpiderHomeActivity extends Activity {
                             SpiderLog.log("native home pick target missing key=" + pick.key);
                         }
                     }
-                    if (target == null && pick == null && applyLast) {
+                    if (target == null && pick == null) {
                         try {
-                            String[] last = SpiderSources.getLastSelected(SpiderHomeActivity.this);
+                            // 同一线路记上次选的源：切走再切回直接恢复，
+                            // 不用每次重选。没有记录时首次加载用全局上次。
+                            String[] last = SpiderSources.getLastSelectedForLine(
+                                    SpiderHomeActivity.this, lastAppliedLinePref);
+                            if (last == null && applyLast) {
+                                last = SpiderSources.getLastSelected(
+                                        SpiderHomeActivity.this);
+                            }
                             if (last != null && last.length >= 2 && last[1] != null) {
                                 Site s = api.getConfig().getSite(last[1]);
                                 if (s != null) {
@@ -767,6 +863,10 @@ public class SpiderHomeActivity extends Activity {
                         if (currentSite != null && currentSite.getKey() != null) {
                             WmFcHost.setCurrentSource(currentSite.getKey(),
                                     currentSite.getName(), currentSourceType);
+                            SpiderSources.saveLastSelectedForLine(
+                                    SpiderHomeActivity.this, lastAppliedLinePref,
+                                    currentSourceType, currentSite.getKey(),
+                                    currentSite.getName());
                         }
                     } catch (Throwable ignored) {
                     }

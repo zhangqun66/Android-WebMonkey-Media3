@@ -1213,13 +1213,14 @@ public class SpiderDetailActivity extends Activity {
         for (final SpiderHelper.LinkSeg seg : SpiderHelper.parseLinkSegs(val)) {
             int start = ss.length();
             ss.append(seg.text);
-            if (seg.typeId != null && seg.typeId.length() > 0) {
+            if ((seg.typeId != null && seg.typeId.length() > 0)
+                    || (seg.action != null && seg.action.length() > 0)) {
                 links++;
                 ss.setSpan(new ClickableSpan() {
                     @Override
                     public void onClick(View widget) {
-                        openVodLink(seg.typeId,
-                                seg.typeName.length() > 0 ? seg.typeName : seg.text);
+                        SpiderHelper.handleLink(SpiderDetailActivity.this, seg,
+                                siteKey, siteName);
                     }
 
                     @Override

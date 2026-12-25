@@ -1,0 +1,529 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+index 5bd8e49..4fff226 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDetailActivity.java
+@@ -1213,13 +1213,14 @@ public class SpiderDetailActivity extends Activity {
+         for (final SpiderHelper.LinkSeg seg : SpiderHelper.parseLinkSegs(val)) {
+             int start = ss.length();
+             ss.append(seg.text);
+-            if (seg.typeId != null && seg.typeId.length() > 0) {
++            if ((seg.typeId != null && seg.typeId.length() > 0)
++                    || (seg.action != null && seg.action.length() > 0)) {
+                 links++;
+                 ss.setSpan(new ClickableSpan() {
+                     @Override
+                     public void onClick(View widget) {
+-                        openVodLink(seg.typeId,
+-                                seg.typeName.length() > 0 ? seg.typeName : seg.text);
++                        SpiderHelper.handleLink(SpiderDetailActivity.this, seg,
++                                siteKey, siteName);
+                     }
+ 
+                     @Override
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+index 20e66c1..9d546b1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHelper.java
+@@ -1,6 +1,10 @@
+ package com.github.warren_bank.webmonkey.spider;
+ 
++import android.content.ClipData;
++import android.content.ClipboardManager;
+ import android.content.Context;
++import android.content.Intent;
++import android.widget.Toast;
+ import android.util.Log;
+ 
+ import org.json.JSONArray;
+@@ -78,10 +82,18 @@ public class SpiderHelper {
+         public String text = "";
+         public String typeId = "";
+         public String typeName = "";
++        // a=lz 扩展：action=search/category/detail/play/copy，
++        // 全部在影视壳内完成，不跳浏览器。以后加动作只加这里。
++        public String action = "";
++        public String keyword = "";
++        public String siteKey = "";
++        public String vodId = "";
++        public String url = "";
++        public String plugin = "";
+     }
+ 
+     private static final Pattern VOD_LINK =
+-            Pattern.compile("\\[a=cr:(\\{.*?\\})/\\](.*?)\\[/a\\]");
++            Pattern.compile("\\[a=(cr|lz):(\\{.*?\\})/\\](.*?)\\[/a\\]");
+ 
+     public static List<LinkSeg> parseLinkSegs(String s) {
+         List<LinkSeg> out = new ArrayList<LinkSeg>();
+@@ -95,11 +107,22 @@ public class SpiderHelper {
+                 out.add(seg);
+             }
+             LinkSeg seg = new LinkSeg();
+-            seg.text = m.group(2) == null ? "" : m.group(2).trim();
++            seg.text = m.group(3) == null ? "" : m.group(3).trim();
+             try {
+-                JSONObject o = new JSONObject(m.group(1));
++                JSONObject o = new JSONObject(m.group(2));
+                 seg.typeId = o.optString("id", o.optString("type_id", ""));
+                 seg.typeName = o.optString("name", o.optString("type_name", seg.text));
++                if ("lz".equals(m.group(1))) {
++                    seg.action = o.optString("action", "");
++                    seg.keyword = o.optString("keyword", o.optString("wd", ""));
++                    seg.siteKey = o.optString("siteKey", o.optString("site", ""));
++                    seg.vodId = o.optString("vodId", o.optString("vod_id", ""));
++                    seg.url = o.optString("url", "");
++                    seg.plugin = o.optString("plugin", o.optString("pluginId", ""));
++                    if (seg.action.length() == 0 && seg.typeId.length() > 0) {
++                        seg.action = "category";
++                    }
++                }
+             } catch (Exception ignored) {}
+             if (seg.text.length() > 0) out.add(seg);
+             last = m.end();
+@@ -121,6 +144,67 @@ public class SpiderHelper {
+         return s != null && VOD_LINK.matcher(s).find();
+     }
+ 
++    /** a=lz / a=cr 点击：全部在影视壳内打开，不跳浏览器。 */
++    public static void handleLink(Context ctx, LinkSeg seg,
++            String curSiteKey, String curSiteName) {
++        if (ctx == null || seg == null) return;
++        String action = seg.action == null ? "" : seg.action;
++        SpiderLog.log("lz-link action=" + action + " text=" + seg.text);
++        try {
++            if ("search".equals(action)) {
++                Intent in = new Intent(ctx, SpiderHomeActivity.class);
++                in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
++                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
++                in.putExtra("searchKeyword",
++                        seg.keyword.length() > 0 ? seg.keyword : seg.text);
++                ctx.startActivity(in);
++            } else if ("detail".equals(action)) {
++                Intent in = new Intent(ctx, SpiderDetailActivity.class);
++                in.putExtra("siteKey",
++                        seg.siteKey.length() > 0 ? seg.siteKey : curSiteKey);
++                in.putExtra("siteName", curSiteName);
++                in.putExtra("vodId", seg.vodId.length() > 0 ? seg.vodId : seg.typeId);
++                in.putExtra("vodName", seg.text);
++                ctx.startActivity(in);
++            } else if ("play".equals(action)) {
++                Intent in = new Intent(ctx, SpiderMpvPlayerActivity.class);
++                in.putExtra("siteKey",
++                        seg.siteKey.length() > 0 ? seg.siteKey : curSiteKey);
++                in.putExtra("siteName", curSiteName);
++                in.putExtra("flag", "推送");
++                in.putExtra("epUrl", seg.url.length() > 0 ? seg.url : seg.typeId);
++                in.putExtra("title", seg.text);
++                in.putExtra("epName", seg.text);
++                ctx.startActivity(in);
++            } else if ("plugin".equals(action)) {
++                // 唤起插件窗体：带 plugin 就直接打开那个插件，
++                // 不带就打开插件选择窗。
++                Intent in = new Intent(ctx, VpmPluginActivity.class);
++                if (seg.plugin.length() > 0) in.putExtra("pluginKey", seg.plugin);
++                ctx.startActivity(in);
++            } else if ("copy".equals(action)) {
++                ClipboardManager cm = (ClipboardManager)
++                        ctx.getSystemService(Context.CLIPBOARD_SERVICE);
++                if (cm != null) {
++                    cm.setPrimaryClip(ClipData.newPlainText("lz",
++                            seg.url.length() > 0 ? seg.url : seg.text));
++                    Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show();
++                }
++            } else {
++                // category 或原版 a=cr：壳内打开分类列表
++                Intent in = new Intent(ctx, SpiderHomeActivity.class);
++                in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
++                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
++                in.putExtra("openTid", seg.typeId);
++                in.putExtra("openTidName",
++                        seg.typeName.length() > 0 ? seg.typeName : seg.text);
++                ctx.startActivity(in);
++            }
++        } catch (Throwable e) {
++            SpiderLog.log("lz-link fail " + e);
++        }
++    }
++
+     /** 只留显示名（播放页信息区等不做点击的地方用）。 */
+     public static String stripVodLinks(String s) {
+         if (s == null) return "";
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index 3fe13a9..64b6744 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -181,6 +181,19 @@ public class SpiderHomeActivity extends Activity {
+     private List<SpiderHelper.Vod> homeList = new ArrayList<SpiderHelper.Vod>();
+     /** 第 11 期：只有第一次 loadHome 才用上次选中的源恢复；换源/换线路后不再回读。 */
+     private boolean firstHomeLoad = true;
++    // 后台回来同线路同源直接恢复上次列表，不重载 jar/home；
++    // 后台静默刷新。进程被杀则缓存不在，正常冷启动。
++    private static String snapLine;
++    private static Site snapSite;
++    private static String snapType;
++    private static List<SpiderHelper.Category> snapCats;
++    private static List<SpiderHelper.Vod> snapHome;
++    private static List<SpiderHelper.Vod> snapVideos;
++    private static Map<String, List<SpiderHelper.Filter>> snapFilters;
++    private static String snapTid;
++    private static String snapTidName;
++    private static long snapTime;
++    private boolean silentHome = false;
+     /** fix60：上次 loadHome 时应用的线路（保存的线路 pref 串）。浏览器菜单
+      * 里切了线路再回影视时，onResume 拿它和保存的线路比，变了就重载，
+      * 不然首页还停在旧线路（tab 切换是 SINGLE_TOP，不走 onCreate）。
+@@ -304,6 +317,17 @@ public class SpiderHomeActivity extends Activity {
+                     float dx = event.getX() - downX;
+                     float dy = event.getY() - downY;
+                     float threshold = dp(55);
++                    // 第一页向下拉 = 刷新，重载当前源。
++                    if (!searchMode && dy > dp(90)
++                            && Math.abs(dy) > Math.abs(dx) * 1.5f
++                            && grid.getFirstVisiblePosition() == 0) {
++                        SpiderLog.log("native home pull refresh site="
++                                + (currentSite == null ? "" : currentSite.getKey()));
++                        Toast.makeText(SpiderHomeActivity.this, "刷新中…",
++                                Toast.LENGTH_SHORT).show();
++                        loadHome();
++                        return false;
++                    }
+                     if (!searchMode && cats != null && cats.size() > 1
+                             && Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                         int idx = -1;
+@@ -463,7 +487,10 @@ public class SpiderHomeActivity extends Activity {
+             pendingOpenTid = getIntent().getStringExtra("openTid");
+             pendingOpenTidName = getIntent().getStringExtra("openTidName");
+         }
+-        loadHome();
++        // 后台回来用缓存，不刷新；下拉列表才重载源。
++        if (!restoreSnapshot()) {
++            loadHome();
++        }
+     }
+ 
+     /** 详情页相关推荐点击：CLEAR_TOP|SINGLE_TOP 回到已有主页实例，
+@@ -513,6 +540,66 @@ public class SpiderHomeActivity extends Activity {
+         } catch (Throwable ignored) {}
+     }
+ 
++
++    @Override
++    protected void onStop() {
++        super.onStop();
++        try {
++            if (currentSite != null && cats != null && !cats.isEmpty()
++                    && lastAppliedLinePref != null) {
++                snapLine = lastAppliedLinePref;
++                snapSite = currentSite;
++                snapType = currentSourceType;
++                snapCats = new ArrayList<SpiderHelper.Category>(cats);
++                snapHome = new ArrayList<SpiderHelper.Vod>(homeList);
++                snapVideos = new ArrayList<SpiderHelper.Vod>(videos);
++                snapFilters = new HashMap<String, List<SpiderHelper.Filter>>(filtersByTid);
++                snapTid = currentTid;
++                snapTidName = currentTidName;
++                snapTime = System.currentTimeMillis();
++            }
++        } catch (Throwable ignored) {}
++    }
++
++    private boolean restoreSnapshot() {
++        try {
++            if (snapSite == null || snapCats == null || snapCats.isEmpty()) return false;
++            if (System.currentTimeMillis() - snapTime > 30L * 60L * 1000L) return false;
++            String line = SpiderLine.getSavedLine(this).toPref();
++            if (!line.equals(snapLine)) return false;
++            if (pendingSearchKeyword != null || pendingOpenTid != null) return false;
++            currentSite = snapSite;
++            currentSourceType = snapType;
++            cats = new ArrayList<SpiderHelper.Category>(snapCats);
++            homeList = new ArrayList<SpiderHelper.Vod>(snapHome);
++            videos.clear();
++            videos.addAll(snapVideos);
++            filtersByTid = new HashMap<String, List<SpiderHelper.Filter>>(snapFilters);
++            currentTid = snapTid;
++            currentTidName = snapTidName;
++            lastAppliedLinePref = snapLine;
++            firstHomeLoad = false;
++            api = SpiderHelper.getApi(this);
++            if (api != null && api.getConfig() != null) {
++                sites = api.getConfig().getSites();
++            }
++            updateSitePill();
++            renderChips();
++            renderChipsSelected();
++            adapter.notifyDataSetChanged();
++            showLoading(false);
++            hideError();
++            emptyView.setVisibility(videos.isEmpty() ? View.VISIBLE : View.GONE);
++            updateFilterFab();
++            SpiderLog.log("native home snapshot restore site=" + snapSite.getKey()
++                    + " list=" + videos.size());
++            return true;
++        } catch (Throwable e) {
++            SpiderLog.log("native home snapshot restore fail " + e);
++            return false;
++        }
++    }
++
+     @Override
+     protected void onResume() {
+         super.onResume();
+@@ -684,8 +771,10 @@ public class SpiderHomeActivity extends Activity {
+         // fix80k：换源也清空分类缓存。
+         catCache.clear();
+         final int seq = ++homeSeq;
+-        SpiderLog.log("native home loadHome start seq=" + seq);
+-        showLoading(true);
++        SpiderLog.log("native home loadHome start seq=" + seq
++                + (silentHome ? " silent" : ""));
++        if (!silentHome) showLoading(true);
++        silentHome = false;
+         hideError();
+         new Thread(new Runnable() {
+             @Override
+@@ -735,9 +824,16 @@ public class SpiderHomeActivity extends Activity {
+                             SpiderLog.log("native home pick target missing key=" + pick.key);
+                         }
+                     }
+-                    if (target == null && pick == null && applyLast) {
++                    if (target == null && pick == null) {
+                         try {
+-                            String[] last = SpiderSources.getLastSelected(SpiderHomeActivity.this);
++                            // 同一线路记上次选的源：切走再切回直接恢复，
++                            // 不用每次重选。没有记录时首次加载用全局上次。
++                            String[] last = SpiderSources.getLastSelectedForLine(
++                                    SpiderHomeActivity.this, lastAppliedLinePref);
++                            if (last == null && applyLast) {
++                                last = SpiderSources.getLastSelected(
++                                        SpiderHomeActivity.this);
++                            }
+                             if (last != null && last.length >= 2 && last[1] != null) {
+                                 Site s = api.getConfig().getSite(last[1]);
+                                 if (s != null) {
+@@ -767,6 +863,10 @@ public class SpiderHomeActivity extends Activity {
+                         if (currentSite != null && currentSite.getKey() != null) {
+                             WmFcHost.setCurrentSource(currentSite.getKey(),
+                                     currentSite.getName(), currentSourceType);
++                            SpiderSources.saveLastSelectedForLine(
++                                    SpiderHomeActivity.this, lastAppliedLinePref,
++                                    currentSourceType, currentSite.getKey(),
++                                    currentSite.getName());
+                         }
+                     } catch (Throwable ignored) {
+                     }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index c7d2878..4974791 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -595,6 +595,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     // stopExoPlayback（mpv 接管）置 false。
+     private boolean exoEngineActive = false;
+     private boolean paused = false;
++    private boolean openingPlugin = false;
+     private boolean pausedByLifecycle = false;
+     private boolean destroyed = false;
+     private boolean resolving = false;
+@@ -4691,12 +4692,57 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     }
+ 
+     /** 简介 + 信息行：没数据就整区隐藏。 */
++
++    /** a=lz 打开插件前暂停，关闭回播放页 onResume 自动续播。 */
++    private void pauseForPlugin() {
++        openingPlugin = true;
++        if (fileLoaded && !paused) {
++            if (isExoActive()) {
++                try { exoPlayer.setPlayWhenReady(false); } catch (Throwable ignored) {}
++            } else if (mpv != null) {
++                try { mpv.setPropertyBoolean("pause", true); } catch (Throwable ignored) {}
++            }
++            pausedByLifecycle = true;
++            SpiderLog.log("lz-link pause for plugin");
++        }
++    }
++
+     private void renderDescInfo() {
+         if (descSection != null) {
+             if (vodContent != null && vodContent.length() > 0) {
+                 descSection.setVisibility(View.VISIBLE);
+                 // 第 11 期 fix11：和详情页一样，简介先去 HTML 标签再显示。
+-                if (tvDesc != null) tvDesc.setText(SpiderHelper.stripHtml(vodContent));
++                if (tvDesc != null) {
++                    // a=lz/a=cr 简介超链接：只显示文字，点开在壳内完成。
++                    SpannableStringBuilder ss = new SpannableStringBuilder();
++                    for (final SpiderHelper.LinkSeg seg
++                            : SpiderHelper.parseLinkSegs(
++                                    SpiderHelper.stripHtml(vodContent))) {
++                        int start = ss.length();
++                        ss.append(seg.text);
++                        if ((seg.typeId != null && seg.typeId.length() > 0)
++                                || (seg.action != null && seg.action.length() > 0)) {
++                            ss.setSpan(new ClickableSpan() {
++                                @Override
++                                public void onClick(View widget) {
++                                    if ("plugin".equals(seg.action)) pauseForPlugin();
++                                    SpiderHelper.handleLink(
++                                            SpiderMpvPlayerActivity.this, seg,
++                                            siteKey, siteName);
++                                }
++                                @Override
++                                public void updateDrawState(TextPaint ds) {
++                                    ds.setColor(theme.accent);
++                                    ds.setUnderlineText(true);
++                                }
++                            }, start, ss.length(),
++                                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++                        }
++                    }
++                    tvDesc.setText(ss);
++                    tvDesc.setMovementMethod(LinkMovementMethod.getInstance());
++                    tvDesc.setHighlightColor(0x00000000);
++                }
+             } else {
+                 descSection.setVisibility(View.GONE);
+             }
+@@ -4722,21 +4768,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         for (final SpiderHelper.LinkSeg seg : SpiderHelper.parseLinkSegs(val)) {
+             int start = ss.length();
+             ss.append(seg.text);
+-            if (seg.typeId != null && seg.typeId.length() > 0) {
++            if ((seg.typeId != null && seg.typeId.length() > 0)
++                    || (seg.action != null && seg.action.length() > 0)) {
+                 links++;
+                 ss.setSpan(new ClickableSpan() {
+                     @Override
+                     public void onClick(View widget) {
+-                        SpiderLog.log("vod-link-fix1 player open tid=" + seg.typeId
+-                                + " name=" + seg.typeName);
+-                        Intent in = new Intent(SpiderMpvPlayerActivity.this,
+-                                SpiderHomeActivity.class);
+-                        in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+-                                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+-                        in.putExtra("openTid", seg.typeId);
+-                        in.putExtra("openTidName", seg.typeName.length() > 0
+-                                ? seg.typeName : seg.text);
+-                        startActivity(in);
++                        if ("plugin".equals(seg.action)) pauseForPlugin();
++                        SpiderHelper.handleLink(SpiderMpvPlayerActivity.this, seg,
++                                siteKey, siteName);
+                     }
+ 
+                     @Override
+@@ -9610,6 +9650,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     @Override
+     protected void onUserLeaveHint() {
+         super.onUserLeaveHint();
++        // a=lz 打开插件窗体不算切后台：暂停等回来，不进后台播放。
++        if (openingPlugin) return;
+         if (fileLoaded && !paused && !bgMode && !isFinishing()) {
+             SpiderLog.log("bg-home-fix1 user leave -> background");
+             startBackground();
+@@ -9703,6 +9745,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     @Override
+     protected void onResume() {
+         super.onResume();
++        openingPlugin = false;
+         // 第 8 期：从后台回来，清掉后台模式、撤掉通知。
+         if (bgMode) {
+             bgMode = false;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+index edfb28d..b9c72ae 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+@@ -84,6 +84,7 @@ public class SpiderSources {
+     public static final String PREF_LAST_KEY = "last_source_key";
+     public static final String PREF_LAST_NAME = "last_source_name";
+     public static final String PREF_EXCLUDED_JSON = "excluded_sites_json";
++    public static final String PREF_LINE_LAST_JSON = "line_last_source_json";
+ 
+     public static class Source {
+         public final String type;  // host/py/js/cj/xl
+@@ -472,6 +473,40 @@ public class SpiderSources {
+         }
+     }
+ 
++
++    /** 按线路记上次选中的源：{linePref: [type, key, name]}。 */
++    public static void saveLastSelectedForLine(Context ctx, String linePref,
++            String type, String key, String name) {
++        if (ctx == null || linePref == null) return;
++        try {
++            SharedPreferences p = prefs(ctx);
++            JSONObject root;
++            try { root = new JSONObject(p.getString(PREF_LINE_LAST_JSON, "{}")); }
++            catch (Throwable e) { root = new JSONObject(); }
++            JSONArray arr = new JSONArray();
++            arr.put(type == null ? "" : type);
++            arr.put(key == null ? "" : key);
++            arr.put(name == null ? "" : name);
++            root.put(linePref, arr);
++            p.edit().putString(PREF_LINE_LAST_JSON, root.toString()).apply();
++        } catch (Throwable ignored) {
++        }
++    }
++
++    public static String[] getLastSelectedForLine(Context ctx, String linePref) {
++        if (ctx == null || linePref == null) return null;
++        try {
++            JSONObject root = new JSONObject(
++                    prefs(ctx).getString(PREF_LINE_LAST_JSON, "{}"));
++            JSONArray arr = root.optJSONArray(linePref);
++            if (arr == null || arr.length() < 2) return null;
++            return new String[] { arr.optString(0, ""), arr.optString(1, ""),
++                    arr.optString(2, "") };
++        } catch (Throwable ignored) {
++            return null;
++        }
++    }
++
+     /** 某 type 下被排除（隐藏）的源 key 集合；存成 JSON（一个对象：{type: [key, ...]}）。 */
+     public static Set<String> getExcluded(Context ctx, String type) {
+         Set<String> out = new HashSet<String>();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 10085bd..ac4b670 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -127,6 +127,42 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+         setContentView(backdrop);
+         render();
++        // a=lz action=plugin：带 pluginKey 直接打开那个插件窗体，
++        // 按 manifest id/name 或文件名匹配；没找到就停在选择窗。
++        String pluginKey = getIntent() == null ? null
++                : getIntent().getStringExtra("pluginKey");
++        if (pluginKey != null && pluginKey.length() > 0) {
++            File hit = findPlugin(pluginKey);
++            log("lz-link plugin key=" + pluginKey + " hit="
++                    + (hit == null ? "none" : hit.getName()));
++            if (hit != null) openPlugin(hit);
++            else Toast.makeText(this, "没找到插件 " + pluginKey,
++                    Toast.LENGTH_SHORT).show();
++        }
++    }
++
++    private File findPlugin(String key) {
++        String k = key.toLowerCase();
++        for (File f : scanPlugins()) {
++            if (f.getName().toLowerCase().contains(k)) return f;
++            try {
++                ZipFile zip = new ZipFile(f);
++                try {
++                    ZipEntry me = zip.getEntry("manifest.json");
++                    if (me != null) {
++                        JSONObject m = new JSONObject(new String(
++                                readAll(zip.getInputStream(me)), "UTF-8"));
++                        if (k.equals(m.optString("id", "").toLowerCase())
++                                || k.equals(m.optString("name", "").toLowerCase())) {
++                            return f;
++                        }
++                    }
++                } finally {
++                    zip.close();
++                }
++            } catch (Throwable ignored) {}
++        }
++        return null;
+     }
+ 
+     private List<File> scanPlugins() {

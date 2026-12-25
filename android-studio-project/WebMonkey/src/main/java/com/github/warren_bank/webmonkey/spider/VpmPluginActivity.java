@@ -127,6 +127,42 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(backdrop);
         render();
+        // a=lz action=plugin：带 pluginKey 直接打开那个插件窗体，
+        // 按 manifest id/name 或文件名匹配；没找到就停在选择窗。
+        String pluginKey = getIntent() == null ? null
+                : getIntent().getStringExtra("pluginKey");
+        if (pluginKey != null && pluginKey.length() > 0) {
+            File hit = findPlugin(pluginKey);
+            log("lz-link plugin key=" + pluginKey + " hit="
+                    + (hit == null ? "none" : hit.getName()));
+            if (hit != null) openPlugin(hit);
+            else Toast.makeText(this, "没找到插件 " + pluginKey,
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private File findPlugin(String key) {
+        String k = key.toLowerCase();
+        for (File f : scanPlugins()) {
+            if (f.getName().toLowerCase().contains(k)) return f;
+            try {
+                ZipFile zip = new ZipFile(f);
+                try {
+                    ZipEntry me = zip.getEntry("manifest.json");
+                    if (me != null) {
+                        JSONObject m = new JSONObject(new String(
+                                readAll(zip.getInputStream(me)), "UTF-8"));
+                        if (k.equals(m.optString("id", "").toLowerCase())
+                                || k.equals(m.optString("name", "").toLowerCase())) {
+                            return f;
+                        }
+                    }
+                } finally {
+                    zip.close();
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
     }
 
     private List<File> scanPlugins() {

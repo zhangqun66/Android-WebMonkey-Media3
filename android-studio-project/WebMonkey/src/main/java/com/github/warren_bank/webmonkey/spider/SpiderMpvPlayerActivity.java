@@ -595,6 +595,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     // stopExoPlayback（mpv 接管）置 false。
     private boolean exoEngineActive = false;
     private boolean paused = false;
+    private boolean openingPlugin = false;
     private boolean pausedByLifecycle = false;
     private boolean destroyed = false;
     private boolean resolving = false;
@@ -4691,12 +4692,57 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     /** 简介 + 信息行：没数据就整区隐藏。 */
+
+    /** a=lz 打开插件前暂停，关闭回播放页 onResume 自动续播。 */
+    private void pauseForPlugin() {
+        openingPlugin = true;
+        if (fileLoaded && !paused) {
+            if (isExoActive()) {
+                try { exoPlayer.setPlayWhenReady(false); } catch (Throwable ignored) {}
+            } else if (mpv != null) {
+                try { mpv.setPropertyBoolean("pause", true); } catch (Throwable ignored) {}
+            }
+            pausedByLifecycle = true;
+            SpiderLog.log("lz-link pause for plugin");
+        }
+    }
+
     private void renderDescInfo() {
         if (descSection != null) {
             if (vodContent != null && vodContent.length() > 0) {
                 descSection.setVisibility(View.VISIBLE);
                 // 第 11 期 fix11：和详情页一样，简介先去 HTML 标签再显示。
-                if (tvDesc != null) tvDesc.setText(SpiderHelper.stripHtml(vodContent));
+                if (tvDesc != null) {
+                    // a=lz/a=cr 简介超链接：只显示文字，点开在壳内完成。
+                    SpannableStringBuilder ss = new SpannableStringBuilder();
+                    for (final SpiderHelper.LinkSeg seg
+                            : SpiderHelper.parseLinkSegs(
+                                    SpiderHelper.stripHtml(vodContent))) {
+                        int start = ss.length();
+                        ss.append(seg.text);
+                        if ((seg.typeId != null && seg.typeId.length() > 0)
+                                || (seg.action != null && seg.action.length() > 0)) {
+                            ss.setSpan(new ClickableSpan() {
+                                @Override
+                                public void onClick(View widget) {
+                                    if ("plugin".equals(seg.action)) pauseForPlugin();
+                                    SpiderHelper.handleLink(
+                                            SpiderMpvPlayerActivity.this, seg,
+                                            siteKey, siteName);
+                                }
+                                @Override
+                                public void updateDrawState(TextPaint ds) {
+                                    ds.setColor(theme.accent);
+                                    ds.setUnderlineText(true);
+                                }
+                            }, start, ss.length(),
+                                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        }
+                    }
+                    tvDesc.setText(ss);
+                    tvDesc.setMovementMethod(LinkMovementMethod.getInstance());
+                    tvDesc.setHighlightColor(0x00000000);
+                }
             } else {
                 descSection.setVisibility(View.GONE);
             }
@@ -4722,21 +4768,15 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         for (final SpiderHelper.LinkSeg seg : SpiderHelper.parseLinkSegs(val)) {
             int start = ss.length();
             ss.append(seg.text);
-            if (seg.typeId != null && seg.typeId.length() > 0) {
+            if ((seg.typeId != null && seg.typeId.length() > 0)
+                    || (seg.action != null && seg.action.length() > 0)) {
                 links++;
                 ss.setSpan(new ClickableSpan() {
                     @Override
                     public void onClick(View widget) {
-                        SpiderLog.log("vod-link-fix1 player open tid=" + seg.typeId
-                                + " name=" + seg.typeName);
-                        Intent in = new Intent(SpiderMpvPlayerActivity.this,
-                                SpiderHomeActivity.class);
-                        in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                        in.putExtra("openTid", seg.typeId);
-                        in.putExtra("openTidName", seg.typeName.length() > 0
-                                ? seg.typeName : seg.text);
-                        startActivity(in);
+                        if ("plugin".equals(seg.action)) pauseForPlugin();
+                        SpiderHelper.handleLink(SpiderMpvPlayerActivity.this, seg,
+                                siteKey, siteName);
                     }
 
                     @Override
@@ -9610,6 +9650,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
+        // a=lz 打开插件窗体不算切后台：暂停等回来，不进后台播放。
+        if (openingPlugin) return;
         if (fileLoaded && !paused && !bgMode && !isFinishing()) {
             SpiderLog.log("bg-home-fix1 user leave -> background");
             startBackground();
@@ -9703,6 +9745,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     @Override
     protected void onResume() {
         super.onResume();
+        openingPlugin = false;
         // 第 8 期：从后台回来，清掉后台模式、撤掉通知。
         if (bgMode) {
             bgMode = false;

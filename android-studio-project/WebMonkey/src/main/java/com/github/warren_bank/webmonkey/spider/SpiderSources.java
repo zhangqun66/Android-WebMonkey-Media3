@@ -84,6 +84,7 @@ public class SpiderSources {
     public static final String PREF_LAST_KEY = "last_source_key";
     public static final String PREF_LAST_NAME = "last_source_name";
     public static final String PREF_EXCLUDED_JSON = "excluded_sites_json";
+    public static final String PREF_LINE_LAST_JSON = "line_last_source_json";
 
     public static class Source {
         public final String type;  // host/py/js/cj/xl
@@ -469,6 +470,40 @@ public class SpiderSources {
                     .putString(PREF_LAST_NAME, name == null ? "" : name)
                     .apply();
         } catch (Throwable ignored) {
+        }
+    }
+
+
+    /** 按线路记上次选中的源：{linePref: [type, key, name]}。 */
+    public static void saveLastSelectedForLine(Context ctx, String linePref,
+            String type, String key, String name) {
+        if (ctx == null || linePref == null) return;
+        try {
+            SharedPreferences p = prefs(ctx);
+            JSONObject root;
+            try { root = new JSONObject(p.getString(PREF_LINE_LAST_JSON, "{}")); }
+            catch (Throwable e) { root = new JSONObject(); }
+            JSONArray arr = new JSONArray();
+            arr.put(type == null ? "" : type);
+            arr.put(key == null ? "" : key);
+            arr.put(name == null ? "" : name);
+            root.put(linePref, arr);
+            p.edit().putString(PREF_LINE_LAST_JSON, root.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static String[] getLastSelectedForLine(Context ctx, String linePref) {
+        if (ctx == null || linePref == null) return null;
+        try {
+            JSONObject root = new JSONObject(
+                    prefs(ctx).getString(PREF_LINE_LAST_JSON, "{}"));
+            JSONArray arr = root.optJSONArray(linePref);
+            if (arr == null || arr.length() < 2) return null;
+            return new String[] { arr.optString(0, ""), arr.optString(1, ""),
+                    arr.optString(2, "") };
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

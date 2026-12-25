@@ -1,0 +1,48 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 5942549..10085bd 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -494,6 +494,25 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         }
+     }
+ 
++
++    // 插件页底部安全区：插件自己的底栏不能沉到系统导航栏下面。
++    // 容器吃掉底部 inset 做 padding，插件视图整体上移。
++    private View wrapPluginView(View view) {
++        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
++        container.addView(view, new android.widget.FrameLayout.LayoutParams(
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
++        container.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
++            @Override public android.view.WindowInsets onApplyWindowInsets(
++                    View v, android.view.WindowInsets insets) {
++                v.setPadding(0, 0, 0, insets.getSystemWindowInsetBottom());
++                return insets;
++            }
++        });
++        container.requestApplyInsets();
++        return container;
++    }
++
+     private void showPlugin(ModuleEntry loaded) {
+         try {
+             closePlugin();
+@@ -525,7 +544,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             page = entry.pages().create(route, "");
+             View view = page.createView(this, new android.os.Bundle());
+             if (view == null) throw new Exception("plugin returned no view");
+-            setContentView(view);
++            setContentView(wrapPluginView(view));
+             fixPluginWebViews(view);
+             final View pluginView = view;
+             view.postDelayed(new Runnable() {
+@@ -809,7 +828,7 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 try { page.destroy(); } catch (Throwable ignored) {} }
+             page = entry.pages().create(route, "");
+             View view = page.createView(this, new android.os.Bundle());
+-            if (view != null) { setContentView(view); fixPluginWebViews(view); }
++            if (view != null) { setContentView(wrapPluginView(view)); fixPluginWebViews(view); }
+             try { page.onVisible(); } catch (Throwable ignored) {}
+         } catch (Throwable e) { log("openPage fail " + route + " " + e); }
+     }

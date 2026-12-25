@@ -1,0 +1,2011 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/legado/LegadoImageRequest.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/legado/LegadoImageRequest.java
+new file mode 100644
+index 0000000..9393517
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/legado/LegadoImageRequest.java
+@@ -0,0 +1,64 @@
++/* 阅读图片桥接只持有延迟读取接口，宿主无需依赖阅读规则实现。 */
++package com.fongmi.legado;
++
++import java.io.ByteArrayInputStream;
++import java.io.InputStream;
++import java.util.Map;
++import java.util.UUID;
++import java.util.concurrent.Callable;
++import java.util.concurrent.ConcurrentHashMap;
++
++public final class LegadoImageRequest {
++    private static final String PREFIX = "legado-image://";
++    private static final Map<String, Entry> REQUESTS = new ConcurrentHashMap<>();
++    private final String id;
++
++    private LegadoImageRequest(String id) {
++        this.id = id;
++    }
++
++    public static String register(Object owner, Callable<byte[]> reader) {
++        String id = UUID.randomUUID().toString();
++        REQUESTS.put(id, new Entry(owner, reader));
++        return PREFIX + id;
++    }
++
++    public static void remove(Object owner) {
++        REQUESTS.entrySet().removeIf(entry -> entry.getValue().owner == owner);
++    }
++
++    public static boolean supports(String value) {
++        return value != null && value.startsWith(PREFIX);
++    }
++
++    public static LegadoImageRequest from(String value) {
++        if (!supports(value)) throw new IllegalArgumentException("不是阅读图片请求");
++        return new LegadoImageRequest(value.substring(PREFIX.length()));
++    }
++
++    public InputStream open() throws Exception {
++        Entry entry = REQUESTS.get(id);
++        if (entry == null) throw new IllegalStateException("阅读图片请求已失效");
++        return new ByteArrayInputStream(entry.reader.call());
++    }
++
++    @Override
++    public boolean equals(Object value) {
++        return value instanceof LegadoImageRequest && id.equals(((LegadoImageRequest) value).id);
++    }
++
++    @Override
++    public int hashCode() {
++        return id.hashCode();
++    }
++
++    private static final class Entry {
++        final Object owner;
++        final Callable<byte[]> reader;
++
++        Entry(Object owner, Callable<byte[]> reader) {
++            this.owner = owner;
++            this.reader = reader;
++        }
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/legado/LegadoInteraction.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/legado/LegadoInteraction.java
+new file mode 100644
+index 0000000..e52e366
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/legado/LegadoInteraction.java
+@@ -0,0 +1,86 @@
++/*
++ * 阅读书源交互协议，将规则引擎的验证请求交给宿主应用显示。
++ */
++package com.fongmi.legado;
++
++import java.util.LinkedHashMap;
++import java.util.Map;
++
++/** 引擎不依赖具体 Activity，手机与电视端可共用同一套交互业务。 */
++public final class LegadoInteraction {
++
++    private static volatile Provider provider;
++
++    private LegadoInteraction() {}
++
++    public static void install(Provider value) {
++        provider = value;
++    }
++
++    public static Provider require() {
++        Provider value = provider;
++        if (value == null) throw new IllegalStateException("阅读书源交互服务尚未初始化");
++        return value;
++    }
++
++    public interface Provider {
++        BrowserResult openBrowser(BrowserRequest request) throws Exception;
++
++        void showBrowser(BrowserRequest request);
++
++        String requestVerificationCode(VerificationCodeRequest request) throws Exception;
++    }
++
++    public static final class BrowserRequest {
++        private final String sourceName; private final String url; private final String title;
++        private final String html; private final String preloadJs; private final String method;
++        private final String body; private final Map<String, String> headers;
++        private final String cookie; private final boolean awaitResult;
++        public BrowserRequest(String sourceName, String url, String title, String html,
++                String preloadJs, String method, String body,
++                Map<String, String> headers, String cookie, boolean awaitResult) {
++            this.sourceName = value(sourceName); this.url = value(url);
++            this.title = value(title); this.html = value(html);
++            this.preloadJs = value(preloadJs);
++            this.method = value(method).isEmpty() ? "GET" : method;
++            this.body = value(body);
++            this.headers = headers == null ? new LinkedHashMap<String, String>()
++                    : new LinkedHashMap<String, String>(headers);
++            this.cookie = value(cookie); this.awaitResult = awaitResult;
++        }
++        public String sourceName() { return sourceName; }
++        public String url() { return url; }
++        public String title() { return title; }
++        public String html() { return html; }
++        public String preloadJs() { return preloadJs; }
++        public String method() { return method; }
++        public String body() { return body; }
++        public Map<String, String> headers() { return headers; }
++        public String cookie() { return cookie; }
++        public boolean awaitResult() { return awaitResult; }
++    }
++
++    public static final class BrowserResult {
++        private final String url; private final String html; private final String cookie;
++        public BrowserResult(String url, String html, String cookie) {
++            this.url = value(url); this.html = value(html); this.cookie = value(cookie);
++        }
++        public String url() { return url; }
++        public String html() { return html; }
++        public String cookie() { return cookie; }
++    }
++
++    public static final class VerificationCodeRequest {
++        private final String sourceName; private final byte[] image;
++        public VerificationCodeRequest(String sourceName, byte[] image) {
++            this.sourceName = value(sourceName);
++            this.image = image == null ? new byte[0] : image.clone();
++        }
++        public String sourceName() { return sourceName; }
++        public byte[] image() { return image.clone(); }
++    }
++
++    private static String value(String input) {
++        return input == null ? "" : input;
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/BrowserProvider.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/BrowserProvider.java
+new file mode 100644
+index 0000000..aaf211e
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/BrowserProvider.java
+@@ -0,0 +1,8 @@
++/* 模块浏览器能力：按调用方建立独立页面，窗口策略由模块设置决定。 */
++package com.fongmi.vodplus.module;
++
++public interface BrowserProvider {
++    BrowserSession create(String owner) throws Exception;
++    boolean showVerificationWindow();
++    int tabLimit();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/BrowserSession.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/BrowserSession.java
+new file mode 100644
+index 0000000..7cbf771
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/BrowserSession.java
+@@ -0,0 +1,17 @@
++/* 独立浏览器标签；页面读取在工作线程调用，关闭可从任意线程取消待办。 */
++package com.fongmi.vodplus.module;
++
++import org.json.JSONObject;
++import java.util.Map;
++
++public interface BrowserSession extends AutoCloseable {
++    JSONObject open(String url, Map<String, String> headers, boolean visible, long timeout) throws Exception;
++    Object evaluate(String script, long timeout) throws Exception;
++    /** 无法从公开导航 API 读取实际响应时返回 available=false，不能伪造 HTTP 200。 */
++    JSONObject responseHeaders() throws Exception;
++    /** null 表示会话不能导出 Cookie，空字符串才表示可读取但当前没有 Cookie。 */
++    String cookie(String url) throws Exception;
++    void visible(boolean visible) throws Exception;
++    boolean isVisible();
++    void close();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/CrawlerEngine.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/CrawlerEngine.java
+index 8de11f7..515972c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/CrawlerEngine.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/CrawlerEngine.java
+@@ -1,15 +1,35 @@
++/* 引擎自行识别与执行配置；不支持时返回 null，宿主保留原错误流程。 */
+ package com.fongmi.vodplus.module;
+ 
+ import com.github.catvod.crawler.Spider;
+-
+ import java.util.Map;
+ 
+ public interface CrawlerEngine {
++    default String normalizeConfig(String content, String sourceUrl) throws Exception {
++        return null;
++    }
++
+     boolean supports(SourceRequest request);
+-    Spider create(SourceRequest request);
+-    String homeRoute(String route);
+-    boolean isReadingSource(String key);
+-    String normalizeConfig(String key, String config);
+-    Object[] proxy(String key, Map<String, String> params);
+-    boolean supportsVodPlacement();
++
++    /** 可读取脚本确认协议；候选后缀相同但内容不匹配时返回 null，让宿主继续分发。 */
++    Spider create(SourceRequest request) throws Exception;
++
++    /** SDK 7：仅在播放器选用该结果时绑定会话，预解析和下载不会触发观看上报。 */
++    default PlaybackSession playback(String instanceId, String itemId, String reference) {
++        return null;
++    }
++
++    default void release(String key) {}
++
++    default void clear() {}
++
++    default void recent(String key) {}
++
++    default Object[] proxy(String protocol, Map<String, String> parameters) throws Exception {
++        return null;
++    }
++
++    default boolean isReadingSource(String api) {
++        return false;
++    }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ExternalResult.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ExternalResult.java
+index 645994c..aeb3ccc 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ExternalResult.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ExternalResult.java
+@@ -1,8 +1,9 @@
++/* 外部系统界面返回值，不向模块暴露宿主 Activity 的回调实现。 */
+ package com.fongmi.vodplus.module;
+ 
+ import android.content.Intent;
+ 
+-public class ExternalResult {
++public final class ExternalResult {
+     public final int resultCode;
+     public final Intent data;
+ 
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostDialog.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostDialog.java
+new file mode 100644
+index 0000000..206c038
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostDialog.java
+@@ -0,0 +1,44 @@
++/* SDK 10 的宿主原生弹窗标识。皮肤只请求打开，界面、选择和保存均由宿主负责。 */
++package com.fongmi.vodplus.module;
++
++public final class HostDialog {
++    private HostDialog() {}
++
++    public static final String VOD_SITES = "vod.sites";
++    public static final String VOD_SITE_SETTINGS = "vod.siteSettings";
++    public static final String VOD_ROUTES = "vod.routes";
++    public static final String VOD_CONFIG = "vod.config";
++    public static final String VOD_EDIT = "vod.edit";
++    public static final String VOD_HISTORY = "vod.history";
++    public static final String LIVE_SOURCES = "live.sources";
++    public static final String LIVE_CONFIG = "live.config";
++    public static final String LIVE_EDIT = "live.edit";
++    public static final String LIVE_HISTORY = "live.history";
++    public static final String WALL_CONFIG = "wall.config";
++    public static final String WALL_EDIT = "wall.edit";
++    public static final String WALL_HISTORY = "wall.history";
++    public static final String OPEN_LINK = "play.link";
++    public static final String REMOTE = "remote";
++    public static final String REMOTE_SETTINGS = "remote.settings";
++    public static final String BOTTOM_NAVIGATION = "navigation.bottom";
++    public static final String DEFAULT_PLAYER = "settings.player";
++    public static final String DEFAULT_SPEED = "settings.speed";
++    public static final String THEME = "theme.address";
++    public static final String THEME_EDITOR = "theme.editor";
++    public static final String THEME_MARKET = "theme.market";
++    public static final String THEME_HISTORY = "theme.history";
++    public static final String THEME_FAVORITES = "theme.favorites";
++
++    // 随当前详情的播放上下文打开，不通过全局站源设置修改正片线路。
++    public static final String PLAYBACK_ROUTES = "detail.routes";
++    public static final String EPISODES = "detail.episodes";
++    public static final String PLAYER_SETTINGS = "detail.settings";
++    public static final String PLAYER_ENGINE = "detail.engine";
++    public static final String SUBTITLES = "detail.subtitles";
++    public static final String AUDIO_TRACKS = "detail.audioTracks";
++    public static final String VIDEO_TRACKS = "detail.videoTracks";
++    public static final String DANMAKU = "detail.danmaku";
++    public static final String CAST = "detail.cast";
++    public static final String DOWNLOAD = "detail.download";
++    public static final String MEDIA_INFO = "detail.info";
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostEvent.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostEvent.java
+new file mode 100644
+index 0000000..66c2f1c
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostEvent.java
+@@ -0,0 +1,19 @@
++/* PageHost.listen 使用的事件名称。事件只提醒页面重新查询，不附带账号或媒体凭据。 */
++package com.fongmi.vodplus.module;
++
++public final class HostEvent {
++    private HostEvent() {}
++    public static final String CONFIG_CHANGED = "config";
++    public static final String SITE_CHANGED = "site";
++    public static final String LIVE_CHANGED = "live";
++    public static final String THEME_CHANGED = "theme";
++    public static final String FONT_CHANGED = "font";
++    public static final String SETTING_CHANGED = "settings";
++    public static final String HISTORY_CHANGED = "history";
++    public static final String FAVORITE_CHANGED = "favorites";
++    public static final String PLAYBACK_CHANGED = "playback";
++    public static final String EPISODE_CHANGED = "episode";
++    public static final String MODULE_CHANGED = "modules";
++    public static final String NAVIGATION_CHANGED = "navigation";
++    public static final String HOME_CHANGED = "home";
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostServices.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostServices.java
+index 89a2271..509b36b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostServices.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/HostServices.java
+@@ -1,6 +1,20 @@
++/* 轻量公共服务，不向模块暴露 Activity 或内部配置实现。 */
+ package com.fongmi.vodplus.module;
+ 
++import java.util.Map;
++
+ public interface HostServices {
++    void log(String moduleId, String message);
++
++    String request(String method, String url, Map<String, String> headers, String body)
++            throws Exception;
++
+     void registerSource(ModuleSource source);
+-    void removeSource(String key, String name);
++
++    void removeSource(String moduleId, String instanceId);
++
++    /** SDK 6：将模块当前标签交给宿主的模块页面容器展示。 */
++    default void showModulePage(String moduleId, String route, String instanceId) {
++        throw new UnsupportedOperationException("宿主不支持模块浏览器窗口");
++    }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/MediaCard.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/MediaCard.java
+new file mode 100644
+index 0000000..b30386a
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/MediaCard.java
+@@ -0,0 +1,12 @@
++/* 影视卡片的稳定契约，尺寸由模块选择，图像、标题和进度样式由宿主维护。 */
++package com.fongmi.vodplus.module;
++
++import android.view.View;
++
++public interface MediaCard {
++    View view();
++
++    void bind(String title, String imageUrl, String badge, int progressPercent, Runnable click);
++
++    void recycle();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEntry.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEntry.java
+index 64922fd..b0b74b1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEntry.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEntry.java
+@@ -1,9 +1,69 @@
++/* 模块唯一入口，宿主按清单加载，能力可以按需组合。 */
+ package com.fongmi.vodplus.module;
+ 
+ public interface ModuleEntry {
+-    void attach(ModuleEnvironment environment);
+-    PageProvider pages();
+-    String settingsRoute();
+-    default CrawlerEngine engine() { return null; }
+-    void close();
++    int API_VERSION = 12;
++    // 加载器接受的最低接口版本。
++    int MIN_SUPPORTED_VERSION = 3;
++
++    /** 只保存环境并执行轻量本地初始化，禁止联网、启动服务或调度后台业务。 */
++    void attach(ModuleEnvironment environment) throws Exception;
++
++    default CrawlerEngine engine() {
++        return null;
++    }
++
++    default PageProvider pages() {
++        return null;
++    }
++
++    /** SDK 6：浏览器的页面会话和管理界面归已安装的引擎模块。 */
++    default BrowserProvider browser() { return null; }
++
++    /** 每次连接创建一个会话，连接结束由宿主调用 close。 */
++    default VpnSession createVpn() {
++        return null;
++    }
++
++    /** 仅声明入口能力，是否显示由宿主的模块公共设置决定。 */
++    default java.util.List<ModuleTab> tabs() {
++        return java.util.Collections.emptyList();
++    }
++
++    /** SDK 8：仅恢复用户已选择的内部代理，禁止在后台申请 VPN 授权。 */
++    default void onProxySettingsChanged() {}
++
++    /** 停用后实例可能被再次启用，先停止当前代理。 */
++    default void stopProxy() {}
++
++    /** 重新启用已加载的代理模块，恢复页面操作。 */
++    default void onProxyEnabled() {}
++
++    /** SDK 10：详情页只按需创建已注册的内容。 */
++    default com.fongmi.vodplus.module.detail.DetailProvider detail() { return null; }
++
++    /** 整剧中的动态地址和跨进程恢复均由本模块处理。 */
++    default com.fongmi.vodplus.module.media.MediaResolver media() { return null; }
++
++    /** SDK 11：清单声明 lifecycle 后由宿主在工作线程按启停顺序通知。 */
++    default void onInstall() throws Exception {}
++    default void onUpdate(int previousVersionCode) throws Exception {}
++    default void onEnable() throws Exception {}
++    /** 主功能就绪后调度后台业务，回调串行派发，不在此等待网络或内核完成。 */
++    default void onHostReady() throws Exception {}
++    /** SDK 12：只向已就绪的模块派发进程可见性和系统内存事件。 */
++    default void onHostForeground() {}
++    default void onHostBackground() {}
++    default void onTrimMemory(int level) {}
++    default void onDisable() throws Exception {}
++    default void onUninstall() throws Exception {}
++
++    /** 在主线程创建内容页。使用现有 PageProvider 时默认按清单 route 查找。 */
++    default ModulePage onContentOpen(com.fongmi.vodplus.module.content.ContentHost content) {
++        PageProvider provider = pages();
++        return provider == null ? null : provider.create(content.route(), content.id());
++    }
++    default void onContentClose(com.fongmi.vodplus.module.content.ContentHost content) {}
++
++    default void close() throws Exception {}
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
+index 188e4d4..7de37e3 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleEnvironment.java
+@@ -1,16 +1,52 @@
++/* 模块运行上下文；UI 使用宿主主题 Context，资源与数据目录属于模块。 */
+ package com.fongmi.vodplus.module;
+ 
+ import android.content.Context;
+-
+ import java.io.File;
+ 
+-// vpm-host-fix1: .vpm plugin host API, compatible with FongMi vodplus modules.
+ public interface ModuleEnvironment {
++    String moduleId();
++
++    String abi();
++
+     Context context();
++
+     File assetsDirectory();
++
++    File nativeDirectory();
++
+     File dataDirectory();
+-    String moduleId();
++
++    /** 当前进程固定使用的模块包，包含浏览器运行时读取的原始资产。 */
++    default File archive() { return new File(assetsDirectory().getParentFile(), "module.vpm"); }
++
+     HostServices host();
+-    File nativeDirectory();
+-    File archive();
++
++    /** SDK 10：能力名称只表示接口存在，实际业务由宿主逐次校验。 */
++    default boolean supports(String capability) { return false; }
++
++    default com.fongmi.vodplus.module.catalog.CatalogHost catalog() {
++        throw new UnsupportedOperationException("当前宿主不支持内容服务");
++    }
++
++    default com.fongmi.vodplus.module.settings.SettingsHost settings() {
++        throw new UnsupportedOperationException("当前宿主不支持设置服务");
++    }
++
++    default com.fongmi.vodplus.module.settings.ConfigHost config() {
++        throw new UnsupportedOperationException("当前宿主不支持配置服务");
++    }
++
++    default com.fongmi.vodplus.module.font.FontHost fonts() {
++        throw new UnsupportedOperationException("当前宿主不支持字体服务");
++    }
++
++    /** SDK 12：由宿主按模块管理的任务，停用后旧句柄失效。 */
++    default ModuleTasks tasks() { throw new UnsupportedOperationException("宿主未提供后台任务"); }
++
++    /** SDK 12：只允许恢复已有授权和用户明确允许的设备 VPN。 */
++    default VpnRestore vpn() { throw new UnsupportedOperationException("宿主未提供 VPN 恢复"); }
++
++    /** SDK 8：仅向声明 proxy 能力的模块提供宿主代理设置。 */
++    default ProxyHost proxy() { throw new UnsupportedOperationException("宿主未提供代理能力"); }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModulePage.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModulePage.java
+index 40b8bbf..09ea868 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModulePage.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModulePage.java
+@@ -1,13 +1,31 @@
++/* 页面生命周期与导航独立于模块存储，销毁后不再派发请求回调。 */
+ package com.fongmi.vodplus.module;
+ 
+ import android.os.Bundle;
+ import android.view.View;
+ 
+ public interface ModulePage {
+-    View createView(PageHost host, Bundle savedInstanceState);
+-    String title();
+-    void onVisible();
+-    void onHidden();
+-    boolean onBack();
+-    void destroy();
++    View createView(PageHost host, Bundle savedState);
++
++    default String title() {
++        return "";
++    }
++
++    /** SDK 12：独立页面按需显示宿主的返回键、标题及操作区。 */
++    default boolean showHostToolbar() { return false; }
++
++    /** SDK 12：允许独立页面延伸到系统栏下方，交互控件自行避开安全区。 */
++    default boolean edgeToEdge() { return false; }
++
++    default void onVisible() {}
++
++    default void onHidden() {}
++
++    default boolean onBack() {
++        return false;
++    }
++
++    default void saveState(Bundle state) {}
++
++    default void destroy() {}
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleProcessService.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleProcessService.java
+new file mode 100644
+index 0000000..6dfcd63
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleProcessService.java
+@@ -0,0 +1,17 @@
++/* Android 私有进程槽的模块实现。系统负责外层 Service 的生命周期和 Binder 身份。 */
++package com.fongmi.vodplus.module;
++
++import android.app.Service;
++import android.content.Context;
++
++public abstract class ModuleProcessService extends Service {
++    private Service owner;
++
++    public final void attachModule(Context context, Service owner) {
++        this.owner = owner;
++        attachBaseContext(context);
++    }
++
++    /** 原生内容进程完成启动后可以只保留绑定关系。 */
++    protected final void stopModuleSelf() { owner.stopSelf(); }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleSource.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleSource.java
+index 2ea4170..28ba3f4 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleSource.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleSource.java
+@@ -1,17 +1,19 @@
++/* 内容实例描述；账号凭据保存在模块数据目录，不写入展示信息。 */
+ package com.fongmi.vodplus.module;
+ 
+-public class ModuleSource {
+-    public final String key;
++public final class ModuleSource {
++    public final String moduleId;
++    public final String instanceId;
+     public final String name;
+     public final String api;
+-    public final String type;
+-    public final String ext;
++    public final String extension;
+ 
+-    public ModuleSource(String key, String name, String api, String type, String ext) {
+-        this.key = key;
++    public ModuleSource(
++            String moduleId, String instanceId, String name, String api, String extension) {
++        this.moduleId = moduleId;
++        this.instanceId = instanceId;
+         this.name = name;
+         this.api = api;
+-        this.type = type;
+-        this.ext = ext;
++        this.extension = extension;
+     }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleTab.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleTab.java
+index 9ce6815..8901a1a 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleTab.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleTab.java
+@@ -1,6 +1,7 @@
++/* 独立导航页声明；id 在模块内稳定，图标采用 Android Path 的 24×24 坐标。 */
+ package com.fongmi.vodplus.module;
+ 
+-public class ModuleTab {
++public final class ModuleTab {
+     public final String id;
+     public final String title;
+     public final String route;
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleTasks.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleTasks.java
+new file mode 100644
+index 0000000..25c863e
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ModuleTasks.java
+@@ -0,0 +1,21 @@
++/* 模块任务属于本次启用周期，与页面显示、隐藏和重建无关。 */
++package com.fongmi.vodplus.module;
++
++import java.util.concurrent.TimeUnit;
++import java.util.function.Consumer;
++
++public interface ModuleTasks {
++    interface Handle extends AutoCloseable {
++        void cancel();
++        @Override default void close() { cancel(); }
++    }
++
++    boolean isActive();
++    default Handle execute(Runnable action) { return schedule(action, 0, TimeUnit.MILLISECONDS); }
++    Handle schedule(Runnable action, long delay, TimeUnit unit);
++    /** 同一任务不重叠，错过的周期合并，避免唤醒时补跑大量任务。 */
++    Handle scheduleAtFixedRate(Runnable action, long delay, long period, TimeUnit unit);
++    /** 首次订阅和默认网络变化时，后台通知当前是否有网络，不保证目标站点可达。 */
++    Handle onNetworkChanged(Consumer<Boolean> listener);
++    void cancelAll();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/NativeLibraries.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/NativeLibraries.java
+index 4c6afeb..7dc41b4 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/NativeLibraries.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/NativeLibraries.java
+@@ -1,7 +1,36 @@
++/* 原生适配器的统一加载入口；手机版从模块读取，大屏保持系统库加载。 */
+ package com.fongmi.vodplus.module;
+ 
+-public class NativeLibraries {
++import java.io.File;
++
++public final class NativeLibraries {
++    public interface Provider {
++        boolean load(String name) throws Exception;
++
++        File asset(String name) throws Exception;
++    }
++
++    private static volatile Provider provider;
++
++    private NativeLibraries() {}
++
++    public static void install(Provider value) {
++        provider = value;
++    }
++
+     public static void loadLibrary(String name) {
+-        System.loadLibrary(name);
++        try {
++            Provider current = provider;
++            if (current == null || !current.load(name)) System.loadLibrary(name);
++        } catch (Exception error) {
++            UnsatisfiedLinkError failure = new UnsatisfiedLinkError(error.getMessage());
++            failure.initCause(error);
++            throw failure;
++        }
++    }
++
++    public static File asset(String name) throws Exception {
++        Provider current = provider;
++        return current == null ? null : current.asset(name);
+     }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+index d21da3d..94d013f 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageHost.java
+@@ -1,22 +1,137 @@
++/* 宿主提供统一主题、页面栈、异步任务与媒体入口，模块只创建内容 View。 */
+ package com.fongmi.vodplus.module;
+ 
+ import android.content.Context;
+-import android.content.Intent;
+-import android.widget.ImageView;
+-
+-import java.util.Map;
+ import java.util.concurrent.Callable;
+ import java.util.function.Consumer;
+ 
+ public interface PageHost {
+     Context context();
++
++    /** SDK 11：独立运行库使用自己的资源与类加载器，宿主控件仍用 context()。 */
++    default Context moduleViewContext() { return context(); }
++
++    /** SDK 11：当前容器允许继承的主题色，值为 ARGB。独立配色或宿主未设置主题时返回空表。 */
++    default java.util.Map<String, Integer> themeColors() { return java.util.Collections.emptyMap(); }
++
+     ModuleEnvironment environment();
++
++    String instanceId();
++
++    /** 当前页面是否嵌入宿主点播，而非独立页面。 */
++    default boolean isVodHome() {
++        return false;
++    }
++
++    /** SDK 12：内容还需避让的四侧像素，包含系统栏、挖孔和键盘。每次返回独立副本。 */
++    default android.graphics.Rect safeInsets() { return new android.graphics.Rect(); }
++
++    /** SDK 12：主线程立即报告当前值，随后在安全区变化时通知，页面销毁后自动释放。 */
++    default AutoCloseable onSafeInsetsChanged(Consumer<android.graphics.Rect> listener) {
++        listener.accept(safeInsets());
++        return () -> {};
++    }
++
++    /** 独立页在标题栏右侧挂载操作区，未显示宿主工具栏时返回 false。 */
++    default boolean setToolbarActions(android.view.View actions) { return false; }
++
++    /** 被其他页面内嵌时返回 true，适合使用包裹内容的高度。 */
++    default boolean isInlineSlot() { return false; }
++
++    /** SDK 12：传影片快照使用详情插槽，传 null 使用命名空间自定义插槽。 */
++    default com.fongmi.vodplus.module.slot.SlotHost slots(org.json.JSONObject media) {
++        throw new UnsupportedOperationException("宿主未提供插槽会话");
++    }
++
++    void openPage(String route, String instanceId);
++
++    void openSheet(String route, String instanceId);
++
+     void back();
++
++    /** 仅由内容路由打开的页面拥有本次会话。 */
++    default com.fongmi.vodplus.module.content.ContentHost content() { return null; }
++
++    void openDetail(String sourceKey, String mediaId, String title, String poster);
++
++    /** SDK 11：皮肤直接传入 catalog 返回的卡片，保留仅在列表声明的 vod_player 和 vod_extra。 */
++    default void openContent(org.json.JSONObject item) {
++        openDetail(item.optString("site"), item.optString("id"), item.optString("title"), item.optString("poster"));
++    }
++
++    void play(String url, String title);
++
++    /** 让当前详情的宿主播放器直接播放网络预告片。独立页面或旧版宿主返回 false。 */
++    default boolean playTrailer(String url, String title) { return false; }
++
++    /** 长按菜单携带的媒体标识和展示名称，其他入口返回空对象。 */
++    default org.json.JSONObject selection() { return new org.json.JSONObject(); }
++
++    /** SDK 10：仅在当前页面存活时分发操作，页面销毁后自动注销监听。 */
++    default com.fongmi.vodplus.module.navigation.NavigationHost navigation() {
++        throw new UnsupportedOperationException("当前宿主不支持导航服务");
++    }
++
++    default void openMedia(com.fongmi.vodplus.module.media.ModuleMedia media) {
++        throw new UnsupportedOperationException("当前宿主不支持整剧推送");
++    }
++
++    /** 首页配置尚在载入时，空站源不代表用户未配置。完成后会收到 config 事件。 */
++    default boolean isCatalogLoading() { return false; }
++
++    default AutoCloseable listen(String event, Runnable callback) {
++        throw new UnsupportedOperationException("当前宿主不支持事件订阅");
++    }
++
++    /** 当前页面可见时设置系统栏颜色，退出后由宿主恢复。 */
++    default boolean systemBars(int status, int navigation, boolean darkIcons) { return false; }
++
++    /** 操作当前窗口内已由宿主启动的音乐胶囊，不会自行启动或结束音频。 */
++    default com.fongmi.vodplus.module.player.PlayerSurface musicPlayer() {
++        return com.fongmi.vodplus.module.player.PlayerSurface.NONE;
++    }
++
+     void message(String message);
+-    void image(String url, ImageView view);
+-    void openDetail(String siteKey, String vodId, String name, String pic);
+-    default void openPage(String route, String title) {}
+-    <T> void request(Callable<T> task, Consumer<T> onSuccess, Consumer<Throwable> onError);
+-    void launch(Intent intent, Consumer<ExternalResult> callback);
+-    void permissions(String[] permissions, Consumer<Map<String, Boolean>> callback);
++
++    void image(String url, android.widget.ImageView target);
++
++    /** 仅用于需要抽取主色的大海报。普通缩略图仍使用 image。 */
++    default void artwork(String url, android.widget.ImageView target) { image(url, target); }
++
++    void style(android.view.View view);
++
++    PageWidgets widgets();
++
++    VpnControl vpn();
++
++    void launch(android.content.Intent intent, Consumer<ExternalResult> result);
++
++    void permissions(String[] permissions, Consumer<java.util.Map<String, Boolean>> result);
++
++    /** 主线程在可见页面打开 HostDialog 指定的宿主面板。返回 false 表示当前入口不可用。 */
++    default boolean showDialog(String name) { return false; }
++
++    /** 使用宿主分类面板，传入 catalog.home 返回的 types，回调下标对应原数组。 */
++    default boolean showCategories(org.json.JSONArray types, int current,
++                                   java.util.function.IntConsumer selected) { return false; }
++
++    /** 使用宿主筛选面板；key 对应筛选项，value 为空字符串时表示取消该筛选。 */
++    default boolean showFilters(org.json.JSONArray filters, java.util.Map<String, String> active,
++                                java.util.function.BiConsumer<String, String> selected) { return false; }
++
++    /** confirm 为空时只显示单个关闭按钮。 */
++    void dialog(String title, android.view.View content, String action, Runnable confirm);
++
++    /** 带图标的操作菜单，行顺序与回调索引一致。 */
++    default void actions(String title, String[] items, android.graphics.drawable.Drawable[] icons,
++                         java.util.function.IntConsumer selected) {
++        choose(title, items, selected);
++    }
++
++    void choose(String title, String[] items, java.util.function.IntConsumer selected);
++
++    /** 将清单声明的桌面入口交给系统固定，由用户在启动器中确认。 */
++    default void requestDesktopShortcut() { throw new UnsupportedOperationException("宿主不支持模块桌面入口"); }
++
++    <T> void request(Callable<T> action, Consumer<T> success, Consumer<Throwable> failure);
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageProvider.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageProvider.java
+index 423cfef..fe7d682 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageProvider.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageProvider.java
+@@ -1,8 +1,31 @@
++/* 代码实现的首页、设置页和底部面板，路由由模块自行定义。 */
+ package com.fongmi.vodplus.module;
+ 
+-import java.util.List;
+-
+ public interface PageProvider {
+-    List<ModuleTab> tabs();
+-    ModulePage create(String route, String params);
++    ModulePage create(String route, String instanceId);
++
++    default String settingsRoute() {
++        return "settings";
++    }
++
++    default String homeRoute(String instanceId) {
++        return "";
++    }
++
++    /** 拥有独立入口并能按内容实例挂载点播首页。 */
++    default boolean supportsVodPlacement() {
++        return false;
++    }
++
++    default boolean settingsAsSheet() {
++        return false;
++    }
++
++    /** SDK 10：用户点击详情标签或长按菜单时，按当前偏好决定是否由宿主展示底部面板。 */
++    default boolean opensAsSheet(String route) { return false; }
++
++    /** 站源能提供海报详情所需的本地媒体元数据，由用户选择详情样式。 */
++    default boolean supportsSourceDetail() {
++        return false;
++    }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageWidgets.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageWidgets.java
+new file mode 100644
+index 0000000..d6781b7
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PageWidgets.java
+@@ -0,0 +1,54 @@
++/* 宿主提供的界面组件，模块只组织内容，不复制宿主配色或资源 ID。 */
++package com.fongmi.vodplus.module;
++
++import android.view.View;
++import android.widget.EditText;
++import android.widget.ImageView;
++import android.widget.TextView;
++import java.util.List;
++import java.util.function.IntConsumer;
++
++public interface PageWidgets {
++    enum Text {
++        TITLE,
++        HEADING,
++        BODY,
++        SECONDARY,
++        CAPTION
++    }
++
++    enum Icon {
++        SEARCH,
++        SETTINGS,
++        REFRESH,
++        BACK,
++        FORWARD
++    }
++
++    TextView text(String value, Text style);
++
++    TextView chip(String value, Runnable click);
++
++    ImageView icon(Icon icon, String description, Runnable click);
++
++    EditText search(String hint);
++
++    void surface(View view);
++
++    /** 24 × 24 的单色矢量路径，返回已设置显示尺寸的图标。 */
++    android.graphics.drawable.Drawable vector(String path, int sizeDp);
++
++    /** SDK 9，复用点播分类横栏、展开入口及分类选择面板。 */
++    View categories(List<String> labels, int current, IntConsumer selected);
++
++    /** 复用详情推荐网格。卡片使用 id、title、poster、remarks，点击后按片名搜索可用来源。 */
++    default View recommendations(org.json.JSONArray cards) { return null; }
++
++    /** 与点播影片共用灰色底板、主题轮廓和点击反馈。 */
++    void mediaSurface(View view);
++
++    /** 让图标或带文字的悬浮按钮使用当前主题的次色和前景色。 */
++    void floatingAction(TextView action);
++
++    MediaCard mediaCard(int widthDp, int imageHeightDp);
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PlaybackSession.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PlaybackSession.java
+new file mode 100644
+index 0000000..f930192
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/PlaybackSession.java
+@@ -0,0 +1,8 @@
++/* 播放器在主线程按顺序通知模块，位置为毫秒。网络请求由模块在后台处理。 */
++package com.fongmi.vodplus.module;
++
++public interface PlaybackSession {
++    enum Event { START, PROGRESS, STOP }
++
++    void report(Event event, long positionMs, boolean paused);
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ProxyHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ProxyHost.java
+new file mode 100644
+index 0000000..f946552
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/ProxyHost.java
+@@ -0,0 +1,27 @@
++/* SDK 8：模块代理只连接宿主回环端口，生效范围由宿主按请求判断。 */
++package com.fongmi.vodplus.module;
++
++import java.util.Map;
++import java.util.Set;
++
++public interface ProxyHost {
++    // 模块私有配置。只增加编译期常量，保留 SDK 8/9 已发布的连接接口。
++    String PREFERENCES = "proxy";
++    String PORT = "port";
++    String BYPASS = "bypass";
++    int DEFAULT_PORT = 7890;
++
++    /** 兼容仍从宿主读取端口和开关的旧版扩展。 */
++    @Deprecated int port();
++    @Deprecated boolean enabled();
++    Map<String, String> scopes();
++    Set<String> excluded();
++    void exclude(Set<String> keys);
++
++    /** 记录内部模式的恢复意愿，暂停时由模块取消。 */
++    void resumeInternal(boolean enabled);
++
++    /** 内核确认可用后接入。设备 VPN 模式下，宿主自身通过该端口补齐转发。 */
++    void connected(int port, boolean vpn);
++    void disconnected();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/SourceRequest.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/SourceRequest.java
+index 2137286..0889639 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/SourceRequest.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/SourceRequest.java
+@@ -1,11 +1,22 @@
++/* 配置分发快照，language 保留文档代码块给出的语言。 */
+ package com.fongmi.vodplus.module;
+ 
+-public class SourceRequest {
++public final class SourceRequest {
+     public final String key;
+     public final String api;
++    public final String extension;
++    public final String jar;
++    public final String language;
+ 
+-    public SourceRequest(String key, String api) {
+-        this.key = key;
+-        this.api = api;
++    public SourceRequest(String key, String api, String extension, String jar, String language) {
++        this.key = value(key);
++        this.api = value(api);
++        this.extension = value(extension);
++        this.jar = value(jar);
++        this.language = value(language);
++    }
++
++    private static String value(String value) {
++        return value == null ? "" : value;
+     }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VodHomeActions.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VodHomeActions.java
+new file mode 100644
+index 0000000..4d0a1cf
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VodHomeActions.java
+@@ -0,0 +1,7 @@
++/* 点播首页可接管宿主右下角的筛选和回到顶部操作。 */
++package com.fongmi.vodplus.module;
++
++public interface VodHomeActions {
++    void showFilters();
++    void scrollToTop();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnControl.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnControl.java
+new file mode 100644
+index 0000000..150f74c
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnControl.java
+@@ -0,0 +1,17 @@
++/* 页面中的 VPN 操作入口，启动前由宿主发起 Android 系统授权。 */
++package com.fongmi.vodplus.module;
++
++import android.os.Bundle;
++import java.util.function.Consumer;
++
++public interface VpnControl {
++    /** 回调表示启动请求是否被接受；隧道状态由模块自行展示。 */
++    void start(Bundle options, Consumer<Boolean> accepted);
++
++    /** SDK 12：仅由可见页面响应用户操作，允许或禁止当前模块自动恢复。 */
++    default boolean allowRestore(boolean allow) { return false; }
++
++    void stop();
++
++    boolean isRunning();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnHost.java
+new file mode 100644
+index 0000000..4024170
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnHost.java
+@@ -0,0 +1,26 @@
++/* VPN 会话可用的系统能力，TUN 描述符由宿主统一兜底释放。 */
++package com.fongmi.vodplus.module;
++
++import android.net.Network;
++import android.net.VpnService;
++import android.os.ParcelFileDescriptor;
++import java.net.DatagramSocket;
++import java.net.Socket;
++
++public interface VpnHost {
++    VpnService.Builder builder();
++
++    ParcelFileDescriptor establish(VpnService.Builder builder) throws Exception;
++
++    boolean protect(int socket);
++
++    boolean protect(Socket socket);
++
++    boolean protect(DatagramSocket socket);
++
++    boolean setUnderlyingNetworks(Network[] networks);
++
++    void status(String text);
++
++    void stop();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnRestore.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnRestore.java
+new file mode 100644
+index 0000000..db6fb19
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnRestore.java
+@@ -0,0 +1,14 @@
++/* 进程内恢复已建立过的 VPN。首次连接和系统授权仍由页面负责。 */
++package com.fongmi.vodplus.module;
++
++import android.os.Bundle;
++
++public interface VpnRestore {
++    enum Result { ACCEPTED, DISABLED, NOT_AUTHORIZED, NOT_FOREGROUND, BUSY, UNAVAILABLE }
++    boolean isAuthorized();
++    boolean isRunning();
++    boolean isAllowed();
++    /** 返回请求受理结果，实际建立和错误经 VpnSession 处理。 */
++    Result restore(Bundle options);
++    void stop();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnSession.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnSession.java
+new file mode 100644
+index 0000000..710ac8a
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/VpnSession.java
+@@ -0,0 +1,16 @@
++/* 模块实现协议和数据转发；宿主在同一后台线程调用 start 与 close。 */
++package com.fongmi.vodplus.module;
++
++import android.os.Bundle;
++
++public interface VpnSession extends AutoCloseable {
++    /** 初始化后返回，持续转发使用模块自己的任务；初始化必须响应线程中断。 */
++    void start(VpnHost host, Bundle options) throws Exception;
++
++    /** SDK 12：通知栏主动断开或系统撤销时，在 close 前撤销模块的重连意愿。 */
++    default void onDisconnected() {}
++
++    /** 停止转发并关闭模块持有的套接字、任务及原生资源。 */
++    @Override
++    void close() throws Exception;
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/catalog/CatalogHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/catalog/CatalogHost.java
+new file mode 100644
+index 0000000..a77bbc8
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/catalog/CatalogHost.java
+@@ -0,0 +1,26 @@
++/* 手机版内容查询，耗时接口放在 PageHost.request 内调用。JSON 均为独立快照。 */
++package com.fongmi.vodplus.module.catalog;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++import java.util.Map;
++
++public interface CatalogHost {
++    String currentSite();
++    JSONArray sites() throws Exception;
++    JSONObject home(String site) throws Exception;
++    JSONObject category(String site, String typeId, int page, Map<String, String> filters) throws Exception;
++    JSONObject search(String site, String keyword, int page) throws Exception;
++    JSONObject detail(String site, String mediaId) throws Exception;
++    JSONObject recommend(String site, String mediaId, int page) throws Exception;
++    JSONArray history(int limit) throws Exception;
++    JSONArray favorites(int limit) throws Exception;
++    void removeHistory(String key) throws Exception;
++    boolean isFavorite(String site, String mediaId) throws Exception;
++    void addFavorite(String site, String mediaId, String title, String poster) throws Exception;
++    void deleteFavorite(String site, String mediaId) throws Exception;
++    void removeFavorite(String key) throws Exception;
++    JSONArray liveGroups() throws Exception;
++    JSONArray programs(String group, String channel) throws Exception;
++    JSONArray liveLines() throws Exception;
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/content/ContentHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/content/ContentHost.java
+new file mode 100644
+index 0000000..e3243dd
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/content/ContentHost.java
+@@ -0,0 +1,26 @@
++/* SDK 11 内容会话。扩展自行解释数据，也可以复用宿主的详情、播放解析和音乐服务。 */
++package com.fongmi.vodplus.module.content;
++
++import org.json.JSONObject;
++
++public interface ContentHost {
++    String handler();
++    String route();
++    String type();
++    String site();
++    String id();
++    String title();
++    String poster();
++    /** 点击项的原始字段及透传的 vod_extra，列表没有详情也可直接打开。 */
++    JSONObject item();
++    /** 以下三个方法在工作线程调用，队列按页读取，避免复制整批海报。 */
++    JSONObject queue(int offset, int limit) throws Exception;
++    JSONObject detail() throws Exception;
++    JSONObject resolve(String flag, String episode) throws Exception;
++    /** 进度单位由处理器定义，按配置、站源、条目和处理器隔离。 */
++    long progress();
++    void saveProgress(long position);
++    MusicHost music();
++    /** 返回原生处理流程，本次不再匹配扩展。 */
++    void openOriginal();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/content/MusicHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/content/MusicHost.java
+new file mode 100644
+index 0000000..9e64947
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/content/MusicHost.java
+@@ -0,0 +1,19 @@
++/* SDK 11 音乐控制接口。播放、焦点、通知和后台续播仍归宿主服务。 */
++package com.fongmi.vodplus.module.content;
++
++public interface MusicHost {
++    boolean active();
++    boolean playing();
++    String title();
++    String artist();
++    String artwork();
++    int index();
++    long position();
++    long duration();
++    void toggle();
++    void previous();
++    void next();
++    void seek(long milliseconds);
++    void select(int index);
++    void stop();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailHost.java
+new file mode 100644
+index 0000000..9c2a7d1
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailHost.java
+@@ -0,0 +1,24 @@
++/* 当前详情的安全快照和受控选集、播放操作。 */
++package com.fongmi.vodplus.module.detail;
++
++import org.json.JSONObject;
++
++public interface DetailHost {
++    /** site、id、title、year、type、director、actors、poster、doubanId、lines，未提供的字段可为空。 */
++    JSONObject media();
++    /** 读取当前播放状态，时间单位为毫秒。 */
++    JSONObject playback();
++    /** 完整换肤页可把这个占位容器放在简介正文之前，宿主负责迁移和恢复评论入口。 */
++    default android.view.View descriptionHeader() { return null; }
++
++    /** SDK 12：完整详情使用当前影片及真实播放会话，其他容器可返回 null。 */
++    default com.fongmi.vodplus.module.slot.SlotHost slots() { return null; }
++
++    /** 普通详情可调整播放区域，未提供的页面返回 NONE。 */
++    default com.fongmi.vodplus.module.player.PlayerSurface playerSurface() {
++        return com.fongmi.vodplus.module.player.PlayerSurface.NONE;
++    }
++
++    void selectEpisode(int line, int episode);
++    void control(String action, long value);
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailProvider.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailProvider.java
+new file mode 100644
+index 0000000..3f04b10
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailProvider.java
+@@ -0,0 +1,9 @@
++/* 详情扩展按宿主已确认的影片和插槽创建页面，不持有宿主播放器。 */
++package com.fongmi.vodplus.module.detail;
++
++import com.fongmi.vodplus.module.ModulePage;
++
++public interface DetailProvider {
++    /** 返回 null 表示本片不提供该区域。route 来自签名清单 detailSlots。 */
++    ModulePage create(String route, DetailHost detail);
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailSlot.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailSlot.java
+new file mode 100644
+index 0000000..3b4b68a
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/detail/DetailSlot.java
+@@ -0,0 +1,22 @@
++/* 详情插槽清单中的位置名称，多个模块可同时贡献同类内容。 */
++package com.fongmi.vodplus.module.detail;
++
++public final class DetailSlot {
++    private DetailSlot() {}
++    public static final String TOOLBAR_ACTIONS = "toolbar.actions";
++    public static final String TITLE_ACTIONS = "title.actions";
++    public static final String AFTER_TITLE = "title.after";
++    public static final String MEDIA_ACTIONS = "media.actions";
++    public static final String BEFORE_EPISODES = "episodes.before";
++    public static final String AFTER_EPISODES = "episodes.after";
++    /** 简介行评论左侧的操作，点击后由宿主打开该路由的底部面板。 */
++    public static final String COMMENT_ACTIONS = "comment.actions";
++    public static final String DESCRIPTION_ACTIONS = "description.actions";
++    public static final String AFTER_DESCRIPTION = "description.after";
++    /** 支持在没有站内推荐时直接展示的推荐列表。 */
++    public static final String RECOMMENDATIONS = "related.recommendations";
++    public static final String RELATED_TABS = "related.tabs";
++    public static final String RELATED_ACTIONS = "related.actions";
++    public static final String DETAIL_BOTTOM = "detail.bottom";
++    public static final String CONTENT = "detail.content";
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/font/FontHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/font/FontHost.java
+new file mode 100644
+index 0000000..3fa0619
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/font/FontHost.java
+@@ -0,0 +1,16 @@
++/* 宿主字体服务。文件解析和导入放入 PageHost.request，在主线程应用与还原。 */
++package com.fongmi.vodplus.module.font;
++
++import android.net.Uri;
++import android.graphics.Typeface;
++import java.util.List;
++
++public interface FontHost {
++    List<FontInfo> list();
++    String current();
++    FontInfo importFont(Uri uri, String name) throws Exception;
++    Typeface preview(String id) throws Exception;
++    void apply(String id);
++    void reset();
++    void remove(String id);
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/font/FontInfo.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/font/FontInfo.java
+new file mode 100644
+index 0000000..07689a7
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/font/FontInfo.java
+@@ -0,0 +1,14 @@
++/* 字体目录条目，宿主保存 ID，扩展无需持有私有字体路径。 */
++package com.fongmi.vodplus.module.font;
++
++public final class FontInfo {
++    public final String id, name, source;
++    public final boolean removable;
++
++    public FontInfo(String id, String name, String source, boolean removable) {
++        this.id = id;
++        this.name = name;
++        this.source = source;
++        this.removable = removable;
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/MediaResolver.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/MediaResolver.java
+new file mode 100644
+index 0000000..be96f6b
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/MediaResolver.java
+@@ -0,0 +1,9 @@
++/* 宿主进入受保护的详情或播放流程后，在后台恢复剧集或获取最新播放信息。 */
++package com.fongmi.vodplus.module.media;
++
++import org.json.JSONObject;
++
++public interface MediaResolver {
++    default ModuleMedia restore(String instanceId, String mediaId) throws Exception { return null; }
++    JSONObject resolve(String instanceId, String mediaId, String line, ModuleEpisode episode) throws Exception;
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleEpisode.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleEpisode.java
+new file mode 100644
+index 0000000..8612fcc
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleEpisode.java
+@@ -0,0 +1,31 @@
++/* 单集传入直连地址或动态资源标识，额外播放参数沿用爬虫结果的公开字段。 */
++package com.fongmi.vodplus.module.media;
++
++import org.json.JSONObject;
++
++public final class ModuleEpisode {
++    public final String id, label, resource, options;
++    public final boolean dynamic;
++
++    private ModuleEpisode(String id, String label, String resource, boolean dynamic, String options) {
++        if (id == null || id.isEmpty() || label == null || label.isEmpty() || resource == null || resource.isEmpty())
++            throw new IllegalArgumentException("剧集信息不完整");
++        this.id = id;
++        this.label = label;
++        this.resource = resource;
++        this.dynamic = dynamic;
++        this.options = options;
++    }
++
++    public static ModuleEpisode direct(String id, String label, String url) {
++        return new ModuleEpisode(id, label, url, false, "{}");
++    }
++
++    public static ModuleEpisode dynamic(String id, String label, String reference) {
++        return new ModuleEpisode(id, label, reference, true, "{}");
++    }
++
++    public ModuleEpisode options(JSONObject value) {
++        return new ModuleEpisode(id, label, resource, dynamic, value.toString());
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleLine.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleLine.java
+new file mode 100644
+index 0000000..cebb910
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleLine.java
+@@ -0,0 +1,37 @@
++/* 每条线路按加入顺序选集，剧集 ID 在同一线路中唯一。 */
++package com.fongmi.vodplus.module.media;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.HashSet;
++import java.util.List;
++
++public final class ModuleLine {
++    public final String name;
++    public final List<ModuleEpisode> episodes;
++
++    private ModuleLine(Builder b) {
++        if (b.name == null || b.name.trim().isEmpty() || b.name.contains("$") || b.items.isEmpty())
++            throw new IllegalArgumentException("线路名称不能含 $ 且至少需要一集");
++        name = b.name.trim();
++        episodes = Collections.unmodifiableList(new ArrayList<>(b.items));
++    }
++
++    public static Builder builder(String name) { return new Builder(name); }
++
++    public static final class Builder {
++        private final String name;
++        private final HashSet<String> ids = new HashSet<>();
++        private final List<ModuleEpisode> items = new ArrayList<>();
++        private Builder(String name) { this.name = name; }
++        public Builder addEpisode(String id, String label, String url) {
++            return addEpisode(ModuleEpisode.direct(id, label, url));
++        }
++        public Builder addEpisode(ModuleEpisode item) {
++            if (!ids.add(item.id)) throw new IllegalArgumentException("重复剧集 ID");
++            items.add(item);
++            return this;
++        }
++        public ModuleLine build() { return new ModuleLine(this); }
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleMedia.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleMedia.java
+new file mode 100644
+index 0000000..071bac8
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/media/ModuleMedia.java
+@@ -0,0 +1,43 @@
++/* 一部作品的稳定身份、展示资料和可切换线路。地址仅用于当前播放会话。 */
++package com.fongmi.vodplus.module.media;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++public final class ModuleMedia {
++    public final String id, title, poster, description, year, startLine, startEpisode;
++    public final List<ModuleLine> lines;
++
++    private ModuleMedia(Builder b) {
++        if (b.id == null || b.id.trim().isEmpty() || b.title == null || b.title.trim().isEmpty() || b.lines.isEmpty())
++            throw new IllegalArgumentException("影片需要 ID、标题和线路");
++        id = b.id;
++        title = b.title;
++        poster = b.poster;
++        description = b.description;
++        year = b.year;
++        startLine = b.startLine;
++        startEpisode = b.startEpisode;
++        lines = Collections.unmodifiableList(new ArrayList<>(b.lines));
++    }
++
++    public static Builder builder() { return new Builder(); }
++
++    public static final class Builder {
++        private String id, title, poster = "", description = "", year = "", startLine = "", startEpisode = "";
++        private final List<ModuleLine> lines = new ArrayList<>();
++        public Builder id(String v) { id = v; return this; }
++        public Builder title(String v) { title = v; return this; }
++        public Builder poster(String v) { poster = v; return this; }
++        public Builder description(String v) { description = v; return this; }
++        public Builder year(String v) { year = v; return this; }
++        public Builder start(String line, String episode) { startLine = line; startEpisode = episode; return this; }
++        public Builder addLine(ModuleLine line) {
++            for (ModuleLine item : lines) if (item.name.equals(line.name)) throw new IllegalArgumentException("重复线路");
++            lines.add(line);
++            return this;
++        }
++        public ModuleMedia build() { return new ModuleMedia(this); }
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/navigation/NavigationEntry.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/navigation/NavigationEntry.java
+new file mode 100644
+index 0000000..9b3210c
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/navigation/NavigationEntry.java
+@@ -0,0 +1,15 @@
++/* 导航项的稳定标识、展示名称和所属模块。 */
++package com.fongmi.vodplus.module.navigation;
++
++public final class NavigationEntry {
++    public final String id, title, moduleId, iconPath;
++    public final boolean selected;
++
++    public NavigationEntry(String id, String title, String moduleId, String iconPath, boolean selected) {
++        this.id = id;
++        this.title = title;
++        this.moduleId = moduleId;
++        this.iconPath = iconPath;
++        this.selected = selected;
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/navigation/NavigationHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/navigation/NavigationHost.java
+new file mode 100644
+index 0000000..0d15695
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/navigation/NavigationHost.java
+@@ -0,0 +1,13 @@
++/* 首页及二级页共用的导航操作。模块入口 ID 来自 entries()，不得自行拼接。 */
++package com.fongmi.vodplus.module.navigation;
++
++import java.util.List;
++
++public interface NavigationHost {
++    List<NavigationEntry> entries();
++    void open(String id);
++    void openLive(String group, String channel);
++    void showAll();
++    boolean isDefaultHome();
++    void setDefaultHome(boolean enabled);
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/player/PlayerLayout.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/player/PlayerLayout.java
+new file mode 100644
+index 0000000..c1e568a
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/player/PlayerLayout.java
+@@ -0,0 +1,53 @@
++/* 宿主播放器的展示请求。尺寸、偏移和圆角使用 dp，传入 0 毫秒可直接跟随拖动。 */
++package com.fongmi.vodplus.module.player;
++
++public final class PlayerLayout {
++    public enum Mode { INLINE, FLOATING, LEFT, RIGHT }
++    public enum Anchor { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, CENTER }
++
++    public final Mode mode;
++    public final Anchor anchor;
++    public final boolean visible;
++    public final Integer backdrop;
++    public final int x, y, width, height, radius, duration;
++
++    private PlayerLayout(Builder b) {
++        if (b.mode == null || b.anchor == null || b.width < 0 || b.height < 0 || b.radius < 0
++                || b.duration < 0 || b.duration > 2000 || b.width > 8192 || b.height > 8192
++                || Math.abs((long) b.x) > 8192 || Math.abs((long) b.y) > 8192 || b.radius > 4096)
++            throw new IllegalArgumentException("播放器布局参数超出范围");
++        mode = b.mode;
++        anchor = b.anchor;
++        visible = b.visible;
++        backdrop = b.backdrop;
++        x = b.x;
++        y = b.y;
++        width = b.width;
++        height = b.height;
++        radius = b.radius;
++        duration = b.duration;
++    }
++
++    public static Builder builder() { return new Builder(); }
++
++    public static final class Builder {
++        private Mode mode = Mode.INLINE;
++        private Anchor anchor = Anchor.TOP_LEFT;
++        private boolean visible = true;
++        private Integer backdrop;
++        private int x, y, width, height, radius, duration;
++
++        public Builder mode(Mode value) { mode = value; return this; }
++        public Builder anchor(Anchor value) { anchor = value; return this; }
++        /** 从所选边缘向内偏移，居中模式使用水平、垂直有符号偏移。 */
++        public Builder position(int x, int y) { this.x = x; this.y = y; return this; }
++        /** 省略高度时按 16:9 计算，音乐胶囊保留原比例。 */
++        public Builder size(int width, int height) { this.width = width; this.height = height; return this; }
++        public Builder radius(int radius) { this.radius = radius; return this; }
++        /** 纯色背景可同步遮住独立视频层的四个角。 */
++        public Builder backdrop(int argb) { backdrop = argb; return this; }
++        public Builder visible(boolean visible) { this.visible = visible; return this; }
++        public Builder animate(int milliseconds) { duration = milliseconds; return this; }
++        public PlayerLayout build() { return new PlayerLayout(this); }
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/player/PlayerSurface.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/player/PlayerSurface.java
+new file mode 100644
+index 0000000..af95b5d
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/player/PlayerSurface.java
+@@ -0,0 +1,26 @@
++/* 只控制当前页面的播放器外观，不提供内核、媒体地址和 Android 窗口引用。 */
++package com.fongmi.vodplus.module.player;
++
++import java.util.function.Consumer;
++
++public interface PlayerSurface {
++    PlayerSurface NONE = new PlayerSurface() {};
++    default boolean available() { return false; }
++    default boolean apply(PlayerLayout layout) { return false; }
++    default void reset() {}
++
++    /** 仅在有效页面投递安全区宽高、滚动距离和宿主独占状态。 */
++    default AutoCloseable observe(Consumer<Viewport> listener) { return () -> {}; }
++
++    final class Viewport {
++        public final int width, height, scrollY;
++        public final boolean fullscreen;
++
++        public Viewport(int width, int height, int scrollY, boolean fullscreen) {
++            this.width = width;
++            this.height = height;
++            this.scrollY = scrollY;
++            this.fullscreen = fullscreen;
++        }
++    }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/settings/ConfigHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/settings/ConfigHost.java
+new file mode 100644
+index 0000000..25e28b0
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/settings/ConfigHost.java
+@@ -0,0 +1,13 @@
++/* 在后台读取配置和执行切换，沿用宿主配置中心的校验及刷新逻辑。 */
++package com.fongmi.vodplus.module.settings;
++
++import org.json.JSONObject;
++
++public interface ConfigHost {
++    JSONObject snapshot() throws Exception;
++    JSONObject execute(String action, JSONObject arguments) throws Exception;
++    /** 激活模块自带或生成的点播配置。停用时，仅在用户仍使用此配置时恢复。 */
++    default void activateAsset(String path, String name) throws Exception { throw new UnsupportedOperationException(); }
++    default void activateJson(JSONObject config, String name) throws Exception { throw new UnsupportedOperationException(); }
++    default void restorePrevious() throws Exception { throw new UnsupportedOperationException(); }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/settings/SettingsHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/settings/SettingsHost.java
+new file mode 100644
+index 0000000..df3b16b
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/settings/SettingsHost.java
+@@ -0,0 +1,13 @@
++/* 公开设置的类型、当前值与批量更新结果，键名与手机版设置中心一致。 */
++package com.fongmi.vodplus.module.settings;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++
++public interface SettingsHost {
++    JSONArray list() throws Exception;
++    JSONObject update(JSONObject values) throws Exception;
++    JSONObject theme() throws Exception;
++    void applyTheme(JSONObject theme) throws Exception;
++    void resetTheme();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/slot/SlotHost.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/slot/SlotHost.java
+new file mode 100644
+index 0000000..b4c83fd
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/slot/SlotHost.java
+@@ -0,0 +1,24 @@
++/* 页面内的插槽会话。主线程使用，换片主动关闭，页面销毁时宿主兜底。 */
++package com.fongmi.vodplus.module.slot;
++
++import android.view.ViewGroup;
++import java.util.List;
++
++public interface SlotHost extends AutoCloseable {
++    interface Binding extends AutoCloseable {
++        @Override void close();
++    }
++
++    /** 空字符串列出当前可用的全部入口，查询不会加载提供方。 */
++    List<SlotInfo> list(String position);
++    /** 仅接受同一个会话查询到的声明，返回是否已提交打开请求。 */
++    boolean open(SlotInfo item, String presentation);
++    default boolean open(SlotInfo item) {
++        return open(item, item.supports(SlotInfo.SHEET) ? SlotInfo.SHEET : SlotInfo.PAGE);
++    }
++    /** 指定单个提供方，或按位置挂载全部内嵌内容。 */
++    Binding mount(SlotInfo item, ViewGroup container);
++    Binding mount(String position, ViewGroup container);
++    Binding onChanged(Runnable listener);
++    @Override void close();
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/slot/SlotInfo.java b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/slot/SlotInfo.java
+new file mode 100644
+index 0000000..dee935f
+--- /dev/null
++++ b/android-studio-project/WebMonkey/src/main/java/com/fongmi/vodplus/module/slot/SlotInfo.java
+@@ -0,0 +1,24 @@
++/* 插槽公开信息只描述提供方及其声明，不包含代码对象和可执行 Intent。 */
++package com.fongmi.vodplus.module.slot;
++
++import java.util.Set;
++
++public final class SlotInfo {
++    public static final String SHEET = "sheet", INLINE = "inline", PAGE = "page";
++    public final String moduleId, moduleName, position, route, title;
++    public final int order;
++    public final Set<String> presentations;
++
++    public SlotInfo(String moduleId, String moduleName, String position, String route, String title,
++                    int order, Set<String> presentations) {
++        this.moduleId = moduleId;
++        this.moduleName = moduleName;
++        this.position = position;
++        this.route = route;
++        this.title = title;
++        this.order = order;
++        this.presentations = java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(presentations));
++    }
++
++    public boolean supports(String mode) { return presentations.contains(mode); }
++}
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+index 595301b..edfb28d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderSources.java
+@@ -144,8 +144,8 @@ public class SpiderSources {
+             // yt-java-fix1: 内置油管源紧跟文件播放。
+             host.add(1, new Source(TYPE_HOST, YOUTUBE_KEY, "油管", youtubeSite(), null));
+             for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) {
+-                Site vs = new Site(ms.key, ms.name, 3, ms.api, ms.ext == null ? "" : ms.ext);
+-                host.add(new Source(TYPE_HOST, ms.key, ms.name, vs, null));
++                Site vs = new Site(ms.instanceId, ms.name, 3, ms.api, ms.extension == null ? "" : ms.extension);
++                host.add(new Source(TYPE_HOST, ms.instanceId, ms.name, vs, null));
+             }
+         } catch (Throwable ignored) {
+         }
+@@ -419,7 +419,7 @@ public class SpiderSources {
+         // file-play-fix1: 文件播放源不在配置/缓存里，按 key 现拼。
+         if (FILE_KEY.equals(key)) return fileSite(null);
+         if (YOUTUBE_KEY.equals(key)) return youtubeSite();
+-        for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) if (ms.key.equals(key)) return new Site(ms.key, ms.name, 3, ms.api, ms.ext == null ? "" : ms.ext);
++        for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) if (ms.instanceId.equals(key)) return new Site(ms.instanceId, ms.name, 3, ms.api, ms.extension == null ? "" : ms.extension);
+         try {
+             ensureDynamicScanned();
+             Site s = findInCached(cachedPy, key);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
+index 8775c56..3c1f41e 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmEngineRegistry.java
+@@ -6,7 +6,8 @@ public class VpmEngineRegistry {
+     private static final List<CrawlerEngine> engines=new ArrayList<>();
+     private static final List<ModuleSource> sources=new ArrayList<>();
+     public static synchronized void register(CrawlerEngine e){ if(e!=null&&!engines.contains(e)) engines.add(e); }
+-    public static synchronized void registerSource(ModuleSource s){ if(s!=null){ for(ModuleSource x:sources) if(x.key.equals(s.key)) return; sources.add(s);} }
++    public static synchronized void registerSource(ModuleSource s){ if(s!=null){ for(ModuleSource x:sources) if(x.instanceId.equals(s.instanceId)) return; sources.add(s);} }
++    public static synchronized void removeSource(String moduleId,String instanceId){ sources.removeIf(x->x.moduleId.equals(moduleId)&&x.instanceId.equals(instanceId)); }
+     public static synchronized List<ModuleSource> sources(){ return new ArrayList<>(sources); }
+-    public static synchronized Spider create(String key,String api){ SourceRequest r=new SourceRequest(key,api); for(CrawlerEngine e:engines){ try{ if(e.supports(r)) return e.create(r);}catch(Throwable ignored){} } return null; }
++    public static synchronized Spider create(String key,String api){ SourceRequest r=new SourceRequest(key,api,"","",""); for(CrawlerEngine e:engines){ try{ if(e.supports(r)) return e.create(r);}catch(Throwable ignored){} } return null; }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+index 5e8cc7e..5942549 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/VpmPluginActivity.java
+@@ -25,6 +25,9 @@ import com.fongmi.vodplus.module.ModuleEntry;
+ import com.fongmi.vodplus.module.ModuleEnvironment;
+ import com.fongmi.vodplus.module.ModulePage;
+ import com.fongmi.vodplus.module.PageHost;
++import com.fongmi.vodplus.module.PageWidgets;
++import com.fongmi.vodplus.module.MediaCard;
++import com.fongmi.vodplus.module.VpnControl;
+ 
+ import org.json.JSONObject;
+ 
+@@ -422,6 +425,10 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 @Override public String moduleId() {
+                     return moduleId;
+                 }
++                @Override public String abi() {
++                    String[] abis = android.os.Build.SUPPORTED_ABIS;
++                    return abis != null && abis.length > 0 ? abis[0] : "arm64-v8a";
++                }
+                 @Override public File nativeDirectory() {
+                     return nativeDir;
+                 }
+@@ -430,16 +437,56 @@ public class VpmPluginActivity extends Activity implements PageHost {
+                 }
+                 @Override public HostServices host() {
+                     return new HostServices() {
++                        @Override public void log(String mid, String message) {
++                            VpmPluginActivity.this.log("module " + mid + " " + message);
++                        }
++                        @Override public String request(String method, String url,
++                                java.util.Map<String, String> headers, String body) throws Exception {
++                            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
++                                    new java.net.URL(url).openConnection();
++                            conn.setConnectTimeout(15000);
++                            conn.setReadTimeout(15000);
++                            if (method != null && method.length() > 0) conn.setRequestMethod(method);
++                            if (headers != null) for (java.util.Map.Entry<String, String> e : headers.entrySet())
++                                conn.setRequestProperty(e.getKey(), e.getValue());
++                            if (body != null && body.length() > 0) {
++                                conn.setDoOutput(true);
++                                java.io.OutputStream os = conn.getOutputStream();
++                                os.write(body.getBytes("UTF-8")); os.close();
++                            }
++                            java.io.InputStream in = conn.getResponseCode() >= 400
++                                    ? conn.getErrorStream() : conn.getInputStream();
++                            return in == null ? "" : new String(readAll(in), "UTF-8");
++                        }
+                         @Override public void registerSource(ModuleSource source) {
+-                            log("registerSource " + (source == null ? "" : source.key)); VpmEngineRegistry.registerSource(source);
++                            VpmPluginActivity.this.log("registerSource " + (source == null ? "" : source.instanceId));
++                            VpmEngineRegistry.registerSource(source);
+                         }
+-                        @Override public void removeSource(String key, String name) {
+-                            log("removeSource " + key);
++                        @Override public void removeSource(String mid, String instanceId) {
++                            VpmPluginActivity.this.log("removeSource " + instanceId);
++                            VpmEngineRegistry.removeSource(mid, instanceId);
+                         }
+                     };
+                 }
+             };
+-            moduleEntry.attach(pendingEnvironment); try { VpmEngineRegistry.register(moduleEntry.engine()); } catch (Throwable ignored) {}
++            moduleEntry.attach(pendingEnvironment);
++            log("vpm-sdk12 attach " + id);
++            // 官方生命周期顺序：首次 attach -> onInstall -> onEnable -> onHostReady；
++            // 之后冷启动 attach -> onHostReady。安装标记按模块 id 存。
++            try {
++                android.content.SharedPreferences lp =
++                        getSharedPreferences("vpm_lifecycle", MODE_PRIVATE);
++                if (!lp.getBoolean("installed_" + id, false)) {
++                    moduleEntry.onInstall();
++                    lp.edit().putBoolean("installed_" + id, true).apply();
++                    log("vpm-sdk12 onInstall " + id);
++                    moduleEntry.onEnable();
++                    log("vpm-sdk12 onEnable " + id);
++                }
++                moduleEntry.onHostReady();
++                log("vpm-sdk12 onHostReady " + id);
++            } catch (Throwable e) { log("vpm-sdk12 lifecycle fail " + id + " " + e); }
++            try { VpmEngineRegistry.register(moduleEntry.engine()); } catch (Throwable ignored) {}
+             log("loaded " + id + " entry=" + entryClass);
+             return moduleEntry;
+         } finally {
+@@ -455,10 +502,9 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             environment = pendingEnvironment;
+             String route = "home";
+             try {
+-                if (entry.pages() != null && entry.pages().tabs() != null
+-                        && !entry.pages().tabs().isEmpty()
+-                        && entry.pages().tabs().get(0).route != null) {
+-                    route = entry.pages().tabs().get(0).route;
++                if (entry.tabs() != null && !entry.tabs().isEmpty()
++                        && entry.tabs().get(0).route != null) {
++                    route = entry.tabs().get(0).route;
+                 }
+             } catch (Throwable ignored) {}
+             try {
+@@ -576,17 +622,22 @@ public class VpmPluginActivity extends Activity implements PageHost {
+             try { page.destroy(); } catch (Throwable ignored) {}
+             page = null;
+         }
++        boolean keepEngine = false;
+         if (entry != null) {
+-            try { if (entry.engine() == null) entry.close(); } catch (Throwable ignored) {}
++            try { keepEngine = entry.engine() != null; } catch (Throwable ignored) {}
++            try { if (!keepEngine) { entry.onDisable(); entry.close(); } } catch (Throwable ignored) {}
+             entry = null;
+         }
+         if (hadPlugin) environment = null;
+-        if (hadPlugin && pluginDir != null) {
++        if (hadPlugin && pluginDir != null && !keepEngine) {
+             // vpm-host-fix38: exiting a plugin clears all its extracted
+             // files and data; the .vpm package itself stays.
+             deleteTree(pluginDir);
+             log("plugin data cleared " + pluginDir.getName());
+             pluginDir = null;
++        } else if (keepEngine) {
++            log("vpm-sdk12 engine resident, data kept");
++            pluginDir = null;
+         }
+     }
+ 
+@@ -745,6 +796,128 @@ public class VpmPluginActivity extends Activity implements PageHost {
+         }
+     }
+ 
++
++    @Override public String instanceId() {
++        return environment == null ? "" : environment.moduleId();
++    }
++    @Override public void openPage(String route, String title) { openModulePage(route); }
++    @Override public void openSheet(String route, String instanceId) { openModulePage(route); }
++    private void openModulePage(String route) {
++        try {
++            if (entry == null || entry.pages() == null) return;
++            if (page != null) { try { page.onHidden(); } catch (Throwable ignored) {}
++                try { page.destroy(); } catch (Throwable ignored) {} }
++            page = entry.pages().create(route, "");
++            View view = page.createView(this, new android.os.Bundle());
++            if (view != null) { setContentView(view); fixPluginWebViews(view); }
++            try { page.onVisible(); } catch (Throwable ignored) {}
++        } catch (Throwable e) { log("openPage fail " + route + " " + e); }
++    }
++    @Override public void play(String url, String title) {
++        log("play " + title + " " + url);
++        try {
++            Intent in = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
++            in.setClassName(getPackageName(),
++                    "com.github.warren_bank.webmonkey.BrowserActivity");
++            startActivity(in);
++        } catch (Throwable e) { message(title == null ? "播放" : title); }
++    }
++    @Override public void style(View view) {}
++    @Override public PageWidgets widgets() {
++        return new PageWidgets() {
++            public TextView text(String value, Text style) {
++                TextView tv = new TextView(VpmPluginActivity.this);
++                tv.setText(value); tv.setTextColor(Color.WHITE);
++                tv.setTextSize(style == Text.TITLE ? 20 : style == Text.HEADING ? 17
++                        : style == Text.CAPTION ? 11 : 14);
++                return tv;
++            }
++            public TextView chip(String value, final Runnable click) {
++                TextView tv = text(value, Text.BODY);
++                tv.setPadding(dp(12), dp(6), dp(12), dp(6));
++                GradientDrawable bg = new GradientDrawable();
++                bg.setColor(Color.parseColor("#2A2A33")); bg.setCornerRadius(dp(16));
++                tv.setBackground(bg);
++                if (click != null) tv.setOnClickListener(new View.OnClickListener() {
++                    @Override public void onClick(View v) { click.run(); } });
++                return tv;
++            }
++            public ImageView icon(Icon icon, String description, final Runnable click) {
++                ImageView iv = new ImageView(VpmPluginActivity.this);
++                iv.setContentDescription(description);
++                if (click != null) iv.setOnClickListener(new View.OnClickListener() {
++                    @Override public void onClick(View v) { click.run(); } });
++                return iv;
++            }
++            public android.widget.EditText search(String hint) {
++                android.widget.EditText et = new android.widget.EditText(VpmPluginActivity.this);
++                et.setHint(hint); et.setSingleLine(true);
++                return et;
++            }
++            public void surface(View view) {}
++            public android.graphics.drawable.Drawable vector(String path, int sizeDp) { return null; }
++            public View categories(java.util.List<String> labels, int current,
++                    final java.util.function.IntConsumer selected) {
++                LinearLayout row = new LinearLayout(VpmPluginActivity.this);
++                row.setOrientation(LinearLayout.HORIZONTAL);
++                for (int i = 0; i < labels.size(); i++) {
++                    final int idx = i;
++                    TextView chip = chip(labels.get(i), new Runnable() {
++                        @Override public void run() { if (selected != null) selected.accept(idx); } });
++                    row.addView(chip);
++                }
++                return row;
++            }
++            public void mediaSurface(View view) {}
++            public void floatingAction(TextView action) {}
++            public MediaCard mediaCard(int widthDp, int imageHeightDp) {
++                final LinearLayout box = new LinearLayout(VpmPluginActivity.this);
++                box.setOrientation(LinearLayout.VERTICAL);
++                final ImageView iv = new ImageView(VpmPluginActivity.this);
++                box.addView(iv, new LinearLayout.LayoutParams(dp(widthDp), dp(imageHeightDp)));
++                final TextView tv = text("", Text.BODY); box.addView(tv);
++                return new MediaCard() {
++                    public View view() { return box; }
++                    public void bind(String id, String title, String poster, int progress,
++                            final Runnable click) {
++                        tv.setText(title);
++                        if (poster != null) image(poster, iv);
++                        box.setOnClickListener(new View.OnClickListener() {
++                            @Override public void onClick(View v) { if (click != null) click.run(); } });
++                    }
++                    public void recycle() {}
++                };
++            }
++        };
++    }
++    @Override public VpnControl vpn() {
++        return new VpnControl() {
++            public void start(Bundle options, Consumer<Boolean> accepted) {
++                if (accepted != null) accepted.accept(false);
++            }
++            public void stop() {}
++            public boolean isRunning() { return false; }
++        };
++    }
++    @Override public void dialog(String title, View content, String confirm,
++            final Runnable onConfirm) {
++        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
++                .setTitle(title).setView(content);
++        if (onConfirm != null) b.setPositiveButton(confirm == null ? "确定" : confirm,
++                new android.content.DialogInterface.OnClickListener() {
++                    @Override public void onClick(android.content.DialogInterface d, int w) {
++                        onConfirm.run(); } });
++        b.setNegativeButton("关闭", null).show();
++    }
++    @Override public void choose(String title, String[] items,
++            final java.util.function.IntConsumer selected) {
++        new android.app.AlertDialog.Builder(this).setTitle(title)
++                .setItems(items, new android.content.DialogInterface.OnClickListener() {
++                    @Override public void onClick(android.content.DialogInterface d, int w) {
++                        if (selected != null) selected.accept(w); } })
++                .setNegativeButton("取消", null).show();
++    }
++
+     @Override
+     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+         super.onActivityResult(requestCode, resultCode, data);

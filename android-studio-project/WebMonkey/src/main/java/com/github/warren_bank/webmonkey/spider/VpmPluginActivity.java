@@ -25,6 +25,9 @@ import com.fongmi.vodplus.module.ModuleEntry;
 import com.fongmi.vodplus.module.ModuleEnvironment;
 import com.fongmi.vodplus.module.ModulePage;
 import com.fongmi.vodplus.module.PageHost;
+import com.fongmi.vodplus.module.PageWidgets;
+import com.fongmi.vodplus.module.MediaCard;
+import com.fongmi.vodplus.module.VpnControl;
 
 import org.json.JSONObject;
 
@@ -422,6 +425,10 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 @Override public String moduleId() {
                     return moduleId;
                 }
+                @Override public String abi() {
+                    String[] abis = android.os.Build.SUPPORTED_ABIS;
+                    return abis != null && abis.length > 0 ? abis[0] : "arm64-v8a";
+                }
                 @Override public File nativeDirectory() {
                     return nativeDir;
                 }
@@ -430,16 +437,56 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 }
                 @Override public HostServices host() {
                     return new HostServices() {
-                        @Override public void registerSource(ModuleSource source) {
-                            log("registerSource " + (source == null ? "" : source.key)); VpmEngineRegistry.registerSource(source);
+                        @Override public void log(String mid, String message) {
+                            VpmPluginActivity.this.log("module " + mid + " " + message);
                         }
-                        @Override public void removeSource(String key, String name) {
-                            log("removeSource " + key);
+                        @Override public String request(String method, String url,
+                                java.util.Map<String, String> headers, String body) throws Exception {
+                            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                                    new java.net.URL(url).openConnection();
+                            conn.setConnectTimeout(15000);
+                            conn.setReadTimeout(15000);
+                            if (method != null && method.length() > 0) conn.setRequestMethod(method);
+                            if (headers != null) for (java.util.Map.Entry<String, String> e : headers.entrySet())
+                                conn.setRequestProperty(e.getKey(), e.getValue());
+                            if (body != null && body.length() > 0) {
+                                conn.setDoOutput(true);
+                                java.io.OutputStream os = conn.getOutputStream();
+                                os.write(body.getBytes("UTF-8")); os.close();
+                            }
+                            java.io.InputStream in = conn.getResponseCode() >= 400
+                                    ? conn.getErrorStream() : conn.getInputStream();
+                            return in == null ? "" : new String(readAll(in), "UTF-8");
+                        }
+                        @Override public void registerSource(ModuleSource source) {
+                            VpmPluginActivity.this.log("registerSource " + (source == null ? "" : source.instanceId));
+                            VpmEngineRegistry.registerSource(source);
+                        }
+                        @Override public void removeSource(String mid, String instanceId) {
+                            VpmPluginActivity.this.log("removeSource " + instanceId);
+                            VpmEngineRegistry.removeSource(mid, instanceId);
                         }
                     };
                 }
             };
-            moduleEntry.attach(pendingEnvironment); try { VpmEngineRegistry.register(moduleEntry.engine()); } catch (Throwable ignored) {}
+            moduleEntry.attach(pendingEnvironment);
+            log("vpm-sdk12 attach " + id);
+            // 官方生命周期顺序：首次 attach -> onInstall -> onEnable -> onHostReady；
+            // 之后冷启动 attach -> onHostReady。安装标记按模块 id 存。
+            try {
+                android.content.SharedPreferences lp =
+                        getSharedPreferences("vpm_lifecycle", MODE_PRIVATE);
+                if (!lp.getBoolean("installed_" + id, false)) {
+                    moduleEntry.onInstall();
+                    lp.edit().putBoolean("installed_" + id, true).apply();
+                    log("vpm-sdk12 onInstall " + id);
+                    moduleEntry.onEnable();
+                    log("vpm-sdk12 onEnable " + id);
+                }
+                moduleEntry.onHostReady();
+                log("vpm-sdk12 onHostReady " + id);
+            } catch (Throwable e) { log("vpm-sdk12 lifecycle fail " + id + " " + e); }
+            try { VpmEngineRegistry.register(moduleEntry.engine()); } catch (Throwable ignored) {}
             log("loaded " + id + " entry=" + entryClass);
             return moduleEntry;
         } finally {
@@ -455,10 +502,9 @@ public class VpmPluginActivity extends Activity implements PageHost {
             environment = pendingEnvironment;
             String route = "home";
             try {
-                if (entry.pages() != null && entry.pages().tabs() != null
-                        && !entry.pages().tabs().isEmpty()
-                        && entry.pages().tabs().get(0).route != null) {
-                    route = entry.pages().tabs().get(0).route;
+                if (entry.tabs() != null && !entry.tabs().isEmpty()
+                        && entry.tabs().get(0).route != null) {
+                    route = entry.tabs().get(0).route;
                 }
             } catch (Throwable ignored) {}
             try {
@@ -576,16 +622,21 @@ public class VpmPluginActivity extends Activity implements PageHost {
             try { page.destroy(); } catch (Throwable ignored) {}
             page = null;
         }
+        boolean keepEngine = false;
         if (entry != null) {
-            try { if (entry.engine() == null) entry.close(); } catch (Throwable ignored) {}
+            try { keepEngine = entry.engine() != null; } catch (Throwable ignored) {}
+            try { if (!keepEngine) { entry.onDisable(); entry.close(); } } catch (Throwable ignored) {}
             entry = null;
         }
         if (hadPlugin) environment = null;
-        if (hadPlugin && pluginDir != null) {
+        if (hadPlugin && pluginDir != null && !keepEngine) {
             // vpm-host-fix38: exiting a plugin clears all its extracted
             // files and data; the .vpm package itself stays.
             deleteTree(pluginDir);
             log("plugin data cleared " + pluginDir.getName());
+            pluginDir = null;
+        } else if (keepEngine) {
+            log("vpm-sdk12 engine resident, data kept");
             pluginDir = null;
         }
     }
@@ -743,6 +794,128 @@ public class VpmPluginActivity extends Activity implements PageHost {
                 callback.accept(new java.util.HashMap<String, Boolean>());
             }
         }
+    }
+
+
+    @Override public String instanceId() {
+        return environment == null ? "" : environment.moduleId();
+    }
+    @Override public void openPage(String route, String title) { openModulePage(route); }
+    @Override public void openSheet(String route, String instanceId) { openModulePage(route); }
+    private void openModulePage(String route) {
+        try {
+            if (entry == null || entry.pages() == null) return;
+            if (page != null) { try { page.onHidden(); } catch (Throwable ignored) {}
+                try { page.destroy(); } catch (Throwable ignored) {} }
+            page = entry.pages().create(route, "");
+            View view = page.createView(this, new android.os.Bundle());
+            if (view != null) { setContentView(view); fixPluginWebViews(view); }
+            try { page.onVisible(); } catch (Throwable ignored) {}
+        } catch (Throwable e) { log("openPage fail " + route + " " + e); }
+    }
+    @Override public void play(String url, String title) {
+        log("play " + title + " " + url);
+        try {
+            Intent in = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            in.setClassName(getPackageName(),
+                    "com.github.warren_bank.webmonkey.BrowserActivity");
+            startActivity(in);
+        } catch (Throwable e) { message(title == null ? "播放" : title); }
+    }
+    @Override public void style(View view) {}
+    @Override public PageWidgets widgets() {
+        return new PageWidgets() {
+            public TextView text(String value, Text style) {
+                TextView tv = new TextView(VpmPluginActivity.this);
+                tv.setText(value); tv.setTextColor(Color.WHITE);
+                tv.setTextSize(style == Text.TITLE ? 20 : style == Text.HEADING ? 17
+                        : style == Text.CAPTION ? 11 : 14);
+                return tv;
+            }
+            public TextView chip(String value, final Runnable click) {
+                TextView tv = text(value, Text.BODY);
+                tv.setPadding(dp(12), dp(6), dp(12), dp(6));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#2A2A33")); bg.setCornerRadius(dp(16));
+                tv.setBackground(bg);
+                if (click != null) tv.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { click.run(); } });
+                return tv;
+            }
+            public ImageView icon(Icon icon, String description, final Runnable click) {
+                ImageView iv = new ImageView(VpmPluginActivity.this);
+                iv.setContentDescription(description);
+                if (click != null) iv.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { click.run(); } });
+                return iv;
+            }
+            public android.widget.EditText search(String hint) {
+                android.widget.EditText et = new android.widget.EditText(VpmPluginActivity.this);
+                et.setHint(hint); et.setSingleLine(true);
+                return et;
+            }
+            public void surface(View view) {}
+            public android.graphics.drawable.Drawable vector(String path, int sizeDp) { return null; }
+            public View categories(java.util.List<String> labels, int current,
+                    final java.util.function.IntConsumer selected) {
+                LinearLayout row = new LinearLayout(VpmPluginActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                for (int i = 0; i < labels.size(); i++) {
+                    final int idx = i;
+                    TextView chip = chip(labels.get(i), new Runnable() {
+                        @Override public void run() { if (selected != null) selected.accept(idx); } });
+                    row.addView(chip);
+                }
+                return row;
+            }
+            public void mediaSurface(View view) {}
+            public void floatingAction(TextView action) {}
+            public MediaCard mediaCard(int widthDp, int imageHeightDp) {
+                final LinearLayout box = new LinearLayout(VpmPluginActivity.this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                final ImageView iv = new ImageView(VpmPluginActivity.this);
+                box.addView(iv, new LinearLayout.LayoutParams(dp(widthDp), dp(imageHeightDp)));
+                final TextView tv = text("", Text.BODY); box.addView(tv);
+                return new MediaCard() {
+                    public View view() { return box; }
+                    public void bind(String id, String title, String poster, int progress,
+                            final Runnable click) {
+                        tv.setText(title);
+                        if (poster != null) image(poster, iv);
+                        box.setOnClickListener(new View.OnClickListener() {
+                            @Override public void onClick(View v) { if (click != null) click.run(); } });
+                    }
+                    public void recycle() {}
+                };
+            }
+        };
+    }
+    @Override public VpnControl vpn() {
+        return new VpnControl() {
+            public void start(Bundle options, Consumer<Boolean> accepted) {
+                if (accepted != null) accepted.accept(false);
+            }
+            public void stop() {}
+            public boolean isRunning() { return false; }
+        };
+    }
+    @Override public void dialog(String title, View content, String confirm,
+            final Runnable onConfirm) {
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
+                .setTitle(title).setView(content);
+        if (onConfirm != null) b.setPositiveButton(confirm == null ? "确定" : confirm,
+                new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        onConfirm.run(); } });
+        b.setNegativeButton("关闭", null).show();
+    }
+    @Override public void choose(String title, String[] items,
+            final java.util.function.IntConsumer selected) {
+        new android.app.AlertDialog.Builder(this).setTitle(title)
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        if (selected != null) selected.accept(w); } })
+                .setNegativeButton("取消", null).show();
     }
 
     @Override

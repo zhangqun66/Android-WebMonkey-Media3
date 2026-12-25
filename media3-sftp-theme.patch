@@ -1,0 +1,13 @@
+diff --git a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+index 26b990f..6ad2cfd 100644
+--- a/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
++++ b/android-studio-project/WebMonkey/src/main/AndroidManifest.xml
+@@ -166,7 +166,7 @@
+       android:label="插件"
+       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:exported="false" />
+-        <activity android:name=".spider.SftpActivity" android:exported="false" />
++        <activity android:name=".spider.SftpActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
+ 
+     <activity
+       android:name=".spider.PlayHistoryActivity"

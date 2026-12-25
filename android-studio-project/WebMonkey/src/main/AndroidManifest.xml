@@ -166,7 +166,7 @@
       android:label="插件"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
       android:exported="false" />
-        <activity android:name=".spider.SftpActivity" android:exported="false" />
+        <activity android:name=".spider.SftpActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
 
     <activity
       android:name=".spider.PlayHistoryActivity"

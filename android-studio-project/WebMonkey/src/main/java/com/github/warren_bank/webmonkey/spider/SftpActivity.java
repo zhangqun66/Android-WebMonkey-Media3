@@ -40,10 +40,10 @@ public class SftpActivity extends Activity {
         refreshLocal();
     }
     ArrayAdapter<String> whiteAdapter(List<String> n){ return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,n){ public View getView(int i,View v,ViewGroup g){ TextView t=(TextView)super.getView(i,v,g); t.setTextColor(Color.BLACK); t.setTextSize(13); t.setPadding(8,4,8,4); return t; } }; }
-    void refreshLocal(){ leftPath.setText(localDir.getAbsolutePath()); File[] fs=localDir.listFiles(); localFiles.clear(); if(localDir.getParentFile()!=null) localFiles.add(localDir.getParentFile()); if(fs!=null){Arrays.sort(fs,(a,c)->a.getName().compareToIgnoreCase(c.getName())); localFiles.addAll(Arrays.asList(fs));}
+    void refreshLocal(){ leftPath.setText(localDir.getAbsolutePath()); File[] fs=localDir.listFiles(); localFiles.clear(); if(localDir.getParentFile()!=null) localFiles.add(localDir.getParentFile()); if(fs!=null){Arrays.sort(fs,(a,c)->a.getName().compareToIgnoreCase(c.getName())); for(File f:fs) if(!f.getName().startsWith(".")) localFiles.add(f);}
         List<String> names=new ArrayList<>(); for(File f:localFiles) names.add((f.isDirectory()?"📁 ":"📄 ")+f.getName());
         leftList.setAdapter(whiteAdapter(names)); }
-    void refreshRemote(){ if(sftp==null) return; new Thread(()->{ try{ Vector<ChannelSftp.LsEntry> v=sftp.ls(remoteDir); remoteFiles.clear(); remoteFiles.addAll(v); List<String> names=new ArrayList<>(); for(ChannelSftp.LsEntry e:remoteFiles) names.add((e.getAttrs().isDir()?"📁 ":"📄 ")+e.getFilename());
+    void refreshRemote(){ if(sftp==null) return; new Thread(()->{ try{ Vector<ChannelSftp.LsEntry> v=sftp.ls(remoteDir); remoteFiles.clear(); for(ChannelSftp.LsEntry e:v) if(!e.getFilename().startsWith(".")||e.getFilename().equals("..")) remoteFiles.add(e); List<String> names=new ArrayList<>(); for(ChannelSftp.LsEntry e:remoteFiles) names.add((e.getAttrs().isDir()?"📁 ":"📄 ")+e.getFilename());
         runOnUiThread(()->{rightPath.setText(remoteDir); rightList.setAdapter(whiteAdapter(names));}); }catch(Exception e){ runOnUiThread(()->status.setText("远程失败 "+e.getMessage())); } }).start(); }
     void showConnect(){ SharedPreferences sp=getPreferences(MODE_PRIVATE);
         LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL);

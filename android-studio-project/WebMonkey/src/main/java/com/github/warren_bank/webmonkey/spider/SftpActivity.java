@@ -49,10 +49,10 @@ public class SftpActivity extends Activity {
         EditText host=new EditText(this); host.setHint("主机"); host.setText(sp.getString("h",""));
         EditText port=new EditText(this); port.setHint("端口22"); port.setText(sp.getString("p","22"));
         EditText user=new EditText(this); user.setHint("用户"); user.setText(sp.getString("u",""));
-        EditText pass=new EditText(this); pass.setHint("密码"); pass.setInputType(129);
+        EditText pass=new EditText(this); pass.setHint("密码"); pass.setInputType(129); pass.setText(sp.getString("pw",""));
         l.addView(host);l.addView(port);l.addView(user);l.addView(pass);
         new AlertDialog.Builder(this).setTitle("SFTP连接").setView(l).setPositiveButton("连接",(d,w)->{
-            sp.edit().putString("h",host.getText().toString()).putString("p",port.getText().toString()).putString("u",user.getText().toString()).apply();
+            sp.edit().putString("h",host.getText().toString()).putString("p",port.getText().toString()).putString("u",user.getText().toString()).putString("pw",pass.getText().toString()).apply();
             connect(host.getText().toString(),Integer.parseInt(port.getText().toString()),user.getText().toString(),pass.getText().toString());
         }).setNegativeButton("取消",null).show(); }
     void connect(String h,int p,String u,String pw){ status.setText("连接中..."); new Thread(()->{ try{ JSch j=new JSch(); Session s=j.getSession(u,h,p); s.setPassword(pw); s.setConfig("StrictHostKeyChecking","no"); s.connect(15000); Channel c=s.openChannel("sftp"); c.connect(); sftp=(ChannelSftp)c; remoteDir=sftp.pwd();

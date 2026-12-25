@@ -21,24 +21,18 @@ public class SftpActivity extends Activity {
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#eef2f7")); root.setPadding(0,dp(28),0,dp(42)); if(getActionBar()!=null) getActionBar().hide();
         LinearLayout header=modernHeader("SFTP 文件","未连接"); root.addView(header);
         status=(TextView)header.getChildAt(1);
-        LinearLayout cols=new LinearLayout(this); cols.setOrientation(LinearLayout.HORIZONTAL); cols.setPadding(dp(6),dp(8),dp(6),dp(6));
-        LinearLayout lc=new LinearLayout(this); lc.setOrientation(LinearLayout.VERTICAL); lc.setBackground(roundBg(Color.WHITE,20)); lc.setPadding(dp(4),dp(6),dp(4),dp(4));
+        LinearLayout cols=new LinearLayout(this); cols.setOrientation(LinearLayout.HORIZONTAL); cols.setPadding(0,dp(2),0,0);
+        LinearLayout lc=new LinearLayout(this); lc.setOrientation(LinearLayout.VERTICAL); lc.setBackgroundColor(Color.WHITE); lc.setPadding(dp(2),dp(4),dp(2),dp(2));
         leftPath=new TextView(this); leftPath.setTextColor(Color.WHITE); leftPath.setBackground(roundBg(Color.parseColor("#2b6cb0"),14)); leftPath.setPadding(dp(12),dp(9),dp(12),dp(9)); leftPath.setTextSize(12); leftPath.setSingleLine(true); leftPath.setEllipsize(android.text.TextUtils.TruncateAt.END); lc.addView(leftPath);
         leftList=new ListView(this); leftList.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)); leftList.setDividerHeight(dp(1)); leftList.setPadding(0,dp(4),0,0); lc.addView(leftList,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout rc=new LinearLayout(this); rc.setOrientation(LinearLayout.VERTICAL); rc.setBackground(roundBg(Color.WHITE,20)); rc.setPadding(dp(4),dp(6),dp(4),dp(4));
+        LinearLayout rc=new LinearLayout(this); rc.setOrientation(LinearLayout.VERTICAL); rc.setBackgroundColor(Color.WHITE); rc.setPadding(dp(2),dp(4),dp(2),dp(2));
         rightPath=new TextView(this); rightPath.setTextColor(Color.WHITE); rightPath.setBackground(roundBg(Color.parseColor("#276749"),14)); rightPath.setPadding(dp(12),dp(9),dp(12),dp(9)); rightPath.setTextSize(12); rightPath.setSingleLine(true); rightPath.setEllipsize(android.text.TextUtils.TruncateAt.END); rightPath.setText("远程  未连接"); rc.addView(rightPath);
         rightList=new ListView(this); rightList.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)); rightList.setDividerHeight(dp(1)); rightList.setPadding(0,dp(4),0,0); rc.addView(rightList,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout.LayoutParams llp=new LinearLayout.LayoutParams(0,-1,1); llp.rightMargin=dp(5); cols.addView(lc,llp);
-        LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(0,-1,1); rlp.leftMargin=dp(5); cols.addView(rc,rlp);
+        cols.addView(lc,new LinearLayout.LayoutParams(0,-1,1));
+        View divider=new View(this); divider.setBackgroundColor(Color.parseColor("#d1d5db"));
+        cols.addView(divider,new LinearLayout.LayoutParams(dp(1),-1));
+        cols.addView(rc,new LinearLayout.LayoutParams(0,-1,1));
         root.addView(cols,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout bar=new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setBackground(roundBg(Color.WHITE,20)); bar.setPadding(dp(10),dp(8),dp(10),dp(8));
-        LinearLayout.LayoutParams barLp=new LinearLayout.LayoutParams(-1,-2); barLp.leftMargin=dp(10); barLp.rightMargin=dp(10); root.addView(bar,barLp);
-        TextView conn=modernButton("连接SFTP",true); conn.setPadding(0,dp(10),0,dp(10)); conn.setOnClickListener(v->showConnect());
-        TextView up=modernButton("复制",false); up.setBackground(roundBg(Color.parseColor("#eef2f7"),16)); up.setPadding(0,dp(10),0,dp(10)); up.setOnClickListener(v->copySel());
-        TextView down=modernButton("粘贴",false); down.setBackground(roundBg(Color.parseColor("#eef2f7"),16)); down.setPadding(0,dp(10),0,dp(10)); down.setOnClickListener(v->pasteSel());
-        LinearLayout.LayoutParams b1=new LinearLayout.LayoutParams(0,-2,1); b1.rightMargin=dp(8); bar.addView(conn,b1);
-        LinearLayout.LayoutParams b2=new LinearLayout.LayoutParams(0,-2,1); b2.rightMargin=dp(8); bar.addView(up,b2);
-        bar.addView(down,new LinearLayout.LayoutParams(0,-2,1));
         setContentView(root);
         leftList.setOnItemClickListener((p,v,i,id)->{ File f=localFiles.get(i); if(f.isDirectory()){localDir=f;refreshLocal();} else { selectedLocal=f; viewLocal(f); } });
         rightList.setOnItemClickListener((p,v,i,id)->{ ChannelSftp.LsEntry e=remoteFiles.get(i); if(e.getAttrs().isDir()){ goRemote(e.getFilename()); } else { selectedRemote=e; viewRemote(e); } });
@@ -57,13 +51,13 @@ public class SftpActivity extends Activity {
     String fmtSize(long n){ if(n<1024) return n+"B"; if(n<1024*1024) return String.format("%.2fK",n/1024.0); if(n<1024*1024*1024) return String.format("%.2fM",n/1048576.0); return String.format("%.2fG",n/1073741824.0); }
     String fmtDate(long ms){ return new java.text.SimpleDateFormat("yy-MM-dd HH:mm").format(new java.util.Date(ms)); }
     ArrayAdapter<String> whiteAdapter(List<String> n,List<String> subs){ return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,n){ public View getView(int i,View v,ViewGroup g){ String raw=getItem(i); boolean dir=raw.startsWith("📁"); String name=raw.length()>3?raw.substring(3):raw;
-        LinearLayout row=new LinearLayout(getContext()); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(android.view.Gravity.CENTER_VERTICAL); row.setPadding(dp(4),dp(5),dp(4),dp(5));
-        TextView icon=new TextView(getContext()); icon.setText(dir?"夹":"文"); icon.setGravity(android.view.Gravity.CENTER); icon.setTextSize(13); icon.setTypeface(null,android.graphics.Typeface.BOLD); icon.setTextColor(Color.WHITE);
-        icon.setBackground(roundBg(Color.parseColor(dir?"#333333":"#5b7a8c"),8));
-        row.addView(icon,new LinearLayout.LayoutParams(dp(36),dp(36)));
-        LinearLayout texts=new LinearLayout(getContext()); texts.setOrientation(LinearLayout.VERTICAL); texts.setPadding(dp(8),0,0,0);
-        TextView t=new TextView(getContext()); t.setText(name); t.setTextColor(Color.parseColor("#111827")); t.setTextSize(15); t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END); texts.addView(t);
-        TextView sub=new TextView(getContext()); sub.setText(i<subs.size()?subs.get(i):""); sub.setTextColor(Color.parseColor("#6b7280")); sub.setTextSize(11); sub.setSingleLine(true); texts.addView(sub);
+        LinearLayout row=new LinearLayout(getContext()); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(android.view.Gravity.CENTER_VERTICAL); row.setPadding(dp(3),dp(3),dp(3),dp(3));
+        TextView icon=new TextView(getContext()); icon.setText(dir?"夹":"文"); icon.setGravity(android.view.Gravity.CENTER); icon.setTextSize(11); icon.setTypeface(null,android.graphics.Typeface.BOLD); icon.setTextColor(Color.WHITE);
+        icon.setBackground(roundBg(Color.parseColor(dir?"#333333":"#5b7a8c"),6));
+        row.addView(icon,new LinearLayout.LayoutParams(dp(24),dp(24)));
+        LinearLayout texts=new LinearLayout(getContext()); texts.setOrientation(LinearLayout.VERTICAL); texts.setPadding(dp(6),0,0,0);
+        TextView t=new TextView(getContext()); t.setText(name); t.setTextColor(Color.parseColor("#111827")); t.setTextSize(14); t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END); texts.addView(t);
+        TextView sub=new TextView(getContext()); sub.setText(i<subs.size()?subs.get(i):""); sub.setTextColor(Color.parseColor("#6b7280")); sub.setTextSize(10); sub.setSingleLine(true); texts.addView(sub);
         row.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
         return row; } }; }
     void viewLocal(File f){ new AlertDialog.Builder(this).setTitle(f.getName()).setItems(new String[]{"文本打开"},(d,w)->{ try{ String t=new String(java.nio.file.Files.readAllBytes(f.toPath())); showText(f.getName(),t); }catch(Exception e){} }).show(); }
@@ -97,7 +91,12 @@ int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density+0.5f); 
     LinearLayout modernHeader(String title,String sub){ LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.VERTICAL); h.setPadding(dp(24),dp(20),dp(24),dp(18));
         android.graphics.drawable.GradientDrawable g=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{Color.parseColor("#2563eb"),Color.parseColor("#0ea5b7")});
         float r=dp(24); g.setCornerRadii(new float[]{r,r,r,r,0,0,0,0}); h.setBackground(g);
-        TextView t=new TextView(this); t.setText(title); t.setTextColor(Color.WHITE); t.setTextSize(20); t.setTypeface(null,android.graphics.Typeface.BOLD); h.addView(t);
+        LinearLayout titleRow=new LinearLayout(this); titleRow.setOrientation(LinearLayout.HORIZONTAL); titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView t=new TextView(this); t.setText(title); t.setTextColor(Color.WHITE); t.setTextSize(20); t.setTypeface(null,android.graphics.Typeface.BOLD);
+        titleRow.addView(t,new LinearLayout.LayoutParams(0,-2,1));
+        TextView conn=new TextView(this); conn.setText("连接SFTP"); conn.setTextColor(Color.parseColor("#2563eb")); conn.setTextSize(13); conn.setTypeface(null,android.graphics.Typeface.BOLD); conn.setGravity(android.view.Gravity.CENTER); conn.setBackground(roundBg(Color.WHITE,16)); conn.setPadding(dp(14),dp(7),dp(14),dp(7)); conn.setOnClickListener(v->showConnect());
+        titleRow.addView(conn);
+        h.addView(titleRow);
         TextView s2=new TextView(this); s2.setText(sub); s2.setTextColor(Color.parseColor("#dbeafe")); s2.setTextSize(13); s2.setPadding(0,dp(4),0,0); h.addView(s2);
         return h; }
     AlertDialog modernDialog(LinearLayout card){ AlertDialog d=new AlertDialog.Builder(this).setView(card).create();

@@ -40,6 +40,7 @@ public class SftpActivity extends Activity {
         refreshLocal();
         leftList.setOnItemLongClickListener((p,v,i,id)->{ selectedLocal=localFiles.get(i); selectedRemote=null; showFileMenu(true); return true; });
         rightList.setOnItemLongClickListener((p,v,i,id)->{ selectedRemote=remoteFiles.get(i); selectedLocal=null; showFileMenu(false); return true; });
+        showConnect();
     }
     void showFileMenu(boolean local){ String name=local?selectedLocal.getName():selectedRemote.getFilename();
         new AlertDialog.Builder(this).setTitle(name).setItems(new String[]{"复制","粘贴到对面","删除","重命名"},(d,w)->{
@@ -72,29 +73,93 @@ public class SftpActivity extends Activity {
                 connect(f[0].isEmpty()?f[1]:f[0],f[1],Integer.parseInt(f[2]),f[3],pw); }
             else if(f.length>=4) connect(f[0],f[0],Integer.parseInt(f[1]),f[2],f[3]);
         }catch(Exception e){ status.setText("服务器记录损坏"); } }
+int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density+0.5f); }
+    android.graphics.drawable.GradientDrawable roundBg(int color,int radius){ android.graphics.drawable.GradientDrawable g=new android.graphics.drawable.GradientDrawable(); g.setColor(color); g.setCornerRadius(dp(radius)); return g; }
+    android.graphics.drawable.GradientDrawable roundStroke(int color,int radius,int stroke){ android.graphics.drawable.GradientDrawable g=roundBg(color,radius); g.setStroke(dp(1),stroke); return g; }
+    LinearLayout modernHeader(String title,String sub){ LinearLayout h=new LinearLayout(this); h.setOrientation(LinearLayout.VERTICAL); h.setPadding(dp(24),dp(20),dp(24),dp(18));
+        android.graphics.drawable.GradientDrawable g=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{Color.parseColor("#2563eb"),Color.parseColor("#0ea5b7")});
+        float r=dp(24); g.setCornerRadii(new float[]{r,r,r,r,0,0,0,0}); h.setBackground(g);
+        TextView t=new TextView(this); t.setText(title); t.setTextColor(Color.WHITE); t.setTextSize(20); t.setTypeface(null,android.graphics.Typeface.BOLD); h.addView(t);
+        TextView s2=new TextView(this); s2.setText(sub); s2.setTextColor(Color.parseColor("#dbeafe")); s2.setTextSize(13); s2.setPadding(0,dp(4),0,0); h.addView(s2);
+        return h; }
+    AlertDialog modernDialog(LinearLayout card){ AlertDialog d=new AlertDialog.Builder(this).setView(card).create();
+        if(d.getWindow()!=null){ d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)); }
+        d.show();
+        if(d.getWindow()!=null){ d.getWindow().setLayout((int)(getResources().getDisplayMetrics().widthPixels*0.92f),-2); }
+        return d; }
+    TextView modernButton(String text,boolean primary){ TextView b=new TextView(this); b.setText(text); b.setGravity(android.view.Gravity.CENTER); b.setTextSize(16); b.setPadding(0,dp(14),0,dp(14));
+        if(primary){ b.setTextColor(Color.WHITE); b.setTypeface(null,android.graphics.Typeface.BOLD);
+            android.graphics.drawable.GradientDrawable g=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{Color.parseColor("#2563eb"),Color.parseColor("#0ea5b7")});
+            g.setCornerRadius(dp(16)); b.setBackground(g); }
+        else b.setTextColor(Color.parseColor("#6b7280"));
+        return b; }
+    String[] profileParts(String line){ String[] f=line.split("\|",-1);
+        if(f.length>=5) return new String[]{f[0].isEmpty()?f[1]:f[0],f[1],f[3]};
+        if(f.length>=4) return new String[]{f[0],f[0],f[2]};
+        return new String[]{line,"",""}; }
     void showConnect(){ SharedPreferences sp=getPreferences(MODE_PRIVATE);
         String saved=sp.getString("profiles","");
-        if(!saved.isEmpty()){ String[] items=saved.split("\n"); String[] labels=new String[items.length]; for(int i=0;i<items.length;i++) labels[i]=profileLabel(items[i]); new AlertDialog.Builder(this).setTitle("选择服务器").setItems(labels,(d,w)->connectProfile(items[w])).setPositiveButton("新建",(d,w)->showConnectForm()).setNegativeButton("取消",null).show(); return; }
-        showConnectForm(); }
+        if(saved.isEmpty()){ showConnectForm(); return; }
+        String[] items=saved.split("
+");
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setBackground(roundBg(Color.WHITE,24));
+        card.addView(modernHeader("选择 SFTP 服务器","点名称直接连接"));
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),dp(18),dp(20),dp(8));
+        ScrollView sv=new ScrollView(this); sv.addView(body); card.addView(sv);
+        final AlertDialog[] holder=new AlertDialog[1];
+        for(String line:items){ String[] parts=profileParts(line);
+            LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(16),dp(14),dp(16),dp(14)); row.setBackground(roundStroke(Color.parseColor("#f7fafd"),16,Color.parseColor("#e2eaf3")));
+            TextView icon=new TextView(this); icon.setText("S"); icon.setGravity(android.view.Gravity.CENTER); icon.setTextColor(Color.parseColor("#2563eb")); icon.setTextSize(17); icon.setTypeface(null,android.graphics.Typeface.BOLD);
+            android.graphics.drawable.GradientDrawable oval=new android.graphics.drawable.GradientDrawable(); oval.setShape(android.graphics.drawable.GradientDrawable.OVAL); oval.setColor(Color.parseColor("#dbeafe")); icon.setBackground(oval);
+            row.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
+            LinearLayout texts=new LinearLayout(this); texts.setOrientation(LinearLayout.VERTICAL); texts.setPadding(dp(14),0,0,0);
+            TextView nm=new TextView(this); nm.setText(parts[0]); nm.setTextColor(Color.parseColor("#111827")); nm.setTextSize(17); nm.setTypeface(null,android.graphics.Typeface.BOLD); texts.addView(nm);
+            TextView sub=new TextView(this); sub.setText(parts[2].isEmpty()?parts[1]:parts[1]+" · "+parts[2]); sub.setTextColor(Color.parseColor("#6b7280")); sub.setTextSize(13); texts.addView(sub);
+            row.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
+            TextView chev=new TextView(this); chev.setText("›"); chev.setTextColor(Color.parseColor("#9ca3af")); chev.setTextSize(24); row.addView(chev);
+            row.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); connectProfile(line); });
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(12); body.addView(row,lp); }
+        TextView add=modernButton("＋ 新建服务器",true); add.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); showConnectForm(); }); body.addView(add);
+        TextView cancel=modernButton("取消",false); cancel.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); }); body.addView(cancel);
+        holder[0]=modernDialog(card); }
+    EditText modernInput(LinearLayout body,String label,String hint,String value,boolean multiline){ TextView lb=new TextView(this); lb.setText(label); lb.setTextColor(Color.parseColor("#374151")); lb.setTextSize(13); lb.setPadding(dp(2),dp(10),0,dp(5)); body.addView(lb);
+        EditText e=new EditText(this); e.setHint(hint); e.setText(value); e.setTextColor(Color.parseColor("#111827")); e.setHintTextColor(Color.parseColor("#9ca3af")); e.setTextSize(15);
+        e.setPadding(dp(14),dp(11),dp(14),dp(11)); e.setBackground(roundStroke(Color.parseColor("#f7fafd"),14,Color.parseColor("#e2eaf3")));
+        if(multiline){ e.setSingleLine(false); e.setMinLines(2); } else e.setSingleLine(true);
+        body.addView(e,new LinearLayout.LayoutParams(-1,-2)); return e; }
     void showConnectForm(){ SharedPreferences sp=getPreferences(MODE_PRIVATE);
-        LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL);
-        EditText name=new EditText(this); name.setHint("名称（区分服务器，如 甲骨文66）"); name.setText(sp.getString("name",""));
-        EditText host=new EditText(this); host.setHint("主机"); host.setText(sp.getString("h",""));
-        EditText port=new EditText(this); port.setHint("端口22"); port.setText(sp.getString("p","22"));
-        EditText user=new EditText(this); user.setHint("用户"); user.setText(sp.getString("u",""));
-        EditText pass=new EditText(this); pass.setHint("密码或私钥内容/路径"); pass.setSingleLine(false); pass.setInputType(129); pass.setText(sp.getString("pw",""));
-        l.addView(name);l.addView(host);l.addView(port);l.addView(user);l.addView(pass);
-        new AlertDialog.Builder(this).setTitle("SFTP连接").setView(l).setPositiveButton("连接",(d,w)->{
-            String nm=name.getText().toString().trim().replace("|"," ").replace("\n"," ");
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setBackground(roundBg(Color.WHITE,24));
+        card.addView(modernHeader("新建 SFTP 服务器","名称用来区分不同的服务器"));
+        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),dp(6),dp(20),dp(8));
+        ScrollView sv=new ScrollView(this); sv.addView(body); card.addView(sv);
+        EditText name=modernInput(body,"名称","如 甲骨文66",sp.getString("name",""),false);
+        EditText host=modernInput(body,"主机","IP 或域名",sp.getString("h",""),false);
+        EditText port=modernInput(body,"端口","22",sp.getString("p","22"),false);
+        EditText user=modernInput(body,"用户","ubuntu",sp.getString("u",""),false);
+        EditText pass=modernInput(body,"密码 / 私钥","密码，或直接粘贴私钥内容",sp.getString("pw",""),true);
+        pass.setInputType(129);
+        final AlertDialog[] holder=new AlertDialog[1];
+        TextView go=modernButton("连接",true);
+        LinearLayout.LayoutParams glp=new LinearLayout.LayoutParams(-1,-2); glp.topMargin=dp(18); body.addView(go,glp);
+        go.setOnClickListener(v->{
+            String nm=name.getText().toString().trim().replace("|"," ").replace("
+"," ");
             if(nm.isEmpty()) nm=host.getText().toString().trim();
             String enc="b64:"+android.util.Base64.encodeToString(pass.getText().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),android.util.Base64.NO_WRAP);
             String prof=nm+"|"+host.getText().toString().trim()+"|"+port.getText().toString().trim()+"|"+user.getText().toString().trim()+"|"+enc;
             String old=sp.getString("profiles",""); StringBuilder keep=new StringBuilder();
-            if(!old.isEmpty()) for(String line:old.split("\n")){ if(!profileHostUser(line).equals(profileHostUser(prof))){ if(keep.length()>0) keep.append("\n"); keep.append(line); } }
-            if(keep.length()>0) keep.append("\n"); keep.append(prof);
+            if(!old.isEmpty()) for(String line:old.split("
+")){ if(!profileHostUser(line).equals(profileHostUser(prof))){ if(keep.length()>0) keep.append("
+"); keep.append(line); } }
+            if(keep.length()>0) keep.append("
+"); keep.append(prof);
             sp.edit().putString("profiles",keep.toString()).putString("name",nm).putString("h",host.getText().toString()).putString("p",port.getText().toString()).putString("u",user.getText().toString()).putString("pw",pass.getText().toString()).apply();
+            if(holder[0]!=null) holder[0].dismiss();
             connect(nm,host.getText().toString().trim(),Integer.parseInt(port.getText().toString().trim()),user.getText().toString().trim(),pass.getText().toString());
-        }).setNegativeButton("取消",null).show(); }
+        });
+        TextView cancel=modernButton("取消",false); cancel.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); }); body.addView(cancel);
+        holder[0]=modernDialog(card); }
     void connect(String nm,String h,int p,String u,String pw){ status.setText("连接中 "+nm+" ("+h+")..."); new Thread(()->{ try{ JSch j=new JSch(); boolean key=pw.contains("PRIVATE KEY")||pw.startsWith("/"); if(pw.contains("PRIVATE KEY")) j.addIdentity("k",pw.getBytes(),null,null); else if(pw.startsWith("/")) j.addIdentity(pw); Session s=j.getSession(u,h,p); if(!key) s.setPassword(pw); s.setConfig("StrictHostKeyChecking","no"); s.connect(15000); Channel c=s.openChannel("sftp"); c.connect(); sftp=(ChannelSftp)c; remoteDir=sftp.pwd();
         runOnUiThread(()->status.setText("已连接 "+nm+" ("+h+")")); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("连接失败 "+nm+": "+e.getMessage())); } }).start(); }
     private boolean copyFromLocal; void copySel(){ copyFromLocal=selectedLocal!=null; status.setText("已复制 "+(copyFromLocal?selectedLocal.getName():(selectedRemote==null?"":selectedRemote.getFilename()))); }

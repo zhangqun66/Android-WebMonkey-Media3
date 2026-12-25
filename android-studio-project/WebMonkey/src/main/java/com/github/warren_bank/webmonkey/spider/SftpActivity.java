@@ -18,7 +18,7 @@ public class SftpActivity extends Activity {
     private List<ChannelSftp.LsEntry> remoteFiles = new ArrayList<>();
     private File selectedLocal; private ChannelSftp.LsEntry selectedRemote;
     protected void onCreate(Bundle b){ super.onCreate(b);
-        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#14161c")); root.setPadding(8,90,8,90); if(getActionBar()!=null) getActionBar().hide();
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#1e2128")); root.setPadding(0,90,0,90); if(getActionBar()!=null) getActionBar().hide();
         LinearLayout top=new LinearLayout(this);
         Button conn=new Button(this); conn.setTextColor(Color.WHITE); conn.setBackgroundColor(Color.parseColor("#2a2f3a")); conn.setText("连接SFTP"); conn.setOnClickListener(v->showConnect());
         Button up=new Button(this); up.setTextColor(Color.WHITE); up.setBackgroundColor(Color.parseColor("#2a2f3a")); up.setText("上传→"); up.setOnClickListener(v->upload());
@@ -27,10 +27,10 @@ public class SftpActivity extends Activity {
         status=new TextView(this); status.setTextColor(Color.WHITE); status.setText("未连接"); root.addView(status);
         LinearLayout cols=new LinearLayout(this); cols.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout lc=new LinearLayout(this); lc.setOrientation(LinearLayout.VERTICAL);
-        leftPath=new TextView(this); leftPath.setTextColor(Color.CYAN); lc.addView(leftPath);
+        leftPath=new TextView(this); leftPath.setTextColor(Color.WHITE); leftPath.setBackgroundColor(Color.parseColor("#2b6cb0")); leftPath.setPadding(12,8,12,8); leftPath.setTextSize(12); lc.addView(leftPath);
         leftList=new ListView(this); lc.addView(leftList,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rc=new LinearLayout(this); rc.setOrientation(LinearLayout.VERTICAL);
-        rightPath=new TextView(this); rightPath.setTextColor(Color.CYAN); rc.addView(rightPath);
+        rightPath=new TextView(this); rightPath.setTextColor(Color.WHITE); rightPath.setBackgroundColor(Color.parseColor("#276749")); rightPath.setPadding(12,8,12,8); rightPath.setTextSize(12); rc.addView(rightPath);
         rightList=new ListView(this); rc.addView(rightList,new LinearLayout.LayoutParams(-1,0,1));
         cols.addView(lc,new LinearLayout.LayoutParams(0,-1,1)); cols.addView(rc,new LinearLayout.LayoutParams(0,-1,1));
         root.addView(cols,new LinearLayout.LayoutParams(-1,0,1)); root.addView(top);
@@ -39,7 +39,7 @@ public class SftpActivity extends Activity {
         rightList.setOnItemClickListener((p,v,i,id)->{ ChannelSftp.LsEntry e=remoteFiles.get(i); if(e.getAttrs().isDir()){remoteDir=remoteDir+"/"+e.getFilename();refreshRemote();} else selectedRemote=e; });
         refreshLocal();
     }
-    ArrayAdapter<String> whiteAdapter(List<String> n){ return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,n){ public View getView(int i,View v,ViewGroup g){ TextView t=(TextView)super.getView(i,v,g); t.setTextColor(Color.WHITE); t.setTextSize(13); return t; } }; }
+    ArrayAdapter<String> whiteAdapter(List<String> n){ return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,n){ public View getView(int i,View v,ViewGroup g){ TextView t=(TextView)super.getView(i,v,g); t.setTextColor(Color.WHITE); t.setTextSize(13); t.setPadding(12,10,12,10); return t; } }; }
     void refreshLocal(){ leftPath.setText(localDir.getAbsolutePath()); File[] fs=localDir.listFiles(); localFiles.clear(); if(localDir.getParentFile()!=null) localFiles.add(localDir.getParentFile()); if(fs!=null){Arrays.sort(fs,(a,c)->a.getName().compareToIgnoreCase(c.getName())); localFiles.addAll(Arrays.asList(fs));}
         List<String> names=new ArrayList<>(); for(File f:localFiles) names.add((f.isDirectory()?"📁 ":"📄 ")+f.getName());
         leftList.setAdapter(whiteAdapter(names)); }

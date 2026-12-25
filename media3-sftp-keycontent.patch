@@ -1,0 +1,20 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+index f013543..0b1f6b1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+@@ -50,13 +50,13 @@ public class SftpActivity extends Activity {
+         EditText host=new EditText(this); host.setHint("主机"); host.setText(sp.getString("h",""));
+         EditText port=new EditText(this); port.setHint("端口22"); port.setText(sp.getString("p","22"));
+         EditText user=new EditText(this); user.setHint("用户"); user.setText(sp.getString("u",""));
+-        EditText pass=new EditText(this); pass.setHint("密码或私钥路径"); pass.setInputType(129); pass.setText(sp.getString("pw",""));
++        EditText pass=new EditText(this); pass.setHint("密码或私钥内容/路径"); pass.setSingleLine(false); pass.setInputType(129); pass.setText(sp.getString("pw",""));
+         l.addView(host);l.addView(port);l.addView(user);l.addView(pass);
+         new AlertDialog.Builder(this).setTitle("SFTP连接").setView(l).setPositiveButton("连接",(d,w)->{
+             sp.edit().putString("h",host.getText().toString()).putString("p",port.getText().toString()).putString("u",user.getText().toString()).putString("pw",pass.getText().toString()).apply();
+             connect(host.getText().toString(),Integer.parseInt(port.getText().toString()),user.getText().toString(),pass.getText().toString());
+         }).setNegativeButton("取消",null).show(); }
+-    void connect(String h,int p,String u,String pw){ status.setText("连接中..."); new Thread(()->{ try{ JSch j=new JSch(); if(pw.startsWith("/")) j.addIdentity(pw); Session s=j.getSession(u,h,p); if(!pw.startsWith("/")) s.setPassword(pw); s.setConfig("StrictHostKeyChecking","no"); s.connect(15000); Channel c=s.openChannel("sftp"); c.connect(); sftp=(ChannelSftp)c; remoteDir=sftp.pwd();
++    void connect(String h,int p,String u,String pw){ status.setText("连接中..."); new Thread(()->{ try{ JSch j=new JSch(); boolean key=pw.contains("PRIVATE KEY")||pw.startsWith("/"); if(pw.contains("PRIVATE KEY")) j.addIdentity("k",pw.getBytes(),null,null); else if(pw.startsWith("/")) j.addIdentity(pw); Session s=j.getSession(u,h,p); if(!key) s.setPassword(pw); s.setConfig("StrictHostKeyChecking","no"); s.connect(15000); Channel c=s.openChannel("sftp"); c.connect(); sftp=(ChannelSftp)c; remoteDir=sftp.pwd();
+         runOnUiThread(()->status.setText("已连接 "+h)); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("连接失败 "+e.getMessage())); } }).start(); }
+     void upload(){ if(sftp==null||selectedLocal==null){status.setText("先选本地文件");return;} new Thread(()->{ try{ sftp.put(selectedLocal.getAbsolutePath(),remoteDir+"/"+selectedLocal.getName()); runOnUiThread(()->status.setText("上传完成")); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("上传失败 "+e.getMessage())); } }).start(); }
+     void download(){ if(sftp==null||selectedRemote==null){status.setText("先选远程文件");return;} new Thread(()->{ try{ sftp.get(remoteDir+"/"+selectedRemote.getFilename(),localDir.getAbsolutePath()+"/"+selectedRemote.getFilename()); runOnUiThread(()->{status.setText("下载完成");refreshLocal();}); }catch(Exception e){ runOnUiThread(()->status.setText("下载失败 "+e.getMessage())); } }).start(); }

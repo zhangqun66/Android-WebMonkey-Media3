@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.github.warren_bank.webmonkey.reading.ReadingHomeActivity;
+import com.github.warren_bank.webmonkey.spider.SpiderTheme;
 import com.github.warren_bank.webmonkey.spider.SpiderHomeActivity;
 
 /**
@@ -75,21 +76,29 @@ public class MainTabs {
         return bar;
     }
 
+    private static int mix(int a, int b, float t) {
+        int r = (int) (((a >> 16) & 0xFF) * (1 - t) + ((b >> 16) & 0xFF) * t);
+        int g = (int) (((a >> 8) & 0xFF) * (1 - t) + ((b >> 8) & 0xFF) * t);
+        int bl = (int) ((a & 0xFF) * (1 - t) + (b & 0xFF) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
     /** 给已建好的标签栏重新上色（换主题时调）。 */
     public static void styleTabBar(LinearLayout bar, int currentTab,
             int bg, int text, int textSub, int accent, int border) {
         if (bar == null) return;
-        // 现代模式：蓝青渐变顶栏 + 胶囊分段，选中白色高亮。
-        // 主题色参数保留兼容调用方，不再决定顶栏颜色。
+        // 现代模式：胶囊分段，颜色随公共主题设置（SpiderTheme）：
+        // 顶栏渐变 topBg -> accent 混合，选中 accent 药丸。
+        SpiderTheme theme = SpiderTheme.load(bar.getContext());
         bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{Color.parseColor("#2563eb"), Color.parseColor("#0ea5b7")}));
+                new int[]{theme.topBg | 0xFF000000, mix(theme.topBg, theme.accent, 0.55f)}));
         bar.setTag(currentTab);
         if (bar.getChildCount() < 2) return;
         View rowV = bar.getChildAt(0);
         if (!(rowV instanceof LinearLayout)) return;
         LinearLayout row = (LinearLayout) rowV;
         GradientDrawable seg = new GradientDrawable();
-        seg.setColor(Color.argb(55, 255, 255, 255));
+        seg.setColor((theme.text & 0x00FFFFFF) | 0x28000000);
         seg.setCornerRadius(dp((Activity) bar.getContext(), 24));
         row.setBackground(seg);
         for (int i = 0; i < row.getChildCount(); i++) {
@@ -101,10 +110,10 @@ public class MainTabs {
             if (!(tvV instanceof TextView)) continue;
             TextView tv = (TextView) tvV;
             boolean cur = (i == currentTab);
-            tv.setTextColor(cur ? Color.parseColor("#2563eb") : Color.parseColor("#e6f2ff"));
+            tv.setTextColor(cur ? theme.accentText : theme.textSub);
             tv.getPaint().setFakeBoldText(cur);
             GradientDrawable pill = new GradientDrawable();
-            pill.setColor(cur ? Color.WHITE : Color.TRANSPARENT);
+            pill.setColor(cur ? theme.accent : Color.TRANSPARENT);
             pill.setCornerRadius(dp((Activity) bar.getContext(), 20));
             tv.setBackground(pill);
             cell.getChildAt(1).setBackgroundColor(0);

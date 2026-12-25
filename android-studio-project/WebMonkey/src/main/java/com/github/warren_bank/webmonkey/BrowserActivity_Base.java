@@ -1445,6 +1445,49 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     if (v instanceof ImageView) ((ImageView) v).setColorFilter(color);
   }
 
+  private static int mixColor(int a, int b, float t) {
+    int r = (int) (((a >> 16) & 0xFF) * (1 - t) + ((b >> 16) & 0xFF) * t);
+    int g = (int) (((a >> 8) & 0xFF) * (1 - t) + ((b >> 8) & 0xFF) * t);
+    int bl = (int) ((a & 0xFF) * (1 - t) + (b & 0xFF) * t);
+    return 0xFF000000 | (r << 16) | (g << 8) | bl;
+  }
+
+  // 公共主题入口（⋮ 菜单一级）：主题是三页共用的，影视里的
+  // 🎨 抽屉保留，这里再加一个外面入口，选完顶栏/工具栏即时换色。
+  private void showThemePicker() {
+    try {
+      SpiderTheme cur = SpiderTheme.load(this);
+      String[] labels = new String[SpiderTheme.ALL.length];
+      int checked = 0;
+      for (int i = 0; i < SpiderTheme.ALL.length; i++) {
+        labels[i] = SpiderTheme.ALL[i].label;
+        if (SpiderTheme.ALL[i].key.equals(cur.key)) checked = i;
+      }
+      new AlertDialog.Builder(this)
+              .setTitle("主题背景（公共）")
+              .setSingleChoiceItems(labels, checked,
+                      new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int which) {
+                          SpiderTheme.saveTheme(BrowserActivity_Base.this,
+                                  SpiderTheme.ALL[which].key);
+                          SpiderTheme theme = SpiderTheme.load(BrowserActivity_Base.this);
+                          if (tabBarView != null) {
+                            MainTabs.styleTabBar(tabBarView, MainTabs.TAB_BROWSE,
+                                    theme.topBg, theme.text, theme.textSub,
+                                    theme.accent, theme.border);
+                          }
+                          BrowserTab tab = currentTab();
+                          if (tab != null) {
+                            applyBrowserToolbarTheme(tab.scriptBrowser, theme);
+                          }
+                          d.dismiss();
+                        }
+                      })
+              .setNegativeButton("取消", null)
+              .show();
+    } catch (Throwable ignored) {}
+  }
+
   // 浏览器工具栏（地址栏那一行）按 SpiderTheme 着色：工具栏底=顶栏底、
   // 地址 pill=输入框底、字=主字、提示=次字、分割线=边框色、刷新=次字。
   // 工具栏的视图从 ScriptBrowser 拿（库里才能用 R.id，App 侧的 R 里
@@ -1454,40 +1497,40 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     try {
       if (sb == null) return;
       View toolbar = sb.getToolbar();
-      if (toolbar != null) toolbar.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{Color.parseColor("#2563eb"), Color.parseColor("#0ea5b7")}));
+      if (toolbar != null) toolbar.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{theme.topBg | 0xFF000000, mixColor(theme.topBg, theme.accent, 0.55f)}));
       // 地址 pill 加 border 描边（第十三批美化）：purewhite 下
       // inputBg 只有 5% 黑、无描边时几乎看不见边界。
       View pill = sb.getAddressPill();
       if (pill != null) {
-        pill.setBackground(SpiderTheme.roundedStroke(this, Color.WHITE, Color.TRANSPARENT, 20));
+        pill.setBackground(SpiderTheme.roundedStroke(this, theme.inputBg, theme.border, 20));
       }
       EditText addressField = sb.getAddressField();
       if (addressField != null) {
-        addressField.setTextColor(Color.parseColor("#111827"));
-        addressField.setHintTextColor(Color.parseColor("#9ca3af"));
+        addressField.setTextColor(theme.text);
+        addressField.setHintTextColor(theme.textSub);
       }
       View divider = sb.getToolbarDivider();
       if (divider != null) divider.setBackgroundColor(Color.TRANSPARENT);
       // 工具栏/查找栏按钮已是线性向量图标（第十三批美化），统一
       // 按主题 textSub 着色；锁图标同色，警告态 refreshNavBar 里
       // 改 accent 提醒。
-      tintIcon(sb.getReloadButton(), Color.WHITE);
-      tintIcon(sb.getMenuButton(), Color.WHITE);
-      tintIcon(sb.getBackButton(), Color.WHITE);
-      tintIcon(sb.getForwardButton(), Color.WHITE);
-      tintIcon(sb.getHomeButton(), Color.WHITE);
-      tintIcon(sb.getLockIcon(), Color.WHITE);
+      tintIcon(sb.getReloadButton(), theme.text);
+      tintIcon(sb.getMenuButton(), theme.text);
+      tintIcon(sb.getBackButton(), theme.text);
+      tintIcon(sb.getForwardButton(), theme.text);
+      tintIcon(sb.getHomeButton(), theme.text);
+      tintIcon(sb.getLockIcon(), theme.text);
       // 标签计数：数字 textSub，描边框跟主题走（原来静态图写死
       // #8A8A8A）：透明底 + 1.5dp textSub 描边 + 圆角 6dp，
       // inset 5dp 与原 tab_count_bg 一致，占位仍 38dp。
       TextView btnTabs = (TextView) sb.getTabsButton();
       if (btnTabs != null) {
-        btnTabs.setTextColor(Color.WHITE);
+        btnTabs.setTextColor(theme.text);
         GradientDrawable countBox = new GradientDrawable();
         countBox.setShape(GradientDrawable.RECTANGLE);
         countBox.setColor(Color.TRANSPARENT);
         countBox.setStroke(Math.round(1.5f * getResources().getDisplayMetrics().density),
-                Color.WHITE);
+                theme.textSub);
         countBox.setCornerRadius(dp(6));
         int inset = dp(5);
         btnTabs.setBackground(new InsetDrawable(countBox, inset, inset, inset, inset));
@@ -2167,6 +2210,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           // blocking hypothesis (webk vs webz same account/host
           // family). Programmatic item, no new resource id.
           try {
+            popup.getMenu().add(0, 902102, 1, "主题背景（公共）");
             // menu-branches-fix1: TG 入口归影视分支，不再挂一级。
             MenuItem mediaGroup = popup.getMenu().findItem(R.id.menu_group_media);
             if (mediaGroup != null && mediaGroup.getSubMenu() != null) {
@@ -2231,6 +2275,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
               int id = item.getItemId();
+              if (id == 902102) {
+                showThemePicker();
+                return true;
+              }
               if (id == 902101) {
                 SpiderLog.logSync("browser-tg-chan-fix21 webz open"
                     + " url=https://web.telegram.org/a/");

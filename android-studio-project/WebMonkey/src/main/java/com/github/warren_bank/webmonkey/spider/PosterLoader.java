@@ -130,9 +130,45 @@ public class PosterLoader {
         return download(urlStr, TARGET_WIDTH);
     }
 
+    // 海报地址可带 @Header=Value 后缀（@Referer=、@User-Agent= 等，
+    // 可多个连写）。不拆开整串当 URL 请求必 404（瓜子源实测）。
+    private static final String[] HEADER_SUFFIXES = {
+            "Referer", "User-Agent", "Cookie", "Origin", "Accept",
+            "Authorization", "Host", "X-Requested-With"};
+
     private static Bitmap download(String urlStr, int targetWidth) {
-        int at = urlStr == null ? -1 : urlStr.indexOf("@Referer=");
-        if (at > 0) return downloadOnce(urlStr.substring(0, at), urlStr.substring(at + 9), targetWidth);
+        if (urlStr != null) {
+            int firstAt = -1;
+            for (String h : HEADER_SUFFIXES) {
+                int at = urlStr.indexOf("@" + h + "=");
+                if (at > 0 && (firstAt < 0 || at < firstAt)) firstAt = at;
+            }
+            if (firstAt > 0) {
+                String realUrl = urlStr.substring(0, firstAt);
+                java.util.Map<String, String> headers =
+                        new java.util.LinkedHashMap<String, String>();
+                String rest = urlStr.substring(firstAt + 1);
+                while (rest.length() > 0) {
+                    int eq = rest.indexOf('=');
+                    if (eq <= 0) break;
+                    String name = rest.substring(0, eq);
+                    String value = rest.substring(eq + 1);
+                    int nextAt = -1;
+                    for (String h : HEADER_SUFFIXES) {
+                        int at = value.indexOf("@" + h + "=");
+                        if (at >= 0 && (nextAt < 0 || at < nextAt)) nextAt = at;
+                    }
+                    if (nextAt >= 0) {
+                        headers.put(name, value.substring(0, nextAt));
+                        rest = value.substring(nextAt + 1);
+                    } else {
+                        headers.put(name, value);
+                        rest = "";
+                    }
+                }
+                return downloadOnce(realUrl, headers, targetWidth);
+            }
+        }
         // 先按原来方式下一遍（不带 Referer）；很多源的图这样就能下。
         Bitmap bmp = downloadOnce(urlStr, null, targetWidth);
         if (bmp != null) return bmp;
@@ -140,14 +176,17 @@ public class PosterLoader {
         // 直接回 404（不是图真的没了）。Referer 用图自己的源站，最通用。
         try {
             URL u = new URL(urlStr);
-            String referer = u.getProtocol() + "://" + u.getHost() + "/";
-            return downloadOnce(urlStr, referer, targetWidth);
+            java.util.Map<String, String> headers =
+                    new java.util.LinkedHashMap<String, String>();
+            headers.put("Referer", u.getProtocol() + "://" + u.getHost() + "/");
+            return downloadOnce(urlStr, headers, targetWidth);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static Bitmap downloadOnce(String urlStr, String referer, int targetWidth) {
+    private static Bitmap downloadOnce(String urlStr,
+            java.util.Map<String, String> headers, int targetWidth) {
         HttpURLConnection conn = null;
         InputStream is = null;
         try {
@@ -157,14 +196,18 @@ public class PosterLoader {
             conn.setReadTimeout(15000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36");
-            if (referer != null) conn.setRequestProperty("Referer", referer);
+            if (headers != null) {
+                for (java.util.Map.Entry<String, String> e : headers.entrySet()) {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+                }
+            }
             conn.connect();
             int code = conn.getResponseCode();
             if (code / 100 != 2) {
                 // 失败要写进 spider-debug.txt。404 时记完整 URL，方便拿去
                 // curl 测到底是图死了还是防盗链（只记域名不够用）。
                 SpiderLog.log("poster fail http=" + code
-                        + (referer != null ? " referer=1" : "") + " url=" + urlStr);
+                        + (headers != null ? " headers=1" : "") + " url=" + urlStr);
                 return null;
             }
             // 一次读完，再从字节数组里解两次（先量尺寸降采样，再真解码），只连一次网

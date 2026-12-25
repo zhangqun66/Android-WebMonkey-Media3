@@ -70,6 +70,8 @@ public class SftpActivity extends Activity {
         }).setNegativeButton("取消",null).show(); }
     void connect(String h,int p,String u,String pw){ status.setText("连接中..."); new Thread(()->{ try{ JSch j=new JSch(); boolean key=pw.contains("PRIVATE KEY")||pw.startsWith("/"); if(pw.contains("PRIVATE KEY")) j.addIdentity("k",pw.getBytes(),null,null); else if(pw.startsWith("/")) j.addIdentity(pw); Session s=j.getSession(u,h,p); if(!key) s.setPassword(pw); s.setConfig("StrictHostKeyChecking","no"); s.connect(15000); Channel c=s.openChannel("sftp"); c.connect(); sftp=(ChannelSftp)c; remoteDir=sftp.pwd();
         runOnUiThread(()->status.setText("已连接 "+h)); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("连接失败 "+e.getMessage())); } }).start(); }
+    private boolean copyFromLocal; void copySel(){ copyFromLocal=selectedLocal!=null; status.setText("已复制"); }
+    void pasteSel(){ if(copyFromLocal) upload(); else download(); }
     void upload(){ if(sftp==null||selectedLocal==null){status.setText("先选本地文件");return;} new Thread(()->{ try{ sftp.put(selectedLocal.getAbsolutePath(),remoteDir+"/"+selectedLocal.getName()); runOnUiThread(()->status.setText("上传完成")); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("上传失败 "+e.getMessage())); } }).start(); }
     void download(){ if(sftp==null||selectedRemote==null){status.setText("先选远程文件");return;} new Thread(()->{ try{ sftp.get(remoteDir+"/"+selectedRemote.getFilename(),localDir.getAbsolutePath()+"/"+selectedRemote.getFilename()); runOnUiThread(()->{status.setText("下载完成");refreshLocal();}); }catch(Exception e){ runOnUiThread(()->status.setText("下载失败 "+e.getMessage())); } }).start(); }
 }

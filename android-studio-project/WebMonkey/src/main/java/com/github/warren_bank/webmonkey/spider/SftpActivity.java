@@ -18,7 +18,7 @@ public class SftpActivity extends Activity {
     private List<ChannelSftp.LsEntry> remoteFiles = new ArrayList<>();
     private File selectedLocal; private ChannelSftp.LsEntry selectedRemote;
     protected void onCreate(Bundle b){ super.onCreate(b);
-        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#14161c")); root.setPadding(8,24,8,24); if(getActionBar()!=null) getActionBar().hide();
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#14161c")); root.setPadding(8,90,8,90); if(getActionBar()!=null) getActionBar().hide();
         LinearLayout top=new LinearLayout(this);
         Button conn=new Button(this); conn.setTextColor(Color.WHITE); conn.setBackgroundColor(Color.parseColor("#2a2f3a")); conn.setText("连接SFTP"); conn.setOnClickListener(v->showConnect());
         Button up=new Button(this); up.setTextColor(Color.WHITE); up.setBackgroundColor(Color.parseColor("#2a2f3a")); up.setText("上传→"); up.setOnClickListener(v->upload());

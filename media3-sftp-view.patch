@@ -1,0 +1,30 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+index 0bd2b93..58f95a6 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+@@ -35,11 +35,23 @@ public class SftpActivity extends Activity {
+         cols.addView(lc,new LinearLayout.LayoutParams(0,-1,1)); cols.addView(rc,new LinearLayout.LayoutParams(0,-1,1));
+         root.addView(cols,new LinearLayout.LayoutParams(-1,0,1)); root.addView(top);
+         setContentView(root);
+-        leftList.setOnItemClickListener((p,v,i,id)->{ File f=localFiles.get(i); if(f.isDirectory()){localDir=f;refreshLocal();} else selectedLocal=f; });
+-        rightList.setOnItemClickListener((p,v,i,id)->{ ChannelSftp.LsEntry e=remoteFiles.get(i); if(e.getAttrs().isDir()){remoteDir=remoteDir+"/"+e.getFilename();refreshRemote();} else selectedRemote=e; });
++        leftList.setOnItemClickListener((p,v,i,id)->{ File f=localFiles.get(i); if(f.isDirectory()){localDir=f;refreshLocal();} else { selectedLocal=f; viewLocal(f); } });
++        rightList.setOnItemClickListener((p,v,i,id)->{ ChannelSftp.LsEntry e=remoteFiles.get(i); if(e.getAttrs().isDir()){remoteDir=remoteDir+"/"+e.getFilename();refreshRemote();} else { selectedRemote=e; viewRemote(e); } });
+         refreshLocal();
++        leftList.setOnItemLongClickListener((p,v,i,id)->{ selectedLocal=localFiles.get(i); selectedRemote=null; showFileMenu(true); return true; });
++        rightList.setOnItemLongClickListener((p,v,i,id)->{ selectedRemote=remoteFiles.get(i); selectedLocal=null; showFileMenu(false); return true; });
+     }
++    void showFileMenu(boolean local){ String name=local?selectedLocal.getName():selectedRemote.getFilename();
++        new AlertDialog.Builder(this).setTitle(name).setItems(new String[]{"复制","粘贴到对面","删除","重命名"},(d,w)->{
++            if(w==0) copySel(); else if(w==1){ copySel(); pasteSel(); } else if(w==2) deleteSel(local); else renameSel(local);
++        }).show(); }
++    void deleteSel(boolean local){ new Thread(()->{ try{ if(local) selectedLocal.delete(); else sftp.rm(remoteDir+"/"+selectedRemote.getFilename()); runOnUiThread(()->{refreshLocal();refreshRemote();}); }catch(Exception e){} }).start(); }
++    void renameSel(boolean local){ EditText e=new EditText(this); e.setText(local?selectedLocal.getName():selectedRemote.getFilename());
++        new AlertDialog.Builder(this).setTitle("重命名").setView(e).setPositiveButton("确定",(d,w)->new Thread(()->{ try{ if(local) selectedLocal.renameTo(new File(selectedLocal.getParent(),e.getText().toString())); else sftp.rename(remoteDir+"/"+selectedRemote.getFilename(),remoteDir+"/"+e.getText().toString()); runOnUiThread(()->{refreshLocal();refreshRemote();}); }catch(Exception ex){} }).start()).setNegativeButton("取消",null).show(); }
+     ArrayAdapter<String> whiteAdapter(List<String> n){ return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,n){ public View getView(int i,View v,ViewGroup g){ TextView t=(TextView)super.getView(i,v,g); t.setTextColor(Color.BLACK); t.setTextSize(13); t.setPadding(8,4,8,4); return t; } }; }
++    void viewLocal(File f){ new AlertDialog.Builder(this).setTitle(f.getName()).setItems(new String[]{"文本打开"},(d,w)->{ try{ String t=new String(java.nio.file.Files.readAllBytes(f.toPath())); showText(f.getName(),t); }catch(Exception e){} }).show(); }
++    void viewRemote(ChannelSftp.LsEntry e){ new AlertDialog.Builder(this).setTitle(e.getFilename()).setItems(new String[]{"文本打开"},(d,w)->new Thread(()->{ try{ java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream(); sftp.get(remoteDir+"/"+e.getFilename(),o); runOnUiThread(()->showText(e.getFilename(),o.toString())); }catch(Exception ex){} }).start()).show(); }
++    void showText(String title,String t){ TextView tv=new TextView(this); tv.setText(t); tv.setTextSize(12); ScrollView sv=new ScrollView(this); sv.addView(tv); new AlertDialog.Builder(this).setTitle(title).setView(sv).setPositiveButton("关闭",null).show(); }
+     void refreshLocal(){ leftPath.setText(localDir.getAbsolutePath()); File[] fs=localDir.listFiles(); localFiles.clear(); if(localDir.getParentFile()!=null) localFiles.add(localDir.getParentFile()); if(fs!=null){Arrays.sort(fs,(a,c)->a.getName().compareToIgnoreCase(c.getName())); for(File f:fs) if(!f.getName().startsWith(".")) localFiles.add(f);}
+         List<String> names=new ArrayList<>(); for(File f:localFiles) names.add((f.isDirectory()?"📁 ":"📄 ")+f.getName());
+         leftList.setAdapter(whiteAdapter(names)); }

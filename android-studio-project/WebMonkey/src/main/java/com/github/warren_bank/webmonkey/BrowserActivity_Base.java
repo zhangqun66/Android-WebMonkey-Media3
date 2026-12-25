@@ -1454,40 +1454,40 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     try {
       if (sb == null) return;
       View toolbar = sb.getToolbar();
-      if (toolbar != null) toolbar.setBackgroundColor(theme.topBg);
+      if (toolbar != null) toolbar.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{Color.parseColor("#2563eb"), Color.parseColor("#0ea5b7")}));
       // 地址 pill 加 border 描边（第十三批美化）：purewhite 下
       // inputBg 只有 5% 黑、无描边时几乎看不见边界。
       View pill = sb.getAddressPill();
       if (pill != null) {
-        pill.setBackground(SpiderTheme.roundedStroke(this, theme.inputBg, theme.border, 20));
+        pill.setBackground(SpiderTheme.roundedStroke(this, Color.WHITE, Color.TRANSPARENT, 20));
       }
       EditText addressField = sb.getAddressField();
       if (addressField != null) {
-        addressField.setTextColor(theme.text);
-        addressField.setHintTextColor(theme.textSub);
+        addressField.setTextColor(Color.parseColor("#111827"));
+        addressField.setHintTextColor(Color.parseColor("#9ca3af"));
       }
       View divider = sb.getToolbarDivider();
-      if (divider != null) divider.setBackgroundColor(theme.border);
+      if (divider != null) divider.setBackgroundColor(Color.TRANSPARENT);
       // 工具栏/查找栏按钮已是线性向量图标（第十三批美化），统一
       // 按主题 textSub 着色；锁图标同色，警告态 refreshNavBar 里
       // 改 accent 提醒。
-      tintIcon(sb.getReloadButton(), theme.textSub);
-      tintIcon(sb.getMenuButton(), theme.textSub);
-      tintIcon(sb.getBackButton(), theme.textSub);
-      tintIcon(sb.getForwardButton(), theme.textSub);
-      tintIcon(sb.getHomeButton(), theme.textSub);
-      tintIcon(sb.getLockIcon(), theme.textSub);
+      tintIcon(sb.getReloadButton(), Color.WHITE);
+      tintIcon(sb.getMenuButton(), Color.WHITE);
+      tintIcon(sb.getBackButton(), Color.WHITE);
+      tintIcon(sb.getForwardButton(), Color.WHITE);
+      tintIcon(sb.getHomeButton(), Color.WHITE);
+      tintIcon(sb.getLockIcon(), Color.WHITE);
       // 标签计数：数字 textSub，描边框跟主题走（原来静态图写死
       // #8A8A8A）：透明底 + 1.5dp textSub 描边 + 圆角 6dp，
       // inset 5dp 与原 tab_count_bg 一致，占位仍 38dp。
       TextView btnTabs = (TextView) sb.getTabsButton();
       if (btnTabs != null) {
-        btnTabs.setTextColor(theme.textSub);
+        btnTabs.setTextColor(Color.WHITE);
         GradientDrawable countBox = new GradientDrawable();
         countBox.setShape(GradientDrawable.RECTANGLE);
         countBox.setColor(Color.TRANSPARENT);
         countBox.setStroke(Math.round(1.5f * getResources().getDisplayMetrics().density),
-                theme.textSub);
+                Color.WHITE);
         countBox.setCornerRadius(dp(6));
         int inset = dp(5);
         btnTabs.setBackground(new InsetDrawable(countBox, inset, inset, inset, inset));

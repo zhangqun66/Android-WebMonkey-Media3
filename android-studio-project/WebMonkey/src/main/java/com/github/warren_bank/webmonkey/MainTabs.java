@@ -2,6 +2,8 @@ package com.github.warren_bank.webmonkey;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -33,10 +35,11 @@ public class MainTabs {
             int bg, int text, int textSub, int accent, int border) {
         LinearLayout bar = new LinearLayout(act);
         bar.setOrientation(LinearLayout.VERTICAL);
-        bar.setBackgroundColor(bg);
+        bar.setPadding(dp(act, 12), dp(act, 10), dp(act, 12), dp(act, 4));
         bar.setTag(currentTab);
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(act, 4), dp(act, 4), dp(act, 4), dp(act, 4));
         String[] names = new String[]{"影视", "阅读", "浏览"};
         for (int i = 0; i < 3; i++) {
             final int tab = i;
@@ -50,11 +53,11 @@ public class MainTabs {
             tv.setText(names[i]);
             tv.setTextSize(15);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(act, 12), 0, dp(act, 10));
+            tv.setPadding(0, dp(act, 9), 0, dp(act, 9));
             cell.addView(tv);
             View indicator = new View(act);
             indicator.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(act, 2)));
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0));
             cell.addView(indicator);
             cell.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -76,12 +79,19 @@ public class MainTabs {
     public static void styleTabBar(LinearLayout bar, int currentTab,
             int bg, int text, int textSub, int accent, int border) {
         if (bar == null) return;
-        bar.setBackgroundColor(bg);
+        // 现代模式：蓝青渐变顶栏 + 胶囊分段，选中白色高亮。
+        // 主题色参数保留兼容调用方，不再决定顶栏颜色。
+        bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#2563eb"), Color.parseColor("#0ea5b7")}));
         bar.setTag(currentTab);
         if (bar.getChildCount() < 2) return;
         View rowV = bar.getChildAt(0);
         if (!(rowV instanceof LinearLayout)) return;
         LinearLayout row = (LinearLayout) rowV;
+        GradientDrawable seg = new GradientDrawable();
+        seg.setColor(Color.argb(55, 255, 255, 255));
+        seg.setCornerRadius(dp((Activity) bar.getContext(), 24));
+        row.setBackground(seg);
         for (int i = 0; i < row.getChildCount(); i++) {
             View c = row.getChildAt(i);
             if (!(c instanceof LinearLayout)) continue;
@@ -91,13 +101,16 @@ public class MainTabs {
             if (!(tvV instanceof TextView)) continue;
             TextView tv = (TextView) tvV;
             boolean cur = (i == currentTab);
-            tv.setTextColor(cur ? accent : textSub);
+            tv.setTextColor(cur ? Color.parseColor("#2563eb") : Color.parseColor("#e6f2ff"));
             tv.getPaint().setFakeBoldText(cur);
-            // 当前标签下 2dp accent 指示条，非当前透明。
-            cell.getChildAt(1).setBackgroundColor(cur ? accent : 0);
+            GradientDrawable pill = new GradientDrawable();
+            pill.setColor(cur ? Color.WHITE : Color.TRANSPARENT);
+            pill.setCornerRadius(dp((Activity) bar.getContext(), 20));
+            tv.setBackground(pill);
+            cell.getChildAt(1).setBackgroundColor(0);
         }
         View div = bar.getChildAt(1);
-        if (div != null) div.setBackgroundColor(border);
+        if (div != null) div.setBackgroundColor(Color.TRANSPARENT);
     }
 
     /** 点标签切页面。目标已在栈里就提到前面，不重建；点当前页不做事。 */

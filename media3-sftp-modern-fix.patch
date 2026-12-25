@@ -1,0 +1,43 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+index e6cb8ba..7807c70 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+@@ -93,15 +93,14 @@ int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density+0.5f);
+             g.setCornerRadius(dp(16)); b.setBackground(g); }
+         else b.setTextColor(Color.parseColor("#6b7280"));
+         return b; }
+-    String[] profileParts(String line){ String[] f=line.split("\|",-1);
++    String[] profileParts(String line){ String[] f=line.split("\\|",-1);
+         if(f.length>=5) return new String[]{f[0].isEmpty()?f[1]:f[0],f[1],f[3]};
+         if(f.length>=4) return new String[]{f[0],f[0],f[2]};
+         return new String[]{line,"",""}; }
+     void showConnect(){ SharedPreferences sp=getPreferences(MODE_PRIVATE);
+         String saved=sp.getString("profiles","");
+         if(saved.isEmpty()){ showConnectForm(); return; }
+-        String[] items=saved.split("
+-");
++        String[] items=saved.split("\n");
+         LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setBackground(roundBg(Color.WHITE,24));
+         card.addView(modernHeader("选择 SFTP 服务器","点名称直接连接"));
+         LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),dp(18),dp(20),dp(8));
+@@ -143,17 +142,13 @@ int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density+0.5f);
+         TextView go=modernButton("连接",true);
+         LinearLayout.LayoutParams glp=new LinearLayout.LayoutParams(-1,-2); glp.topMargin=dp(18); body.addView(go,glp);
+         go.setOnClickListener(v->{
+-            String nm=name.getText().toString().trim().replace("|"," ").replace("
+-"," ");
++            String nm=name.getText().toString().trim().replace("|"," ").replace("\n"," ");
+             if(nm.isEmpty()) nm=host.getText().toString().trim();
+             String enc="b64:"+android.util.Base64.encodeToString(pass.getText().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),android.util.Base64.NO_WRAP);
+             String prof=nm+"|"+host.getText().toString().trim()+"|"+port.getText().toString().trim()+"|"+user.getText().toString().trim()+"|"+enc;
+             String old=sp.getString("profiles",""); StringBuilder keep=new StringBuilder();
+-            if(!old.isEmpty()) for(String line:old.split("
+-")){ if(!profileHostUser(line).equals(profileHostUser(prof))){ if(keep.length()>0) keep.append("
+-"); keep.append(line); } }
+-            if(keep.length()>0) keep.append("
+-"); keep.append(prof);
++            if(!old.isEmpty()) for(String line:old.split("\n")){ if(!profileHostUser(line).equals(profileHostUser(prof))){ if(keep.length()>0) keep.append("\n"); keep.append(line); } }
++            if(keep.length()>0) keep.append("\n"); keep.append(prof);
+             sp.edit().putString("profiles",keep.toString()).putString("name",nm).putString("h",host.getText().toString()).putString("p",port.getText().toString()).putString("u",user.getText().toString()).putString("pw",pass.getText().toString()).apply();
+             if(holder[0]!=null) holder[0].dismiss();
+             connect(nm,host.getText().toString().trim(),Integer.parseInt(port.getText().toString().trim()),user.getText().toString().trim(),pass.getText().toString());

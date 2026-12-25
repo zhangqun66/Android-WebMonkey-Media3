@@ -65,6 +65,9 @@ public final class Media3Bridge {
    */
   @JavascriptInterface
   public String play(String json) {
+    try { String pu = webView.getUrl();
+      if (pu != null && (pu.contains(":2593") || pu.contains(":2595") || pu.contains(":2577"))) return "duoju";
+    } catch (Throwable ignored) {}
     if (!enabled()) return "off";
 
     final String url;

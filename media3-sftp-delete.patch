@@ -1,0 +1,50 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+index 7807c70..b367108 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+@@ -97,12 +97,31 @@ int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density+0.5f);
+         if(f.length>=5) return new String[]{f[0].isEmpty()?f[1]:f[0],f[1],f[3]};
+         if(f.length>=4) return new String[]{f[0],f[0],f[2]};
+         return new String[]{line,"",""}; }
++
++    void confirmDeleteProfile(String line,AlertDialog[] picker){ String[] parts=profileParts(line);
++        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setBackground(roundBg(Color.WHITE,24));
++        card.addView(modernHeader("删除服务器",parts[0]+"  ("+parts[1]+")"));
++        LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),dp(16),dp(20),dp(8)); card.addView(body);
++        TextView msg=new TextView(this); msg.setText("删除后这个连接记录就没了，服务器上的文件不受影响。"); msg.setTextColor(Color.parseColor("#374151")); msg.setTextSize(14); body.addView(msg);
++        final AlertDialog[] holder=new AlertDialog[1];
++        TextView go=modernButton("删除",true); go.setBackground(roundBg(Color.parseColor("#dc2626"),16));
++        LinearLayout.LayoutParams glp=new LinearLayout.LayoutParams(-1,-2); glp.topMargin=dp(18); body.addView(go,glp);
++        go.setOnClickListener(v->{ SharedPreferences sp=getPreferences(MODE_PRIVATE);
++            String saved=sp.getString("profiles",""); StringBuilder keep=new StringBuilder();
++            for(String l:saved.split("\n")){ if(!l.equals(line)){ if(keep.length()>0) keep.append("\n"); keep.append(l); } }
++            sp.edit().putString("profiles",keep.toString()).apply();
++            if(holder[0]!=null) holder[0].dismiss();
++            if(picker[0]!=null) picker[0].dismiss();
++            status.setText("已删除 "+parts[0]);
++            if(keep.length()>0) showConnect(); });
++        TextView cancel=modernButton("取消",false); cancel.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); }); body.addView(cancel);
++        holder[0]=modernDialog(card); }
+     void showConnect(){ SharedPreferences sp=getPreferences(MODE_PRIVATE);
+         String saved=sp.getString("profiles","");
+         if(saved.isEmpty()){ showConnectForm(); return; }
+         String[] items=saved.split("\n");
+         LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setBackground(roundBg(Color.WHITE,24));
+-        card.addView(modernHeader("选择 SFTP 服务器","点名称直接连接"));
++        card.addView(modernHeader("选择 SFTP 服务器","点名称连接 · 点删除或长按删除"));
+         LinearLayout body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),dp(18),dp(20),dp(8));
+         ScrollView sv=new ScrollView(this); sv.addView(body); card.addView(sv);
+         final AlertDialog[] holder=new AlertDialog[1];
+@@ -116,8 +135,12 @@ int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density+0.5f);
+             TextView nm=new TextView(this); nm.setText(parts[0]); nm.setTextColor(Color.parseColor("#111827")); nm.setTextSize(17); nm.setTypeface(null,android.graphics.Typeface.BOLD); texts.addView(nm);
+             TextView sub=new TextView(this); sub.setText(parts[2].isEmpty()?parts[1]:parts[1]+" · "+parts[2]); sub.setTextColor(Color.parseColor("#6b7280")); sub.setTextSize(13); texts.addView(sub);
+             row.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
++            TextView del=new TextView(this); del.setText("删除"); del.setTextColor(Color.parseColor("#dc2626")); del.setTextSize(13); del.setPadding(dp(10),dp(8),dp(2),dp(8));
++            del.setOnClickListener(v->confirmDeleteProfile(line,holder));
++            row.addView(del);
+             TextView chev=new TextView(this); chev.setText("›"); chev.setTextColor(Color.parseColor("#9ca3af")); chev.setTextSize(24); row.addView(chev);
+             row.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); connectProfile(line); });
++            row.setOnLongClickListener(v->{ confirmDeleteProfile(line,holder); return true; });
+             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(12); body.addView(row,lp); }
+         TextView add=modernButton("＋ 新建服务器",true); add.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); showConnectForm(); }); body.addView(add);
+         TextView cancel=modernButton("取消",false); cancel.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); }); body.addView(cancel);

@@ -1,0 +1,90 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+index b4d9652..a60a6ca 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SftpActivity.java
+@@ -18,24 +18,24 @@ public class SftpActivity extends Activity {
+     private List<ChannelSftp.LsEntry> remoteFiles = new ArrayList<>();
+     private File selectedLocal; private ChannelSftp.LsEntry selectedRemote;
+     protected void onCreate(Bundle b){ super.onCreate(b);
+-        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#eef2f7")); root.setPadding(0,dp(30),0,dp(16)); if(getActionBar()!=null) getActionBar().hide();
++        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.parseColor("#eef2f7")); root.setPadding(0,dp(28),0,dp(42)); if(getActionBar()!=null) getActionBar().hide();
+         LinearLayout header=modernHeader("SFTP 文件","未连接"); root.addView(header);
+         status=(TextView)header.getChildAt(1);
+-        LinearLayout cols=new LinearLayout(this); cols.setOrientation(LinearLayout.HORIZONTAL); cols.setPadding(dp(10),dp(12),dp(10),dp(10));
+-        LinearLayout lc=new LinearLayout(this); lc.setOrientation(LinearLayout.VERTICAL); lc.setBackground(roundBg(Color.WHITE,20)); lc.setPadding(dp(8),dp(8),dp(8),dp(8));
++        LinearLayout cols=new LinearLayout(this); cols.setOrientation(LinearLayout.HORIZONTAL); cols.setPadding(dp(6),dp(8),dp(6),dp(6));
++        LinearLayout lc=new LinearLayout(this); lc.setOrientation(LinearLayout.VERTICAL); lc.setBackground(roundBg(Color.WHITE,20)); lc.setPadding(dp(4),dp(6),dp(4),dp(4));
+         leftPath=new TextView(this); leftPath.setTextColor(Color.WHITE); leftPath.setBackground(roundBg(Color.parseColor("#2b6cb0"),14)); leftPath.setPadding(dp(12),dp(9),dp(12),dp(9)); leftPath.setTextSize(12); leftPath.setSingleLine(true); leftPath.setEllipsize(android.text.TextUtils.TruncateAt.END); lc.addView(leftPath);
+-        leftList=new ListView(this); leftList.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)); leftList.setDividerHeight(dp(8)); leftList.setPadding(0,dp(8),0,0); lc.addView(leftList,new LinearLayout.LayoutParams(-1,0,1));
+-        LinearLayout rc=new LinearLayout(this); rc.setOrientation(LinearLayout.VERTICAL); rc.setBackground(roundBg(Color.WHITE,20)); rc.setPadding(dp(8),dp(8),dp(8),dp(8));
++        leftList=new ListView(this); leftList.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)); leftList.setDividerHeight(dp(1)); leftList.setPadding(0,dp(4),0,0); lc.addView(leftList,new LinearLayout.LayoutParams(-1,0,1));
++        LinearLayout rc=new LinearLayout(this); rc.setOrientation(LinearLayout.VERTICAL); rc.setBackground(roundBg(Color.WHITE,20)); rc.setPadding(dp(4),dp(6),dp(4),dp(4));
+         rightPath=new TextView(this); rightPath.setTextColor(Color.WHITE); rightPath.setBackground(roundBg(Color.parseColor("#276749"),14)); rightPath.setPadding(dp(12),dp(9),dp(12),dp(9)); rightPath.setTextSize(12); rightPath.setSingleLine(true); rightPath.setEllipsize(android.text.TextUtils.TruncateAt.END); rightPath.setText("远程  未连接"); rc.addView(rightPath);
+-        rightList=new ListView(this); rightList.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)); rightList.setDividerHeight(dp(8)); rightList.setPadding(0,dp(8),0,0); rc.addView(rightList,new LinearLayout.LayoutParams(-1,0,1));
++        rightList=new ListView(this); rightList.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)); rightList.setDividerHeight(dp(1)); rightList.setPadding(0,dp(4),0,0); rc.addView(rightList,new LinearLayout.LayoutParams(-1,0,1));
+         LinearLayout.LayoutParams llp=new LinearLayout.LayoutParams(0,-1,1); llp.rightMargin=dp(5); cols.addView(lc,llp);
+         LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(0,-1,1); rlp.leftMargin=dp(5); cols.addView(rc,rlp);
+         root.addView(cols,new LinearLayout.LayoutParams(-1,0,1));
+-        LinearLayout bar=new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setBackground(roundBg(Color.WHITE,20)); bar.setPadding(dp(12),dp(12),dp(12),dp(12));
++        LinearLayout bar=new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setBackground(roundBg(Color.WHITE,20)); bar.setPadding(dp(10),dp(8),dp(10),dp(8));
+         LinearLayout.LayoutParams barLp=new LinearLayout.LayoutParams(-1,-2); barLp.leftMargin=dp(10); barLp.rightMargin=dp(10); root.addView(bar,barLp);
+-        TextView conn=modernButton("连接SFTP",true); conn.setPadding(0,dp(12),0,dp(12)); conn.setOnClickListener(v->showConnect());
+-        TextView up=modernButton("复制",false); up.setBackground(roundBg(Color.parseColor("#eef2f7"),16)); up.setPadding(0,dp(12),0,dp(12)); up.setOnClickListener(v->copySel());
+-        TextView down=modernButton("粘贴",false); down.setBackground(roundBg(Color.parseColor("#eef2f7"),16)); down.setPadding(0,dp(12),0,dp(12)); down.setOnClickListener(v->pasteSel());
++        TextView conn=modernButton("连接SFTP",true); conn.setPadding(0,dp(10),0,dp(10)); conn.setOnClickListener(v->showConnect());
++        TextView up=modernButton("复制",false); up.setBackground(roundBg(Color.parseColor("#eef2f7"),16)); up.setPadding(0,dp(10),0,dp(10)); up.setOnClickListener(v->copySel());
++        TextView down=modernButton("粘贴",false); down.setBackground(roundBg(Color.parseColor("#eef2f7"),16)); down.setPadding(0,dp(10),0,dp(10)); down.setOnClickListener(v->pasteSel());
+         LinearLayout.LayoutParams b1=new LinearLayout.LayoutParams(0,-2,1); b1.rightMargin=dp(8); bar.addView(conn,b1);
+         LinearLayout.LayoutParams b2=new LinearLayout.LayoutParams(0,-2,1); b2.rightMargin=dp(8); bar.addView(up,b2);
+         bar.addView(down,new LinearLayout.LayoutParams(0,-2,1));
+@@ -54,22 +54,28 @@ public class SftpActivity extends Activity {
+     void deleteSel(boolean local){ new Thread(()->{ try{ if(local) selectedLocal.delete(); else sftp.rm(remoteDir+"/"+selectedRemote.getFilename()); runOnUiThread(()->{refreshLocal();refreshRemote();}); }catch(Exception e){} }).start(); }
+     void renameSel(boolean local){ EditText e=new EditText(this); e.setText(local?selectedLocal.getName():selectedRemote.getFilename());
+         new AlertDialog.Builder(this).setTitle("重命名").setView(e).setPositiveButton("确定",(d,w)->new Thread(()->{ try{ if(local) selectedLocal.renameTo(new File(selectedLocal.getParent(),e.getText().toString())); else sftp.rename(remoteDir+"/"+selectedRemote.getFilename(),remoteDir+"/"+e.getText().toString()); runOnUiThread(()->{refreshLocal();refreshRemote();}); }catch(Exception ex){} }).start()).setNegativeButton("取消",null).show(); }
+-    ArrayAdapter<String> whiteAdapter(List<String> n){ return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,n){ public View getView(int i,View v,ViewGroup g){ String raw=getItem(i); boolean dir=raw.startsWith("📁"); String name=raw.length()>3?raw.substring(3):raw;
+-        LinearLayout row=new LinearLayout(getContext()); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(android.view.Gravity.CENTER_VERTICAL); row.setPadding(dp(10),dp(9),dp(10),dp(9)); row.setBackground(roundStroke(Color.parseColor("#f7fafd"),14,Color.parseColor("#e2eaf3")));
+-        TextView icon=new TextView(getContext()); icon.setText(dir?"夹":"文"); icon.setGravity(android.view.Gravity.CENTER); icon.setTextSize(12); icon.setTypeface(null,android.graphics.Typeface.BOLD); icon.setTextColor(Color.parseColor(dir?"#2563eb":"#b45309"));
+-        android.graphics.drawable.GradientDrawable oval=new android.graphics.drawable.GradientDrawable(); oval.setShape(android.graphics.drawable.GradientDrawable.OVAL); oval.setColor(Color.parseColor(dir?"#dbeafe":"#fef3c7")); icon.setBackground(oval);
+-        row.addView(icon,new LinearLayout.LayoutParams(dp(30),dp(30)));
+-        TextView t=new TextView(getContext()); t.setText(name); t.setTextColor(Color.parseColor("#111827")); t.setTextSize(14); t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END); t.setPadding(dp(10),0,0,0);
+-        row.addView(t,new LinearLayout.LayoutParams(0,-2,1));
++    String fmtSize(long n){ if(n<1024) return n+"B"; if(n<1024*1024) return String.format("%.2fK",n/1024.0); if(n<1024*1024*1024) return String.format("%.2fM",n/1048576.0); return String.format("%.2fG",n/1073741824.0); }
++    String fmtDate(long ms){ return new java.text.SimpleDateFormat("yy-MM-dd HH:mm").format(new java.util.Date(ms)); }
++    ArrayAdapter<String> whiteAdapter(List<String> n,List<String> subs){ return new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,n){ public View getView(int i,View v,ViewGroup g){ String raw=getItem(i); boolean dir=raw.startsWith("📁"); String name=raw.length()>3?raw.substring(3):raw;
++        LinearLayout row=new LinearLayout(getContext()); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(android.view.Gravity.CENTER_VERTICAL); row.setPadding(dp(4),dp(5),dp(4),dp(5));
++        TextView icon=new TextView(getContext()); icon.setText(dir?"夹":"文"); icon.setGravity(android.view.Gravity.CENTER); icon.setTextSize(13); icon.setTypeface(null,android.graphics.Typeface.BOLD); icon.setTextColor(Color.WHITE);
++        icon.setBackground(roundBg(Color.parseColor(dir?"#333333":"#5b7a8c"),8));
++        row.addView(icon,new LinearLayout.LayoutParams(dp(36),dp(36)));
++        LinearLayout texts=new LinearLayout(getContext()); texts.setOrientation(LinearLayout.VERTICAL); texts.setPadding(dp(8),0,0,0);
++        TextView t=new TextView(getContext()); t.setText(name); t.setTextColor(Color.parseColor("#111827")); t.setTextSize(15); t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END); texts.addView(t);
++        TextView sub=new TextView(getContext()); sub.setText(i<subs.size()?subs.get(i):""); sub.setTextColor(Color.parseColor("#6b7280")); sub.setTextSize(11); sub.setSingleLine(true); texts.addView(sub);
++        row.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
+         return row; } }; }
+     void viewLocal(File f){ new AlertDialog.Builder(this).setTitle(f.getName()).setItems(new String[]{"文本打开"},(d,w)->{ try{ String t=new String(java.nio.file.Files.readAllBytes(f.toPath())); showText(f.getName(),t); }catch(Exception e){} }).show(); }
+     void viewRemote(ChannelSftp.LsEntry e){ new AlertDialog.Builder(this).setTitle(e.getFilename()).setItems(new String[]{"文本打开"},(d,w)->new Thread(()->{ try{ java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream(); sftp.get(remoteDir+"/"+e.getFilename(),o); runOnUiThread(()->showText(e.getFilename(),o.toString())); }catch(Exception ex){} }).start()).show(); }
+     void showText(String title,String t){ TextView tv=new TextView(this); tv.setText(t); tv.setTextSize(12); ScrollView sv=new ScrollView(this); sv.addView(tv); new AlertDialog.Builder(this).setTitle(title).setView(sv).setPositiveButton("关闭",null).show(); }
+     void refreshLocal(){ leftPath.setText("本地  "+localDir.getAbsolutePath()); File[] fs=localDir.listFiles(); localFiles.clear(); if(localDir.getParentFile()!=null) localFiles.add(localDir.getParentFile()); if(fs!=null){Arrays.sort(fs,(a,c)->a.getName().compareToIgnoreCase(c.getName())); for(File f:fs) if(!f.getName().startsWith(".")) localFiles.add(f);}
+-        List<String> names=new ArrayList<>(); for(int i=0;i<localFiles.size();i++){ File f=localFiles.get(i); names.add((f.isDirectory()?"📁 ":"📄 ")+(i==0&&localDir.getParentFile()!=null?"..":f.getName())); }
+-        leftList.setAdapter(whiteAdapter(names)); }
+-    void refreshRemote(){ if(sftp==null) return; new Thread(()->{ try{ Vector<ChannelSftp.LsEntry> v=sftp.ls(remoteDir); remoteFiles.clear(); for(ChannelSftp.LsEntry e:v) if(!e.getFilename().startsWith(".")||e.getFilename().equals("..")) remoteFiles.add(e); List<String> names=new ArrayList<>(); for(ChannelSftp.LsEntry e:remoteFiles) names.add((e.getAttrs().isDir()?"📁 ":"📄 ")+e.getFilename());
+-        runOnUiThread(()->{rightPath.setText("远程  "+remoteDir); rightList.setAdapter(whiteAdapter(names));}); }catch(Exception e){ runOnUiThread(()->status.setText("远程失败 "+e.getMessage())); } }).start(); }
++        List<String> names=new ArrayList<>(); List<String> subs=new ArrayList<>();
++        for(int i=0;i<localFiles.size();i++){ File f=localFiles.get(i); names.add((f.isDirectory()?"📁 ":"📄 ")+(i==0&&localDir.getParentFile()!=null?"..":f.getName())); subs.add(fmtDate(f.lastModified())+(f.isDirectory()?"":"  "+fmtSize(f.length()))); }
++        leftList.setAdapter(whiteAdapter(names,subs)); }
++    void refreshRemote(){ if(sftp==null) return; new Thread(()->{ try{ Vector<ChannelSftp.LsEntry> v=sftp.ls(remoteDir); remoteFiles.clear(); for(ChannelSftp.LsEntry e:v) if(!e.getFilename().startsWith(".")||e.getFilename().equals("..")) remoteFiles.add(e); List<String> names=new ArrayList<>(); List<String> subs=new ArrayList<>();
++        for(ChannelSftp.LsEntry e:remoteFiles){ names.add((e.getAttrs().isDir()?"📁 ":"📄 ")+e.getFilename()); subs.add(fmtDate(e.getAttrs().getMTime()*1000L)+(e.getAttrs().isDir()?"":"  "+fmtSize(e.getAttrs().getSize()))); }
++        runOnUiThread(()->{rightPath.setText("远程  "+remoteDir); rightList.setAdapter(whiteAdapter(names,subs));}); }catch(Exception e){ runOnUiThread(()->status.setText("远程失败 "+e.getMessage())); } }).start(); }
+ 
+     void goRemote(String name){ if(sftp==null) return; new Thread(()->{ try{ sftp.cd(name); remoteDir=sftp.pwd(); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("远程失败 "+e.getMessage())); } }).start(); }
+     String profileLabel(String line){ String[] f=line.split("\\|",-1);
+@@ -190,8 +196,8 @@ int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density+0.5f);
+         });
+         TextView cancel=modernButton("取消",false); cancel.setOnClickListener(v->{ if(holder[0]!=null) holder[0].dismiss(); }); body.addView(cancel);
+         holder[0]=modernDialog(card); }
+-    void connect(String nm,String h,int p,String u,String pw){ status.setText("连接中 "+nm+" ("+h+")..."); new Thread(()->{ try{ JSch j=new JSch(); boolean key=pw.contains("PRIVATE KEY")||pw.startsWith("/"); if(pw.contains("PRIVATE KEY")) j.addIdentity("k",pw.getBytes(),null,null); else if(pw.startsWith("/")) j.addIdentity(pw); Session s=j.getSession(u,h,p); if(!key) s.setPassword(pw); s.setConfig("StrictHostKeyChecking","no"); s.connect(15000); Channel c=s.openChannel("sftp"); c.connect(); sftp=(ChannelSftp)c; remoteDir=sftp.pwd();
+-        runOnUiThread(()->status.setText("已连接 "+nm+" ("+h+")")); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("连接失败 "+nm+": "+e.getMessage())); } }).start(); }
++    void connect(String nm,String h,int p,String u,String pw){ status.setText("连接中 "+nm+(nm.contains(h)?"":" ("+h+")")+"..."); new Thread(()->{ try{ JSch j=new JSch(); boolean key=pw.contains("PRIVATE KEY")||pw.startsWith("/"); if(pw.contains("PRIVATE KEY")) j.addIdentity("k",pw.getBytes(),null,null); else if(pw.startsWith("/")) j.addIdentity(pw); Session s=j.getSession(u,h,p); if(!key) s.setPassword(pw); s.setConfig("StrictHostKeyChecking","no"); s.connect(15000); Channel c=s.openChannel("sftp"); c.connect(); sftp=(ChannelSftp)c; remoteDir=sftp.pwd();
++        runOnUiThread(()->status.setText("已连接 "+nm+(nm.contains(h)?"":" ("+h+")"))); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("连接失败 "+nm+": "+e.getMessage())); } }).start(); }
+     private boolean copyFromLocal; void copySel(){ copyFromLocal=selectedLocal!=null; status.setText("已复制 "+(copyFromLocal?selectedLocal.getName():(selectedRemote==null?"":selectedRemote.getFilename()))); }
+     void pasteSel(){ if(copyFromLocal) upload(); else download(); }
+     void upload(){ if(sftp==null||selectedLocal==null){status.setText("先选本地文件");return;} new Thread(()->{ try{ sftp.put(selectedLocal.getAbsolutePath(),remoteDir+"/"+selectedLocal.getName()); runOnUiThread(()->status.setText("上传完成")); refreshRemote(); }catch(Exception e){ runOnUiThread(()->status.setText("上传失败 "+e.getMessage())); } }).start(); }

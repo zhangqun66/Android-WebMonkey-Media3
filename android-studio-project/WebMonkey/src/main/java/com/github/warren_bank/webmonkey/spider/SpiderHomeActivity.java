@@ -263,7 +263,7 @@ public class SpiderHomeActivity extends Activity {
         // 顶栏的上 padding 就不用再加状态栏高了（见 applyTheme）。
         mainTabBar = MainTabs.buildTabBar(this, MainTabs.TAB_SPIDER,
                 theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);
-        mainTabBar.setPadding(0, statusBarHeight(), 0, 0);
+        mainTabBar.setPadding(0, 0, 0, 0); // notop-home-fix2
         ViewGroup tabParent = (ViewGroup) headerBar.getParent();
         if (tabParent != null) tabParent.addView(mainTabBar, 0);
 
@@ -653,8 +653,9 @@ public class SpiderHomeActivity extends Activity {
     private void applyTheme() {
         glowBg.setTheme(theme);
         headerBar.setBackgroundColor(theme.topBg);
-        // notop-home-fix1: 顶部三段已去掉，顶栏自己留状态栏高度。
-        headerBar.setPadding(dp(10), statusBarHeight() + dp(6), dp(10), dp(8));
+        // notop-home-fix2: 窗口非沉浸，内容本就在状态栏下方，
+        // 顶栏再加状态栏高度就是顶部空一行，只留正常边距。
+        headerBar.setPadding(dp(10), dp(8), dp(10), dp(8));
         // 标签栏跟着主题换色
         MainTabs.styleTabBar(mainTabBar, MainTabs.TAB_SPIDER,
                 theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);

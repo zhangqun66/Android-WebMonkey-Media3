@@ -70,9 +70,8 @@ public class ReadingHomeActivity extends Activity {
         // 以前传 CARD，标签栏是一条比页面浅的色带，放在近黑页面上像个方框；
         // 影视/浏览器都传 topBg（跟下面一个色），阅读这边跟页面底同色才融进去，
         // 下面那条 1dp 分割线还在，照样分得清。
-        // notop-home-fix1: 顶部三段已去掉，root 自己留状态栏高度。
-        int sbId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        root.setPadding(0, sbId > 0 ? getResources().getDimensionPixelSize(sbId) : 0, 0, 0);
+        // notop-home-fix2: 窗口非沉浸，内容本就在状态栏下方，
+        // 再加状态栏高度就是顶部空一行，不加。回主页靠系统返回键。
 
         // 内容区：留 16dp 边距，沾满标签栏下面剩下的空间
         LinearLayout content = new LinearLayout(this);
@@ -142,13 +141,6 @@ public class ReadingHomeActivity extends Activity {
         // 功能入口：搜索是主按钮，其余是次按钮
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnHome = ReadUi.secondaryButton(this, "\u2302 主页");
-        btnHome.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                MainTabs.switchTab(ReadingHomeActivity.this, MainTabs.TAB_BROWSE);
-            }
-        });
         Button btnSearch = ReadUi.primaryButton(this, "搜索");
         btnSearch.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -192,17 +184,14 @@ public class ReadingHomeActivity extends Activity {
         });
         // shelf-ui-fix1：四按钮等高 44dp、单行不换行；导入钮文字长，
         // 字号降到 12sp 并多分一点宽度，TXT·EPUB 一行放得下。
-        Button[] homeBtns = new Button[]{btnHome, btnSearch, btnSource, btnExplore, btnTxt};
+        Button[] homeBtns = new Button[]{btnSearch, btnSource, btnExplore, btnTxt};
         for (int i = 0; i < homeBtns.length; i++) {
             homeBtns[i].setSingleLine(true);
             homeBtns[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
             homeBtns[i].setPadding(dp(this, 2), 0, dp(this, 2), 0);
             homeBtns[i].setMinHeight(dp(this, 44));
-            homeBtns[i].setTextSize(i == 4 ? 12 : 13);
+            homeBtns[i].setTextSize(i == 3 ? 12 : 13);
         }
-        LinearLayout.LayoutParams bpHome = new LinearLayout.LayoutParams(0, dp(this, 44), 0.9f);
-        bpHome.setMargins(dp(this, 3), 0, dp(this, 3), 0);
-        btnHome.setLayoutParams(bpHome);
         LinearLayout.LayoutParams bpSearch = new LinearLayout.LayoutParams(0, dp(this, 44), 1f);
         bpSearch.setMargins(dp(this, 3), 0, dp(this, 3), 0);
         btnSearch.setLayoutParams(bpSearch);
@@ -215,7 +204,6 @@ public class ReadingHomeActivity extends Activity {
         LinearLayout.LayoutParams bpTxt = new LinearLayout.LayoutParams(0, dp(this, 44), 1.45f);
         bpTxt.setMargins(dp(this, 3), 0, dp(this, 3), 0);
         btnTxt.setLayoutParams(bpTxt);
-        row.addView(btnHome);
         row.addView(btnSearch);
         row.addView(btnSource);
         row.addView(btnExplore);

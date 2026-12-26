@@ -145,7 +145,7 @@ public final class BrowserHome {
         scroll.setFillViewport(true);
         LinearLayout col = new LinearLayout(act);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(22), dp(56), dp(22), dp(110));
+        col.setPadding(dp(22), dp(28), dp(22), dp(110)); // notop-home-fix2 顶部不空行
         scroll.addView(col, new ScrollView.LayoutParams(-1, -2));
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
 
@@ -223,11 +223,10 @@ public final class BrowserHome {
         }
         col.addView(icons);
 
-        // 诗句卡
+        // 诗句：只要文字不要方框（notop-home-fix2）
         LinearLayout poemCard = new LinearLayout(act);
         poemCard.setOrientation(LinearLayout.VERTICAL);
-        poemCard.setBackground(glass(20));
-        poemCard.setPadding(dp(18), dp(16), dp(18), dp(14));
+        poemCard.setPadding(dp(4), dp(10), dp(4), dp(6));
         poemText = text(POEMS[0][0], 17, Color.WHITE, false);
         poemAuthor = text(POEMS[0][1], 13, 0xCCFFFFFF, false);
         poemAuthor.setGravity(Gravity.RIGHT);
@@ -249,8 +248,8 @@ public final class BrowserHome {
         statsRow.setPadding(0, dp(16), 0, 0);
         LinearLayout stats = new LinearLayout(act);
         stats.setOrientation(LinearLayout.VERTICAL);
-        stats.setBackground(glass(20));
-        stats.setPadding(dp(18), dp(8), dp(14), dp(8));
+        // 统计只要文字不要方框（notop-home-fix2）
+        stats.setPadding(dp(4), dp(4), dp(4), dp(4));
         statPlay = statLine("播放历史：0", new View.OnClickListener() {
             @Override public void onClick(View v) { cb.onPlayHistory(); }
         });
@@ -263,18 +262,8 @@ public final class BrowserHome {
         stats.addView(statPlay);
         stats.addView(statBookmark);
         stats.addView(statPlugin);
-        statsRow.addView(stats, new LinearLayout.LayoutParams(0, -2, 1.35f));
+        statsRow.addView(stats, new LinearLayout.LayoutParams(-1, -2));
 
-        ImageView thumb = new ImageView(act);
-        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        if (bmp != null) thumb.setImageBitmap(bmp);
-        GradientDrawable thumbClip = new GradientDrawable();
-        thumbClip.setCornerRadius(dp(20));
-        thumb.setBackground(thumbClip);
-        thumb.setClipToOutline(true);
-        LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(0, -1, 1f);
-        thumbLp.leftMargin = dp(14);
-        statsRow.addView(thumb, thumbLp);
         col.addView(statsRow);
 
         // 底栏悬浮胶囊

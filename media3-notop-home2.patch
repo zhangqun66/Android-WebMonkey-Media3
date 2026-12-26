@@ -1,0 +1,141 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHome.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHome.java
+index d0c5569..c8771d5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHome.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHome.java
+@@ -145,7 +145,7 @@ public final class BrowserHome {
+         scroll.setFillViewport(true);
+         LinearLayout col = new LinearLayout(act);
+         col.setOrientation(LinearLayout.VERTICAL);
+-        col.setPadding(dp(22), dp(56), dp(22), dp(110));
++        col.setPadding(dp(22), dp(28), dp(22), dp(110)); // notop-home-fix2 顶部不空行
+         scroll.addView(col, new ScrollView.LayoutParams(-1, -2));
+         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+ 
+@@ -223,11 +223,10 @@ public final class BrowserHome {
+         }
+         col.addView(icons);
+ 
+-        // 诗句卡
++        // 诗句：只要文字不要方框（notop-home-fix2）
+         LinearLayout poemCard = new LinearLayout(act);
+         poemCard.setOrientation(LinearLayout.VERTICAL);
+-        poemCard.setBackground(glass(20));
+-        poemCard.setPadding(dp(18), dp(16), dp(18), dp(14));
++        poemCard.setPadding(dp(4), dp(10), dp(4), dp(6));
+         poemText = text(POEMS[0][0], 17, Color.WHITE, false);
+         poemAuthor = text(POEMS[0][1], 13, 0xCCFFFFFF, false);
+         poemAuthor.setGravity(Gravity.RIGHT);
+@@ -249,8 +248,8 @@ public final class BrowserHome {
+         statsRow.setPadding(0, dp(16), 0, 0);
+         LinearLayout stats = new LinearLayout(act);
+         stats.setOrientation(LinearLayout.VERTICAL);
+-        stats.setBackground(glass(20));
+-        stats.setPadding(dp(18), dp(8), dp(14), dp(8));
++        // 统计只要文字不要方框（notop-home-fix2）
++        stats.setPadding(dp(4), dp(4), dp(4), dp(4));
+         statPlay = statLine("播放历史：0", new View.OnClickListener() {
+             @Override public void onClick(View v) { cb.onPlayHistory(); }
+         });
+@@ -263,18 +262,8 @@ public final class BrowserHome {
+         stats.addView(statPlay);
+         stats.addView(statBookmark);
+         stats.addView(statPlugin);
+-        statsRow.addView(stats, new LinearLayout.LayoutParams(0, -2, 1.35f));
++        statsRow.addView(stats, new LinearLayout.LayoutParams(-1, -2));
+ 
+-        ImageView thumb = new ImageView(act);
+-        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+-        if (bmp != null) thumb.setImageBitmap(bmp);
+-        GradientDrawable thumbClip = new GradientDrawable();
+-        thumbClip.setCornerRadius(dp(20));
+-        thumb.setBackground(thumbClip);
+-        thumb.setClipToOutline(true);
+-        LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(0, -1, 1f);
+-        thumbLp.leftMargin = dp(14);
+-        statsRow.addView(thumb, thumbLp);
+         col.addView(statsRow);
+ 
+         // 底栏悬浮胶囊
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
+index b609e9c..55168db 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/reading/ReadingHomeActivity.java
+@@ -70,9 +70,8 @@ public class ReadingHomeActivity extends Activity {
+         // 以前传 CARD，标签栏是一条比页面浅的色带，放在近黑页面上像个方框；
+         // 影视/浏览器都传 topBg（跟下面一个色），阅读这边跟页面底同色才融进去，
+         // 下面那条 1dp 分割线还在，照样分得清。
+-        // notop-home-fix1: 顶部三段已去掉，root 自己留状态栏高度。
+-        int sbId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+-        root.setPadding(0, sbId > 0 ? getResources().getDimensionPixelSize(sbId) : 0, 0, 0);
++        // notop-home-fix2: 窗口非沉浸，内容本就在状态栏下方，
++        // 再加状态栏高度就是顶部空一行，不加。回主页靠系统返回键。
+ 
+         // 内容区：留 16dp 边距，沾满标签栏下面剩下的空间
+         LinearLayout content = new LinearLayout(this);
+@@ -142,13 +141,6 @@ public class ReadingHomeActivity extends Activity {
+         // 功能入口：搜索是主按钮，其余是次按钮
+         LinearLayout row = new LinearLayout(this);
+         row.setOrientation(LinearLayout.HORIZONTAL);
+-        Button btnHome = ReadUi.secondaryButton(this, "\u2302 主页");
+-        btnHome.setOnClickListener(new View.OnClickListener() {
+-            @Override
+-            public void onClick(View v) {
+-                MainTabs.switchTab(ReadingHomeActivity.this, MainTabs.TAB_BROWSE);
+-            }
+-        });
+         Button btnSearch = ReadUi.primaryButton(this, "搜索");
+         btnSearch.setOnClickListener(new View.OnClickListener() {
+             @Override
+@@ -192,17 +184,14 @@ public class ReadingHomeActivity extends Activity {
+         });
+         // shelf-ui-fix1：四按钮等高 44dp、单行不换行；导入钮文字长，
+         // 字号降到 12sp 并多分一点宽度，TXT·EPUB 一行放得下。
+-        Button[] homeBtns = new Button[]{btnHome, btnSearch, btnSource, btnExplore, btnTxt};
++        Button[] homeBtns = new Button[]{btnSearch, btnSource, btnExplore, btnTxt};
+         for (int i = 0; i < homeBtns.length; i++) {
+             homeBtns[i].setSingleLine(true);
+             homeBtns[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
+             homeBtns[i].setPadding(dp(this, 2), 0, dp(this, 2), 0);
+             homeBtns[i].setMinHeight(dp(this, 44));
+-            homeBtns[i].setTextSize(i == 4 ? 12 : 13);
++            homeBtns[i].setTextSize(i == 3 ? 12 : 13);
+         }
+-        LinearLayout.LayoutParams bpHome = new LinearLayout.LayoutParams(0, dp(this, 44), 0.9f);
+-        bpHome.setMargins(dp(this, 3), 0, dp(this, 3), 0);
+-        btnHome.setLayoutParams(bpHome);
+         LinearLayout.LayoutParams bpSearch = new LinearLayout.LayoutParams(0, dp(this, 44), 1f);
+         bpSearch.setMargins(dp(this, 3), 0, dp(this, 3), 0);
+         btnSearch.setLayoutParams(bpSearch);
+@@ -215,7 +204,6 @@ public class ReadingHomeActivity extends Activity {
+         LinearLayout.LayoutParams bpTxt = new LinearLayout.LayoutParams(0, dp(this, 44), 1.45f);
+         bpTxt.setMargins(dp(this, 3), 0, dp(this, 3), 0);
+         btnTxt.setLayoutParams(bpTxt);
+-        row.addView(btnHome);
+         row.addView(btnSearch);
+         row.addView(btnSource);
+         row.addView(btnExplore);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+index 1708f20..00e300d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderHomeActivity.java
+@@ -263,7 +263,7 @@ public class SpiderHomeActivity extends Activity {
+         // 顶栏的上 padding 就不用再加状态栏高了（见 applyTheme）。
+         mainTabBar = MainTabs.buildTabBar(this, MainTabs.TAB_SPIDER,
+                 theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);
+-        mainTabBar.setPadding(0, statusBarHeight(), 0, 0);
++        mainTabBar.setPadding(0, 0, 0, 0); // notop-home-fix2
+         ViewGroup tabParent = (ViewGroup) headerBar.getParent();
+         if (tabParent != null) tabParent.addView(mainTabBar, 0);
+ 
+@@ -653,8 +653,9 @@ public class SpiderHomeActivity extends Activity {
+     private void applyTheme() {
+         glowBg.setTheme(theme);
+         headerBar.setBackgroundColor(theme.topBg);
+-        // notop-home-fix1: 顶部三段已去掉，顶栏自己留状态栏高度。
+-        headerBar.setPadding(dp(10), statusBarHeight() + dp(6), dp(10), dp(8));
++        // notop-home-fix2: 窗口非沉浸，内容本就在状态栏下方，
++        // 顶栏再加状态栏高度就是顶部空一行，只留正常边距。
++        headerBar.setPadding(dp(10), dp(8), dp(10), dp(8));
+         // 标签栏跟着主题换色
+         MainTabs.styleTabBar(mainTabBar, MainTabs.TAB_SPIDER,
+                 theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);

@@ -150,7 +150,7 @@ public final class BrowserHome {
         // home-fit-fix1: 不滑动，一屏放完；顶部不留空格行
         LinearLayout col = new LinearLayout(act);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(22), dp(10), dp(22), dp(96));
+        col.setPadding(dp(22), dp(66), dp(22), dp(96)); // home-down-fix1: 整体下移约两行
         root.addView(col, new FrameLayout.LayoutParams(-1, -1));
 
         TextView brand = text("lzweb", 34, Color.WHITE, true);

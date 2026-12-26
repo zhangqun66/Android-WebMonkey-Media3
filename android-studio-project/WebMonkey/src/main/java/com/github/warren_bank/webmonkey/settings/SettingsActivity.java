@@ -47,7 +47,7 @@ public class SettingsActivity extends Activity {
 
   @Override public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
-    SpiderLog.log("settings-modern-fix1 open");
+    SpiderLog.log("settings-dedupe-fix1 open");
     ScrollView scroll = new ScrollView(this);
     scroll.setBackgroundColor(0xFFF2F5F7);
     scroll.setFitsSystemWindows(true);
@@ -108,16 +108,10 @@ public class SettingsActivity extends Activity {
     content.addView(reading);
 
     LinearLayout browser = group("浏览器", 0xFFE08A2E);
-    addList(browser, "🏠", 0xFF2E9E5B, "启动主页", "pref_homepage",
-            getString(R.string.pref_homepage_default),
-            R.array.pref_homepage_array_names,
-            R.array.pref_homepage_array_values, null);
-    addEdit(browser, "🌐", 0xFF3E7CB1, "自定义主页",
-            valueOr("pref_custom_homepage",
-                    getString(R.string.pref_custom_homepage_default)),
-            "pref_custom_homepage",
-            getString(R.string.pref_custom_homepage_default),
-            InputType.TYPE_CLASS_TEXT, null);
+    // settings-dedupe-fix1: 外面已有入口的删掉免重复——启动主页/
+    // 自定义主页（主页就是荷塘主页）、广告拦截开关（底栏浏览器
+    // 菜单有勾选开关）。外面没有的保留：UA、脚本时机、HTTPS、
+    // 更新间隔、共享密钥、拦截列表地址/间隔、远程调试。
     Runnable uaChanged = new Runnable() {
       @Override public void run() { WebViewSettingsMgr.updateUserAgent(); }
     };
@@ -147,8 +141,6 @@ public class SettingsActivity extends Activity {
     addEdit(browser, "🗝", 0xFF8A6D3B, "共享密钥",
             emptyLabel("pref_sharedsecret", ""), "pref_sharedsecret", "",
             InputType.TYPE_CLASS_TEXT, null);
-    addSwitch(browser, "🛡", 0xFF2E9E5B, "广告拦截",
-            "拦截广告/跟踪/恶意主机", "pref_adblock_enable", true, null);
     String blockUrl = "https://pgl.yoyo.org/adservers/serverlist.php"
             + "?hostformat=nohtml&showintro=0&mimetype=plaintext";
     addEdit(browser, "📋", 0xFF3E7CB1, "自定义拦截列表地址",

@@ -36,13 +36,16 @@ public final class BrowserHome {
         void onSearch(String input);
         void onScan();
         void onPlayHistory();
-        void onPlugins();
+        void onVpmPlugins(); // 影视插件 .vpm
+        void onWebPlugins(); // 浏览器网页插件
         void onHome();
         void onTabs();
         void onMenu(View anchor);
         int bookmarkCount();
+        int historyCount();
         int playHistoryCount();
-        int pluginCount();
+        int vpmPluginCount();
+        int webPluginCount();
         int tabCount();
     }
 
@@ -61,8 +64,10 @@ public final class BrowserHome {
     private TextView poemText;
     private TextView poemAuthor;
     private TextView statPlay;
+    private TextView statVpm;
     private TextView statBookmark;
-    private TextView statPlugin;
+    private TextView statHistory;
+    private TextView statWebPlugin;
     private TextView tabCountView;
 
     private BrowserHome(Activity act, Callbacks cb) {
@@ -119,9 +124,11 @@ public final class BrowserHome {
 
     public void refresh() {
         try {
-            if (statPlay != null) statPlay.setText("播放历史：" + cb.playHistoryCount());
-            if (statBookmark != null) statBookmark.setText("收藏书签：" + cb.bookmarkCount());
-            if (statPlugin != null) statPlugin.setText("网页插件：" + cb.pluginCount());
+            if (statPlay != null) statPlay.setText("播放历史：" + cb.playHistoryCount() + "   ›");
+            if (statVpm != null) statVpm.setText("影视插件：" + cb.vpmPluginCount() + "   ›");
+            if (statBookmark != null) statBookmark.setText("收藏书签：" + cb.bookmarkCount() + "   ›");
+            if (statHistory != null) statHistory.setText("浏览历史：" + cb.historyCount() + "   ›");
+            if (statWebPlugin != null) statWebPlugin.setText("网页插件：" + cb.webPluginCount() + "   ›");
             if (tabCountView != null) tabCountView.setText(String.valueOf(cb.tabCount()));
         } catch (Throwable ignored) {}
     }
@@ -192,6 +199,7 @@ public final class BrowserHome {
         icons.setOrientation(LinearLayout.HORIZONTAL);
         icons.setPadding(0, dp(26), 0, dp(22));
         String[] labels = {"影视", "阅读", "书签", "历史", "设置"};
+        String[] subs = {"", "", "浏览器", "浏览器", ""}; // home-group-fix1 标明归属
         String[] glyphs = {"▶", "▤", "★", "◷", "⚙"};
         int[] colors = {0xFF2FBF9B, 0xFF4A90D9, 0xFFF2B544, 0xFF9B7EDE, 0xFFF2789F};
         for (int i = 0; i < labels.length; i++) {
@@ -210,6 +218,11 @@ public final class BrowserHome {
             label.setGravity(Gravity.CENTER);
             label.setPadding(0, dp(6), 0, 0);
             cell.addView(label);
+            if (subs[i].length() > 0) {
+                TextView subLabel = text(subs[i], 10, 0xCCFFFFFF, false);
+                subLabel.setGravity(Gravity.CENTER);
+                cell.addView(subLabel);
+            }
             cell.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (idx == 0) cb.onSpider();
@@ -250,18 +263,29 @@ public final class BrowserHome {
         stats.setOrientation(LinearLayout.VERTICAL);
         // 统计只要文字不要方框（notop-home-fix2）
         stats.setPadding(dp(4), dp(4), dp(4), dp(4));
+        // home-group-fix1: 分组标明归属，影视组/浏览器组，文字-only 无方框
+        stats.addView(groupTitle("影视"));
         statPlay = statLine("播放历史：0", new View.OnClickListener() {
             @Override public void onClick(View v) { cb.onPlayHistory(); }
         });
+        statVpm = statLine("影视插件：0", new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onVpmPlugins(); }
+        });
+        stats.addView(statPlay);
+        stats.addView(statVpm);
+        stats.addView(groupTitle("浏览器"));
         statBookmark = statLine("收藏书签：0", new View.OnClickListener() {
             @Override public void onClick(View v) { cb.onBookmarks(); }
         });
-        statPlugin = statLine("网页插件：0", new View.OnClickListener() {
-            @Override public void onClick(View v) { cb.onPlugins(); }
+        statHistory = statLine("浏览历史：0", new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onHistory(); }
         });
-        stats.addView(statPlay);
+        statWebPlugin = statLine("网页插件：0", new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onWebPlugins(); }
+        });
         stats.addView(statBookmark);
-        stats.addView(statPlugin);
+        stats.addView(statHistory);
+        stats.addView(statWebPlugin);
         statsRow.addView(stats, new LinearLayout.LayoutParams(-1, -2));
 
         col.addView(statsRow);
@@ -321,9 +345,16 @@ public final class BrowserHome {
         return root;
     }
 
+    private TextView groupTitle(String s) {
+        TextView t = text(s, 13, 0xFF9FF5D2, true);
+        t.setPadding(0, dp(14), 0, dp(2));
+        return t;
+    }
+
     private TextView statLine(String s, View.OnClickListener click) {
+        // 缩进一层，和组标题分开
         TextView t = text(s + "   ›", 15, Color.WHITE, false);
-        t.setPadding(0, dp(11), 0, dp(11));
+        t.setPadding(dp(14), dp(8), 0, dp(8));
         t.setOnClickListener(click);
         return t;
     }

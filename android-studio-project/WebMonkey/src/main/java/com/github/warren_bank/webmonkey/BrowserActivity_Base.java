@@ -1530,7 +1530,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         startActivity(new Intent(BrowserActivity_Base.this,
                 com.github.warren_bank.webmonkey.spider.PlayHistoryActivity.class));
       }
-      @Override public void onPlugins() {
+      @Override public void onVpmPlugins() {
+        // home-group-fix1: 影视插件 .vpm，和影视菜单同一入口
+        startActivity(new Intent(BrowserActivity_Base.this,
+                com.github.warren_bank.webmonkey.spider.VpmPluginActivity.class));
+      }
+      @Override public void onWebPlugins() {
+        // home-group-fix1: 浏览器网页插件
         BrowserPlugins.show(BrowserActivity_Base.this);
       }
       @Override public void onHome() {
@@ -1549,7 +1555,20 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
                   .list(BrowserActivity_Base.this).size();
         } catch (Throwable e) { return 0; }
       }
-      @Override public int pluginCount() {
+      @Override public int historyCount() {
+        try { return BrowserHistory.load(BrowserActivity_Base.this).size(); }
+        catch (Throwable e) { return 0; }
+      }
+      @Override public int webPluginCount() {
+        try {
+          at.pardus.android.webview.gm.store.ScriptStore store =
+                  getPluginScriptStore();
+          if (store == null) return 0;
+          at.pardus.android.webview.gm.model.Script[] all = store.getAll();
+          return all == null ? 0 : all.length;
+        } catch (Throwable e) { return 0; }
+      }
+      @Override public int vpmPluginCount() {
         int n = 0;
         try {
           java.io.File dl = Environment.getExternalStoragePublicDirectory(

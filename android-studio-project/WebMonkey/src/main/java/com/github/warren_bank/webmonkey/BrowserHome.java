@@ -118,7 +118,8 @@ public final class BrowserHome {
     // home-bg-swipe-fix1: 上下滑换背景
     private static final String[] BG_FILES = {"browser-home-lotus.jpg","browser-home-sea.jpg","browser-home-snow.jpg","browser-home-forest.jpg","browser-home-desert.jpg"};
     private static final String[] BG_NAMES = {"荷塘","海景","雪景","山林","沙漠"};
-    private static final int[] BG_DIM = {0x26000000,0x40000000,0x59000000,0x33000000,0x4D000000};
+    // home-bg-sea-azure-fix1: 海景换蔚蓝大海，顶部浅蓝天空压暗 25%->30% 保白字可读
+    private static final int[] BG_DIM = {0x26000000,0x4D000000,0x59000000,0x33000000,0x4D000000};
     private ImageView bgView;
     private View dimView;
     private LinearLayout dotsView;

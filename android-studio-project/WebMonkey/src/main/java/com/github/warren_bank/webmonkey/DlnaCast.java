@@ -10,7 +10,9 @@ import android.widget.Toast;
 
 import com.github.warren_bank.webmonkey.spider.SpiderLog;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
@@ -19,6 +21,8 @@ import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -671,8 +675,28 @@ public final class DlnaCast {
         // send full DLNA protocolInfo flags instead of bare mime.
         String mime = probeMime(rawUrl);
         String url = addCastSuffix(rawUrl, mime);
+        String sink = fetchSinkProtocolInfo(device, mime);
+        // dlna-cast-ts-fix1: TV sink has no HLS (客厅电视 sink only
+        // mp4/wmx/wav...), m3u8 cast STOPPED with 无此格式文件.
+        // Box/OK影视 supports HLS and keeps original path. For
+        // no-HLS sinks, relay HLS segments as one continuous TS
+        // stream from the phone; declare mp2t if sink lists it,
+        // else mp4 (TVs commonly sniff the TS container).
+        if ("application/vnd.apple.mpegurl".equals(mime)
+                && sink != null
+                && !sink.toLowerCase(Locale.US).contains("mpegurl")) {
+            boolean tsOk = sink.toLowerCase(Locale.US).contains("mp2t")
+                    || sink.toLowerCase(Locale.US).contains("video/mpeg");
+            String relay = startTsRelay(rawUrl);
+            if (relay != null) {
+                mime = tsOk ? "video/mp2t" : "video/mp4";
+                url = relay + (tsOk ? "/cast.ts" : "/cast.mp4");
+                SpiderLog.log("dlna-cast-ts-fix1 hls unsupported by sink"
+                        + " relay=" + url + " declareMime=" + mime
+                        + " sinkHasMp2t=" + tsOk);
+            }
+        }
         String protocolInfo = protocolInfo(mime);
-        logSinkProtocolInfo(device, mime);
         SpiderLog.log("dlna-cast-format-fix1 cast url=" + hostPath(url)
                 + " mime=" + mime + " protocolInfo=" + protocolInfo);
         String name = title == null || title.length() == 0 ? "WebMonkey" : title;
@@ -907,12 +931,12 @@ public final class DlnaCast {
         return url;
     }
 
-    private static void logSinkProtocolInfo(Device device, String mime) {
+    private static String fetchSinkProtocolInfo(Device device, String mime) {
         if (device.connectionUrl == null
                 || device.connectionUrl.length() == 0) {
             SpiderLog.log("dlna-cast-format-fix1 no ConnectionManager"
                     + " device=[" + device.name + "]");
-            return;
+            return null;
         }
         String resp = soap(device.connectionUrl, "ConnectionManager",
                 "GetProtocolInfo", "");
@@ -920,7 +944,127 @@ public final class DlnaCast {
         SpiderLog.log("dlna-cast-format-fix1 sink supportsMime="
                 + (sink != null && sink.toLowerCase(Locale.US)
                         .contains(mime.toLowerCase(Locale.US)))
-                + " mime=" + mime + " sinkHead=" + head(sink));
+                + " mime=" + mime + " sinkLen="
+                + (sink == null ? 0 : sink.length()));
+        if (sink != null) {
+            for (int i = 0; i < sink.length(); i += 400) {
+                SpiderLog.log("dlna-cast-ts-fix1 sink["
+                        + i + "]=" + sink.substring(i,
+                        Math.min(sink.length(), i + 400)));
+            }
+        }
+        return sink;
+    }
+
+    // ---- dlna-cast-ts-fix1: HLS -> continuous TS relay ----
+    private static ServerSocket tsRelaySocket = null;
+    private static volatile String tsRelaySource = null;
+
+    private static synchronized String startTsRelay(String sourceUrl) {
+        try {
+            tsRelaySource = sourceUrl;
+            if (tsRelaySocket == null || tsRelaySocket.isClosed()) {
+                tsRelaySocket = new ServerSocket(0);
+                final ServerSocket server = tsRelaySocket;
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        while (!server.isClosed()) {
+                            try {
+                                final Socket sock = server.accept();
+                                new Thread(new Runnable() {
+                                    @Override public void run() {
+                                        serveTs(sock);
+                                    }
+                                }, "dlna-ts-conn").start();
+                            } catch (Throwable e) {
+                                SpiderLog.log("dlna-cast-ts-fix1 accept fail " + e);
+                                break;
+                            }
+                        }
+                    }
+                }, "dlna-ts-relay").start();
+            }
+            String ip = lanIp();
+            if (ip == null) return null;
+            return "http://" + ip + ":" + tsRelaySocket.getLocalPort();
+        } catch (Throwable e) {
+            SpiderLog.log("dlna-cast-ts-fix1 start fail " + e);
+            return null;
+        }
+    }
+
+    private static void serveTs(Socket sock) {
+        try {
+            sock.setTcpNoDelay(true);
+            BufferedReader br = new BufferedReader(new InputStreamReader(
+                    sock.getInputStream(), "UTF-8"));
+            String line = br.readLine();
+            while (line != null && line.length() > 0) line = br.readLine();
+            OutputStream out = sock.getOutputStream();
+            String head = "HTTP/1.1 200 OK\r\n"
+                    + "Content-Type: video/mp2t\r\n"
+                    + "transferMode.dlna.org: Streaming\r\n"
+                    + "Connection: close\r\n\r\n";
+            out.write(head.getBytes("UTF-8"));
+            out.flush();
+            String source = tsRelaySource;
+            SpiderLog.log("dlna-cast-ts-fix1 serve source=" + hostPath(source));
+            List<String> segments = hlsSegments(source, 0);
+            SpiderLog.log("dlna-cast-ts-fix1 segments=" + segments.size());
+            byte[] buf = new byte[65536];
+            int done = 0;
+            for (String seg : segments) {
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(seg).openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(15000);
+                    InputStream in = conn.getInputStream();
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                    in.close();
+                    done++;
+                } catch (Throwable e) {
+                    SpiderLog.log("dlna-cast-ts-fix1 segment fail idx=" + done
+                            + " " + e);
+                    break;
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+            SpiderLog.log("dlna-cast-ts-fix1 serve done segments=" + done);
+            out.close();
+        } catch (Throwable e) {
+            SpiderLog.log("dlna-cast-ts-fix1 serve fail " + e);
+        } finally {
+            try { sock.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static List<String> hlsSegments(String playlistUrl, int depth) {
+        List<String> out = new ArrayList<String>();
+        if (playlistUrl == null || depth > 2) return out;
+        String text = httpGet(playlistUrl);
+        if (text == null) return out;
+        boolean master = text.contains("#EXT-X-STREAM-INF");
+        for (String raw : text.split("\\n")) {
+            String line = raw.trim();
+            if (line.length() == 0 || line.startsWith("#")) continue;
+            String abs;
+            try {
+                abs = new URL(new URL(playlistUrl), line).toString();
+            } catch (Throwable e) {
+                continue;
+            }
+            if (master) {
+                return hlsSegments(abs, depth + 1);
+            }
+            out.add(abs);
+        }
+        return out;
     }
 
     private static String guessMime(String url) {

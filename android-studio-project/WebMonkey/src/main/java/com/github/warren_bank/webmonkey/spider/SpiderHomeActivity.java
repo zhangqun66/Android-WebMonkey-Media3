@@ -259,11 +259,10 @@ public class SpiderHomeActivity extends Activity {
         tvMoreStatus = (TextView) findViewById(R.id.tv_more_status);
         btnRetry = (Button) findViewById(R.id.btn_retry);
 
-        // 顶部标签栏（浏览/影视/阅读）：插到顶栏上面，状态栏的高度由标签栏自己留，
-        // 顶栏的上 padding 就不用再加状态栏高了（见 applyTheme）。
+        // 顶部三段已去掉，空标签栏不留高；状态栏安全区只由顶栏留一层（见 applyTheme）。
         mainTabBar = MainTabs.buildTabBar(this, MainTabs.TAB_SPIDER,
                 theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);
-        mainTabBar.setPadding(0, 0, 0, 0); // notop-home-fix2
+        mainTabBar.setPadding(0, 0, 0, 0); // spider-top-inset-fix1 空栏不重复留高
         ViewGroup tabParent = (ViewGroup) headerBar.getParent();
         if (tabParent != null) tabParent.addView(mainTabBar, 0);
 
@@ -653,9 +652,10 @@ public class SpiderHomeActivity extends Activity {
     private void applyTheme() {
         glowBg.setTheme(theme);
         headerBar.setBackgroundColor(theme.topBg);
-        // notop-home-fix2: 窗口非沉浸，内容本就在状态栏下方，
-        // 顶栏再加状态栏高度就是顶部空一行，只留正常边距。
-        headerBar.setPadding(dp(10), dp(8), dp(10), dp(8));
+        // spider-top-inset-fix1: 影视页是全屏主题，内容会顶进状态栏；
+        // 顶部三段去掉后，只在顶栏留一层状态栏安全区（状态栏高+6dp），
+        // 标签栏空栏不再重复留高，所以不空一行、也不占用系统栏。
+        headerBar.setPadding(dp(10), statusBarHeight() + dp(6), dp(10), dp(8));
         // 标签栏跟着主题换色
         MainTabs.styleTabBar(mainTabBar, MainTabs.TAB_SPIDER,
                 theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);

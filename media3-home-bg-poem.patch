@@ -1,0 +1,120 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHome.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHome.java
+index 7a4d586..d6865a1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHome.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserHome.java
+@@ -51,13 +51,57 @@ public final class BrowserHome {
+         int tabCount();
+     }
+ 
+-    private static final String[][] POEMS = {
+-        {"接天莲叶无穷碧，映日荷花别样红。", "杨万里"},
+-        {"此花此叶常相映，翠减红衰愁杀人。", "李商隐"},
+-        {"荷叶罗裙一色裁，芙蓉向脸两边开。", "王昌龄"},
+-        {"小荷才露尖尖角，早有蜻蜓立上头。", "杨万里"},
+-        {"江南可采莲，莲叶何田田。", "汉乐府"},
+-        {"水面清圆，一一风荷举。", "周邦彦"},
++    // home-bg-poem-fix1: 诗词跟随背景意境，每组点按同组轮换；下标与 BG_NAMES 对齐
++    private static final String[][][] POEM_GROUPS = {
++        { // 荷塘
++            {"接天莲叶无穷碧，映日荷花别样红。", "杨万里"},
++            {"此花此叶常相映，翠减红衰愁杀人。", "李商隐"},
++            {"荷叶罗裙一色裁，芙蓉向脸两边开。", "王昌龄"},
++            {"小荷才露尖尖角，早有蜻蜓立上头。", "杨万里"},
++            {"江南可采莲，莲叶何田田。", "汉乐府"},
++            {"水面清圆，一一风荷举。", "周邦彦"},
++        },
++        { // 海景
++            {"海上生明月，天涯共此时。", "张九龄"},
++            {"春江潮水连海平，海上明月共潮生。", "张若虚"},
++            {"长风破浪会有时，直挂云帆济沧海。", "李白"},
++            {"日月之行，若出其中；星汉灿烂，若出其里。", "曹操"},
++            {"海内存知己，天涯若比邻。", "王勃"},
++            {"百川东到海，何时复西归。", "汉乐府"},
++        },
++        { // 雪景
++            {"忽如一夜春风来，千树万树梨花开。", "岑参"},
++            {"孤舟蓑笠翁，独钓寒江雪。", "柳宗元"},
++            {"柴门闻犬吠，风雪夜归人。", "刘长卿"},
++            {"欲将轻骑逐，大雪满弓刀。", "卢纶"},
++            {"晚来天欲雪，能饮一杯无。", "白居易"},
++            {"遥知不是雪，为有暗香来。", "王安石"},
++        },
++        { // 山林
++            {"空山新雨后，天气晚来秋。", "王维"},
++            {"明月松间照，清泉石上流。", "王维"},
++            {"采菊东篱下，悠然见南山。", "陶渊明"},
++            {"远上寒山石径斜，白云生处有人家。", "杜牧"},
++            {"青山遮不住，毕竟东流去。", "辛弃疾"},
++            {"会当凌绝顶，一览众山小。", "杜甫"},
++        },
++        { // 沙漠
++            {"大漠孤烟直，长河落日圆。", "王维"},
++            {"黄沙百战穿金甲，不破楼兰终不还。", "王昌龄"},
++            {"羌笛何须怨杨柳，春风不度玉门关。", "王之涣"},
++            {"劝君更尽一杯酒，西出阳关无故人。", "王维"},
++            {"大漠风尘日色昏，红旗半卷出辕门。", "王昌龄"},
++            {"瀚海阑干百丈冰，愁云惨淡万里凝。", "岑参"},
++        },
++    };
++    // 自定义背景：通用意境
++    private static final String[][] CUSTOM_POEMS = {
++        {"山重水复疑无路，柳暗花明又一村。", "陆游"},
++        {"落霞与孤鹜齐飞，秋水共长天一色。", "王勃"},
++        {"明月几时有？把酒问青天。", "苏轼"},
++        {"行到水穷处，坐看云起时。", "王维"},
++        {"不畏浮云遮望眼，自缘身在最高层。", "王安石"},
++        {"欲穷千里目，更上一层楼。", "王之涣"},
+     };
+ 
+     private final Activity act;
+@@ -133,6 +177,17 @@ public final class BrowserHome {
+             return null;
+         }
+     }
++    private String[][] currentPoems() {
++        if (bgIndex == 0 && hasCustomBg) return CUSTOM_POEMS;
++        return POEM_GROUPS[bgIndex];
++    }
++    private void showPoem() {
++        if (poemText == null || poemAuthor == null) return;
++        String[][] poems = currentPoems();
++        if (poemIndex < 0 || poemIndex >= poems.length) poemIndex = 0;
++        poemText.setText(poems[poemIndex][0]);
++        poemAuthor.setText(poems[poemIndex][1]);
++    }
+     private void applyBackground() {
+         Bitmap bmp = loadBackground(bgIndex);
+         if (bmp != null) bgView.setImageBitmap(bmp);
+@@ -147,7 +202,9 @@ public final class BrowserHome {
+             }
+         }
+         try { act.getSharedPreferences("browser_home", Context.MODE_PRIVATE).edit().putInt("bg_index", bgIndex).apply(); } catch (Throwable ignored) {}
+-        android.util.Log.i("BrowserHome", "home-bg-swipe-fix1 bg=" + BG_NAMES[bgIndex]);
++        poemIndex = 0;
++        showPoem();
++        android.util.Log.i("BrowserHome", "home-bg-poem-fix1 bg=" + (bgIndex == 0 && hasCustomBg ? "自定义" : BG_NAMES[bgIndex]) + " poem=" + currentPoems()[0][0]);
+     }
+     private void switchBackground(int delta) {
+         bgIndex = (bgIndex + delta + BG_FILES.length) % BG_FILES.length;
+@@ -289,17 +346,16 @@ public final class BrowserHome {
+         LinearLayout poemCard = new LinearLayout(act);
+         poemCard.setOrientation(LinearLayout.VERTICAL);
+         poemCard.setPadding(dp(4), dp(10), dp(4), dp(6));
+-        poemText = text(POEMS[0][0], 17, Color.WHITE, false);
+-        poemAuthor = text(POEMS[0][1], 13, 0xCCFFFFFF, false);
++        poemText = text(POEM_GROUPS[bgIndex][0][0], 17, Color.WHITE, false);
++        poemAuthor = text(POEM_GROUPS[bgIndex][0][1], 13, 0xCCFFFFFF, false);
+         poemAuthor.setGravity(Gravity.RIGHT);
+         poemAuthor.setPadding(0, dp(10), 0, 0);
+         poemCard.addView(poemText);
+         poemCard.addView(poemAuthor);
+         poemCard.setOnClickListener(new View.OnClickListener() {
+             @Override public void onClick(View v) {
+-                poemIndex = (poemIndex + 1) % POEMS.length;
+-                poemText.setText(POEMS[poemIndex][0]);
+-                poemAuthor.setText(POEMS[poemIndex][1]);
++                poemIndex = (poemIndex + 1) % currentPoems().length;
++                showPoem();
+             }
+         });
+         col.addView(poemCard);

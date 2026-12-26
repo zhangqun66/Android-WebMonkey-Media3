@@ -3804,8 +3804,19 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         final String castSiteKey = siteKey;
         final String castFlag = flag;
         final android.content.Context appCtx = getApplicationContext();
+        final String castPic = posterUrl;
+        final String castContent = vodContent;
+        final int castCur = epIndex;
         DlnaCast.Series series = castEps.size() > 1 ? new DlnaCast.Series() {
             @Override public java.util.List<String[]> episodes() { return castEps; }
+            @Override public String pic() { return castPic == null ? "" : castPic; }
+            @Override public String content() {
+                return castContent == null ? "" : SpiderHelper.stripHtml(castContent);
+            }
+            @Override public String flagName() {
+                return castFlag == null || castFlag.length() == 0 ? "lzweb" : castFlag;
+            }
+            @Override public int currentIndex() { return castCur; }
             @Override public String resolve(String epUrl) {
                 try {
                     SiteApi api = SpiderHelper.getApi(appCtx);

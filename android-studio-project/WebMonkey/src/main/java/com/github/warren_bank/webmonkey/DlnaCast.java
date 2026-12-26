@@ -71,6 +71,11 @@ public final class DlnaCast {
     public interface Series {
         java.util.List<String[]> episodes();
         String resolve(String epUrl);
+        // dlna-cast-detail-fix1: detail page fields for the box
+        default String pic() { return ""; }
+        default String content() { return ""; }
+        default String flagName() { return "lzweb"; }
+        default int currentIndex() { return 0; }
     }
 
     public static final class Device {
@@ -1226,7 +1231,41 @@ public final class DlnaCast {
             java.util.List<String[]> eps = series.episodes();
             String ip = lanIp();
             int port = seriesServer != null ? seriesServer.getLocalPort() : 0;
-            if (path.startsWith("/cast-list")) {
+            if (path.startsWith("/cast-config")) {
+                // dlna-cast-detail-fix1: box loads this config, its
+                // only site is our phone CMS api; detail page on the
+                // box then renders poster/intro/flag/episodes.
+                String cfg = "{\"sites\":[{\"key\":\"lzwcast\",\"name\":\"lzweb投送\","
+                        + "\"type\":1,\"api\":\"http://" + ip + ":" + port + "/cms\","
+                        + "\"searchable\":0,\"quickSearch\":0,\"filterable\":0}],"
+                        + "\"parses\":[],\"lives\":[]}";
+                SpiderLog.log("dlna-cast-detail-fix1 serve config");
+                writeHttp(out, 200, "application/json; charset=utf-8", cfg);
+            } else if (path.startsWith("/cms")) {
+                StringBuilder play = new StringBuilder();
+                for (int i = 0; i < eps.size(); i++) {
+                    String name = eps.get(i)[0] == null || eps.get(i)[0].length() == 0
+                            ? ("第" + (i + 1) + "集") : eps.get(i)[0];
+                    name = name.replace("$", " ").replace("#", " ");
+                    if (i > 0) play.append("#");
+                    play.append(name).append("$http://").append(ip).append(":")
+                            .append(port).append("/cast-ep/").append(i).append(".m3u8");
+                }
+                String flag = series.flagName() == null || series.flagName().length() == 0
+                        ? "lzweb" : series.flagName().replace("$", " ").replace("#", " ");
+                String vod = "{\"vod_id\":1,\"vod_name\":" + jsonStr(seriesTitle)
+                        + ",\"vod_pic\":" + jsonStr(series.pic())
+                        + ",\"vod_content\":" + jsonStr(series.content())
+                        + ",\"vod_remarks\":" + jsonStr("共" + eps.size() + "集")
+                        + ",\"vod_play_from\":" + jsonStr(flag)
+                        + ",\"vod_play_url\":" + jsonStr(play.toString()) + "}";
+                String body = "{\"code\":1,\"msg\":\"数据列表\",\"page\":1,"
+                        + "\"pagecount\":1,\"limit\":20,\"total\":1,\"list\":["
+                        + vod + "]}";
+                SpiderLog.log("dlna-cast-detail-fix1 serve cms detail eps="
+                        + eps.size() + " path=" + path);
+                writeHttp(out, 200, "application/json; charset=utf-8", body);
+            } else if (path.startsWith("/cast-list")) {
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < eps.size(); i++) {
                     String name = eps.get(i)[0] == null ? ("第" + (i + 1) + "集") : eps.get(i)[0];
@@ -1270,6 +1309,21 @@ public final class DlnaCast {
         }
     }
 
+    private static String jsonStr(String v) {
+        if (v == null) return "\"\"";
+        StringBuilder sb = new StringBuilder("\"");
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c == '"' || c == '\\') sb.append('\\').append(c);
+            else if (c == '\n') sb.append("\\n");
+            else if (c == '\r') sb.append("\\r");
+            else if (c == '\t') sb.append("\\t");
+            else if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+            else sb.append(c);
+        }
+        return sb.append('"').toString();
+    }
+
     private static void writeHttp(OutputStream out, int code, String type, String body)
             throws Exception {
         byte[] b = body.getBytes("UTF-8");
@@ -1294,9 +1348,45 @@ public final class DlnaCast {
                     seriesTitle = title == null ? "" : title;
                     int port = ensureSeriesServer();
                     String ip = lanIp();
-                    String listUrl = "http://" + ip + ":" + port + "/cast-list.txt";
-                    String body = "do=push&url="
-                            + java.net.URLEncoder.encode(listUrl, "UTF-8");
+                    // dlna-cast-detail-fix1: FongMi native cast.
+                    // Box loads our config, opens history detail
+                    // page (poster/intro/flag/episodes), not a
+                    // txt playlist in the player.
+                    String configUrl = "http://" + ip + ":" + port + "/cast-config.json";
+                    String deviceJson = "{}";
+                    try {
+                        HttpURLConnection dc = (HttpURLConnection) new URL(
+                                "http://" + device.host + ":9978/device").openConnection();
+                        dc.setConnectTimeout(3000);
+                        dc.setReadTimeout(3000);
+                        java.io.BufferedReader dr = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(dc.getInputStream(), "UTF-8"));
+                        StringBuilder db = new StringBuilder();
+                        String dl;
+                        while ((dl = dr.readLine()) != null) db.append(dl);
+                        deviceJson = db.toString();
+                        dc.disconnect();
+                    } catch (Throwable ignored) {}
+                    int cur = Math.max(0, Math.min(series.currentIndex(),
+                            series.episodes().size() - 1));
+                    String curName = series.episodes().get(cur)[0];
+                    String flag = series.flagName() == null || series.flagName().length() == 0
+                            ? "lzweb" : series.flagName();
+                    String configJson = "{\"type\":0,\"url\":" + jsonStr(configUrl)
+                            + ",\"name\":\"lzweb投送\"}";
+                    String historyJson = "{\"key\":\"lzwcast@@@1@@@0\""
+                            + ",\"vodName\":" + jsonStr(seriesTitle)
+                            + ",\"vodPic\":" + jsonStr(series.pic())
+                            + ",\"vodFlag\":" + jsonStr(flag)
+                            + ",\"vodRemarks\":" + jsonStr(curName == null ? "" : curName)
+                            + ",\"episodeUrl\":" + jsonStr("http://" + ip + ":" + port
+                                    + "/cast-ep/" + cur + ".m3u8")
+                            + ",\"position\":0}";
+                    String body = "do=cast&config="
+                            + java.net.URLEncoder.encode(configJson, "UTF-8")
+                            + "&device=" + java.net.URLEncoder.encode(deviceJson, "UTF-8")
+                            + "&history=" + java.net.URLEncoder.encode(historyJson, "UTF-8");
+                    String listUrl = configUrl;
                     HttpURLConnection c = (HttpURLConnection) new URL(
                             "http://" + device.host + ":9978/action").openConnection();
                     c.setConnectTimeout(3000);
@@ -1317,7 +1407,7 @@ public final class DlnaCast {
                     detail = String.valueOf(e);
                 }
                 final boolean success = ok;
-                SpiderLog.log("dlna-push-series-fix1 pushSeries device=["
+                SpiderLog.log("dlna-cast-detail-fix1 pushSeries device=["
                         + device.name + "] ok=" + success + " " + detail);
                 act.runOnUiThread(new Runnable() {
                     @Override public void run() {

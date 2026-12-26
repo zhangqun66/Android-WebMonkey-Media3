@@ -13,7 +13,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -148,20 +147,18 @@ public final class BrowserHome {
         dim.setBackgroundColor(0x26000000);
         root.addView(dim, new FrameLayout.LayoutParams(-1, -1));
 
-        ScrollView scroll = new ScrollView(act);
-        scroll.setFillViewport(true);
+        // home-fit-fix1: 不滑动，一屏放完；顶部不留空格行
         LinearLayout col = new LinearLayout(act);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(22), dp(28), dp(22), dp(110)); // notop-home-fix2 顶部不空行
-        scroll.addView(col, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        col.setPadding(dp(22), dp(10), dp(22), dp(96));
+        root.addView(col, new FrameLayout.LayoutParams(-1, -1));
 
         TextView brand = text("lzweb", 34, Color.WHITE, true);
         brand.setGravity(Gravity.CENTER);
         col.addView(brand);
         TextView sub = text("浏览 · 影视 · 阅读", 13, 0xE6FFFFFF, false);
         sub.setGravity(Gravity.CENTER);
-        sub.setPadding(0, dp(4), 0, dp(26));
+        sub.setPadding(0, dp(2), 0, dp(16));
         col.addView(sub);
 
         // 搜索框
@@ -197,7 +194,7 @@ public final class BrowserHome {
         // 图标行
         LinearLayout icons = new LinearLayout(act);
         icons.setOrientation(LinearLayout.HORIZONTAL);
-        icons.setPadding(0, dp(26), 0, dp(22));
+        icons.setPadding(0, dp(16), 0, dp(12));
         String[] labels = {"影视", "阅读", "书签", "历史", "设置"};
         String[] subs = {"", "", "浏览器", "浏览器", ""}; // home-group-fix1 标明归属
         String[] glyphs = {"▶", "▤", "★", "◷", "⚙"};
@@ -258,7 +255,7 @@ public final class BrowserHome {
         // 统计卡 + 小图
         LinearLayout statsRow = new LinearLayout(act);
         statsRow.setOrientation(LinearLayout.HORIZONTAL);
-        statsRow.setPadding(0, dp(16), 0, 0);
+        statsRow.setPadding(0, dp(8), 0, 0);
         LinearLayout stats = new LinearLayout(act);
         stats.setOrientation(LinearLayout.VERTICAL);
         // 统计只要文字不要方框（notop-home-fix2）
@@ -273,18 +270,11 @@ public final class BrowserHome {
         });
         stats.addView(statPlay);
         stats.addView(statVpm);
+        // home-fit-fix1: 书签/历史图标行已有，第三行重复去掉
         stats.addView(groupTitle("浏览器"));
-        statBookmark = statLine("收藏书签：0", new View.OnClickListener() {
-            @Override public void onClick(View v) { cb.onBookmarks(); }
-        });
-        statHistory = statLine("浏览历史：0", new View.OnClickListener() {
-            @Override public void onClick(View v) { cb.onHistory(); }
-        });
         statWebPlugin = statLine("网页插件：0", new View.OnClickListener() {
             @Override public void onClick(View v) { cb.onWebPlugins(); }
         });
-        stats.addView(statBookmark);
-        stats.addView(statHistory);
         stats.addView(statWebPlugin);
         statsRow.addView(stats, new LinearLayout.LayoutParams(-1, -2));
 

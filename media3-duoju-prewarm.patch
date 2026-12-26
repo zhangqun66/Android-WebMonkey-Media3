@@ -1,0 +1,100 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDuoju.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDuoju.java
+index 73ae0e4..261365c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDuoju.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDuoju.java
+@@ -41,6 +41,27 @@ public class SpiderDuoju extends Spider {
+     private volatile boolean backendReady = false;
+     private static final Map<String, JSONObject> DY_CACHE =
+             new ConcurrentHashMap<String, JSONObject>();
++    // 红果当前剧集表（详情时存），playerContent 据此预热下一集。
++    private static final java.util.List<String> HG_EPS =
++            java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
++
++    private void prewarmHg(final String ep, final String def, final String why) {
++        new Thread(new Runnable() {
++            @Override public void run() {
++                long t0 = System.currentTimeMillis();
++                try {
++                    get("/api/hongguo/prewarm?episode=" + enc(ep)
++                            + "&definition=" + enc(def), 15000);
++                    SpiderLog.log("duoju-native prewarm why=" + why + " ep=" + ep
++                            + " def=" + def + " ms="
++                            + (System.currentTimeMillis() - t0));
++                } catch (Exception e) {
++                    SpiderLog.log("duoju-native prewarm fail why=" + why
++                            + " ep=" + ep + " err=" + e);
++                }
++            }
++        }).start();
++    }
+ 
+     @Override
+     public void init(Context context, String extend) {
+@@ -488,6 +509,20 @@ public class SpiderDuoju extends Spider {
+             }
+             vod.put("vod_play_from", froms.toString());
+             vod.put("vod_play_url", urls.toString());
++            // 详情打开即预热前3集（默认720p），点播/滑下一集直接起播，
++            // 照原网页提前预热的时机。
++            synchronized (HG_EPS) {
++                HG_EPS.clear();
++                if (arr != null) for (int i = 0; i < arr.length(); i++) {
++                    JSONObject e = arr.optJSONObject(i);
++                    if (e != null && e.optString("id").length() > 0) {
++                        HG_EPS.add(e.optString("id"));
++                    }
++                }
++                for (int i = 0; i < Math.min(3, HG_EPS.size()); i++) {
++                    prewarmHg(HG_EPS.get(i), "720p", "detail");
++                }
++            }
+         } else if (raw.startsWith("th:")) {
+             String rest = raw.substring(3);
+             int sep = rest.indexOf(':');
+@@ -602,7 +637,7 @@ public class SpiderDuoju extends Spider {
+                     .put("vod_director", firstStr(d, "producer", "director"))
+                     .put("type_name", firstStr(d, "category", "type"));
+             JSONArray arr = d.optJSONArray("episodes");
+-            String[] defs = {"1080p", "720p", "540p", "480p", "360p"};
++            String[] defs = {"720p", "1080p", "540p", "480p", "360p"};
+             StringBuilder froms = new StringBuilder();
+             StringBuilder urls = new StringBuilder();
+             for (String def : defs) {
+@@ -714,13 +749,16 @@ public class SpiderDuoju extends Spider {
+             String def = p.length > 2 && p[2].length() > 0 ? p[2] : "720p";
+             url = BASE + "/api/hongguo/stream?episode=" + enc(ep)
+                     + "&definition=" + enc(def) + "&f=.mp4";
+-            final String prewarm = "/api/hongguo/prewarm?episode=" + enc(ep)
+-                    + "&definition=" + enc(def);
+-            new Thread(new Runnable() {
+-                @Override public void run() {
+-                    try { get(prewarm, 10000); } catch (Exception ignored) {}
++            // 起播即预热本集+下2集（原网页提前量），切集时后端已解析缓存。
++            prewarmHg(ep, def, "play-current");
++            synchronized (HG_EPS) {
++                int idx = HG_EPS.indexOf(ep);
++                if (idx >= 0) {
++                    for (int i = idx + 1; i < Math.min(idx + 3, HG_EPS.size()); i++) {
++                        prewarmHg(HG_EPS.get(i), def, "play-next");
++                    }
+                 }
+-            }).start();
++            }
+         }
+         return new JSONObject().put("parse", 0).put("playUrl", "")
+                 .put("url", url).put("header", new JSONObject()).toString();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 4974791..70a5956 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -1580,7 +1580,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                                     prefetchNextEpisode();
+                                     updateHeadWindow();
+                                 }
+-                            }, 25000);
++                            }, "wm_duoju".equals(siteKey) ? 0 : 25000);
++                            // 多聚本地后端无签名地址烧毁问题，短剧集短，
++                            // 预取不延迟，起播即取下一集（原网页同款提前量）。
+                         }
+                     });
+                 } catch (final Throwable e) {

@@ -1580,7 +1580,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                                     prefetchNextEpisode();
                                     updateHeadWindow();
                                 }
-                            }, 25000);
+                            }, "wm_duoju".equals(siteKey) ? 0 : 25000);
+                            // 多聚本地后端无签名地址烧毁问题，短剧集短，
+                            // 预取不延迟，起播即取下一集（原网页同款提前量）。
                         }
                     });
                 } catch (final Throwable e) {

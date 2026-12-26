@@ -124,6 +124,20 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   private FrameLayout browserContainer;
   private boolean browserWrapperShown;
 
+  // browser-home-fix1: 主页覆盖层（荷塘背景），当前页空白/主页时盖在
+  // 网页上，导航到真实网址自动隐藏。homeForced 是底栏主页按钮强制
+  // 显示（不改当前页地址，搜索/点功能后清掉）。
+  private View browserHomeView;
+  private BrowserHome browserHome;
+  private boolean homeForced;
+  private final Handler homeCheckHandler = new Handler(Looper.getMainLooper());
+  private final Runnable homeCheckRunnable = new Runnable() {
+    @Override public void run() {
+      updateBrowserHomeVisibility();
+      homeCheckHandler.postDelayed(this, 600);
+    }
+  };
+
   // WmScriptJsCode 静态资源只初始化一次（每标签接线都会走到这里）。
   private boolean scriptJsCodeStaticInitDone;
 
@@ -1430,6 +1444,122 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 工具栏按当前主题着色，跟标签栏一个色系，不突兀。
     ScriptBrowser sb = scriptBrowserForView(view);
     if (sb != null) applyBrowserToolbarTheme(sb, SpiderTheme.load(this));
+    ensureBrowserHome();
+    updateBrowserHomeVisibility();
+  }
+
+  // browser-home-fix1: 建主页覆盖层并挂到容器最上层（只建一次）。
+  private void ensureBrowserHome() {
+    if (browserContainer == null) return;
+    if (browserHomeView == null) {
+      BrowserHome[] holder = new BrowserHome[1];
+      browserHomeView = BrowserHome.build(this, browserHomeCallbacks(), holder);
+      browserHome = holder[0];
+      browserHomeView.setVisibility(View.GONE);
+    }
+    if (browserHomeView.getParent() != browserContainer) {
+      if (browserHomeView.getParent() != null)
+        ((ViewGroup) browserHomeView.getParent()).removeView(browserHomeView);
+      browserContainer.addView(browserHomeView, new FrameLayout.LayoutParams(
+              FrameLayout.LayoutParams.MATCH_PARENT,
+              FrameLayout.LayoutParams.MATCH_PARENT));
+    } else {
+      browserHomeView.bringToFront();
+    }
+    homeCheckHandler.removeCallbacks(homeCheckRunnable);
+    homeCheckHandler.postDelayed(homeCheckRunnable, 600);
+  }
+
+  private void updateBrowserHomeVisibility() {
+    if (browserHomeView == null) return;
+    boolean show = homeForced;
+    if (!show) {
+      BrowserTab tab = currentTab();
+      String url = null;
+      try { if (tab != null) url = tab.webView.getUrl(); } catch (Throwable ignored) {}
+      show = url == null || url.length() == 0
+              || "about:blank".equals(url)
+              || url.equals(SettingsUtils.getHomePage(this));
+    }
+    int vis = show ? View.VISIBLE : View.GONE;
+    if (browserHomeView.getVisibility() != vis) {
+      browserHomeView.setVisibility(vis);
+      SpiderLog.log("browser-home-fix1 visible=" + show);
+    }
+    if (show && browserHome != null) browserHome.refresh();
+  }
+
+  private BrowserHome.Callbacks browserHomeCallbacks() {
+    return new BrowserHome.Callbacks() {
+      @Override public void onSpider() {
+        homeForced = false;
+        MainTabs.switchTab(BrowserActivity_Base.this, MainTabs.TAB_SPIDER);
+      }
+      @Override public void onReading() {
+        homeForced = false;
+        MainTabs.switchTab(BrowserActivity_Base.this, MainTabs.TAB_READING);
+      }
+      @Override public void onBookmarks() {
+        startActivity(new Intent(BrowserActivity_Base.this, BrowserBookmarkActivity.class));
+      }
+      @Override public void onHistory() {
+        startActivity(new Intent(BrowserActivity_Base.this, BrowserHistoryActivity.class));
+      }
+      @Override public void onSettings() {
+        startActivity(new Intent(BrowserActivity_Base.this, SettingsActivity.class));
+      }
+      @Override public void onSearch(String input) {
+        BrowserTab tab = currentTab();
+        if (tab == null) return;
+        homeForced = false;
+        openAddressInput(tab, input);
+        if (browserHomeView != null) browserHomeView.setVisibility(View.GONE);
+      }
+      @Override public void onScan() {
+        Toast.makeText(BrowserActivity_Base.this,
+                "扫码还没接入，先用搜索框粘贴网址", Toast.LENGTH_SHORT).show();
+      }
+      @Override public void onPlayHistory() {
+        startActivity(new Intent(BrowserActivity_Base.this,
+                com.github.warren_bank.webmonkey.spider.PlayHistoryActivity.class));
+      }
+      @Override public void onPlugins() {
+        BrowserPlugins.show(BrowserActivity_Base.this);
+      }
+      @Override public void onHome() {
+        homeForced = true;
+        updateBrowserHomeVisibility();
+      }
+      @Override public void onTabs() { showTabList(); }
+      @Override public void onMenu(View anchor) { showBrowserMenu(anchor); }
+      @Override public int bookmarkCount() {
+        try { return BrowserBookmarks.load(BrowserActivity_Base.this).size(); }
+        catch (Throwable e) { return 0; }
+      }
+      @Override public int playHistoryCount() {
+        try {
+          return com.github.warren_bank.webmonkey.spider.PlayHistory
+                  .list(BrowserActivity_Base.this).size();
+        } catch (Throwable e) { return 0; }
+      }
+      @Override public int pluginCount() {
+        int n = 0;
+        try {
+          java.io.File dl = Environment.getExternalStoragePublicDirectory(
+                  Environment.DIRECTORY_DOWNLOADS);
+          java.io.File[] dirs = new java.io.File[]{
+                  new java.io.File(dl, "lz/plugins"), dl};
+          for (java.io.File d : dirs) {
+            java.io.File[] fs = d.listFiles();
+            if (fs == null) continue;
+            for (java.io.File f : fs)
+              if (f.getName().toLowerCase(Locale.US).endsWith(".vpm")) n++;
+          }
+        } catch (Throwable ignored) {}
+        return n;
+      }
+      @Override public int tabCount() { return Math.max(1, tabs.size()); }
+    };
   }
 
   /** 浏览器视图对应的 ScriptBrowser（主题着色用）。 */

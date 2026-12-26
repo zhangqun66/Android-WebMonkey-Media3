@@ -1,0 +1,349 @@
+package com.github.warren_bank.webmonkey;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Environment;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.InputStream;
+
+/**
+ * browser-home-fix1: 浏览器主页（荷塘背景 + 毛玻璃质感卡片（半透明深绿+细描边））。
+ * 图标行影视/阅读/书签/历史/设置直接在外面；诗句卡点刷新；
+ * 统计卡播放历史/收藏书签/插件；底栏悬浮胶囊。
+ * 背景内置荷塘图，Download/lz/bg.jpg 优先。
+ */
+public final class BrowserHome {
+
+    public interface Callbacks {
+        void onSpider();
+        void onReading();
+        void onBookmarks();
+        void onHistory();
+        void onSettings();
+        void onSearch(String input);
+        void onScan();
+        void onPlayHistory();
+        void onPlugins();
+        void onHome();
+        void onTabs();
+        void onMenu(View anchor);
+        int bookmarkCount();
+        int playHistoryCount();
+        int pluginCount();
+        int tabCount();
+    }
+
+    private static final String[][] POEMS = {
+        {"接天莲叶无穷碧，映日荷花别样红。", "杨万里"},
+        {"此花此叶常相映，翠减红衰愁杀人。", "李商隐"},
+        {"荷叶罗裙一色裁，芙蓉向脸两边开。", "王昌龄"},
+        {"小荷才露尖尖角，早有蜻蜓立上头。", "杨万里"},
+        {"江南可采莲，莲叶何田田。", "汉乐府"},
+        {"水面清圆，一一风荷举。", "周邦彦"},
+    };
+
+    private final Activity act;
+    private final Callbacks cb;
+    private int poemIndex;
+    private TextView poemText;
+    private TextView poemAuthor;
+    private TextView statPlay;
+    private TextView statBookmark;
+    private TextView statPlugin;
+    private TextView tabCountView;
+
+    private BrowserHome(Activity act, Callbacks cb) {
+        this.act = act;
+        this.cb = cb;
+    }
+
+    private int dp(int v) {
+        return (int) (v * act.getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private GradientDrawable glass(int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(0x590B2E22);
+        g.setCornerRadius(dp(radiusDp));
+        g.setStroke(Math.max(1, dp(1) / 2), 0x66FFFFFF);
+        return g;
+    }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(act);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.getPaint().setFakeBoldText(bold);
+        t.setShadowLayer(dp(2), 0, dp(1), 0x99000000);
+        return t;
+    }
+
+    private Bitmap loadBackground() {
+        try {
+            File custom = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "lz/bg.jpg");
+            if (custom.isFile()) {
+                Bitmap b = BitmapFactory.decodeFile(custom.getAbsolutePath());
+                if (b != null) return b;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            InputStream in = act.getAssets().open("browser-home-lotus.jpg");
+            Bitmap b = BitmapFactory.decodeStream(in);
+            in.close();
+            return b;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public static View build(Activity act, Callbacks cb, BrowserHome[] holder) {
+        BrowserHome home = new BrowserHome(act, cb);
+        if (holder != null && holder.length > 0) holder[0] = home;
+        return home.buildView();
+    }
+
+    public void refresh() {
+        try {
+            if (statPlay != null) statPlay.setText("播放历史：" + cb.playHistoryCount());
+            if (statBookmark != null) statBookmark.setText("收藏书签：" + cb.bookmarkCount());
+            if (statPlugin != null) statPlugin.setText("网页插件：" + cb.pluginCount());
+            if (tabCountView != null) tabCountView.setText(String.valueOf(cb.tabCount()));
+        } catch (Throwable ignored) {}
+    }
+
+    private View buildView() {
+        FrameLayout root = new FrameLayout(act);
+        root.setTag("browser-home-fix1");
+
+        ImageView bg = new ImageView(act);
+        bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Bitmap bmp = loadBackground();
+        if (bmp != null) bg.setImageBitmap(bmp);
+        else bg.setBackgroundColor(0xFF14382E);
+        root.addView(bg, new FrameLayout.LayoutParams(-1, -1));
+
+        View dim = new View(act);
+        dim.setBackgroundColor(0x26000000);
+        root.addView(dim, new FrameLayout.LayoutParams(-1, -1));
+
+        ScrollView scroll = new ScrollView(act);
+        scroll.setFillViewport(true);
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(22), dp(56), dp(22), dp(110));
+        scroll.addView(col, new ScrollView.LayoutParams(-1, -2));
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+
+        TextView brand = text("lzweb", 34, Color.WHITE, true);
+        brand.setGravity(Gravity.CENTER);
+        col.addView(brand);
+        TextView sub = text("浏览 · 影视 · 阅读", 13, 0xE6FFFFFF, false);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, dp(4), 0, dp(26));
+        col.addView(sub);
+
+        // 搜索框
+        LinearLayout searchRow = new LinearLayout(act);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setBackground(glass(28));
+        searchRow.setPadding(dp(18), dp(4), dp(10), dp(4));
+        final EditText input = new EditText(act);
+        input.setHint("搜索或输入网址");
+        input.setHintTextColor(0xB3FFFFFF);
+        input.setTextColor(Color.WHITE);
+        input.setTextSize(16);
+        input.setSingleLine(true);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setImeOptions(EditorInfo.IME_ACTION_GO);
+        input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent e) {
+                cb.onSearch(v.getText().toString());
+                return true;
+            }
+        });
+        searchRow.addView(input, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        TextView scan = text("⌗", 24, Color.WHITE, false);
+        scan.setGravity(Gravity.CENTER);
+        scan.setPadding(dp(10), dp(6), dp(10), dp(6));
+        scan.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onScan(); }
+        });
+        searchRow.addView(scan);
+        col.addView(searchRow);
+
+        // 图标行
+        LinearLayout icons = new LinearLayout(act);
+        icons.setOrientation(LinearLayout.HORIZONTAL);
+        icons.setPadding(0, dp(26), 0, dp(22));
+        String[] labels = {"影视", "阅读", "书签", "历史", "设置"};
+        String[] glyphs = {"▶", "▤", "★", "◷", "⚙"};
+        int[] colors = {0xFF2FBF9B, 0xFF4A90D9, 0xFFF2B544, 0xFF9B7EDE, 0xFFF2789F};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            LinearLayout cell = new LinearLayout(act);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            TextView circle = text(glyphs[i], 22, Color.WHITE, true);
+            circle.setGravity(Gravity.CENTER);
+            GradientDrawable cd = new GradientDrawable();
+            cd.setShape(GradientDrawable.OVAL);
+            cd.setColor(colors[i]);
+            circle.setBackground(cd);
+            cell.addView(circle, new LinearLayout.LayoutParams(dp(54), dp(54)));
+            TextView label = text(labels[i], 13, Color.WHITE, false);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(0, dp(6), 0, 0);
+            cell.addView(label);
+            cell.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (idx == 0) cb.onSpider();
+                    else if (idx == 1) cb.onReading();
+                    else if (idx == 2) cb.onBookmarks();
+                    else if (idx == 3) cb.onHistory();
+                    else cb.onSettings();
+                }
+            });
+            icons.addView(cell, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        col.addView(icons);
+
+        // 诗句卡
+        LinearLayout poemCard = new LinearLayout(act);
+        poemCard.setOrientation(LinearLayout.VERTICAL);
+        poemCard.setBackground(glass(20));
+        poemCard.setPadding(dp(18), dp(16), dp(18), dp(14));
+        poemText = text(POEMS[0][0], 17, Color.WHITE, false);
+        poemAuthor = text(POEMS[0][1], 13, 0xCCFFFFFF, false);
+        poemAuthor.setGravity(Gravity.RIGHT);
+        poemAuthor.setPadding(0, dp(10), 0, 0);
+        poemCard.addView(poemText);
+        poemCard.addView(poemAuthor);
+        poemCard.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                poemIndex = (poemIndex + 1) % POEMS.length;
+                poemText.setText(POEMS[poemIndex][0]);
+                poemAuthor.setText(POEMS[poemIndex][1]);
+            }
+        });
+        col.addView(poemCard);
+
+        // 统计卡 + 小图
+        LinearLayout statsRow = new LinearLayout(act);
+        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        statsRow.setPadding(0, dp(16), 0, 0);
+        LinearLayout stats = new LinearLayout(act);
+        stats.setOrientation(LinearLayout.VERTICAL);
+        stats.setBackground(glass(20));
+        stats.setPadding(dp(18), dp(8), dp(14), dp(8));
+        statPlay = statLine("播放历史：0", new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onPlayHistory(); }
+        });
+        statBookmark = statLine("收藏书签：0", new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onBookmarks(); }
+        });
+        statPlugin = statLine("网页插件：0", new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onPlugins(); }
+        });
+        stats.addView(statPlay);
+        stats.addView(statBookmark);
+        stats.addView(statPlugin);
+        statsRow.addView(stats, new LinearLayout.LayoutParams(0, -2, 1.35f));
+
+        ImageView thumb = new ImageView(act);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (bmp != null) thumb.setImageBitmap(bmp);
+        GradientDrawable thumbClip = new GradientDrawable();
+        thumbClip.setCornerRadius(dp(20));
+        thumb.setBackground(thumbClip);
+        thumb.setClipToOutline(true);
+        LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(0, -1, 1f);
+        thumbLp.leftMargin = dp(14);
+        statsRow.addView(thumb, thumbLp);
+        col.addView(statsRow);
+
+        // 底栏悬浮胶囊
+        LinearLayout dock = new LinearLayout(act);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setGravity(Gravity.CENTER_VERTICAL);
+        dock.setBackground(glass(32));
+        dock.setPadding(dp(14), dp(8), dp(14), dp(8));
+        dock.setElevation(dp(6));
+        TextView homeBtn = dockText("⌂", 22, 0xFF7CF2C8);
+        homeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onHome(); }
+        });
+        dock.addView(homeBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView windowsBtn = dockText("▦", 20, Color.WHITE);
+        windowsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onTabs(); }
+        });
+        dock.addView(windowsBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView pill = text("主页", 15, 0xFF0B2E22, true);
+        pill.setGravity(Gravity.CENTER);
+        GradientDrawable pillBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF9FF5D2, 0xFF5ED6A5});
+        pillBg.setCornerRadius(dp(22));
+        pill.setBackground(pillBg);
+        pill.setPadding(dp(22), dp(9), dp(22), dp(9));
+        dock.addView(pill);
+        tabCountView = dockText("1", 15, Color.WHITE);
+        GradientDrawable countBg = new GradientDrawable();
+        countBg.setCornerRadius(dp(7));
+        countBg.setStroke(Math.max(1, dp(1)), Color.WHITE);
+        tabCountView.setBackground(countBg);
+        tabCountView.setPadding(dp(7), dp(2), dp(7), dp(2));
+        tabCountView.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onTabs(); }
+        });
+        LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(-2, -2);
+        countLp.leftMargin = dp(14);
+        countLp.rightMargin = dp(6);
+        dock.addView(tabCountView, countLp);
+        final TextView menuBtn = dockText("⠿", 22, Color.WHITE);
+        menuBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cb.onMenu(v); }
+        });
+        dock.addView(menuBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(-1, -2);
+        dockLp.gravity = Gravity.BOTTOM;
+        dockLp.leftMargin = dp(18);
+        dockLp.rightMargin = dp(18);
+        dockLp.bottomMargin = dp(18);
+        root.addView(dock, dockLp);
+
+        refresh();
+        return root;
+    }
+
+    private TextView statLine(String s, View.OnClickListener click) {
+        TextView t = text(s + "   ›", 15, Color.WHITE, false);
+        t.setPadding(0, dp(11), 0, dp(11));
+        t.setOnClickListener(click);
+        return t;
+    }
+
+    private TextView dockText(String s, int sp, int color) {
+        TextView t = text(s, sp, color, false);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(6), dp(6), dp(6), dp(6));
+        return t;
+    }
+
+}

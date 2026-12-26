@@ -1922,16 +1922,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_print) {
       printCurrentPage();
       return true;
-    } else if (item.getItemId() == R.id.menu_reader) {
-      openReaderMode();
-      return true;
-    } else if (item.getItemId() == R.id.menu_translate_selection) {
-      BrowserTab current = currentTab();
-      if (current != null) {
-        BrowserTranslate.translateSelection(this, current.webView,
-                current.incognito, openAiSettings());
-      }
-      return true;
     } else if (item.getItemId() == R.id.menu_translate_page) {
       translateWholePage();
       return true;

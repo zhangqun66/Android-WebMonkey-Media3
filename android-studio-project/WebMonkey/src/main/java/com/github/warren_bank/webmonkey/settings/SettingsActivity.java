@@ -47,7 +47,7 @@ public class SettingsActivity extends Activity {
 
   @Override public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
-    SpiderLog.log("settings-dedupe-fix1 open");
+    SpiderLog.log("settings-cleanup-fix1 open");
     ScrollView scroll = new ScrollView(this);
     scroll.setBackgroundColor(0xFFF2F5F7);
     scroll.setFitsSystemWindows(true);
@@ -79,10 +79,6 @@ public class SettingsActivity extends Activity {
             "pref_direct_play_skip_tmdb", false, null);
     addList(media, "🎨", 0xFF7B61C9, "播放背景", "pref_player_bg", "0",
             R.array.pref_player_bg_names, R.array.pref_player_bg_values, null);
-    addSwitch(media, "📺", 0xFF3E7CB1, "Media3 播放器",
-            "网页视频用 Media3 接管播放", "pref_media3_enabled", true, null);
-    addSwitch(media, "⏵", 0xFFE08A2E, "接管自动播放视频",
-            "自动播放的视频也接管", "pref_media3_autoplay", false, null);
     addEdit(media, "📁", 0xFF5B8C5A, "文件播放目录",
             valueOr("pref_file_play_dir", "/storage/emulated/0/Movies"),
             "pref_file_play_dir", "/storage/emulated/0/Movies",
@@ -94,20 +90,9 @@ public class SettingsActivity extends Activity {
             "agnes-3.0-flash", false);
     content.addView(media);
 
-    LinearLayout reading = group("阅读", 0xFF3E7CB1);
-    addAction(reading, "📖", 0xFF3E7CB1, "阅读设置",
-            "书源、字体、朗读在阅读界面内设置", new Runnable() {
-              @Override public void run() {
-                try {
-                  startActivity(new Intent(SettingsActivity.this,
-                          com.github.warren_bank.webmonkey.reading
-                                  .ReadingHomeActivity.class));
-                } catch (Throwable ignored) {}
-              }
-            });
-    content.addView(reading);
-
     LinearLayout browser = group("浏览器", 0xFFE08A2E);
+    addSwitch(browser, "⏵", 0xFFE08A2E, "接管自动播放视频",
+            "嗅探到的视频用 Media3 接管播放", "pref_media3_autoplay", false, null);
     // settings-dedupe-fix1: 外面已有入口的删掉免重复——启动主页/
     // 自定义主页（主页就是荷塘主页）、广告拦截开关（底栏浏览器
     // 菜单有勾选开关）。外面没有的保留：UA、脚本时机、HTTPS、
@@ -186,7 +171,7 @@ public class SettingsActivity extends Activity {
     title.setTypeface(Typeface.DEFAULT_BOLD);
     head.addView(title);
     TextView sub = new TextView(this);
-    sub.setText("影视 · 阅读 · 浏览器 · 通用");
+    sub.setText("影视 · 浏览器 · 通用");
     sub.setTextColor(0xE6FFFFFF);
     sub.setTextSize(13);
     sub.setPadding(0, dp(4), 0, 0);

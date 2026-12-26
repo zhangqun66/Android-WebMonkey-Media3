@@ -6,7 +6,10 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Environment;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -68,6 +71,16 @@ public final class BrowserHome {
     private TextView statHistory;
     private TextView statWebPlugin;
     private TextView tabCountView;
+    // home-bg-swipe-fix1: 上下滑换背景
+    private static final String[] BG_FILES = {"browser-home-lotus.jpg","browser-home-sea.jpg","browser-home-snow.jpg","browser-home-forest.jpg","browser-home-desert.jpg"};
+    private static final String[] BG_NAMES = {"荷塘","海景","雪景","山林","沙漠"};
+    private static final int[] BG_DIM = {0x26000000,0x40000000,0x59000000,0x33000000,0x4D000000};
+    private ImageView bgView;
+    private View dimView;
+    private LinearLayout dotsView;
+    private TextView bgNameView;
+    private int bgIndex;
+    private boolean hasCustomBg;
 
     private BrowserHome(Activity act, Callbacks cb) {
         this.act = act;
@@ -96,22 +109,70 @@ public final class BrowserHome {
         return t;
     }
 
-    private Bitmap loadBackground() {
+    private File customBgFile() {
+        return new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), "lz/bg.jpg");
+    }
+    private Bitmap loadBackground(int idx) {
+        // 自定义 bg.jpg 优先，占第一张（荷塘位），上下滑仍可换内置图，滑回第一张是自定义图
+        if (idx == 0) {
+            try {
+                File custom = customBgFile();
+                if (custom.isFile()) {
+                    Bitmap b = BitmapFactory.decodeFile(custom.getAbsolutePath());
+                    if (b != null) { hasCustomBg = true; return b; }
+                }
+            } catch (Throwable ignored) {}
+        }
         try {
-            File custom = new File(Environment.getExternalStoragePublicDirectory(
-                    Environment.DIRECTORY_DOWNLOADS), "lz/bg.jpg");
-            if (custom.isFile()) {
-                Bitmap b = BitmapFactory.decodeFile(custom.getAbsolutePath());
-                if (b != null) return b;
-            }
-        } catch (Throwable ignored) {}
-        try {
-            InputStream in = act.getAssets().open("browser-home-lotus.jpg");
+            InputStream in = act.getAssets().open(BG_FILES[idx]);
             Bitmap b = BitmapFactory.decodeStream(in);
             in.close();
             return b;
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+    private void applyBackground() {
+        Bitmap bmp = loadBackground(bgIndex);
+        if (bmp != null) bgView.setImageBitmap(bmp);
+        else bgView.setBackgroundColor(0xFF14382E);
+        if (dimView != null) dimView.setBackgroundColor(BG_DIM[bgIndex]);
+        if (bgNameView != null) bgNameView.setText(bgIndex == 0 && hasCustomBg ? "自定义" : BG_NAMES[bgIndex]);
+        if (dotsView != null) {
+            for (int i = 0; i < dotsView.getChildCount(); i++) {
+                TextView d = (TextView) dotsView.getChildAt(i);
+                d.setTextColor(i == bgIndex ? 0xFF7CF2C8 : 0x66FFFFFF);
+                d.setTextSize(i == bgIndex ? 11 : 8);
+            }
+        }
+        try { act.getSharedPreferences("browser_home", Context.MODE_PRIVATE).edit().putInt("bg_index", bgIndex).apply(); } catch (Throwable ignored) {}
+        android.util.Log.i("BrowserHome", "home-bg-swipe-fix1 bg=" + BG_NAMES[bgIndex]);
+    }
+    private void switchBackground(int delta) {
+        bgIndex = (bgIndex + delta + BG_FILES.length) % BG_FILES.length;
+        applyBackground();
+    }
+    // 上下滑拦截：竖直滑动超过阈值才拦截，不影响点击和搜索框
+    private class SwipeRoot extends FrameLayout {
+        private float downY; private boolean tracking;
+        SwipeRoot(Context c) { super(c); }
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { downY = e.getY(); tracking = true; }
+            else if (e.getActionMasked() == MotionEvent.ACTION_MOVE && tracking) {
+                if (Math.abs(e.getY() - downY) > dp(70)) return true;
+            }
+            return false;
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_UP && tracking) {
+                float dy = e.getY() - downY;
+                if (dy < -dp(50)) switchBackground(1);       // 上滑下一张
+                else if (dy > dp(50)) switchBackground(-1);  // 下滑上一张
+                tracking = false;
+                return true;
+            }
+            return true;
         }
     }
 
@@ -133,19 +194,17 @@ public final class BrowserHome {
     }
 
     private View buildView() {
-        FrameLayout root = new FrameLayout(act);
+        SwipeRoot root = new SwipeRoot(act);
         root.setTag("browser-home-fix1");
+        try { bgIndex = act.getSharedPreferences("browser_home", Context.MODE_PRIVATE).getInt("bg_index", 0); } catch (Throwable ignored) {}
+        if (bgIndex < 0 || bgIndex >= BG_FILES.length) bgIndex = 0;
 
-        ImageView bg = new ImageView(act);
-        bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        Bitmap bmp = loadBackground();
-        if (bmp != null) bg.setImageBitmap(bmp);
-        else bg.setBackgroundColor(0xFF14382E);
-        root.addView(bg, new FrameLayout.LayoutParams(-1, -1));
+        bgView = new ImageView(act);
+        bgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        root.addView(bgView, new FrameLayout.LayoutParams(-1, -1));
 
-        View dim = new View(act);
-        dim.setBackgroundColor(0x26000000);
-        root.addView(dim, new FrameLayout.LayoutParams(-1, -1));
+        dimView = new View(act);
+        root.addView(dimView, new FrameLayout.LayoutParams(-1, -1));
 
         // home-fit-fix1: 不滑动，一屏放完；顶部不留空格行
         LinearLayout col = new LinearLayout(act);
@@ -331,6 +390,32 @@ public final class BrowserHome {
         dockLp.rightMargin = dp(18);
         dockLp.bottomMargin = dp(18);
         root.addView(dock, dockLp);
+
+        // 背景指示点（右侧竖排）+ 背景名，上下滑切换
+        dotsView = new LinearLayout(act);
+        dotsView.setOrientation(LinearLayout.VERTICAL);
+        dotsView.setGravity(Gravity.CENTER_HORIZONTAL);
+        for (int i = 0; i < BG_FILES.length; i++) {
+            TextView d = text("●", 8, 0x66FFFFFF, false);
+            d.setGravity(Gravity.CENTER);
+            d.setPadding(dp(4), dp(3), dp(4), dp(3));
+            final int idx = i;
+            d.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { bgIndex = idx; applyBackground(); }
+            });
+            dotsView.addView(d);
+        }
+        FrameLayout.LayoutParams dotsLp = new FrameLayout.LayoutParams(-2, -2);
+        dotsLp.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
+        dotsLp.rightMargin = dp(6);
+        root.addView(dotsView, dotsLp);
+        bgNameView = text("", 12, 0xCCFFFFFF, false);
+        FrameLayout.LayoutParams nameLp = new FrameLayout.LayoutParams(-2, -2);
+        nameLp.gravity = Gravity.RIGHT | Gravity.BOTTOM;
+        nameLp.rightMargin = dp(24);
+        nameLp.bottomMargin = dp(92);
+        root.addView(bgNameView, nameLp);
+        applyBackground();
 
         refresh();
         return root;

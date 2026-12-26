@@ -1587,7 +1587,10 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                                     prefetchNextEpisode();
                                     updateHeadWindow();
                                 }
-                            }, "wm_duoju".equals(siteKey) ? 0 : 25000);
+                            }, isLocalPlayUrl(playUrl) ? 0 : 12000);
+                            // preload-general-fix1: 本地/无签名源不延迟;
+                            // 签名源从25s提前到起播后12s, 仍避开起播
+                            // 烧签名窗口, 切集前头部/地址更可能备好。
                             // 多聚本地后端无签名地址烧毁问题，短剧集短，
                             // 预取不延迟，起播即取下一集（原网页同款提前量）。
                         }
@@ -1623,6 +1626,20 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         return url.contains("127.0.0.1:2593/") || url.contains("/ep/");
     }
 
+    // preload-general-fix1: 本地/中继流形态固定, 不嗅探; 本地地址
+    // 不会过期, 预取命中可复用。签名源不走这两条。
+    private boolean isLocalPlayUrl(String url) {
+        if (url == null) return false;
+        String low = url.toLowerCase(Locale.US);
+        return low.startsWith("file://") || low.contains("127.0.0.1")
+                || low.contains("localhost");
+    }
+
+    private boolean isRelayOrLocalStream(String url) {
+        if (url == null) return false;
+        return url.contains("/ep/") || isLocalPlayUrl(url);
+    }
+
     private String exoHeadersKey() {
         StringBuilder sb = new StringBuilder();
         if (playHeaders != null) {
@@ -1649,6 +1666,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 地址无后缀、format 为空时先嗅响应头/清单头再定 mime。
         if (effectiveManifestMime(loadUrl) == null
                 && !isDuojuLocalStream(loadUrl)
+                && !isRelayOrLocalStream(loadUrl)
                 && (loadUrl.startsWith("http://") || loadUrl.startsWith("https://"))
                 && !isDirectMediaExtension(loadUrl)
                 && !loadUrl.equals(sniffedForUrl)) {
@@ -1678,13 +1696,14 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // 每集的头可能不一样（换源/换线路），播之前用当前 playHeaders
         // 重建一次播放器（ExoPlayer 的 MediaSourceFactory 只能在 Builder
         // 里设，建好后改不了；重建也顺带清掉上一集的状态）。
-        if (isDuojuLocalStream(loadUrl) && exoPlayer != null
+        if (exoPlayer != null
                 && exoHeadersKey().equals(exoBuiltHeadersKey)) {
+            // preload-general-fix1: 通用复用, 头不变只换MediaItem。
             // duoju-switch-fix1: 头没变就复用播放器只换 MediaItem，
             // 省解码器/Surface 重建（原网页滑动快的关键）。
             try { exoPlayer.stop(); exoPlayer.clearMediaItems(); }
             catch (Throwable ignored) {}
-            SpiderLog.log("duoju-native switch-timing reuse exoplayer");
+            SpiderLog.log("switch-timing reuse exoplayer site=" + siteKey);
         } else {
             recreateExoPlayer();
         }
@@ -1874,9 +1893,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
                         }
                         SpiderLog.log("native mpvplayer media3 started w=" + videoW
                                 + " h=" + videoH);
-                        if ("wm_duoju".equals(siteKey) && duojuSwitchStartMs > 0) {
+                        if (duojuSwitchStartMs > 0) {
                             long nowMs = System.currentTimeMillis();
-                            SpiderLog.log("duoju-native switch-timing ep=" + epIndex
+                            SpiderLog.log("switch-timing site=" + siteKey + " ep=" + epIndex
                                     + " resolveMs=" + (duojuResolveDoneMs > 0
                                             ? duojuResolveDoneMs - duojuSwitchStartMs : -1)
                                     + " sniffMs=0"
@@ -2434,7 +2453,8 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (q >= 0) lower = lower.substring(0, q);
         int h = lower.indexOf('#');
         if (h >= 0) lower = lower.substring(0, h);
-        return lower.endsWith(".mpd") || lower.endsWith(".ts")
+        return lower.endsWith(".mp4") || lower.endsWith(".mkv")
+                || lower.endsWith(".mpd") || lower.endsWith(".ts")
                 || lower.endsWith(".webm") || lower.endsWith(".avi")
                 || lower.endsWith(".mp3") || lower.endsWith(".m4a")
                 || lower.endsWith(".aac") || lower.endsWith(".ogg")
@@ -3014,15 +3034,11 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             if (relay != null && relay.length() > 0) {
                 relayActive = true;
                 duojuRelayHit = true;
-                if ("wm_duoju".equals(siteKey)) {
-                    SpiderLog.log("duoju-native switch-timing relay=hit ep=" + epIndex);
-                }
+                SpiderLog.log("switch-timing relay=hit site=" + siteKey + " ep=" + epIndex);
                 return relay;
             }
             duojuRelayHit = false;
-            if ("wm_duoju".equals(siteKey)) {
-                SpiderLog.log("duoju-native switch-timing relay=miss ep=" + epIndex);
-            }
+            SpiderLog.log("switch-timing relay=miss site=" + siteKey + " ep=" + epIndex);
         } catch (Throwable ignored) {
         }
         return wrapSpiderProxy(mediaUrl);
@@ -7139,7 +7155,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         updateTitle();
         renderEpsGrid();
         SpiderLog.log("native mpvplayer jump idx=" + index + " ep=" + epName);
-        if ("wm_duoju".equals(siteKey)) {
+        {
             duojuSwitchStartMs = System.currentTimeMillis();
             duojuResolveDoneMs = 0;
             duojuPrepareMs = 0;
@@ -7149,10 +7165,13 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         // stale between prefetch and switch. Always fresh resolve.
         // duoju-switch-fix1: 多聚本地后端地址不会过期，预取命中直接用，
         // 省一次 playerContent 解析。
-        if ("wm_duoju".equals(siteKey) && prefetchedEpIndex == index
+        if (prefetchedEpIndex == index
                 && prefetchedPlayInfo != null
                 && prefetchedPlayInfo.url != null
-                && prefetchedPlayInfo.url.length() > 0) {
+                && prefetchedPlayInfo.url.length() > 0
+                && isLocalPlayUrl(prefetchedPlayInfo.url)) {
+            // preload-general-fix1: 只本地/无签名地址复用预取;
+            // 签名地址仍切集重解析, 防过期烧毁。
             SpiderHelper.PlayInfo info = prefetchedPlayInfo;
             prefetchedEpIndex = -1;
             prefetchedPlayInfo = null;
@@ -7162,7 +7181,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
             currentPlayFormat = info.format == null ? "" : info.format;
             epUrl = ep.url;
             lastPlayInfo = info;
-            SpiderLog.log("duoju-native switch-timing prefetched-hit ep=" + index);
+            SpiderLog.log("switch-timing prefetched-hit site=" + siteKey + " ep=" + index);
             playCandidateUrl(info.url, info.parse);
             final int prefetchIdx2 = epIndex;
             new android.os.Handler(android.os.Looper.getMainLooper())

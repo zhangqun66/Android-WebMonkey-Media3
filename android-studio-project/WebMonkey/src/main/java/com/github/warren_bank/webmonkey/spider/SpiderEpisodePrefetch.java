@@ -61,7 +61,9 @@ public class SpiderEpisodePrefetch {
     public static final long CACHE_MAX_BYTES = 100L * 1024 * 1024;
 
     /** 预取线程池并行路数（3 路，和窗口大小一致）。 */
-    private static final int POOL_SIZE = 3;
+    // preload-general-fix1: 单路FIFO, 下一集先行, 不三集并行
+    // 和当前播放抢带宽/后端 (多聚验证后通用化)。
+    private static final int POOL_SIZE = 1;
 
     /** 单个头部下载的连接/读取超时。 */
     private static final int CONNECT_TIMEOUT_MS = 8000;

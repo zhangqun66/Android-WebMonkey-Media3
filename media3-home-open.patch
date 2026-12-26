@@ -1,0 +1,84 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 504e9a1..9164f05 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -456,6 +456,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       wireTab(tab);
+       if (switchTo) {
+         switchToTab(tabs.size() - 1);
++        if (url == null || url.length() == 0) {
++          // 新建空白标签显示荷塘主页
++          homeForced = true;
++          updateBrowserHomeVisibility();
++        } else {
++          leaveHomeForUser(tab);
++        }
+         if (incognito) {
+           Toast.makeText(this, "无痕模式：不记历史、不存 Cookie",
+                   Toast.LENGTH_SHORT).show();
+@@ -1487,15 +1494,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+ 
+   private void updateBrowserHomeVisibility() {
+     if (browserHomeView == null) return;
++    // home-open-fix1: 只认 homeForced。以前 !homeForced 时网址为空/
++    // about:blank/主页地址也判定显示主页，搜索刚 loadUrl、网址还没
++    // 变过来就被周期检查重新盖上主页并 onPause 网页，加载永远完不
++    // 成，浏览器只剩主页打不开。
+     boolean show = homeForced;
+-    if (!show) {
+-      BrowserTab tab = currentTab();
+-      String url = null;
+-      try { if (tab != null) url = tab.webView.getUrl(); } catch (Throwable ignored) {}
+-      show = url == null || url.length() == 0
+-              || "about:blank".equals(url)
+-              || url.equals(SettingsUtils.getHomePage(this));
+-    }
+     int vis = show ? View.VISIBLE : View.GONE;
+     if (browserHomeView.getVisibility() != vis) {
+       browserHomeView.setVisibility(vis);
+@@ -1577,6 +1580,15 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } catch (Throwable ignored) {}
+   }
+ 
++  // home-open-fix1: 用户明确要打开网页（搜索/书签/历史/选标签/
++  // 外部网址）统一走这里：退出主页、隐藏覆盖层、恢复当前标签。
++  private void leaveHomeForUser(BrowserTab tab) {
++    homeForced = false;
++    if (browserHomeView != null) browserHomeView.setVisibility(View.GONE);
++    resumeTabForUser(tab);
++    SpiderLog.log("home-open-fix1 leave home tab=" + (tab == null ? -1 : tab.id));
++  }
++
+   private BrowserHome.Callbacks browserHomeCallbacks() {
+     return new BrowserHome.Callbacks() {
+       @Override public void onSpider() {
+@@ -1599,10 +1611,8 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       @Override public void onSearch(String input) {
+         BrowserTab tab = currentTab();
+         if (tab == null) return;
+-        homeForced = false;
+-        resumeTabForUser(tab);
++        leaveHomeForUser(tab);
+         openAddressInput(tab, input);
+-        if (browserHomeView != null) browserHomeView.setVisibility(View.GONE);
+       }
+       @Override public void onScan() {
+         Toast.makeText(BrowserActivity_Base.this,
+@@ -3515,6 +3525,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     boolean justRestored = restoredSessionAtStartup;
+     restoredSessionAtStartup = false;
+     BrowserTab current = currentTab();
++    // home-open-fix1: 书签/历史/外部网址进来必须退出主页并恢复
++    // WebView，以前 homeForced 不清，主页盖着、网页被暂停打不开。
++    leaveHomeForUser(current);
+     if (justRestored || (current != null && current.incognito)) {
+       // 当前是无痕标签时外部网址也开普通新标签，不进无痕。
+       if (openNewTab(url, true, false)) return;
+@@ -3793,6 +3806,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     if (input.length() == 0) return;
+     String url = normalizeAddressInput(input);
+     if (url == null) return;
++    if (homeForced) leaveHomeForUser(tab);
+     // 跟当前页同一个网址：刷新（沿用库里回车同址 reload 的行为）。
+     String current = tab.webView.getUrl();
+     if (url.equals(current)) {

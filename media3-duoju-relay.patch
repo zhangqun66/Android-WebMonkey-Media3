@@ -1,0 +1,113 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPrefetchServer.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPrefetchServer.java
+index be990f9..74d9612 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPrefetchServer.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPrefetchServer.java
+@@ -173,6 +173,7 @@ public class SpiderPrefetchServer {
+         public void run() {
+             try {
+                 socket.setSoTimeout(CLIENT_SO_TIMEOUT_MS);
++                socket.setTcpNoDelay(true);
+             } catch (Throwable ignored) {
+             }
+             InputStream in = null;
+@@ -331,6 +332,45 @@ public class SpiderPrefetchServer {
+                 w.finish();
+                 return;
+             }
++            // duoju-relay-fix: head-first. Previously serve() waited
++            // for the source response (backend decrypt stream, ~3s)
++            // before writing anything, so the cached head never
++            // helped first frame. Write response head + cached head
++            // immediately, then connect source for the tail.
++            long relayT0 = System.currentTimeMillis();
++            boolean headFirst = start < headLen;
++            boolean earlyChunked = total <= 0 && end < 0;
++            BodyWriter earlyWriter = null;
++            if (headFirst) {
++                StringBuilder eh = new StringBuilder();
++                if (ranged) {
++                    eh.append("HTTP/1.1 206 Partial Content\r\n");
++                    if (total > 0 && end >= 0) {
++                        eh.append("Content-Range: bytes ").append(start).append("-")
++                                .append(end).append("/").append(total).append("\r\n");
++                    } else {
++                        eh.append("Content-Range: bytes ").append(start).append("-*/ *\r\n");
++                    }
++                } else {
++                    eh.append("HTTP/1.1 200 OK\r\n");
++                }
++                eh.append("Content-Type: video/mp4\r\n");
++                eh.append("Accept-Ranges: bytes\r\n");
++                if (!earlyChunked) {
++                    eh.append("Content-Length: ").append(end - start + 1).append("\r\n");
++                } else {
++                    eh.append("Transfer-Encoding: chunked\r\n");
++                }
++                eh.append("Connection: close\r\n\r\n");
++                out.write(eh.toString().getBytes("ISO-8859-1"));
++                out.flush();
++                earlyWriter = new BodyWriter(out, earlyChunked);
++                long headEnd = end >= 0 ? Math.min(headLen, end + 1) : headLen;
++                copyHeadRange(entry.headFile, start, headEnd, earlyWriter);
++                out.flush();
++                SpiderLog.log("duoju-native relay head-first key=" + key.substring(0, Math.min(8, key.length()))
++                        + " start=" + start + " headMs=" + (System.currentTimeMillis() - relayT0));
++            }
+             HttpURLConnection conn = null;
+             InputStream sourceIn = null;
+             try {
+@@ -351,8 +391,10 @@ public class SpiderPrefetchServer {
+                 }
+                 conn.setRequestProperty("Range", "bytes=" + sourceStart + "-");
+                 int code = conn.getResponseCode();
++                SpiderLog.log("duoju-native relay source code=" + code
++                        + " sourceMs=" + (System.currentTimeMillis() - relayT0));
+                 if (code != 200 && code != 206) {
+-                    writeError(out, 502);
++                    if (!headFirst) writeError(out, 502);
+                     return;
+                 }
+                 String contentType = conn.getContentType();
+@@ -396,12 +438,17 @@ public class SpiderPrefetchServer {
+                     head.append("Transfer-Encoding: chunked\r\n");
+                 }
+                 head.append("Connection: close\r\n\r\n");
+-                out.write(head.toString().getBytes("ISO-8859-1"));
+-                BodyWriter w = new BodyWriter(out, chunked);
+-                // 先吐头部 [start, min(headLen, end+1))（start 在头部里才有这一段）。
+-                if (start < headLen) {
+-                    long headEnd = end >= 0 ? Math.min(headLen, end + 1) : headLen;
+-                    copyHeadRange(entry.headFile, start, headEnd, w);
++                BodyWriter w;
++                if (headFirst) {
++                    w = earlyWriter;
++                } else {
++                    out.write(head.toString().getBytes("ISO-8859-1"));
++                    out.flush();
++                    w = new BodyWriter(out, chunked);
++                    if (start < headLen) {
++                        long headEnd = end >= 0 ? Math.min(headLen, end + 1) : headLen;
++                        copyHeadRange(entry.headFile, start, headEnd, w);
++                    }
+                 }
+                 sourceIn = conn.getInputStream();
+                 if (code == 200 && sourceStart > 0) {
+diff --git a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java
+index 94ca96d..4b5706c 100644
+--- a/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java
++++ b/android-studio-project/libs/catvod/src/main/java/com/github/catvod/net/OkDns.java
+@@ -72,6 +72,14 @@ public class OkDns implements Dns {
+     @Override
+     public List<InetAddress> lookup(String hostname) throws UnknownHostException {
+         String host = hostname.toLowerCase();
++        // duoju-relay-fix: IP literals and localhost must never go
++        // through DoH (127.0.0.1 relay/backend waited seconds).
++        if ("localhost".equals(host) || host.matches("^[0-9.]+$") || host.indexOf(':') >= 0) {
++            List<InetAddress> out = new ArrayList<InetAddress>();
++            out.add(InetAddress.getByName(host));
++            lastDiag = host + " literal";
++            return out;
++        }
+         String mapped = hosts.get(host);
+         if (mapped == null) {
+             for (Map.Entry<String, String> e : hosts.entrySet()) {

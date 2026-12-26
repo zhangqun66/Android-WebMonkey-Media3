@@ -72,6 +72,14 @@ public class OkDns implements Dns {
     @Override
     public List<InetAddress> lookup(String hostname) throws UnknownHostException {
         String host = hostname.toLowerCase();
+        // duoju-relay-fix: IP literals and localhost must never go
+        // through DoH (127.0.0.1 relay/backend waited seconds).
+        if ("localhost".equals(host) || host.matches("^[0-9.]+$") || host.indexOf(':') >= 0) {
+            List<InetAddress> out = new ArrayList<InetAddress>();
+            out.add(InetAddress.getByName(host));
+            lastDiag = host + " literal";
+            return out;
+        }
         String mapped = hosts.get(host);
         if (mapped == null) {
             for (Map.Entry<String, String> e : hosts.entrySet()) {

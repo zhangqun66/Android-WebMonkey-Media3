@@ -1,0 +1,162 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
+index 0d1beb3..93dbc10 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
+@@ -66,6 +66,7 @@ public final class DlnaCast {
+         public String host = "";
+         public String avTransportUrl = "";
+         public String renderingUrl = "";
++        public String connectionUrl = "";
+     }
+ 
+     private static Device castingDevice = null;
+@@ -635,6 +636,7 @@ public final class DlnaCast {
+                 String resolved = resolve(base, control);
+                 if (type.contains("AVTransport")) device.avTransportUrl = resolved;
+                 if (type.contains("RenderingControl")) device.renderingUrl = resolved;
++                if (type.contains("ConnectionManager")) device.connectionUrl = resolved;
+             }
+             return device;
+         } catch (Throwable e) {
+@@ -661,8 +663,18 @@ public final class DlnaCast {
+ 
+     // ---------- AVTransport / RenderingControl SOAP ----------
+ 
+-    private static boolean setUri(Device device, String url, String title) {
+-        String mime = guessMime(url);
++    private static boolean setUri(Device device, String rawUrl, String title) {
++        // dlna-cast-format-fix1: TV renderers are format-picky
++        // (box/OK影视 accepts anything, TV says 无此格式文件).
++        // Probe local proxy streams for the real Content-Type,
++        // give extensionless local urls a matching suffix, and
++        // send full DLNA protocolInfo flags instead of bare mime.
++        String mime = probeMime(rawUrl);
++        String url = addCastSuffix(rawUrl, mime);
++        String protocolInfo = protocolInfo(mime);
++        logSinkProtocolInfo(device, mime);
++        SpiderLog.log("dlna-cast-format-fix1 cast url=" + hostPath(url)
++                + " mime=" + mime + " protocolInfo=" + protocolInfo);
+         String name = title == null || title.length() == 0 ? "WebMonkey" : title;
+         String metadata = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" "
+                 + "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
+@@ -670,7 +682,7 @@ public final class DlnaCast {
+                 + "<item id=\"0\" parentID=\"-1\" restricted=\"1\">"
+                 + "<dc:title>" + escapeXml(name) + "</dc:title>"
+                 + "<upnp:class>object.item.videoItem</upnp:class>"
+-                + "<res protocolInfo=\"http-get:*:" + mime + ":*\">"
++                + "<res protocolInfo=\"" + protocolInfo + "\">"
+                 + escapeXml(url) + "</res></item></DIDL-Lite>";
+         String body = "<InstanceID>0</InstanceID>"
+                 + "<CurrentURI>" + escapeXml(url) + "</CurrentURI>"
+@@ -806,6 +818,111 @@ public final class DlnaCast {
+         return flat.substring(0, Math.min(160, flat.length()));
+     }
+ 
++
++    private static String protocolInfo(String mime) {
++        String flags = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;"
++                + "DLNA.ORG_FLAGS=01700000000000000000000000000000";
++        if ("video/mp4".equals(mime)) {
++            return "http-get:*:video/mp4:" + flags;
++        }
++        return "http-get:*:" + mime + ":" + flags;
++    }
++
++    private static boolean isLocalCastUrl(String url) {
++        if (url == null) return false;
++        String low = url.toLowerCase(Locale.US);
++        return low.contains("://127.0.0.1") || low.contains("://localhost")
++                || low.contains("://192.168.") || low.contains("://10.")
++                || low.contains("/ep/") || low.contains("/proxy");
++    }
++
++    /** Local proxy only: HEAD/range probe real Content-Type.
++     *  External signed urls are never probed (would burn them). */
++    private static String probeMime(String url) {
++        String guessed = guessMime(url);
++        if (!isLocalCastUrl(url)) return guessed;
++        HttpURLConnection conn = null;
++        try {
++            conn = (HttpURLConnection) new URL(url).openConnection();
++            conn.setConnectTimeout(4000);
++            conn.setReadTimeout(4000);
++            conn.setRequestProperty("Range", "bytes=0-0");
++            int code = conn.getResponseCode();
++            String ct = conn.getContentType();
++            SpiderLog.log("dlna-cast-format-fix1 probe http=" + code
++                    + " contentType=" + ct + " guessed=" + guessed
++                    + " url=" + hostPath(url));
++            if (ct != null) {
++                String low = ct.toLowerCase(Locale.US);
++                if (low.contains("mpegurl") || low.contains("x-mpegurl")) {
++                    return "application/vnd.apple.mpegurl";
++                }
++                if (low.contains("dash+xml")) return "application/dash+xml";
++                if (low.contains("matroska")) return "video/x-matroska";
++                if (low.contains("webm")) return "video/webm";
++                if (low.contains("mp2t")) return "video/mp2t";
++                if (low.contains("x-flv")) return "video/x-flv";
++                if (low.contains("video/mp4")) return "video/mp4";
++                // octet-stream/text from proxy: keep suffix guess,
++                // default mp4 for /ep/ relay (serves video/mp4).
++            }
++        } catch (Throwable e) {
++            SpiderLog.log("dlna-cast-format-fix1 probe fail " + e
++                    + " url=" + hostPath(url));
++        } finally {
++            if (conn != null) conn.disconnect();
++        }
++        return guessed;
++    }
++
++    /** Extensionless local urls get a format suffix TVs check:
++     *  /ep/<key> -> /ep/<key>/cast.mp4 (relay truncates at slash),
++     *  /proxy?... -> /proxy.mp4?... (route is startsWith /proxy). */
++    private static String addCastSuffix(String url, String mime) {
++        if (url == null || !isLocalCastUrl(url)) return url;
++        String ext = ".mp4";
++        if ("application/vnd.apple.mpegurl".equals(mime)) ext = ".m3u8";
++        else if ("application/dash+xml".equals(mime)) ext = ".mpd";
++        else if ("video/x-matroska".equals(mime)) ext = ".mkv";
++        else if ("video/webm".equals(mime)) ext = ".webm";
++        else if ("video/mp2t".equals(mime)) ext = ".ts";
++        else if ("video/x-flv".equals(mime)) ext = ".flv";
++        String low = url.toLowerCase(Locale.US);
++        int q = url.indexOf('?');
++        String path = q >= 0 ? url.substring(0, q) : url;
++        String query = q >= 0 ? url.substring(q) : "";
++        String lowPath = path.toLowerCase(Locale.US);
++        if (lowPath.endsWith(ext)) return url;
++        if (lowPath.contains("/ep/")) {
++            return path + "/cast" + ext + query;
++        }
++        if (lowPath.endsWith("/proxy")) {
++            return path + ext + query;
++        }
++        if (low.contains("/proxy")) {
++            int i = lowPath.indexOf("/proxy");
++            return path.substring(0, i + 6) + ext
++                    + path.substring(i + 6) + query;
++        }
++        return url;
++    }
++
++    private static void logSinkProtocolInfo(Device device, String mime) {
++        if (device.connectionUrl == null
++                || device.connectionUrl.length() == 0) {
++            SpiderLog.log("dlna-cast-format-fix1 no ConnectionManager"
++                    + " device=[" + device.name + "]");
++            return;
++        }
++        String resp = soap(device.connectionUrl, "ConnectionManager",
++                "GetProtocolInfo", "");
++        String sink = resp == null ? null : tagValue(resp, "Sink");
++        SpiderLog.log("dlna-cast-format-fix1 sink supportsMime="
++                + (sink != null && sink.toLowerCase(Locale.US)
++                        .contains(mime.toLowerCase(Locale.US)))
++                + " mime=" + mime + " sinkHead=" + head(sink));
++    }
++
+     private static String guessMime(String url) {
+         String low = url == null ? "" : url.toLowerCase(Locale.US);
+         if (low.contains("type=m3u8") || low.contains(".m3u8")) {

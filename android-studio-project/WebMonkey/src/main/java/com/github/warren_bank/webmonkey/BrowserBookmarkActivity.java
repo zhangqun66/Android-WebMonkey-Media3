@@ -103,7 +103,7 @@ public class BrowserBookmarkActivity extends Activity {
         });
         head.addView(tvBack);
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("收藏管理");
+        tvTitle.setText("★ 收藏书签"); // bookmark-history-split-fix1: 只读收藏存储
         tvTitle.setTextSize(20);
         tvTitle.setTextColor(theme.text);
         tvTitle.getPaint().setFakeBoldText(true);
@@ -233,7 +233,7 @@ public class BrowserBookmarkActivity extends Activity {
         }
         buildChips();
         adapter.notifyDataSetChanged();
-        tvCount.setText("共 " + bookmarks.size() + " 条");
+        tvCount.setText(bookmarks.size() + " 个书签");
         boolean empty = bookmarks.isEmpty();
         if (empty) {
             tvEmpty.setText(allBookmarks.isEmpty()

@@ -91,7 +91,7 @@ public class BrowserHistoryActivity extends Activity {
         });
         head.addView(tvBack);
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("历史记录");
+        tvTitle.setText("◷ 浏览历史"); // bookmark-history-split-fix1: 只读浏览器历史
         tvTitle.setTextSize(20);
         tvTitle.setTextColor(theme.text);
         tvTitle.getPaint().setFakeBoldText(true);
@@ -210,7 +210,7 @@ public class BrowserHistoryActivity extends Activity {
         entries = BrowserHistory.search(this, keyword);
         adapter.notifyDataSetChanged();
         int total = BrowserHistory.load(this).size();
-        tvCount.setText("共 " + total + " 条");
+        tvCount.setText(total + " 条历史");
         tvClear.setVisibility(total > 0 ? View.VISIBLE : View.GONE);
         boolean empty = entries.isEmpty();
         if (empty) {

@@ -1437,16 +1437,16 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       browserContainer.addView(view);
     }
     if (!browserWrapperShown) {
-      // 从子页面（脚本列表/编辑器）回来：顶部标签栏按当前主题
-      // 重建一次（影视侧可能改过主题），容器和标签视图不动。
-      SpiderTheme theme = SpiderTheme.load(this);
-      LinearLayout newTabBar = MainTabs.buildTabBar(this, MainTabs.TAB_BROWSE,
-              theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);
-      if (tabBarView != null) browserWrapper.removeView(tabBarView);
-      tabBarView = newTabBar;
-      browserWrapper.addView(tabBarView, 0);
+      // browser-notop-fix1: 浏览页去掉顶部影视/阅读/浏览三段按钮，
+      // 主页图标行已有影视/阅读，网页浏览时点工具栏主页回荷塘
+      // 主页再切换；影视/阅读页顶部三段保留，可切回浏览。
+      if (tabBarView != null) {
+        browserWrapper.removeView(tabBarView);
+        tabBarView = null;
+      }
       super.setContentView(browserWrapper);
       browserWrapperShown = true;
+      SpiderLog.log("browser-notop-fix1 top tabs removed");
     }
     // 工具栏按当前主题着色，跟标签栏一个色系，不突兀。
     ScriptBrowser sb = scriptBrowserForView(view);

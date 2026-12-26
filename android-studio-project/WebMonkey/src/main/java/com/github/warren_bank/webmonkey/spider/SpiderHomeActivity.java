@@ -427,10 +427,12 @@ public class SpiderHomeActivity extends Activity {
                 return true;
             }
         });
+        // notop-home-fix1: ✕ 改 ⌂ 回荷塘主页面选分类。
+        btnClose.setText("\u2302");
         btnClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                finish();
+                MainTabs.switchTab(SpiderHomeActivity.this, MainTabs.TAB_BROWSE);
             }
         });
         btnFilterFab.setOnClickListener(new View.OnClickListener() {
@@ -651,8 +653,8 @@ public class SpiderHomeActivity extends Activity {
     private void applyTheme() {
         glowBg.setTheme(theme);
         headerBar.setBackgroundColor(theme.topBg);
-        // 顶栏上面是标签栏，状态栏的高度由标签栏留（onCreate 里设），这里只留 6dp。
-        headerBar.setPadding(dp(10), dp(6), dp(10), dp(8));
+        // notop-home-fix1: 顶部三段已去掉，顶栏自己留状态栏高度。
+        headerBar.setPadding(dp(10), statusBarHeight() + dp(6), dp(10), dp(8));
         // 标签栏跟着主题换色
         MainTabs.styleTabBar(mainTabBar, MainTabs.TAB_SPIDER,
                 theme.topBg, theme.text, theme.textSub, theme.accent, theme.border);

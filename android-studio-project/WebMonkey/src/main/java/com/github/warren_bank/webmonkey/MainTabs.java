@@ -31,48 +31,16 @@ public class MainTabs {
         return (int) (v * a.getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    /** 建一个标签栏（竖向：上面一行三个标签，下面一条 1dp 分割线）。 */
+    /** notop-home-fix1: 顶部三段（影视/阅读/浏览）已去掉，
+     * 主页面（荷塘主页）就是总入口选分类。保留空栏占位让各页
+     * 原有 addView/styleTabBar 调用不用改，高度为 0 不占空间。
+     * 回主页靠各页的 ⌂ 按钮和系统返回键。 */
     public static LinearLayout buildTabBar(Activity act, int currentTab,
             int bg, int text, int textSub, int accent, int border) {
         LinearLayout bar = new LinearLayout(act);
         bar.setOrientation(LinearLayout.VERTICAL);
-        bar.setPadding(dp(act, 12), dp(act, 10), dp(act, 12), dp(act, 4));
+        bar.setVisibility(View.GONE);
         bar.setTag(currentTab);
-        LinearLayout row = new LinearLayout(act);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(act, 4), dp(act, 4), dp(act, 4), dp(act, 4));
-        String[] names = new String[]{"影视", "阅读", "浏览"};
-        for (int i = 0; i < 3; i++) {
-            final int tab = i;
-            // 每格竖向：文字 + 2dp accent 指示条（第十三批美化，
-            // 当前标签才亮；文字上下 padding 12/10 + 指示条 2，
-            // 总高跟原来 12/12 一致）。
-            LinearLayout cell = new LinearLayout(act);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            TextView tv = new TextView(act);
-            tv.setText(names[i]);
-            tv.setTextSize(15);
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(act, 9), 0, dp(act, 9));
-            cell.addView(tv);
-            View indicator = new View(act);
-            indicator.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0));
-            cell.addView(indicator);
-            cell.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    switchTab(act, tab);
-                }
-            });
-            row.addView(cell);
-        }
-        bar.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        View div = new View(act);
-        div.setBackgroundColor(border);
-        bar.addView(div, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
-        styleTabBar(bar, currentTab, bg, text, textSub, accent, border);
         return bar;
     }
 
@@ -86,7 +54,7 @@ public class MainTabs {
     /** 给已建好的标签栏重新上色（换主题时调）。 */
     public static void styleTabBar(LinearLayout bar, int currentTab,
             int bg, int text, int textSub, int accent, int border) {
-        if (bar == null) return;
+        if (bar == null || bar.getChildCount() < 2) return;
         // 现代模式：胶囊分段，颜色随公共主题设置（SpiderTheme）：
         // 顶栏渐变 topBg -> accent 混合，选中 accent 药丸。
         SpiderTheme theme = SpiderTheme.load(bar.getContext());

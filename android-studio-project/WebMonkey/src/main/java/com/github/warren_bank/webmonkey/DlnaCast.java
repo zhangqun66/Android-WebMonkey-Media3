@@ -204,7 +204,7 @@ public final class DlnaCast {
                              final Device device, final String url,
                              final String title, final Listener listener,
                              final Hooks hooks) {
-        final String castUrl = rewriteLocalUrl(url.trim());
+        final String castUrl = castUrlFor(url.trim());
         final long posMs = listener != null ? listener.currentPositionMs() : 0L;
         SpiderLog.log("dlna-cast-fix1 push device=[" + device.name + "] ip=" + device.host
                 + " title=[" + (title == null ? "" : title) + "] posMs=" + posMs
@@ -359,7 +359,7 @@ public final class DlnaCast {
             if (listener != null) listener.onCastingStopped(-1L);
             return false;
         }
-        final String castUrl = rewriteLocalUrl(url.trim());
+        final String castUrl = castUrlFor(url.trim());
         if (castUrl.equals(castingUrl)) {
             SpiderLog.log("dlna-cast-pause-fix1 pushNext same url phone paused label=["
                     + label + "] url=" + hostPath(castUrl));
@@ -1224,11 +1224,25 @@ public final class DlnaCast {
                 String[] parts = line.split(" ");
                 if (parts.length >= 2) path = parts[1];
             }
-            while ((line = in.readLine()) != null && line.length() > 0) {}
+            // dlna-cast-relay-fix1: keep Range/UA so local-proxy
+            // relay can forward them upstream (box seek / probe).
+            String reqRange = null;
+            String reqUa = null;
+            while ((line = in.readLine()) != null && line.length() > 0) {
+                String low = line.toLowerCase(Locale.US);
+                if (low.startsWith("range:")) reqRange = line.substring(6).trim();
+                else if (low.startsWith("user-agent:")) reqUa = line.substring(11).trim();
+            }
             OutputStream out = sock.getOutputStream();
             Series series = seriesRef;
-            if (series == null) { writeHttp(out, 404, "text/plain", "no series"); return; }
-            java.util.List<String[]> eps = series.episodes();
+            // dlna-cast-relay-fix1: relay works without a series
+            // (single-episode DLNA cast).
+            if (series == null && !path.startsWith("/cast-relay")) {
+                writeHttp(out, 404, "text/plain", "no series");
+                return;
+            }
+            java.util.List<String[]> eps = series == null
+                    ? new ArrayList<String[]>() : series.episodes();
             String ip = lanIp();
             int port = seriesServer != null ? seriesServer.getLocalPort() : 0;
             if (path.startsWith("/cast-config")) {
@@ -1292,13 +1306,41 @@ public final class DlnaCast {
                     writeHttp(out, 502, "text/plain", "resolve fail");
                     return;
                 }
-                String target = rewriteLocalUrl(play.trim());
+                String raw = play.trim();
+                if (isLocalUrl(raw)) {
+                    // dlna-cast-relay-fix1: hgtv 9980 / duoju 2593
+                    // bind loopback only; rewriting host to LAN IP
+                    // still times out on the box. Phone pulls the
+                    // local proxy itself and relays the stream.
+                    SpiderLog.log("dlna-cast-relay-fix1 ep=" + idx
+                            + " local proxy relay " + hostPath(raw)
+                            + " range=" + reqRange);
+                    relayStream(out, raw, reqRange, reqUa, ip, port);
+                    return;
+                }
+                String target = rewriteLocalUrl(raw);
                 SpiderLog.log("dlna-push-series-fix1 redirect ep=" + idx
                         + " -> " + hostPath(target));
                 String head = "HTTP/1.1 302 Found\r\nLocation: " + target
                         + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 out.write(head.getBytes("UTF-8"));
                 out.flush();
+            } else if (path.startsWith("/cast-relay")) {
+                String u = null;
+                int qi = path.indexOf("?u=");
+                if (qi >= 0) {
+                    try {
+                        u = java.net.URLDecoder.decode(
+                                path.substring(qi + 3).split("&")[0], "UTF-8");
+                    } catch (Throwable ignored) {}
+                }
+                if (u == null || !(u.startsWith("http://") || u.startsWith("https://"))) {
+                    writeHttp(out, 404, "text/plain", "bad relay");
+                    return;
+                }
+                SpiderLog.log("dlna-cast-relay-fix1 segment relay "
+                        + hostPath(u) + " range=" + reqRange);
+                relayStream(out, u, reqRange, reqUa, ip, port);
             } else {
                 writeHttp(out, 404, "text/plain", "not found");
             }
@@ -1307,6 +1349,149 @@ public final class DlnaCast {
         } finally {
             try { sock.close(); } catch (Throwable ignored) {}
         }
+    }
+
+
+    // ---------- dlna-cast-relay-fix1 本地代理中转 ----------
+    // hgtv.py proxy (9980) and duoju backend (2593) listen on
+    // 127.0.0.1 only: the box cannot connect even after host
+    // rewrite to the phone LAN IP (timeout, log-proven). The
+    // cast server therefore pulls the loopback proxy itself
+    // and streams it to the box, forwarding Range for seek.
+    // Remote CDN urls keep the plain 302 path.
+
+    private static boolean isLocalUrl(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase(Locale.US);
+        return lower.startsWith("http://127.0.0.1")
+                || lower.startsWith("https://127.0.0.1")
+                || lower.startsWith("http://localhost")
+                || lower.startsWith("https://localhost")
+                || lower.startsWith("http://0.0.0.0");
+    }
+
+    // dlna-cast-relay-fix1: single-episode DLNA cast of a
+    // loopback proxy url goes through the same relay.
+    private static String castUrlFor(String url) {
+        if (!isLocalUrl(url)) return rewriteLocalUrl(url);
+        try {
+            int port = ensureSeriesServer();
+            String ip = lanIp();
+            if (ip == null) return rewriteLocalUrl(url);
+            String relay = "http://" + ip + ":" + port + "/cast-relay?u="
+                    + java.net.URLEncoder.encode(url, "UTF-8");
+            SpiderLog.log("dlna-cast-relay-fix1 single cast relay "
+                    + hostPath(url) + " -> " + hostPath(relay));
+            return relay;
+        } catch (Throwable e) {
+            SpiderLog.log("dlna-cast-relay-fix1 relay url fail " + e);
+            return rewriteLocalUrl(url);
+        }
+    }
+
+    private static void relayStream(OutputStream out, String target,
+                                    String range, String ua,
+                                    String ip, int port) throws Exception {
+        long t0 = System.currentTimeMillis();
+        HttpURLConnection c = (HttpURLConnection) new URL(target).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(30000);
+        c.setInstanceFollowRedirects(true);
+        if (range != null && range.length() > 0) {
+            c.setRequestProperty("Range", range);
+        }
+        if (ua != null && ua.length() > 0) c.setRequestProperty("User-Agent", ua);
+        int code = c.getResponseCode();
+        String type = c.getContentType();
+        long len = c.getContentLengthLong();
+        String crange = c.getHeaderField("Content-Range");
+        SpiderLog.log("dlna-cast-relay-fix1 upstream code=" + code
+                + " type=" + type + " len=" + len + " range=" + crange
+                + " url=" + hostPath(target));
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        if (in == null) {
+            writeHttp(out, 502, "text/plain", "relay empty");
+            c.disconnect();
+            return;
+        }
+        boolean playlist = (type != null
+                && type.toLowerCase(Locale.US).contains("mpegurl"))
+                || target.toLowerCase(Locale.US).contains(".m3u8");
+        if (playlist && code < 400) {
+            // Rewrite segment lines back through this relay so
+            // loopback/relative segments stay reachable.
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            c.disconnect();
+            String text = new String(bos.toByteArray(), "UTF-8");
+            StringBuilder sb = new StringBuilder();
+            for (String ln : text.split("\n")) {
+                String t = ln.trim();
+                if (t.length() == 0 || t.startsWith("#")) {
+                    sb.append(ln).append("\n");
+                    continue;
+                }
+                try {
+                    String abs = new URL(new URL(target), t).toString();
+                    if (isLocalUrl(abs)) {
+                        sb.append("http://").append(ip).append(":").append(port)
+                                .append("/cast-relay?u=")
+                                .append(java.net.URLEncoder.encode(abs, "UTF-8"))
+                                .append("\n");
+                    } else {
+                        sb.append(abs).append("\n");
+                    }
+                } catch (Throwable e) {
+                    sb.append(ln).append("\n");
+                }
+            }
+            byte[] body = sb.toString().getBytes("UTF-8");
+            String head = "HTTP/1.1 200 OK\r\n"
+                    + "Content-Type: application/vnd.apple.mpegurl\r\n"
+                    + "Content-Length: " + body.length + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            out.write(head.getBytes("UTF-8"));
+            out.write(body);
+            out.flush();
+            SpiderLog.log("dlna-cast-relay-fix1 playlist relayed bytes="
+                    + body.length + " ms=" + (System.currentTimeMillis() - t0));
+            return;
+        }
+        StringBuilder head = new StringBuilder();
+        head.append("HTTP/1.1 ").append(code).append(" OK\r\n");
+        if (type != null) head.append("Content-Type: ").append(type).append("\r\n");
+        if (len >= 0) head.append("Content-Length: ").append(len).append("\r\n");
+        if (crange != null) head.append("Content-Range: ").append(crange).append("\r\n");
+        head.append("Accept-Ranges: bytes\r\nConnection: close\r\n\r\n");
+        out.write(head.toString().getBytes("UTF-8"));
+        byte[] buf = new byte[65536];
+        long total = 0;
+        boolean first = true;
+        int n;
+        try {
+            while ((n = in.read(buf)) > 0) {
+                if (first) {
+                    first = false;
+                    SpiderLog.log("dlna-cast-relay-fix1 firstByte ms="
+                            + (System.currentTimeMillis() - t0)
+                            + " url=" + hostPath(target));
+                }
+                out.write(buf, 0, n);
+                total += n;
+            }
+            out.flush();
+        } catch (Throwable e) {
+            SpiderLog.log("dlna-cast-relay-fix1 stream cut total=" + total
+                    + " err=" + e);
+        } finally {
+            try { in.close(); } catch (Throwable ignored) {}
+            c.disconnect();
+        }
+        SpiderLog.log("dlna-cast-relay-fix1 done total=" + total
+                + " ms=" + (System.currentTimeMillis() - t0));
     }
 
     private static String jsonStr(String v) {

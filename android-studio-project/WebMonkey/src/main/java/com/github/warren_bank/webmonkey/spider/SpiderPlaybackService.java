@@ -36,6 +36,7 @@ public class SpiderPlaybackService extends Service {
 
     public static final String ACTION_TOGGLE = "com.github.warren_bank.webmonkey.spider.TOGGLE";
     public static final String ACTION_STOP = "com.github.warren_bank.webmonkey.spider.STOP";
+    public static final String ACTION_PAUSE = "com.github.warren_bank.webmonkey.spider.PAUSE";
 
     private static final int NOTIF_ID = 1001;
     private static final String CHANNEL_ID = "spider_playback";
@@ -78,6 +79,16 @@ public class SpiderPlaybackService extends Service {
             String action = intent.getAction();
             if (ACTION_TOGGLE.equals(action)) {
                 togglePlay();
+            } else if (ACTION_PAUSE.equals(action)) {
+                // home-sound-fix1: 主页显示只暂停不停止，可回播放页续播
+                synchronized (this) {
+                    try {
+                        if (player != null && prepared && player.isPlaying()) player.pause();
+                    } catch (Throwable ignored) {}
+                }
+                if (player == null) { stopSelf(); return START_NOT_STICKY; }
+                updateNotification();
+                SpiderLog.log("home-sound-fix1 bg service paused title=" + title);
             } else if (ACTION_STOP.equals(action)) {
                 stopPlayback();
                 stopSelf();

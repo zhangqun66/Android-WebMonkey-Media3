@@ -1,0 +1,247 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 34a2d50..504e9a1 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -133,6 +133,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   // 会话恢复的旧页（Google 等）只在主页底下恢复、不盖主页判定；
+   // 用户搜索、选标签、切影视/阅读后才清掉。
+   private boolean homeForced = true;
++  // home-sound-fix1: 主页覆盖层只是盖住网页，底下恢复的网页和
++  // 后台播放器仍会出声。主页显示即暂停全部媒体，离开不自动续播。
++  private boolean homeMediaPaused = false;
+   private final Handler homeCheckHandler = new Handler(Looper.getMainLooper());
+   private final Runnable homeCheckRunnable = new Runnable() {
+     @Override public void run() {
+@@ -499,7 +502,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     // 顺序回退，见 closeTab。
+     activationOrder.remove(target);
+     activationOrder.add(target);
+-    if (target == current) return;
++    if (target == current) {
++      // home-sound-fix1: 主页选回当前标签也要恢复 WebView，
++      // 但不自动续播网页媒体（JS 已 pause，用户自己点播放）。
++      resumeTabForUser(target);
++      return;
++    }
+ 
+     if (current != null) {
+       // 切走前收起下拉指示/联想列表，免得切回来高度/列表残留
+@@ -512,7 +520,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     scriptBrowser = target.scriptBrowser;
+     showBrowserView(target.scriptBrowser.getBrowser());
+     WebViewSettingsMgr.setCurrentWebView(target.webView);
+-    try { target.webView.onResume(); } catch (Throwable ignored) {}
++    resumeTabForUser(target);
+     applyExclusiveRendererPolicy("switch");
+     try { target.webView.requestFocus(); } catch (Throwable ignored) {}
+     applyBrowserToolbarTheme(target.scriptBrowser, SpiderTheme.load(this));
+@@ -1493,7 +1501,80 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+       browserHomeView.setVisibility(vis);
+       SpiderLog.log("browser-home-fix2 visible=" + show);
+     }
+-    if (show && browserHome != null) browserHome.refresh();
++    if (show) {
++      pauseAllMediaForHome();
++      if (browserHome != null) browserHome.refresh();
++    } else {
++      // 离开主页不自动续播：只清标记，用户搜索/选标签时才恢复
++      // 当前标签 WebView（见 onSearch / switchToTab）。
++      homeMediaPaused = false;
++    }
++  }
++
++  // home-sound-fix1: 暂停所有标签网页媒体 + 影视/嗅探播放器 +
++  // 后台播放服务。周期检查会反复调用：网页 JS 暂停每次都发
++  // （防恢复页加载完后自动播放），日志只在首次打，免刷屏。
++  private void pauseAllMediaForHome() {
++    boolean first = !homeMediaPaused;
++    homeMediaPaused = true;
++    for (BrowserTab tab : tabs) {
++      if (tab == null || tab.webView == null) continue;
++      // 只在首次和页面仍加载时发 JS 暂停，防恢复页加载完自动
++      // 播放；不无限排队，免用户选标签点播放后被旧脚本暂停。
++      if (first || tab.loading) try {
++        tab.webView.evaluateJavascript(
++            "(function(){var n=0;document.querySelectorAll('video,audio')"
++            + ".forEach(function(m){m.removeAttribute('autoplay');"
++            + "if(!m.muted){m.dataset.lzHomeMuted='1';m.muted=true;}"
++            + "if(!m.paused){m.pause();n++;}});return n;})()",
++            first ? new android.webkit.ValueCallback<String>() {
++              @Override public void onReceiveValue(String v) {
++                SpiderLog.log("home-sound-fix1 web media paused count=" + v);
++              }
++            } : null);
++      } catch (Throwable ignored) {}
++      try {
++        tab.webView.getSettings().setMediaPlaybackRequiresUserGesture(true);
++      } catch (Throwable ignored) {}
++      try { tab.webView.onPause(); } catch (Throwable ignored) {}
++      if (first) {
++        String url = null;
++        try { url = tab.webView.getUrl(); } catch (Throwable ignored) {}
++        SpiderLog.log("home-sound-fix1 tab paused host=" + hostOf(url)
++            + " current=" + (tab == currentTab()));
++      }
++    }
++    if (first) {
++      try {
++        com.github.warren_bank.webmonkey.spider.SpiderMpvPlayerActivity.pauseForHome();
++      } catch (Throwable ignored) {}
++      try { Media3PlayerActivity.pauseForHome(); } catch (Throwable ignored) {}
++      try {
++        Intent in = new Intent(this,
++            com.github.warren_bank.webmonkey.spider.SpiderPlaybackService.class);
++        in.setAction(com.github.warren_bank.webmonkey.spider
++            .SpiderPlaybackService.ACTION_PAUSE);
++        startService(in);
++      } catch (Throwable ignored) {}
++      SpiderLog.log("home-sound-fix1 all media paused tabs=" + tabs.size());
++    }
++  }
++
++  // home-sound-fix1: 用户明确操作才恢复标签：放开自动播放限制、
++  // 解除主页静音标记，但不替用户点播放。
++  private void resumeTabForUser(BrowserTab tab) {
++    if (tab == null || tab.webView == null) return;
++    homeMediaPaused = false;
++    try {
++      tab.webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
++    } catch (Throwable ignored) {}
++    try { tab.webView.onResume(); } catch (Throwable ignored) {}
++    try {
++      tab.webView.evaluateJavascript(
++          "document.querySelectorAll('video,audio').forEach(function(m){"
++          + "if(m.dataset.lzHomeMuted){m.muted=false;"
++          + "delete m.dataset.lzHomeMuted;}})", null);
++    } catch (Throwable ignored) {}
+   }
+ 
+   private BrowserHome.Callbacks browserHomeCallbacks() {
+@@ -1519,6 +1600,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+         BrowserTab tab = currentTab();
+         if (tab == null) return;
+         homeForced = false;
++        resumeTabForUser(tab);
+         openAddressInput(tab, input);
+         if (browserHomeView != null) browserHomeView.setVisibility(View.GONE);
+       }
+@@ -1831,8 +1913,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     // WebView，后台标签保持 onPause 状态（省电、不出声）。
+     BrowserTab current = currentTab();
+     applyExclusiveRendererPolicy("resume");
+-    if (current != null) {
++    if (current != null && !homeForced) {
+       try { current.webView.onResume(); } catch (Throwable ignored) {}
++    } else if (homeForced) {
++      // home-sound-fix1: 回前台仍是主页，不恢复底下网页，
++      // 免恢复页媒体在主页底下出声。
++      SpiderLog.log("home-sound-fix1 resume stays home, webview not resumed");
++      updateBrowserHomeVisibility();
+     }
+     // Cookie 开关按当前标签重申（别的页面如 AI 写源可能改过它）。
+     applyCookieMode();
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+index 397be51..634add7 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/Media3PlayerActivity.java
+@@ -132,6 +132,24 @@ public class Media3PlayerActivity extends Activity {
+   private static final int RESIZE_ZOOM = AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
+ 
+   private ExoPlayer player;
++  // home-sound-fix1: 主页显示时暂停嗅探播放器
++  private static java.lang.ref.WeakReference<Media3PlayerActivity> sInstance;
++  public static void pauseForHome() {
++    Media3PlayerActivity a = sInstance == null ? null : sInstance.get();
++    if (a == null) {
++      com.github.warren_bank.webmonkey.spider.SpiderLog.log(
++          "home-sound-fix1 media3 player none");
++      return;
++    }
++    a.runOnUiThread(new Runnable() { @Override public void run() {
++      boolean playing = false;
++      try { playing = a.player != null && a.player.isPlaying(); } catch (Throwable ignored) {}
++      try { if (a.player != null) a.player.setPlayWhenReady(false); } catch (Throwable ignored) {}
++      Media3BackgroundService.stop(a);
++      com.github.warren_bank.webmonkey.spider.SpiderLog.log(
++          "home-sound-fix1 media3 paused wasPlaying=" + playing);
++    }});
++  }
+   private PlayerView playerView;
+   private TextView statusView;
+   private GestureDetector gestureDetector;
+@@ -260,6 +278,7 @@ public class Media3PlayerActivity extends Activity {
+   @Override
+   protected void onCreate(Bundle savedInstanceState) {
+     super.onCreate(savedInstanceState);
++    sInstance = new java.lang.ref.WeakReference<Media3PlayerActivity>(this);
+     registerBackCallback();
+ 
+     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index a1388cb..cb14149 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -404,6 +404,26 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     private boolean seekDragging = false;
+     private double lastDuration = -1;
+     private boolean bgMode = false;
++    // home-sound-fix1: 主页显示时暂停后台影视/广播播放
++    private static java.lang.ref.WeakReference<SpiderMpvPlayerActivity> sInstance;
++    public static void pauseForHome() {
++        SpiderMpvPlayerActivity a = sInstance == null ? null : sInstance.get();
++        if (a == null) { SpiderLog.log("home-sound-fix1 spider player none"); return; }
++        a.runOnUiThread(new Runnable() { @Override public void run() {
++            boolean wasBg = a.bgMode;
++            a.bgMode = false;
++            a.pausedByLifecycle = false;
++            a.paused = true;
++            try { if (a.exoPlayer != null) a.exoPlayer.setPlayWhenReady(false); } catch (Throwable ignored) {}
++            try { if (a.mpv != null) a.mpv.setPropertyBoolean("pause", true); } catch (Throwable ignored) {}
++            try { a.stopBgKeepAlive(); } catch (Throwable ignored) {}
++            try { a.cancelBgNotification(); } catch (Throwable ignored) {}
++            try { a.updatePlayBtn(); } catch (Throwable ignored) {}
++            SpiderLog.log("home-sound-fix1 spider paused title=" + a.title
++                    + " ep=" + a.epName + " bgMode=" + wasBg
++                    + " engine=" + (a.isExoActive() ? "media3" : "mpv"));
++        }});
++    }
+     // player-bg-next-fix1：后台保活（前台 Service + WakeLock）与后台
+     // 切集失败跳过计数。以前后台只是 moveTaskToBack + 普通通知，
+     // 进程进缓存后 OPPO 易冻结，EOF 回调/下一集解析跑不起来。
+@@ -634,6 +654,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
++        sInstance = new java.lang.ref.WeakReference<SpiderMpvPlayerActivity>(this);
+         registerBackCallback();
+         // 第 11 期 fix7：小窗不显示 Activity 标题——manifest 的 label 已清空，
+         // 这里运行时标题也清掉，防止按运行时标题显示的 ROM 仍有“影视”二字。
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlaybackService.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlaybackService.java
+index 4add596..1493442 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlaybackService.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderPlaybackService.java
+@@ -36,6 +36,7 @@ public class SpiderPlaybackService extends Service {
+ 
+     public static final String ACTION_TOGGLE = "com.github.warren_bank.webmonkey.spider.TOGGLE";
+     public static final String ACTION_STOP = "com.github.warren_bank.webmonkey.spider.STOP";
++    public static final String ACTION_PAUSE = "com.github.warren_bank.webmonkey.spider.PAUSE";
+ 
+     private static final int NOTIF_ID = 1001;
+     private static final String CHANNEL_ID = "spider_playback";
+@@ -78,6 +79,16 @@ public class SpiderPlaybackService extends Service {
+             String action = intent.getAction();
+             if (ACTION_TOGGLE.equals(action)) {
+                 togglePlay();
++            } else if (ACTION_PAUSE.equals(action)) {
++                // home-sound-fix1: 主页显示只暂停不停止，可回播放页续播
++                synchronized (this) {
++                    try {
++                        if (player != null && prepared && player.isPlaying()) player.pause();
++                    } catch (Throwable ignored) {}
++                }
++                if (player == null) { stopSelf(); return START_NOT_STICKY; }
++                updateNotification();
++                SpiderLog.log("home-sound-fix1 bg service paused title=" + title);
+             } else if (ACTION_STOP.equals(action)) {
+                 stopPlayback();
+                 stopSelf();

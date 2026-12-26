@@ -404,6 +404,26 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     private boolean seekDragging = false;
     private double lastDuration = -1;
     private boolean bgMode = false;
+    // home-sound-fix1: 主页显示时暂停后台影视/广播播放
+    private static java.lang.ref.WeakReference<SpiderMpvPlayerActivity> sInstance;
+    public static void pauseForHome() {
+        SpiderMpvPlayerActivity a = sInstance == null ? null : sInstance.get();
+        if (a == null) { SpiderLog.log("home-sound-fix1 spider player none"); return; }
+        a.runOnUiThread(new Runnable() { @Override public void run() {
+            boolean wasBg = a.bgMode;
+            a.bgMode = false;
+            a.pausedByLifecycle = false;
+            a.paused = true;
+            try { if (a.exoPlayer != null) a.exoPlayer.setPlayWhenReady(false); } catch (Throwable ignored) {}
+            try { if (a.mpv != null) a.mpv.setPropertyBoolean("pause", true); } catch (Throwable ignored) {}
+            try { a.stopBgKeepAlive(); } catch (Throwable ignored) {}
+            try { a.cancelBgNotification(); } catch (Throwable ignored) {}
+            try { a.updatePlayBtn(); } catch (Throwable ignored) {}
+            SpiderLog.log("home-sound-fix1 spider paused title=" + a.title
+                    + " ep=" + a.epName + " bgMode=" + wasBg
+                    + " engine=" + (a.isExoActive() ? "media3" : "mpv"));
+        }});
+    }
     // player-bg-next-fix1：后台保活（前台 Service + WakeLock）与后台
     // 切集失败跳过计数。以前后台只是 moveTaskToBack + 普通通知，
     // 进程进缓存后 OPPO 易冻结，EOF 回调/下一集解析跑不起来。
@@ -634,6 +654,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sInstance = new java.lang.ref.WeakReference<SpiderMpvPlayerActivity>(this);
         registerBackCallback();
         // 第 11 期 fix7：小窗不显示 Activity 标题——manifest 的 label 已清空，
         // 这里运行时标题也清掉，防止按运行时标题显示的 ROM 仍有“影视”二字。

@@ -132,6 +132,24 @@ public class Media3PlayerActivity extends Activity {
   private static final int RESIZE_ZOOM = AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
 
   private ExoPlayer player;
+  // home-sound-fix1: 主页显示时暂停嗅探播放器
+  private static java.lang.ref.WeakReference<Media3PlayerActivity> sInstance;
+  public static void pauseForHome() {
+    Media3PlayerActivity a = sInstance == null ? null : sInstance.get();
+    if (a == null) {
+      com.github.warren_bank.webmonkey.spider.SpiderLog.log(
+          "home-sound-fix1 media3 player none");
+      return;
+    }
+    a.runOnUiThread(new Runnable() { @Override public void run() {
+      boolean playing = false;
+      try { playing = a.player != null && a.player.isPlaying(); } catch (Throwable ignored) {}
+      try { if (a.player != null) a.player.setPlayWhenReady(false); } catch (Throwable ignored) {}
+      Media3BackgroundService.stop(a);
+      com.github.warren_bank.webmonkey.spider.SpiderLog.log(
+          "home-sound-fix1 media3 paused wasPlaying=" + playing);
+    }});
+  }
   private PlayerView playerView;
   private TextView statusView;
   private GestureDetector gestureDetector;
@@ -260,6 +278,7 @@ public class Media3PlayerActivity extends Activity {
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    sInstance = new java.lang.ref.WeakReference<Media3PlayerActivity>(this);
     registerBackCallback();
 
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

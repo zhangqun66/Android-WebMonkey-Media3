@@ -133,6 +133,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   // 会话恢复的旧页（Google 等）只在主页底下恢复、不盖主页判定；
   // 用户搜索、选标签、切影视/阅读后才清掉。
   private boolean homeForced = true;
+  // home-sound-fix1: 主页覆盖层只是盖住网页，底下恢复的网页和
+  // 后台播放器仍会出声。主页显示即暂停全部媒体，离开不自动续播。
+  private boolean homeMediaPaused = false;
   private final Handler homeCheckHandler = new Handler(Looper.getMainLooper());
   private final Runnable homeCheckRunnable = new Runnable() {
     @Override public void run() {
@@ -499,7 +502,12 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // 顺序回退，见 closeTab。
     activationOrder.remove(target);
     activationOrder.add(target);
-    if (target == current) return;
+    if (target == current) {
+      // home-sound-fix1: 主页选回当前标签也要恢复 WebView，
+      // 但不自动续播网页媒体（JS 已 pause，用户自己点播放）。
+      resumeTabForUser(target);
+      return;
+    }
 
     if (current != null) {
       // 切走前收起下拉指示/联想列表，免得切回来高度/列表残留
@@ -512,7 +520,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     scriptBrowser = target.scriptBrowser;
     showBrowserView(target.scriptBrowser.getBrowser());
     WebViewSettingsMgr.setCurrentWebView(target.webView);
-    try { target.webView.onResume(); } catch (Throwable ignored) {}
+    resumeTabForUser(target);
     applyExclusiveRendererPolicy("switch");
     try { target.webView.requestFocus(); } catch (Throwable ignored) {}
     applyBrowserToolbarTheme(target.scriptBrowser, SpiderTheme.load(this));
@@ -1493,7 +1501,80 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
       browserHomeView.setVisibility(vis);
       SpiderLog.log("browser-home-fix2 visible=" + show);
     }
-    if (show && browserHome != null) browserHome.refresh();
+    if (show) {
+      pauseAllMediaForHome();
+      if (browserHome != null) browserHome.refresh();
+    } else {
+      // 离开主页不自动续播：只清标记，用户搜索/选标签时才恢复
+      // 当前标签 WebView（见 onSearch / switchToTab）。
+      homeMediaPaused = false;
+    }
+  }
+
+  // home-sound-fix1: 暂停所有标签网页媒体 + 影视/嗅探播放器 +
+  // 后台播放服务。周期检查会反复调用：网页 JS 暂停每次都发
+  // （防恢复页加载完后自动播放），日志只在首次打，免刷屏。
+  private void pauseAllMediaForHome() {
+    boolean first = !homeMediaPaused;
+    homeMediaPaused = true;
+    for (BrowserTab tab : tabs) {
+      if (tab == null || tab.webView == null) continue;
+      // 只在首次和页面仍加载时发 JS 暂停，防恢复页加载完自动
+      // 播放；不无限排队，免用户选标签点播放后被旧脚本暂停。
+      if (first || tab.loading) try {
+        tab.webView.evaluateJavascript(
+            "(function(){var n=0;document.querySelectorAll('video,audio')"
+            + ".forEach(function(m){m.removeAttribute('autoplay');"
+            + "if(!m.muted){m.dataset.lzHomeMuted='1';m.muted=true;}"
+            + "if(!m.paused){m.pause();n++;}});return n;})()",
+            first ? new android.webkit.ValueCallback<String>() {
+              @Override public void onReceiveValue(String v) {
+                SpiderLog.log("home-sound-fix1 web media paused count=" + v);
+              }
+            } : null);
+      } catch (Throwable ignored) {}
+      try {
+        tab.webView.getSettings().setMediaPlaybackRequiresUserGesture(true);
+      } catch (Throwable ignored) {}
+      try { tab.webView.onPause(); } catch (Throwable ignored) {}
+      if (first) {
+        String url = null;
+        try { url = tab.webView.getUrl(); } catch (Throwable ignored) {}
+        SpiderLog.log("home-sound-fix1 tab paused host=" + hostOf(url)
+            + " current=" + (tab == currentTab()));
+      }
+    }
+    if (first) {
+      try {
+        com.github.warren_bank.webmonkey.spider.SpiderMpvPlayerActivity.pauseForHome();
+      } catch (Throwable ignored) {}
+      try { Media3PlayerActivity.pauseForHome(); } catch (Throwable ignored) {}
+      try {
+        Intent in = new Intent(this,
+            com.github.warren_bank.webmonkey.spider.SpiderPlaybackService.class);
+        in.setAction(com.github.warren_bank.webmonkey.spider
+            .SpiderPlaybackService.ACTION_PAUSE);
+        startService(in);
+      } catch (Throwable ignored) {}
+      SpiderLog.log("home-sound-fix1 all media paused tabs=" + tabs.size());
+    }
+  }
+
+  // home-sound-fix1: 用户明确操作才恢复标签：放开自动播放限制、
+  // 解除主页静音标记，但不替用户点播放。
+  private void resumeTabForUser(BrowserTab tab) {
+    if (tab == null || tab.webView == null) return;
+    homeMediaPaused = false;
+    try {
+      tab.webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+    } catch (Throwable ignored) {}
+    try { tab.webView.onResume(); } catch (Throwable ignored) {}
+    try {
+      tab.webView.evaluateJavascript(
+          "document.querySelectorAll('video,audio').forEach(function(m){"
+          + "if(m.dataset.lzHomeMuted){m.muted=false;"
+          + "delete m.dataset.lzHomeMuted;}})", null);
+    } catch (Throwable ignored) {}
   }
 
   private BrowserHome.Callbacks browserHomeCallbacks() {
@@ -1519,6 +1600,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
         BrowserTab tab = currentTab();
         if (tab == null) return;
         homeForced = false;
+        resumeTabForUser(tab);
         openAddressInput(tab, input);
         if (browserHomeView != null) browserHomeView.setVisibility(View.GONE);
       }
@@ -1831,8 +1913,13 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     // WebView，后台标签保持 onPause 状态（省电、不出声）。
     BrowserTab current = currentTab();
     applyExclusiveRendererPolicy("resume");
-    if (current != null) {
+    if (current != null && !homeForced) {
       try { current.webView.onResume(); } catch (Throwable ignored) {}
+    } else if (homeForced) {
+      // home-sound-fix1: 回前台仍是主页，不恢复底下网页，
+      // 免恢复页媒体在主页底下出声。
+      SpiderLog.log("home-sound-fix1 resume stays home, webview not resumed");
+      updateBrowserHomeVisibility();
     }
     // Cookie 开关按当前标签重申（别的页面如 AI 写源可能改过它）。
     applyCookieMode();

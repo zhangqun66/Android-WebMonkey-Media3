@@ -2979,6 +2979,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
         if (!url.startsWith("http://127.0.0.1:") && !url.startsWith("https://127.0.0.1:")) return url;
         if (url.contains("/ep/")) return url;
         if (url.contains("/proxy")) return url;
+        // 多聚本地后端流直连：再走 18080 代理多一跳，
+        // 切集起播慢 3-4 秒（2026-12-26 日志实证）。
+        if ("wm_duoju".equals(siteKey) || url.contains("127.0.0.1:2593/")) {
+            SpiderLog.log("duoju-native direct local stream, skip wrap proxy");
+            return url;
+        }
         if (!WmServerManager.JarApiServer.isStarted()) return url;
         try {
             String encoded = java.net.URLEncoder.encode(url, "UTF-8");

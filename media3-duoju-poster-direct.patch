@@ -1,0 +1,78 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDuoju.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDuoju.java
+index 261365c..2e0935b 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDuoju.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderDuoju.java
+@@ -157,7 +157,17 @@ public class SpiderDuoju extends Spider {
+     private JSONObject vod(String id, String name, String pic, String remarks)
+             throws Exception {
+         return new JSONObject().put("vod_id", id).put("vod_name", name)
+-                .put("vod_pic", pic).put("vod_remarks", remarks);
++                .put("vod_pic", absPic(pic)).put("vod_remarks", remarks);
++    }
++
++    /** 海报相对路径（/api/proxy?url=...）拼本地后端前缀，
++     * 否则 PosterLoader 报 no protocol 没图片。 */
++    private String absPic(String pic) {
++        if (pic == null || pic.length() == 0) return "";
++        if (pic.startsWith("http://") || pic.startsWith("https://")) return pic;
++        if (pic.startsWith("//")) return "https:" + pic;
++        if (pic.startsWith("/")) return "http://127.0.0.1:2593" + pic;
++        return "http://127.0.0.1:2593/" + pic;
+     }
+ 
+     private String firstStr(JSONObject o, String... keys) {
+@@ -477,7 +487,7 @@ public class SpiderDuoju extends Spider {
+             String id = raw.substring(3);
+             JSONObject d = getJson("/api/cinema/detail?source=renren&id=" + enc(id));
+             vod.put("vod_id", raw).put("vod_name", firstStr(d, "title", "name"))
+-                    .put("vod_pic", firstStr(d, "cover", "pic"))
++                    .put("vod_pic", absPic(firstStr(d, "cover", "pic")))
+                     .put("vod_content", firstStr(d, "description", "intro"))
+                     .put("vod_remarks", firstStr(d, "remarks", "subtitle"))
+                     .put("vod_actor", firstStr(d, "cast", "actor", "actors"))
+@@ -533,7 +543,7 @@ public class SpiderDuoju extends Spider {
+             JSONObject det = d.optJSONObject("detail");
+             if (det == null) det = d;
+             vod.put("vod_id", raw).put("vod_name", firstStr(det, "title", "name"))
+-                    .put("vod_pic", firstStr(det, "cover", "pic", "cover_url"))
++                    .put("vod_pic", absPic(firstStr(det, "cover", "pic", "cover_url")))
+                     .put("vod_content", firstStr(det, "description", "intro"))
+                     .put("vod_remarks", firstStr(det, "remarks", "subtitle"))
+                     .put("vod_actor", firstStr(det, "cast", "actor"))
+@@ -603,8 +613,8 @@ public class SpiderDuoju extends Spider {
+                 SpiderLog.log("duoju-native dy comments fail " + e);
+             }
+             vod.put("vod_id", raw).put("vod_name", title)
+-                    .put("vod_pic", it == null ? ""
+-                            : firstStr(it, "cover", "cover_url", "pic"))
++                    .put("vod_pic", absPic(it == null ? ""
++                            : firstStr(it, "cover", "cover_url", "pic")))
+                     .put("vod_content", content.toString())
+                     .put("vod_play_from", "抖音")
+                     .put("vod_play_url", "播放$dy|" + id);
+@@ -628,7 +638,7 @@ public class SpiderDuoju extends Spider {
+                 cast = firstStr(d, "cast", "actor");
+             }
+             vod.put("vod_id", raw).put("vod_name", firstStr(d, "title", "name"))
+-                    .put("vod_pic", firstStr(d, "cover_url", "cover"))
++                    .put("vod_pic", absPic(firstStr(d, "cover_url", "cover")))
+                     .put("vod_content", firstStr(d, "description", "intro"))
+                     .put("vod_remarks", d.optInt("episode_count") > 0
+                             ? "全" + d.optInt("episode_count") + "集"
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 70a5956..0706640 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -2979,6 +2979,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         if (!url.startsWith("http://127.0.0.1:") && !url.startsWith("https://127.0.0.1:")) return url;
+         if (url.contains("/ep/")) return url;
+         if (url.contains("/proxy")) return url;
++        // 多聚本地后端流直连：再走 18080 代理多一跳，
++        // 切集起播慢 3-4 秒（2026-12-26 日志实证）。
++        if ("wm_duoju".equals(siteKey) || url.contains("127.0.0.1:2593/")) {
++            SpiderLog.log("duoju-native direct local stream, skip wrap proxy");
++            return url;
++        }
+         if (!WmServerManager.JarApiServer.isStarted()) return url;
+         try {
+             String encoded = java.net.URLEncoder.encode(url, "UTF-8");

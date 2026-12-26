@@ -71,6 +71,9 @@ public class SpiderEpisodePrefetch {
 
     private static final Object poolLock = new Object();
     private static ExecutorService pool;
+    // duoju-switch-fix1: 多聚头部预取单路排队，下一集先行，
+    // 不三集并行和当前播放抢本地后端。
+    private static ExecutorService duojuPool;
 
     /** 正在跑的头部下载任务：key -> Future（切集/退出时取消用）。 */
     private static final ConcurrentHashMap<String, Future<?>> activeTasks =
@@ -366,10 +369,28 @@ public class SpiderEpisodePrefetch {
         }
     }
 
+    private static ExecutorService getDuojuPool() {
+        synchronized (poolLock) {
+            if (duojuPool == null || duojuPool.isShutdown()) {
+                duojuPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread th = new Thread(r, "ep-prefetch-duoju");
+                        th.setDaemon(true);
+                        return th;
+                    }
+                });
+            }
+            return duojuPool;
+        }
+    }
+
     private static void submitHeadTask(final Context ctx, final String siteKey,
             final String flag, final String epUrl, final String key) {
         try {
-            Future<?> f = getPool().submit(new Runnable() {
+            ExecutorService exec = "wm_duoju".equals(siteKey)
+                    ? getDuojuPool() : getPool();
+            Future<?> f = exec.submit(new Runnable() {
                 @Override
                 public void run() {
                     downloadHead(ctx, siteKey, flag, epUrl, key);

@@ -1,0 +1,237 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+index e8f9fd0..20374c0 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderEpisodePrefetch.java
+@@ -71,6 +71,9 @@ public class SpiderEpisodePrefetch {
+ 
+     private static final Object poolLock = new Object();
+     private static ExecutorService pool;
++    // duoju-switch-fix1: 多聚头部预取单路排队，下一集先行，
++    // 不三集并行和当前播放抢本地后端。
++    private static ExecutorService duojuPool;
+ 
+     /** 正在跑的头部下载任务：key -> Future（切集/退出时取消用）。 */
+     private static final ConcurrentHashMap<String, Future<?>> activeTasks =
+@@ -366,10 +369,28 @@ public class SpiderEpisodePrefetch {
+         }
+     }
+ 
++    private static ExecutorService getDuojuPool() {
++        synchronized (poolLock) {
++            if (duojuPool == null || duojuPool.isShutdown()) {
++                duojuPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
++                    @Override
++                    public Thread newThread(Runnable r) {
++                        Thread th = new Thread(r, "ep-prefetch-duoju");
++                        th.setDaemon(true);
++                        return th;
++                    }
++                });
++            }
++            return duojuPool;
++        }
++    }
++
+     private static void submitHeadTask(final Context ctx, final String siteKey,
+             final String flag, final String epUrl, final String key) {
+         try {
+-            Future<?> f = getPool().submit(new Runnable() {
++            ExecutorService exec = "wm_duoju".equals(siteKey)
++                    ? getDuojuPool() : getPool();
++            Future<?> f = exec.submit(new Runnable() {
+                 @Override
+                 public void run() {
+                     downloadHead(ctx, siteKey, flag, epUrl, key);
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index 0706640..88c14b5 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -570,6 +570,12 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     // 切到下一集时直接用缓存，秒播。缓存的是 PlayInfo（url/parse/headers），
+     // 切集时照常走 playCandidateUrl，直链直接播、parse==1 该嗅探还嗅探。
+     private int prefetchedEpIndex = -1;
++    // duoju-switch-fix1: 切集耗时分解打点（只多聚）。
++    private long duojuSwitchStartMs = 0;
++    private long duojuResolveDoneMs = 0;
++    private long duojuPrepareMs = 0;
++    private boolean duojuRelayHit = false;
++    private String exoBuiltHeadersKey = null;
+     private SpiderHelper.PlayInfo prefetchedPlayInfo = null;
+     private String vodTag = "";
+     private boolean quotaGuardLogged = false;
+@@ -1462,6 +1468,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                                 return;
+                             }
+                             lineSwitchPending = false;
++                            duojuResolveDoneMs = System.currentTimeMillis();
+                             playHeaders = finalInfo.headers == null
+                                     ? new HashMap<String, String>() : finalInfo.headers;
+                             currentPlayFormat = finalInfo.format == null
+@@ -1608,6 +1615,26 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         return exoEngineActive && exoPlayer != null && fileLoaded;
+     }
+ 
++    // duoju-switch-fix1: 多聚本地后端流（直连 2593 或头部中继 /ep/）
++    // 形态固定是 mp4，不嗅探、不重建播放器。
++    private boolean isDuojuLocalStream(String url) {
++        if (!"wm_duoju".equals(siteKey)) return false;
++        if (url == null) return true;
++        return url.contains("127.0.0.1:2593/") || url.contains("/ep/");
++    }
++
++    private String exoHeadersKey() {
++        StringBuilder sb = new StringBuilder();
++        if (playHeaders != null) {
++            java.util.TreeMap<String, String> sorted =
++                    new java.util.TreeMap<String, String>(playHeaders);
++            for (java.util.Map.Entry<String, String> e : sorted.entrySet()) {
++                sb.append(e.getKey()).append('=').append(e.getValue()).append('\n');
++            }
++        }
++        return sb.toString();
++    }
++
+     /** Media3 引擎：在本页用 ExoPlayer 播 currentLoadUrl（playCandidateUrl 里已算好中继/代理）。 */
+     @UnstableApi
+     private void playWithExo() {
+@@ -1621,6 +1648,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // live-sniff-fix1: 照蜂蜜 ContentTypeResolvingMediaSource 思路，
+         // 地址无后缀、format 为空时先嗅响应头/清单头再定 mime。
+         if (effectiveManifestMime(loadUrl) == null
++                && !isDuojuLocalStream(loadUrl)
+                 && (loadUrl.startsWith("http://") || loadUrl.startsWith("https://"))
+                 && !isDirectMediaExtension(loadUrl)
+                 && !loadUrl.equals(sniffedForUrl)) {
+@@ -1650,7 +1678,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // 每集的头可能不一样（换源/换线路），播之前用当前 playHeaders
+         // 重建一次播放器（ExoPlayer 的 MediaSourceFactory 只能在 Builder
+         // 里设，建好后改不了；重建也顺带清掉上一集的状态）。
+-        recreateExoPlayer();
++        if (isDuojuLocalStream(loadUrl) && exoPlayer != null
++                && exoHeadersKey().equals(exoBuiltHeadersKey)) {
++            // duoju-switch-fix1: 头没变就复用播放器只换 MediaItem，
++            // 省解码器/Surface 重建（原网页滑动快的关键）。
++            try { exoPlayer.stop(); exoPlayer.clearMediaItems(); }
++            catch (Throwable ignored) {}
++            SpiderLog.log("duoju-native switch-timing reuse exoplayer");
++        } else {
++            recreateExoPlayer();
++        }
+         // playinfo-fix3：实际引擎标记必须在重建之后置位。以前先置 true
+         // 再 recreateExoPlayer，里面 releaseExoPlayer 又清成 false，
+         // Media3 在播却恒判 mpv：信息框标 mpv 读空属性全 —，seek/暂停
+@@ -1673,6 +1710,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+             if (speedIdx >= 0 && speedIdx < SPEEDS.length) {
+                 exoPlayer.setPlaybackSpeed((float) SPEEDS[speedIdx]);
+             }
++            duojuPrepareMs = System.currentTimeMillis();
+             exoPlayer.prepare();
+             exoPlayer.setPlayWhenReady(!DlnaCast.isCasting());
+             if (DlnaCast.isCasting()) SpiderLog.log(
+@@ -1800,6 +1838,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                                     androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                             .build());
+         } catch (Throwable ignored) {}
++        exoBuiltHeadersKey = exoHeadersKey();
+         exoPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true);
+         if (exoPlayerView != null) exoPlayerView.setPlayer(exoPlayer);
+         // playinfo-fix1：记实际解码器名，信息框判硬解/软解。
+@@ -1835,6 +1874,18 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                         }
+                         SpiderLog.log("native mpvplayer media3 started w=" + videoW
+                                 + " h=" + videoH);
++                        if ("wm_duoju".equals(siteKey) && duojuSwitchStartMs > 0) {
++                            long nowMs = System.currentTimeMillis();
++                            SpiderLog.log("duoju-native switch-timing ep=" + epIndex
++                                    + " resolveMs=" + (duojuResolveDoneMs > 0
++                                            ? duojuResolveDoneMs - duojuSwitchStartMs : -1)
++                                    + " sniffMs=0"
++                                    + " prepareToReadyMs=" + (duojuPrepareMs > 0
++                                            ? nowMs - duojuPrepareMs : -1)
++                                    + " totalMs=" + (nowMs - duojuSwitchStartMs)
++                                    + " relay=" + (duojuRelayHit ? "hit" : "miss"));
++                            duojuSwitchStartMs = 0;
++                        }
+                         // bili-quality-fix2：切清晰度保进度，起播就绪 seek 回去。
+                         if (pendingSeekMs > 3000) {
+                             try {
+@@ -2593,6 +2644,9 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         // DefaultMediaSourceFactory 才会建 DashMediaSource/HlsMediaSource；
+         // 分片请求走 buildExoDataSourceFactory，Cookie/Referer/UA 全带上。
+         String manifestMime = effectiveManifestMime(url);
++        if (manifestMime == null && isDuojuLocalStream(url)) {
++            manifestMime = MimeTypes.VIDEO_MP4;
++        }
+         if (manifestMime != null) {
+             builder.setMimeType(manifestMime);
+             SpiderLog.log("bili-dash-fix2 mediaitem mime=" + manifestMime
+@@ -2679,6 +2733,7 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         } catch (Throwable ignored) {
+         }
+         exoPlayer = null;
++        exoBuiltHeadersKey = null;
+         if (exoPlayerView != null) exoPlayerView.setPlayer(null);
+     }
+ 
+@@ -2958,8 +3013,16 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+                     this, siteKey, epUrl, mediaUrl, playHeaders);
+             if (relay != null && relay.length() > 0) {
+                 relayActive = true;
++                duojuRelayHit = true;
++                if ("wm_duoju".equals(siteKey)) {
++                    SpiderLog.log("duoju-native switch-timing relay=hit ep=" + epIndex);
++                }
+                 return relay;
+             }
++            duojuRelayHit = false;
++            if ("wm_duoju".equals(siteKey)) {
++                SpiderLog.log("duoju-native switch-timing relay=miss ep=" + epIndex);
++            }
+         } catch (Throwable ignored) {
+         }
+         return wrapSpiderProxy(mediaUrl);
+@@ -7076,9 +7139,44 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+         updateTitle();
+         renderEpsGrid();
+         SpiderLog.log("native mpvplayer jump idx=" + index + " ep=" + epName);
++        if ("wm_duoju".equals(siteKey)) {
++            duojuSwitchStartMs = System.currentTimeMillis();
++            duojuResolveDoneMs = 0;
++            duojuPrepareMs = 0;
++        }
+         if (bgMode) updateBgNotification("正在后台播放，点此回到播放");
+         // ole-fix1: prefetched-hit path disabled; signed urls go
+         // stale between prefetch and switch. Always fresh resolve.
++        // duoju-switch-fix1: 多聚本地后端地址不会过期，预取命中直接用，
++        // 省一次 playerContent 解析。
++        if ("wm_duoju".equals(siteKey) && prefetchedEpIndex == index
++                && prefetchedPlayInfo != null
++                && prefetchedPlayInfo.url != null
++                && prefetchedPlayInfo.url.length() > 0) {
++            SpiderHelper.PlayInfo info = prefetchedPlayInfo;
++            prefetchedEpIndex = -1;
++            prefetchedPlayInfo = null;
++            duojuResolveDoneMs = System.currentTimeMillis();
++            playHeaders = info.headers == null
++                    ? new HashMap<String, String>() : info.headers;
++            currentPlayFormat = info.format == null ? "" : info.format;
++            epUrl = ep.url;
++            lastPlayInfo = info;
++            SpiderLog.log("duoju-native switch-timing prefetched-hit ep=" + index);
++            playCandidateUrl(info.url, info.parse);
++            final int prefetchIdx2 = epIndex;
++            new android.os.Handler(android.os.Looper.getMainLooper())
++                    .postDelayed(new Runnable() {
++                @Override
++                public void run() {
++                    if (destroyed || isFinishing()
++                            || epIndex != prefetchIdx2) return;
++                    prefetchNextEpisode();
++                    updateHeadWindow();
++                }
++            }, 0);
++            return;
++        }
+         // 换到别的集了，旧的预取作废。
+         prefetchedEpIndex = -1;
+         prefetchedPlayInfo = null;

@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <!-- settings-ui-fix1: 设置页跟影视页一样深色小字，不用旧 Holo 大字 -->
-  <style name="SettingsTheme" parent="@android:style/Theme.Material.NoActionBar">
-    <item name="android:windowBackground">#101418</item>
-    <item name="android:colorBackground">#101418</item>
-    <item name="android:textColorPrimary">#F2F2F2</item>
-    <item name="android:textColorSecondary">#9AA3AD</item>
-    <item name="android:colorAccent">#4CAF50</item>
+  <!-- settings-modern-fix1: 现代明亮设置页 -->
+  <style name="SettingsTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowBackground">#F2F5F7</item>
+    <item name="android:colorBackground">#F2F5F7</item>
+    <item name="android:textColorPrimary">#1A1D21</item>
+    <item name="android:textColorSecondary">#8A939C</item>
+    <item name="android:colorAccent">#0FA3A3</item>
     <item name="android:textAppearanceListItem">@style/SettingsItemTitle</item>
     <item name="android:textAppearanceListItemSecondary">@style/SettingsItemSummary</item>
   </style>
   <style name="SettingsItemTitle" parent="@android:style/TextAppearance.Material">
     <item name="android:textSize">16sp</item>
-    <item name="android:textColor">#F2F2F2</item>
+    <item name="android:textColor">#1A1D21</item>
   </style>
   <style name="SettingsItemSummary" parent="@android:style/TextAppearance.Material">
     <item name="android:textSize">13sp</item>
-    <item name="android:textColor">#9AA3AD</item>
+    <item name="android:textColor">#8A939C</item>
   </style>
 </resources>

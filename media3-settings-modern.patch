@@ -1,0 +1,741 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 4529842..657cddc 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -2009,9 +2009,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     } else if (item.getItemId() == R.id.menu_sniff_direct) {
+       toggleSniffDirectPlay();
+       return true;
+-    } else if (prefKeyForMenu(item.getItemId()) != null) {
+-      // menu-pref-dialog-fix1: 点设置项直接弹框，不进设置界面。
+-      showPrefDialog(prefKeyForMenu(item.getItemId()));
++    } else if (item.getItemId() == R.id.menu_settings) {
++      // settings-modern-fix1: 底栏菜单设置与主页设置图标统一
++      // 打开同一现代设置页，菜单里不再散设置项。
++      startActivity(new Intent(BrowserActivity_Base.this, SettingsActivity.class));
+       return true;
+     } else if (item.getItemId() == R.id.menu_database_backup) {
+       BackupRestoreHelper.chooseBackupFile(BrowserActivity_Base.this, getDbFilename());
+@@ -2221,143 +2222,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   }
+ 
+   // browser-menu-fix2: 一级菜单弹出抽成方法，子菜单「← 返回」点击后
+-  // 关掉子菜单再以同一锚点重弹一级，开关勾选状态照常现刷。
+-  // menu-pref-dialog-fix1: 所有分支设置项就地弹框/切换。
+-  private void showPrefDialog(final String key) {
+-    try {
+-      final android.content.SharedPreferences prefs =
+-              android.preference.PreferenceManager.getDefaultSharedPreferences(this);
+-      if ("pref_reading_open".equals(key)) {
+-        startActivity(new Intent(this,
+-                com.github.warren_bank.webmonkey.reading.ReadingHomeActivity.class));
+-        return;
+-      }
+-      // 开关类：直接切换 + 提示
+-      String[] toggles = {"pref_direct_play_skip_tmdb", "pref_media3_enabled",
+-              "pref_media3_autoplay", "pref_enableremotedebugger"};
+-      String[] toggleNames = {"点视频直接播放", "Media3 播放器",
+-              "接管自动播放视频", "远程调试"};
+-      for (int i = 0; i < toggles.length; i++) {
+-        if (toggles[i].equals(key)) {
+-          boolean def = "pref_media3_enabled".equals(key);
+-          boolean now = !prefs.getBoolean(key, def);
+-          prefs.edit().putBoolean(key, now).apply();
+-          android.widget.Toast.makeText(this,
+-                  toggleNames[i] + (now ? "：已开启" : "：已关闭"),
+-                  android.widget.Toast.LENGTH_SHORT).show();
+-          return;
+-        }
+-      }
+-      // 单选类
+-      String title = null;
+-      String[] names = null;
+-      String[] values = null;
+-      if ("pref_player_bg".equals(key)) {
+-        title = "播放背景";
+-        names = new String[]{"青光渐变","蓝光渐变","紫光渐变","玫瑰光渐变",
+-                "翠绿光渐变","金光渐变","银灰光渐变","青紫光渐变"};
+-        values = new String[]{"0","1","2","3","4","5","6","7"};
+-      } else if ("pref_homepage".equals(key)) {
+-        title = "启动主页";
+-        names = getResources().getStringArray(R.array.pref_homepage_array_names);
+-        values = getResources().getStringArray(R.array.pref_homepage_array_values);
+-      } else if ("pref_useragent".equals(key)) {
+-        title = "用户代理";
+-        names = getResources().getStringArray(R.array.pref_useragent_array_names);
+-        values = getResources().getStringArray(R.array.pref_useragent_array_values);
+-      } else if ("pref_run_at_document_end_implementation".equals(key)) {
+-        title = "脚本运行时机";
+-        names = getResources().getStringArray(
+-                R.array.pref_run_at_document_end_implementation_array_names);
+-        values = getResources().getStringArray(
+-                R.array.pref_run_at_document_end_implementation_array_values);
+-      } else if ("pref_badssl_pageloadbehavior".equals(key)) {
+-        title = "HTTPS 证书错误";
+-        names = getResources().getStringArray(R.array.pref_pageloadbehavior_array_names);
+-        values = getResources().getStringArray(R.array.pref_pageloadbehavior_array_values);
+-      }
+-      if (names != null) {
+-        final String[] fValues = values;
+-        String cur = prefs.getString(key, values[0]);
+-        int checked = 0;
+-        for (int i = 0; i < values.length; i++) {
+-          if (values[i].equals(cur)) checked = i;
+-        }
+-        new android.app.AlertDialog.Builder(this)
+-                .setTitle(title)
+-                .setSingleChoiceItems(names, checked,
+-                        new android.content.DialogInterface.OnClickListener() {
+-                          @Override public void onClick(
+-                                  android.content.DialogInterface d, int which) {
+-                            prefs.edit().putString(key, fValues[which]).apply();
+-                            d.dismiss();
+-                          }
+-                        })
+-                .setNegativeButton("取消", null)
+-                .show();
+-        return;
+-      }
+-      // 输入类（AI 三项存 spider_ui，其余默认 prefs）
+-      final boolean isAi = key.startsWith("pref_ai_");
+-      final android.content.SharedPreferences store = isAi
+-              ? getSharedPreferences("spider_ui", MODE_PRIVATE) : prefs;
+-      final String storeKey = "pref_ai_base_url_entry".equals(key) ? "stt_ai_base_url"
+-              : "pref_ai_key_entry".equals(key) ? "stt_ai_key"
+-              : "pref_ai_model_entry".equals(key) ? "stt_ai_model" : key;
+-      String editTitle = "pref_tmdb_key".equals(key) ? "TMDB Key"
+-              : "pref_custom_homepage".equals(key) ? "自定义主页"
+-              : "pref_custom_useragent".equals(key) ? "自定义用户代理"
+-              : "pref_updateinterval".equals(key) ? "脚本更新间隔（天）"
+-              : "pref_sharedsecret".equals(key) ? "共享密钥"
+-              : "pref_ai_base_url_entry".equals(key) ? "AI地址"
+-              : "pref_ai_key_entry".equals(key) ? "AI Key"
+-              : "pref_ai_model_entry".equals(key) ? "AI模型"
+-              : "pref_file_play_dir".equals(key) ? "文件播放目录" : key;
+-      final android.widget.EditText input = new android.widget.EditText(this);
+-      input.setSingleLine(true);
+-      // file-play-fix1: 文件播放目录预填当前值/默认值，不用从头打。
+-      input.setText(store.getString(storeKey,
+-              "pref_file_play_dir".equals(key)
+-                      ? "/storage/emulated/0/Movies" : ""));
+-      new android.app.AlertDialog.Builder(this)
+-              .setTitle(editTitle)
+-              .setView(input)
+-              .setPositiveButton("保存",
+-                      new android.content.DialogInterface.OnClickListener() {
+-                        @Override public void onClick(
+-                                android.content.DialogInterface d, int which) {
+-                          store.edit().putString(storeKey,
+-                                  input.getText().toString().trim()).apply();
+-                        }
+-                      })
+-              .setNegativeButton("取消", null)
+-              .show();
+-    } catch (Throwable ignored) {}
+-  }
+-
+-  private String prefKeyForMenu(int id) {
+-    if (id == R.id.menu_pref_player_bg) return "pref_player_bg";
+-    if (id == R.id.menu_pref_tmdb) return "pref_tmdb_key";
+-    if (id == R.id.menu_pref_direct) return "pref_direct_play_skip_tmdb";
+-    if (id == R.id.menu_pref_media3) return "pref_media3_enabled";
+-    if (id == R.id.menu_pref_autoplay) return "pref_media3_autoplay";
+-    if (id == R.id.menu_pref_ai_url) return "pref_ai_base_url_entry";
+-    if (id == R.id.menu_pref_ai_key) return "pref_ai_key_entry";
+-    if (id == R.id.menu_pref_ai_model) return "pref_ai_model_entry";
+-    if (id == R.id.menu_pref_homepage) return "pref_homepage";
+-    if (id == R.id.menu_pref_custom_home) return "pref_custom_homepage";
+-    if (id == R.id.menu_pref_ua) return "pref_useragent";
+-    if (id == R.id.menu_pref_custom_ua) return "pref_custom_useragent";
+-    if (id == R.id.menu_pref_runat) return "pref_run_at_document_end_implementation";
+-    if (id == R.id.menu_pref_badssl) return "pref_badssl_pageloadbehavior";
+-    if (id == R.id.menu_pref_update) return "pref_updateinterval";
+-    if (id == R.id.menu_pref_secret) return "pref_sharedsecret";
+-    if (id == R.id.menu_pref_debugger) return "pref_enableremotedebugger";
+-    if (id == R.id.menu_pref_reading) return "pref_reading_open";
+-    if (id == R.id.menu_pref_file_dir) return "pref_file_play_dir";
+-    return null;
+-  }
+-
+   private void showBrowserMenu(final View anchor) {
+     try {
+           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
+@@ -2366,7 +2230,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+           // blocking hypothesis (webk vs webz same account/host
+           // family). Programmatic item, no new resource id.
+           try {
+-            popup.getMenu().add(0, 902102, 1, "主题背景（公共）");
+             // menu-branches-fix1: TG 入口归影视分支，不再挂一级。
+             MenuItem mediaGroup = popup.getMenu().findItem(R.id.menu_group_media);
+             if (mediaGroup != null && mediaGroup.getSubMenu() != null) {
+@@ -2431,10 +2294,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+             @Override
+             public boolean onMenuItemClick(MenuItem item) {
+               int id = item.getItemId();
+-              if (id == 902102) {
+-                showThemePicker();
+-                return true;
+-              }
+               if (id == 902101) {
+                 SpiderLog.logSync("browser-tg-chan-fix21 webz open"
+                     + " url=https://web.telegram.org/a/");
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsActivity.java
+index e2ca415..d43fd61 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/settings/SettingsActivity.java
+@@ -1,12 +1,460 @@
+ package com.github.warren_bank.webmonkey.settings;
+ 
++import com.github.warren_bank.webmonkey.R;
++import com.github.warren_bank.webmonkey.spider.SpiderLog;
++import com.github.warren_bank.webmonkey.spider.SpiderTheme;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.Context;
++import android.content.DialogInterface;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.graphics.Color;
++import android.graphics.Typeface;
++import android.graphics.drawable.GradientDrawable;
+ import android.os.Bundle;
+-import android.preference.PreferenceActivity;
++import android.preference.PreferenceManager;
++import android.text.InputType;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.EditText;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.Switch;
++import android.widget.TextView;
++
++/**
++ * settings-modern-fix1: 现代风格统一设置页。
++ * 以前两套：主页图标行「设置」进旧 Preference 分支列表，
++ * 底栏菜单里又散着同一批设置项。现在统一这一页：白底
++ * 明亮、圆角卡片分组（影视/阅读/浏览器/通用），图标圆+
++ * 标题+当前值，开关直接切换。两个入口都打开这里，菜单里
++ * 重复设置项去掉只留快捷动作。原设置项逐项保留，键名和
++ * 存储位置不变（AI 三项存 spider_ui 的 stt_ai_*）。
++ */
++public class SettingsActivity extends Activity {
++  private LinearLayout content;
++
++  private int dp(float v) {
++    return Math.round(v * getResources().getDisplayMetrics().density);
++  }
++
++  private SharedPreferences prefs() {
++    return PreferenceManager.getDefaultSharedPreferences(this);
++  }
+ 
+-public class SettingsActivity extends PreferenceActivity {
+-  @Override
+-  public void onCreate(Bundle savedInstanceState) {
++  @Override public void onCreate(Bundle savedInstanceState) {
+     super.onCreate(savedInstanceState);
+-    getFragmentManager().beginTransaction().replace(android.R.id.content, new SettingsFragment()).commit();
++    SpiderLog.log("settings-modern-fix1 open");
++    ScrollView scroll = new ScrollView(this);
++    scroll.setBackgroundColor(0xFFF2F5F7);
++    scroll.setFitsSystemWindows(true);
++    content = new LinearLayout(this);
++    content.setOrientation(LinearLayout.VERTICAL);
++    content.setPadding(dp(16), dp(16), dp(16), dp(28));
++    scroll.addView(content, new ScrollView.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT,
++            ViewGroup.LayoutParams.WRAP_CONTENT));
++    setContentView(scroll);
++    build();
++  }
++
++  @Override protected void onResume() {
++    super.onResume();
++    if (content != null) build();
++  }
++
++  private void build() {
++    content.removeAllViews();
++    content.addView(header());
++
++    LinearLayout media = group("影视", 0xFF0FA3A3);
++    addEdit(media, "🎬", 0xFF0FA3A3, "TMDB Key",
++            emptyLabel("pref_tmdb_key", ""), "pref_tmdb_key", "",
++            InputType.TYPE_CLASS_TEXT, null);
++    addSwitch(media, "▶", 0xFF2E9E5B, "点视频直接播放",
++            "开启跳过 TMDB 直接进播放界面",
++            "pref_direct_play_skip_tmdb", false, null);
++    addList(media, "🎨", 0xFF7B61C9, "播放背景", "pref_player_bg", "0",
++            R.array.pref_player_bg_names, R.array.pref_player_bg_values, null);
++    addSwitch(media, "📺", 0xFF3E7CB1, "Media3 播放器",
++            "网页视频用 Media3 接管播放", "pref_media3_enabled", true, null);
++    addSwitch(media, "⏵", 0xFFE08A2E, "接管自动播放视频",
++            "自动播放的视频也接管", "pref_media3_autoplay", false, null);
++    addEdit(media, "📁", 0xFF5B8C5A, "文件播放目录",
++            valueOr("pref_file_play_dir", "/storage/emulated/0/Movies"),
++            "pref_file_play_dir", "/storage/emulated/0/Movies",
++            InputType.TYPE_CLASS_TEXT, null);
++    addAiEdit(media, "🤖", 0xFF4A6FA5, "AI地址", "stt_ai_base_url",
++            "https://apihub.agnes-ai.com/v1", false);
++    addAiEdit(media, "🔑", 0xFFC95D7B, "AI Key", "stt_ai_key", "", true);
++    addAiEdit(media, "🧠", 0xFF6C8EBF, "AI模型", "stt_ai_model",
++            "agnes-3.0-flash", false);
++    content.addView(media);
++
++    LinearLayout reading = group("阅读", 0xFF3E7CB1);
++    addAction(reading, "📖", 0xFF3E7CB1, "阅读设置",
++            "书源、字体、朗读在阅读界面内设置", new Runnable() {
++              @Override public void run() {
++                try {
++                  startActivity(new Intent(SettingsActivity.this,
++                          com.github.warren_bank.webmonkey.reading
++                                  .ReadingHomeActivity.class));
++                } catch (Throwable ignored) {}
++              }
++            });
++    content.addView(reading);
++
++    LinearLayout browser = group("浏览器", 0xFFE08A2E);
++    addList(browser, "🏠", 0xFF2E9E5B, "启动主页", "pref_homepage",
++            getString(R.string.pref_homepage_default),
++            R.array.pref_homepage_array_names,
++            R.array.pref_homepage_array_values, null);
++    addEdit(browser, "🌐", 0xFF3E7CB1, "自定义主页",
++            valueOr("pref_custom_homepage",
++                    getString(R.string.pref_custom_homepage_default)),
++            "pref_custom_homepage",
++            getString(R.string.pref_custom_homepage_default),
++            InputType.TYPE_CLASS_TEXT, null);
++    Runnable uaChanged = new Runnable() {
++      @Override public void run() { WebViewSettingsMgr.updateUserAgent(); }
++    };
++    addList(browser, "🪪", 0xFF7B61C9, "用户代理", "pref_useragent",
++            getString(R.string.pref_useragent_default),
++            R.array.pref_useragent_array_names,
++            R.array.pref_useragent_array_values, uaChanged);
++    addEdit(browser, "✏", 0xFF5B8C5A, "自定义用户代理",
++            valueOr("pref_custom_useragent",
++                    getString(R.string.pref_custom_useragent_default)),
++            "pref_custom_useragent",
++            getString(R.string.pref_custom_useragent_default),
++            InputType.TYPE_CLASS_TEXT, uaChanged);
++    addList(browser, "⏱", 0xFFE08A2E, "脚本运行时机",
++            "pref_run_at_document_end_implementation",
++            getString(R.string.pref_run_at_document_end_implementation_default),
++            R.array.pref_run_at_document_end_implementation_array_names,
++            R.array.pref_run_at_document_end_implementation_array_values, null);
++    addList(browser, "🔒", 0xFFC95D7B, "HTTPS 证书错误",
++            "pref_badssl_pageloadbehavior",
++            getString(R.string.pref_badssl_pageloadbehavior_default),
++            R.array.pref_pageloadbehavior_array_names,
++            R.array.pref_pageloadbehavior_array_values, null);
++    addEdit(browser, "🔄", 0xFF4A6FA5, "脚本更新间隔（天）",
++            valueOr("pref_updateinterval", "1"), "pref_updateinterval", "1",
++            InputType.TYPE_CLASS_NUMBER, null);
++    addEdit(browser, "🗝", 0xFF8A6D3B, "共享密钥",
++            emptyLabel("pref_sharedsecret", ""), "pref_sharedsecret", "",
++            InputType.TYPE_CLASS_TEXT, null);
++    addSwitch(browser, "🛡", 0xFF2E9E5B, "广告拦截",
++            "拦截广告/跟踪/恶意主机", "pref_adblock_enable", true, null);
++    String blockUrl = "https://pgl.yoyo.org/adservers/serverlist.php"
++            + "?hostformat=nohtml&showintro=0&mimetype=plaintext";
++    addEdit(browser, "📋", 0xFF3E7CB1, "自定义拦截列表地址",
++            valueOr("pref_adblock_custom_blocklist_url", blockUrl),
++            "pref_adblock_custom_blocklist_url", blockUrl,
++            InputType.TYPE_CLASS_TEXT, null);
++    addEdit(browser, "📅", 0xFF7B61C9, "拦截列表更新间隔（天）",
++            valueOr("pref_adblock_custom_blocklist_updateinterval", "7"),
++            "pref_adblock_custom_blocklist_updateinterval", "7",
++            InputType.TYPE_CLASS_NUMBER, null);
++    addSwitch(browser, "🐞", 0xFFC95D7B, "远程调试",
++            "允许电脑调试网页", "pref_enableremotedebugger", false,
++            new Runnable() {
++              @Override public void run() {
++                WebViewSettingsMgr.updateRemoteDebugger();
++              }
++            });
++    content.addView(browser);
++
++    LinearLayout general = group("通用", 0xFF7B61C9);
++    String themeLabel = "";
++    try { themeLabel = SpiderTheme.load(this).label; } catch (Throwable ignored) {}
++    addAction(general, "🎨", 0xFF7B61C9, "主题背景（公共）", themeLabel,
++            new Runnable() {
++              @Override public void run() { showThemePicker(); }
++            });
++    content.addView(general);
++  }
++
++  private View header() {
++    LinearLayout head = new LinearLayout(this);
++    head.setOrientation(LinearLayout.VERTICAL);
++    GradientDrawable bg = new GradientDrawable(
++            GradientDrawable.Orientation.LEFT_RIGHT,
++            new int[]{0xFF0FA3A3, 0xFF2E9E5B});
++    bg.setCornerRadius(dp(20));
++    head.setBackground(bg);
++    head.setPadding(dp(20), dp(18), dp(20), dp(18));
++    TextView title = new TextView(this);
++    title.setText("设置");
++    title.setTextColor(Color.WHITE);
++    title.setTextSize(24);
++    title.setTypeface(Typeface.DEFAULT_BOLD);
++    head.addView(title);
++    TextView sub = new TextView(this);
++    sub.setText("影视 · 阅读 · 浏览器 · 通用");
++    sub.setTextColor(0xE6FFFFFF);
++    sub.setTextSize(13);
++    sub.setPadding(0, dp(4), 0, 0);
++    head.addView(sub);
++    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT,
++            ViewGroup.LayoutParams.WRAP_CONTENT);
++    lp.bottomMargin = dp(16);
++    head.setLayoutParams(lp);
++    return head;
++  }
++
++  private LinearLayout group(String title, int color) {
++    LinearLayout wrap = new LinearLayout(this);
++    wrap.setOrientation(LinearLayout.VERTICAL);
++    TextView label = new TextView(this);
++    label.setText(title);
++    label.setTextColor(color);
++    label.setTextSize(14);
++    label.setTypeface(Typeface.DEFAULT_BOLD);
++    label.setPadding(dp(4), 0, 0, dp(8));
++    wrap.addView(label);
++    LinearLayout card = new LinearLayout(this);
++    card.setOrientation(LinearLayout.VERTICAL);
++    GradientDrawable bg = new GradientDrawable();
++    bg.setColor(Color.WHITE);
++    bg.setCornerRadius(dp(18));
++    card.setBackground(bg);
++    card.setPadding(dp(6), dp(6), dp(6), dp(6));
++    wrap.addView(card);
++    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT,
++            ViewGroup.LayoutParams.WRAP_CONTENT);
++    lp.bottomMargin = dp(18);
++    wrap.setLayoutParams(lp);
++    return wrap;
++  }
++
++  private LinearLayout row(LinearLayout group, String icon, int color,
++                           String title, String summary) {
++    LinearLayout card = (LinearLayout) group.getChildAt(1);
++    if (card.getChildCount() > 0) {
++      View divider = new View(this);
++      divider.setBackgroundColor(0xFFF0F2F4);
++      LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
++              ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
++      dlp.leftMargin = dp(56);
++      card.addView(divider, dlp);
++    }
++    LinearLayout row = new LinearLayout(this);
++    row.setOrientation(LinearLayout.HORIZONTAL);
++    row.setGravity(Gravity.CENTER_VERTICAL);
++    row.setPadding(dp(10), dp(12), dp(10), dp(12));
++    TextView iconView = new TextView(this);
++    iconView.setText(icon);
++    iconView.setTextSize(16);
++    iconView.setGravity(Gravity.CENTER);
++    GradientDrawable circle = new GradientDrawable();
++    circle.setShape(GradientDrawable.OVAL);
++    circle.setColor((color & 0x00FFFFFF) | 0x22000000);
++    iconView.setBackground(circle);
++    row.addView(iconView, new LinearLayout.LayoutParams(dp(38), dp(38)));
++    LinearLayout texts = new LinearLayout(this);
++    texts.setOrientation(LinearLayout.VERTICAL);
++    texts.setPadding(dp(12), 0, dp(8), 0);
++    TextView t = new TextView(this);
++    t.setText(title);
++    t.setTextColor(0xFF1A1D21);
++    t.setTextSize(16);
++    texts.addView(t);
++    if (summary != null && summary.length() > 0) {
++      TextView s = new TextView(this);
++      s.setText(summary);
++      s.setTextColor(0xFF8A939C);
++      s.setTextSize(12);
++      s.setPadding(0, dp(2), 0, 0);
++      s.setMaxLines(2);
++      texts.addView(s);
++    }
++    row.addView(texts, new LinearLayout.LayoutParams(0,
++            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
++    card.addView(row);
++    return row;
++  }
++
++  private void chevron(LinearLayout row) {
++    TextView c = new TextView(this);
++    c.setText("›");
++    c.setTextColor(0xFFC3CAD1);
++    c.setTextSize(22);
++    row.addView(c);
++  }
++
++  private String valueOr(String key, String def) {
++    String v = prefs().getString(key, def);
++    return v == null ? "" : v;
++  }
++
++  private String emptyLabel(String key, String def) {
++    String v = prefs().getString(key, def);
++    return v != null && v.length() > 0 ? "已设置" : "未设置";
++  }
++
++  private void addSwitch(LinearLayout group, String icon, int color,
++                         String title, String summary, final String key,
++                         boolean def, final Runnable after) {
++    boolean on = prefs().getBoolean(key, def);
++    LinearLayout row = row(group, icon, color, title,
++            summary + " · " + (on ? "已开启" : "已关闭"));
++    final Switch sw = new Switch(this);
++    sw.setChecked(on);
++    sw.setOnCheckedChangeListener(
++            new android.widget.CompoundButton.OnCheckedChangeListener() {
++              @Override public void onCheckedChanged(
++                      android.widget.CompoundButton b, boolean checked) {
++                prefs().edit().putBoolean(key, checked).apply();
++                if (after != null) after.run();
++                build();
++              }
++            });
++    row.addView(sw);
++    row.setOnClickListener(new View.OnClickListener() {
++      @Override public void onClick(View v) { sw.toggle(); }
++    });
++  }
++
++  private void addList(LinearLayout group, String icon, int color,
++                       final String title, final String key,
++                       final String def, int namesRes, int valuesRes,
++                       final Runnable after) {
++    final String[] names = getResources().getStringArray(namesRes);
++    final String[] values = getResources().getStringArray(valuesRes);
++    String cur = prefs().getString(key, def);
++    String curName = cur;
++    for (int i = 0; i < values.length; i++) {
++      if (values[i].equals(cur)) curName = names[i];
++    }
++    LinearLayout row = row(group, icon, color, title, curName);
++    chevron(row);
++    row.setOnClickListener(new View.OnClickListener() {
++      @Override public void onClick(View v) {
++        String now = prefs().getString(key, def);
++        int checked = 0;
++        for (int i = 0; i < values.length; i++) {
++          if (values[i].equals(now)) checked = i;
++        }
++        new AlertDialog.Builder(SettingsActivity.this)
++                .setTitle(title)
++                .setSingleChoiceItems(names, checked,
++                        new DialogInterface.OnClickListener() {
++                          @Override public void onClick(
++                                  DialogInterface d, int which) {
++                            prefs().edit().putString(key, values[which]).apply();
++                            if (after != null) after.run();
++                            d.dismiss();
++                            build();
++                          }
++                        })
++                .setNegativeButton("取消", null).show();
++      }
++    });
++  }
++
++  private interface EditSaver { void save(String value); }
++
++  private void addEdit(LinearLayout group, String icon, int color,
++                       final String title, String summary,
++                       final String key, final String def,
++                       final int inputType, final Runnable after) {
++    LinearLayout row = row(group, icon, color, title, summary);
++    chevron(row);
++    row.setOnClickListener(new View.OnClickListener() {
++      @Override public void onClick(View v) {
++        showEdit(title, prefs().getString(key, def), inputType,
++                new EditSaver() {
++                  @Override public void save(String value) {
++                    prefs().edit().putString(key, value).apply();
++                    if (after != null) after.run();
++                    build();
++                  }
++                });
++      }
++    });
++  }
++
++  private void addAiEdit(LinearLayout group, String icon, int color,
++                         final String title, final String key,
++                         final String def, final boolean secret) {
++    final SharedPreferences ai =
++            getSharedPreferences("spider_ui", Context.MODE_PRIVATE);
++    String cur = ai.getString(key, def);
++    String summary = secret
++            ? (cur != null && cur.length() > 0 ? "已设置" : "未设置") : cur;
++    LinearLayout row = row(group, icon, color, title, summary);
++    chevron(row);
++    row.setOnClickListener(new View.OnClickListener() {
++      @Override public void onClick(View v) {
++        showEdit(title, ai.getString(key, def), InputType.TYPE_CLASS_TEXT,
++                new EditSaver() {
++                  @Override public void save(String value) {
++                    ai.edit().putString(key,
++                            value.length() == 0 ? def : value).apply();
++                    build();
++                  }
++                });
++      }
++    });
++  }
++
++  private void addAction(LinearLayout group, String icon, int color,
++                         String title, String summary,
++                         final Runnable action) {
++    LinearLayout row = row(group, icon, color, title, summary);
++    chevron(row);
++    row.setOnClickListener(new View.OnClickListener() {
++      @Override public void onClick(View v) { action.run(); }
++    });
++  }
++
++  private void showEdit(String title, String cur, int inputType,
++                        final EditSaver saver) {
++    final EditText input = new EditText(this);
++    input.setSingleLine(true);
++    input.setInputType(inputType);
++    input.setText(cur == null ? "" : cur);
++    input.setSelection(input.getText().length());
++    int pad = dp(16);
++    input.setPadding(pad, pad, pad, pad);
++    new AlertDialog.Builder(this)
++            .setTitle(title).setView(input)
++            .setPositiveButton("保存", new DialogInterface.OnClickListener() {
++              @Override public void onClick(DialogInterface d, int which) {
++                saver.save(input.getText().toString().trim());
++              }
++            })
++            .setNegativeButton("取消", null).show();
++  }
++
++  private void showThemePicker() {
++    try {
++      SpiderTheme cur = SpiderTheme.load(this);
++      String[] labels = new String[SpiderTheme.ALL.length];
++      int checked = 0;
++      for (int i = 0; i < SpiderTheme.ALL.length; i++) {
++        labels[i] = SpiderTheme.ALL[i].label;
++        if (SpiderTheme.ALL[i].key.equals(cur.key)) checked = i;
++      }
++      new AlertDialog.Builder(this)
++              .setTitle("主题背景（公共）")
++              .setSingleChoiceItems(labels, checked,
++                      new DialogInterface.OnClickListener() {
++                        @Override public void onClick(
++                                DialogInterface d, int which) {
++                          SpiderTheme.saveTheme(SettingsActivity.this,
++                                  SpiderTheme.ALL[which].key);
++                          d.dismiss();
++                          build();
++                        }
++                      })
++              .setNegativeButton("取消", null).show();
++    } catch (Throwable ignored) {}
+   }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+index 1de8867..f3bbd1c 100644
+--- a/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
++++ b/android-studio-project/WebMonkey/src/main/res/menu/impl_menu.xml
+@@ -1,5 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<!-- menu-branches-fix1: 三个点菜单归类 影视/浏览器/阅读 + 设置 -->
++<!-- settings-modern-fix1: 菜单只留快捷动作，设置统一一页（menu_settings） -->
+ <menu xmlns:android="http://schemas.android.com/apk/res/android">
+     <item android:id="@+id/menu_group_media" android:title="影视">
+         <menu>
+@@ -8,18 +8,9 @@
+             <item android:id="@+id/menu_sniff_direct" android:title="@string/menu_sniff_direct" android:checkable="true" />
+             <item android:id="@+id/menu_pip" android:title="@string/menu_pip" />
+             <item android:id="@+id/menu_select_line" android:title="@string/menu_select_line" />
+-            <item android:id="@+id/menu_pref_file_dir" android:title="文件播放目录" />
+             <item android:id="@+id/menu_play_history" android:title="播放历史" />
+             <item android:id="@+id/menu_vpm_plugins" android:title="插件" />
+             <item android:id="@+id/menu_sftp" android:title="SFTP文件" />
+-            <item android:id="@+id/menu_pref_player_bg" android:title="播放背景" />
+-            <item android:id="@+id/menu_pref_tmdb" android:title="TMDB Key" />
+-            <item android:id="@+id/menu_pref_direct" android:title="点视频直接播放" />
+-            <item android:id="@+id/menu_pref_media3" android:title="Media3 播放器" />
+-            <item android:id="@+id/menu_pref_autoplay" android:title="接管自动播放视频" />
+-            <item android:id="@+id/menu_pref_ai_url" android:title="AI地址" />
+-            <item android:id="@+id/menu_pref_ai_key" android:title="AI Key" />
+-            <item android:id="@+id/menu_pref_ai_model" android:title="AI模型" />
+         </menu>
+     </item>
+     <item android:id="@+id/menu_group_browser" android:title="浏览器">
+@@ -56,15 +47,6 @@
+             <item android:id="@+id/menu_browse" android:title="@string/browse" />
+             <item android:id="@+id/menu_list" android:title="@string/list_scripts" />
+             <item android:id="@+id/menu_exit" android:title="@string/menu_exit" />
+-            <item android:id="@+id/menu_pref_homepage" android:title="启动主页" />
+-            <item android:id="@+id/menu_pref_custom_home" android:title="自定义主页" />
+-            <item android:id="@+id/menu_pref_ua" android:title="用户代理" />
+-            <item android:id="@+id/menu_pref_custom_ua" android:title="自定义用户代理" />
+-            <item android:id="@+id/menu_pref_runat" android:title="脚本运行时机" />
+-            <item android:id="@+id/menu_pref_badssl" android:title="HTTPS 证书错误" />
+-            <item android:id="@+id/menu_pref_update" android:title="脚本更新间隔" />
+-            <item android:id="@+id/menu_pref_secret" android:title="共享密钥" />
+-            <item android:id="@+id/menu_pref_debugger" android:title="远程调试" />
+         </menu>
+     </item>
+     <item android:id="@+id/menu_group_reading" android:title="阅读">
+@@ -72,7 +54,7 @@
+             <item android:id="@+id/menu_reader" android:title="@string/menu_reader" />
+             <item android:id="@+id/menu_translate_selection" android:title="@string/menu_translate_selection" />
+             <item android:id="@+id/menu_ai_writer" android:title="@string/menu_ai_writer" />
+-            <item android:id="@+id/menu_pref_reading" android:title="进入阅读（书源/字体/朗读）" />
+         </menu>
+     </item>
++    <item android:id="@+id/menu_settings" android:title="设置" />
+ </menu>
+diff --git a/android-studio-project/WebMonkey/src/main/res/values/styles.xml b/android-studio-project/WebMonkey/src/main/res/values/styles.xml
+index 48bbde0..c351641 100644
+--- a/android-studio-project/WebMonkey/src/main/res/values/styles.xml
++++ b/android-studio-project/WebMonkey/src/main/res/values/styles.xml
+@@ -1,21 +1,21 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-  <!-- settings-ui-fix1: 设置页跟影视页一样深色小字，不用旧 Holo 大字 -->
+-  <style name="SettingsTheme" parent="@android:style/Theme.Material.NoActionBar">
+-    <item name="android:windowBackground">#101418</item>
+-    <item name="android:colorBackground">#101418</item>
+-    <item name="android:textColorPrimary">#F2F2F2</item>
+-    <item name="android:textColorSecondary">#9AA3AD</item>
+-    <item name="android:colorAccent">#4CAF50</item>
++  <!-- settings-modern-fix1: 现代明亮设置页 -->
++  <style name="SettingsTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
++    <item name="android:windowBackground">#F2F5F7</item>
++    <item name="android:colorBackground">#F2F5F7</item>
++    <item name="android:textColorPrimary">#1A1D21</item>
++    <item name="android:textColorSecondary">#8A939C</item>
++    <item name="android:colorAccent">#0FA3A3</item>
+     <item name="android:textAppearanceListItem">@style/SettingsItemTitle</item>
+     <item name="android:textAppearanceListItemSecondary">@style/SettingsItemSummary</item>
+   </style>
+   <style name="SettingsItemTitle" parent="@android:style/TextAppearance.Material">
+     <item name="android:textSize">16sp</item>
+-    <item name="android:textColor">#F2F2F2</item>
++    <item name="android:textColor">#1A1D21</item>
+   </style>
+   <style name="SettingsItemSummary" parent="@android:style/TextAppearance.Material">
+     <item name="android:textSize">13sp</item>
+-    <item name="android:textColor">#9AA3AD</item>
++    <item name="android:textColor">#8A939C</item>
+   </style>
+ </resources>

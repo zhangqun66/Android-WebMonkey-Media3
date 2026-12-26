@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- menu-branches-fix1: 三个点菜单归类 影视/浏览器/阅读 + 设置 -->
+<!-- settings-modern-fix1: 菜单只留快捷动作，设置统一一页（menu_settings） -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@+id/menu_group_media" android:title="影视">
         <menu>
@@ -8,18 +8,9 @@
             <item android:id="@+id/menu_sniff_direct" android:title="@string/menu_sniff_direct" android:checkable="true" />
             <item android:id="@+id/menu_pip" android:title="@string/menu_pip" />
             <item android:id="@+id/menu_select_line" android:title="@string/menu_select_line" />
-            <item android:id="@+id/menu_pref_file_dir" android:title="文件播放目录" />
             <item android:id="@+id/menu_play_history" android:title="播放历史" />
             <item android:id="@+id/menu_vpm_plugins" android:title="插件" />
             <item android:id="@+id/menu_sftp" android:title="SFTP文件" />
-            <item android:id="@+id/menu_pref_player_bg" android:title="播放背景" />
-            <item android:id="@+id/menu_pref_tmdb" android:title="TMDB Key" />
-            <item android:id="@+id/menu_pref_direct" android:title="点视频直接播放" />
-            <item android:id="@+id/menu_pref_media3" android:title="Media3 播放器" />
-            <item android:id="@+id/menu_pref_autoplay" android:title="接管自动播放视频" />
-            <item android:id="@+id/menu_pref_ai_url" android:title="AI地址" />
-            <item android:id="@+id/menu_pref_ai_key" android:title="AI Key" />
-            <item android:id="@+id/menu_pref_ai_model" android:title="AI模型" />
         </menu>
     </item>
     <item android:id="@+id/menu_group_browser" android:title="浏览器">
@@ -56,15 +47,6 @@
             <item android:id="@+id/menu_browse" android:title="@string/browse" />
             <item android:id="@+id/menu_list" android:title="@string/list_scripts" />
             <item android:id="@+id/menu_exit" android:title="@string/menu_exit" />
-            <item android:id="@+id/menu_pref_homepage" android:title="启动主页" />
-            <item android:id="@+id/menu_pref_custom_home" android:title="自定义主页" />
-            <item android:id="@+id/menu_pref_ua" android:title="用户代理" />
-            <item android:id="@+id/menu_pref_custom_ua" android:title="自定义用户代理" />
-            <item android:id="@+id/menu_pref_runat" android:title="脚本运行时机" />
-            <item android:id="@+id/menu_pref_badssl" android:title="HTTPS 证书错误" />
-            <item android:id="@+id/menu_pref_update" android:title="脚本更新间隔" />
-            <item android:id="@+id/menu_pref_secret" android:title="共享密钥" />
-            <item android:id="@+id/menu_pref_debugger" android:title="远程调试" />
         </menu>
     </item>
     <item android:id="@+id/menu_group_reading" android:title="阅读">
@@ -72,7 +54,7 @@
             <item android:id="@+id/menu_reader" android:title="@string/menu_reader" />
             <item android:id="@+id/menu_translate_selection" android:title="@string/menu_translate_selection" />
             <item android:id="@+id/menu_ai_writer" android:title="@string/menu_ai_writer" />
-            <item android:id="@+id/menu_pref_reading" android:title="进入阅读（书源/字体/朗读）" />
         </menu>
     </item>
+    <item android:id="@+id/menu_settings" android:title="设置" />
 </menu>

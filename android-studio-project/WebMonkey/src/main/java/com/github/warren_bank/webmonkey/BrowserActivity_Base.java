@@ -2009,9 +2009,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
     } else if (item.getItemId() == R.id.menu_sniff_direct) {
       toggleSniffDirectPlay();
       return true;
-    } else if (prefKeyForMenu(item.getItemId()) != null) {
-      // menu-pref-dialog-fix1: 点设置项直接弹框，不进设置界面。
-      showPrefDialog(prefKeyForMenu(item.getItemId()));
+    } else if (item.getItemId() == R.id.menu_settings) {
+      // settings-modern-fix1: 底栏菜单设置与主页设置图标统一
+      // 打开同一现代设置页，菜单里不再散设置项。
+      startActivity(new Intent(BrowserActivity_Base.this, SettingsActivity.class));
       return true;
     } else if (item.getItemId() == R.id.menu_database_backup) {
       BackupRestoreHelper.chooseBackupFile(BrowserActivity_Base.this, getDbFilename());
@@ -2221,143 +2222,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
   }
 
   // browser-menu-fix2: 一级菜单弹出抽成方法，子菜单「← 返回」点击后
-  // 关掉子菜单再以同一锚点重弹一级，开关勾选状态照常现刷。
-  // menu-pref-dialog-fix1: 所有分支设置项就地弹框/切换。
-  private void showPrefDialog(final String key) {
-    try {
-      final android.content.SharedPreferences prefs =
-              android.preference.PreferenceManager.getDefaultSharedPreferences(this);
-      if ("pref_reading_open".equals(key)) {
-        startActivity(new Intent(this,
-                com.github.warren_bank.webmonkey.reading.ReadingHomeActivity.class));
-        return;
-      }
-      // 开关类：直接切换 + 提示
-      String[] toggles = {"pref_direct_play_skip_tmdb", "pref_media3_enabled",
-              "pref_media3_autoplay", "pref_enableremotedebugger"};
-      String[] toggleNames = {"点视频直接播放", "Media3 播放器",
-              "接管自动播放视频", "远程调试"};
-      for (int i = 0; i < toggles.length; i++) {
-        if (toggles[i].equals(key)) {
-          boolean def = "pref_media3_enabled".equals(key);
-          boolean now = !prefs.getBoolean(key, def);
-          prefs.edit().putBoolean(key, now).apply();
-          android.widget.Toast.makeText(this,
-                  toggleNames[i] + (now ? "：已开启" : "：已关闭"),
-                  android.widget.Toast.LENGTH_SHORT).show();
-          return;
-        }
-      }
-      // 单选类
-      String title = null;
-      String[] names = null;
-      String[] values = null;
-      if ("pref_player_bg".equals(key)) {
-        title = "播放背景";
-        names = new String[]{"青光渐变","蓝光渐变","紫光渐变","玫瑰光渐变",
-                "翠绿光渐变","金光渐变","银灰光渐变","青紫光渐变"};
-        values = new String[]{"0","1","2","3","4","5","6","7"};
-      } else if ("pref_homepage".equals(key)) {
-        title = "启动主页";
-        names = getResources().getStringArray(R.array.pref_homepage_array_names);
-        values = getResources().getStringArray(R.array.pref_homepage_array_values);
-      } else if ("pref_useragent".equals(key)) {
-        title = "用户代理";
-        names = getResources().getStringArray(R.array.pref_useragent_array_names);
-        values = getResources().getStringArray(R.array.pref_useragent_array_values);
-      } else if ("pref_run_at_document_end_implementation".equals(key)) {
-        title = "脚本运行时机";
-        names = getResources().getStringArray(
-                R.array.pref_run_at_document_end_implementation_array_names);
-        values = getResources().getStringArray(
-                R.array.pref_run_at_document_end_implementation_array_values);
-      } else if ("pref_badssl_pageloadbehavior".equals(key)) {
-        title = "HTTPS 证书错误";
-        names = getResources().getStringArray(R.array.pref_pageloadbehavior_array_names);
-        values = getResources().getStringArray(R.array.pref_pageloadbehavior_array_values);
-      }
-      if (names != null) {
-        final String[] fValues = values;
-        String cur = prefs.getString(key, values[0]);
-        int checked = 0;
-        for (int i = 0; i < values.length; i++) {
-          if (values[i].equals(cur)) checked = i;
-        }
-        new android.app.AlertDialog.Builder(this)
-                .setTitle(title)
-                .setSingleChoiceItems(names, checked,
-                        new android.content.DialogInterface.OnClickListener() {
-                          @Override public void onClick(
-                                  android.content.DialogInterface d, int which) {
-                            prefs.edit().putString(key, fValues[which]).apply();
-                            d.dismiss();
-                          }
-                        })
-                .setNegativeButton("取消", null)
-                .show();
-        return;
-      }
-      // 输入类（AI 三项存 spider_ui，其余默认 prefs）
-      final boolean isAi = key.startsWith("pref_ai_");
-      final android.content.SharedPreferences store = isAi
-              ? getSharedPreferences("spider_ui", MODE_PRIVATE) : prefs;
-      final String storeKey = "pref_ai_base_url_entry".equals(key) ? "stt_ai_base_url"
-              : "pref_ai_key_entry".equals(key) ? "stt_ai_key"
-              : "pref_ai_model_entry".equals(key) ? "stt_ai_model" : key;
-      String editTitle = "pref_tmdb_key".equals(key) ? "TMDB Key"
-              : "pref_custom_homepage".equals(key) ? "自定义主页"
-              : "pref_custom_useragent".equals(key) ? "自定义用户代理"
-              : "pref_updateinterval".equals(key) ? "脚本更新间隔（天）"
-              : "pref_sharedsecret".equals(key) ? "共享密钥"
-              : "pref_ai_base_url_entry".equals(key) ? "AI地址"
-              : "pref_ai_key_entry".equals(key) ? "AI Key"
-              : "pref_ai_model_entry".equals(key) ? "AI模型"
-              : "pref_file_play_dir".equals(key) ? "文件播放目录" : key;
-      final android.widget.EditText input = new android.widget.EditText(this);
-      input.setSingleLine(true);
-      // file-play-fix1: 文件播放目录预填当前值/默认值，不用从头打。
-      input.setText(store.getString(storeKey,
-              "pref_file_play_dir".equals(key)
-                      ? "/storage/emulated/0/Movies" : ""));
-      new android.app.AlertDialog.Builder(this)
-              .setTitle(editTitle)
-              .setView(input)
-              .setPositiveButton("保存",
-                      new android.content.DialogInterface.OnClickListener() {
-                        @Override public void onClick(
-                                android.content.DialogInterface d, int which) {
-                          store.edit().putString(storeKey,
-                                  input.getText().toString().trim()).apply();
-                        }
-                      })
-              .setNegativeButton("取消", null)
-              .show();
-    } catch (Throwable ignored) {}
-  }
-
-  private String prefKeyForMenu(int id) {
-    if (id == R.id.menu_pref_player_bg) return "pref_player_bg";
-    if (id == R.id.menu_pref_tmdb) return "pref_tmdb_key";
-    if (id == R.id.menu_pref_direct) return "pref_direct_play_skip_tmdb";
-    if (id == R.id.menu_pref_media3) return "pref_media3_enabled";
-    if (id == R.id.menu_pref_autoplay) return "pref_media3_autoplay";
-    if (id == R.id.menu_pref_ai_url) return "pref_ai_base_url_entry";
-    if (id == R.id.menu_pref_ai_key) return "pref_ai_key_entry";
-    if (id == R.id.menu_pref_ai_model) return "pref_ai_model_entry";
-    if (id == R.id.menu_pref_homepage) return "pref_homepage";
-    if (id == R.id.menu_pref_custom_home) return "pref_custom_homepage";
-    if (id == R.id.menu_pref_ua) return "pref_useragent";
-    if (id == R.id.menu_pref_custom_ua) return "pref_custom_useragent";
-    if (id == R.id.menu_pref_runat) return "pref_run_at_document_end_implementation";
-    if (id == R.id.menu_pref_badssl) return "pref_badssl_pageloadbehavior";
-    if (id == R.id.menu_pref_update) return "pref_updateinterval";
-    if (id == R.id.menu_pref_secret) return "pref_sharedsecret";
-    if (id == R.id.menu_pref_debugger) return "pref_enableremotedebugger";
-    if (id == R.id.menu_pref_reading) return "pref_reading_open";
-    if (id == R.id.menu_pref_file_dir) return "pref_file_play_dir";
-    return null;
-  }
-
   private void showBrowserMenu(final View anchor) {
     try {
           android.widget.PopupMenu popup = new android.widget.PopupMenu(BrowserActivity_Base.this, anchor);
@@ -2366,7 +2230,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
           // blocking hypothesis (webk vs webz same account/host
           // family). Programmatic item, no new resource id.
           try {
-            popup.getMenu().add(0, 902102, 1, "主题背景（公共）");
             // menu-branches-fix1: TG 入口归影视分支，不再挂一级。
             MenuItem mediaGroup = popup.getMenu().findItem(R.id.menu_group_media);
             if (mediaGroup != null && mediaGroup.getSubMenu() != null) {
@@ -2431,10 +2294,6 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
               int id = item.getItemId();
-              if (id == 902102) {
-                showThemePicker();
-                return true;
-              }
               if (id == 902101) {
                 SpiderLog.logSync("browser-tg-chan-fix21 webz open"
                     + " url=https://web.telegram.org/a/");

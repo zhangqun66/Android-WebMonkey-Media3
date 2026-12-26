@@ -55,9 +55,13 @@ public class SpiderSources {
     public static final String FILE_KEY = "wm_file";
     /** yt-java-fix1: 内置油管源（YoutubeEngine 纯 Java）。 */
     public static final String YOUTUBE_KEY = "wm_youtube";
+    public static final String DUOJU_KEY = "wm_duoju";
 
     public static Site youtubeSite() {
         return new Site(YOUTUBE_KEY, "油管", 3, "csp_YoutubeEngine", "");
+    }
+    public static Site duojuSite() {
+        return new Site(DUOJU_KEY, "多聚短剧", 3, "csp_Duoju", "");
     }
     public static final String PREF_FILE_DIR = "pref_file_play_dir";
     // findDynamicSite 没有 Context，记住 scanGroups 最近读到的目录。
@@ -144,6 +148,7 @@ public class SpiderSources {
             host.add(0, new Source(TYPE_HOST, FILE_KEY, "文件播放", fileSite, null));
             // yt-java-fix1: 内置油管源紧跟文件播放。
             host.add(1, new Source(TYPE_HOST, YOUTUBE_KEY, "油管", youtubeSite(), null));
+            host.add(2, new Source(TYPE_HOST, DUOJU_KEY, "多聚短剧", duojuSite(), null));
             for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) {
                 Site vs = new Site(ms.instanceId, ms.name, 3, ms.api, ms.extension == null ? "" : ms.extension);
                 host.add(new Source(TYPE_HOST, ms.instanceId, ms.name, vs, null));
@@ -420,6 +425,7 @@ public class SpiderSources {
         // file-play-fix1: 文件播放源不在配置/缓存里，按 key 现拼。
         if (FILE_KEY.equals(key)) return fileSite(null);
         if (YOUTUBE_KEY.equals(key)) return youtubeSite();
+        if (DUOJU_KEY.equals(key)) return duojuSite();
         for (com.fongmi.vodplus.module.ModuleSource ms : VpmEngineRegistry.sources()) if (ms.instanceId.equals(key)) return new Site(ms.instanceId, ms.name, 3, ms.api, ms.extension == null ? "" : ms.extension);
         try {
             ensureDynamicScanned();

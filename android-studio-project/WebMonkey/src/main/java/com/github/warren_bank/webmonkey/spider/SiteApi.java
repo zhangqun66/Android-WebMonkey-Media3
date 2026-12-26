@@ -165,6 +165,14 @@ public class SiteApi {
             SpiderLog.log("yt-java-fix1 spider create");
             return yt;
         }
+        if ("csp_Duoju".equals(site.getApi())) {
+            SpiderDuoju dj = new SpiderDuoju();
+            dj.init(appContext, site.getExt());
+            spiders.put(site.getKey(), dj);
+            spiderExts.put(site.getKey(), site.getExt() == null ? "" : site.getExt());
+            SpiderLog.log("duoju-native spider create");
+            return dj;
+        }
         if ("csp_FileSpider".equals(site.getApi())) {
             // file-play-fix1: 内置文件播放，不进 jar；ext 是目录，
             // 目录改了靠上面 ext 变化检查重建实例。

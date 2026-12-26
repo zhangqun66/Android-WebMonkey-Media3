@@ -1,0 +1,65 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+index 4ed8ca3..729879c 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/BrowserActivity_Base.java
+@@ -129,7 +129,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+   // 显示（不改当前页地址，搜索/点功能后清掉）。
+   private View browserHomeView;
+   private BrowserHome browserHome;
+-  private boolean homeForced;
++  // browser-home-fix2: 启动/进浏览优先荷塘主页。初始强制显示，
++  // 会话恢复的旧页（Google 等）只在主页底下恢复、不盖主页判定；
++  // 用户搜索、选标签、切影视/阅读后才清掉。
++  private boolean homeForced = true;
+   private final Handler homeCheckHandler = new Handler(Looper.getMainLooper());
+   private final Runnable homeCheckRunnable = new Runnable() {
+     @Override public void run() {
+@@ -216,10 +219,9 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     currentTabIndex = 0;
+     wireTab(firstTab);
+ 
+-    // 会话恢复（P1-7）：有存档且开关开着就恢复上次的普通标签
+-    //（首标签的防抖主页加载会被恢复网址覆盖）；没有存档/恢复
+-    // 失败就保持单标签主页的原行为。恢复完再处理外部 intent。
+-    restoredSessionAtStartup = restoreSessionIfNeeded();
++    // browser-home-fix2: 主页都是进荷塘主页，不恢复上次网页；
++    // 原来看的网页通过浏览器历史进入。外部 intent 网址仍照常开。
++    restoredSessionAtStartup = false;
+     applyCookieMode();
+ 
+     processIntent(getIntent());
+@@ -475,6 +477,11 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+    */
+   private void switchToTab(int index) {
+     if (index < 0 || index >= tabs.size()) return;
++    // browser-home-fix2: 用户明确选标签才退出主页覆盖层。
++    if (!restoringSession && homeForced) {
++      homeForced = false;
++      if (browserHomeView != null) browserHomeView.setVisibility(View.GONE);
++    }
+     BrowserTab target = tabs.get(index);
+     // browser-render-fix6: 后台标签渲染回收后只标记不重开，
+     // 用户切过去时才原位重建加载，免多标签同时恢复闪动。
+@@ -1484,7 +1491,7 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+     int vis = show ? View.VISIBLE : View.GONE;
+     if (browserHomeView.getVisibility() != vis) {
+       browserHomeView.setVisibility(vis);
+-      SpiderLog.log("browser-home-fix1 visible=" + show);
++      SpiderLog.log("browser-home-fix2 visible=" + show);
+     }
+     if (show && browserHome != null) browserHome.refresh();
+   }
+@@ -2467,9 +2474,10 @@ public class BrowserActivity_Base extends WebViewGmImpl implements IBrowser {
+         btnHome.setOnClickListener(new View.OnClickListener() {
+           @Override
+           public void onClick(View v) {
+-            try {
+-              tab.scriptBrowser.loadUrl(SettingsUtils.getHomePage(BrowserActivity_Base.this));
+-            } catch (Throwable ignored) {}
++            // browser-home-fix2: 主页按钮回荷塘主页，不导航网址。
++            homeForced = true;
++            ensureBrowserHome();
++            updateBrowserHomeVisibility();
+           }
+         });
+       }

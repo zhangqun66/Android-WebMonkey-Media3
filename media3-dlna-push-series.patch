@@ -1,0 +1,309 @@
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
+index f7b97f7..b135aeb 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/DlnaCast.java
+@@ -64,6 +64,15 @@ public final class DlnaCast {
+         String label();
+     }
+ 
++    // dlna-push-series-fix1: whole-series push to OK影视 box.
++    // episodes: [name, epUrl] pairs; resolve(epUrl) runs on a
++    // background thread only when the box actually requests that
++    // episode, so signed urls are never burned for unwatched eps.
++    public interface Series {
++        java.util.List<String[]> episodes();
++        String resolve(String epUrl);
++    }
++
+     public static final class Device {
+         public String name = "";
+         public String location = "";
+@@ -91,6 +100,13 @@ public final class DlnaCast {
+     public static void showCast(final Activity act, final TextView btn,
+                                 final String url, final String title,
+                                 final Listener listener, final Hooks hooks) {
++        showCast(act, btn, url, title, listener, hooks, null);
++    }
++
++    public static void showCast(final Activity act, final TextView btn,
++                                final String url, final String title,
++                                final Listener listener, final Hooks hooks,
++                                final Series series) {
+         if (act == null) return;
+         if (castingDevice != null) {
+             showControl(act, btn, listener);
+@@ -116,6 +132,16 @@ public final class DlnaCast {
+         new Thread(new Runnable() {
+             @Override public void run() {
+                 final List<Device> devices = discover(act);
++                final boolean[] okBox = new boolean[devices.size()];
++                final boolean hasSeries = series != null
++                        && series.episodes() != null && series.episodes().size() > 1;
++                if (hasSeries) {
++                    for (int i = 0; i < devices.size(); i++) {
++                        okBox[i] = probeOkBox(devices.get(i).host);
++                        SpiderLog.log("dlna-push-series-fix1 probe host="
++                                + devices.get(i).host + " okBox=" + okBox[i]);
++                    }
++                }
+                 act.runOnUiThread(new Runnable() {
+                     @Override public void run() {
+                         try { waiting.dismiss(); } catch (Throwable ignored) {}
+@@ -133,13 +159,32 @@ public final class DlnaCast {
+                         String[] labels = new String[devices.size()];
+                         for (int i = 0; i < devices.size(); i++) {
+                             Device d = devices.get(i);
+-                            labels[i] = d.name + "（" + d.host + "）";
++                            labels[i] = d.name + "（" + d.host + "）"
++                                    + (okBox[i] ? " · 整剧推送" : "");
+                         }
+                         new AlertDialog.Builder(act)
+                                 .setTitle("选择投屏设备")
+                                 .setItems(labels, new DialogInterface.OnClickListener() {
+                                     @Override public void onClick(DialogInterface dialog, int which) {
+-                                        push(act, btn, devices.get(which), url, title, listener, hooks);
++                                        final Device dev = devices.get(which);
++                                        if (okBox[which] && hasSeries) {
++                                            final int n = series.episodes().size();
++                                            new AlertDialog.Builder(act)
++                                                    .setTitle("推送到 " + dev.name)
++                                                    .setItems(new String[]{
++                                                            "整剧推送（全" + n + "集，盒子内选集）",
++                                                            "只投当前集"},
++                                                            new DialogInterface.OnClickListener() {
++                                                                @Override public void onClick(DialogInterface d2, int w2) {
++                                                                    if (w2 == 0) pushSeries(act, dev, title, series, listener);
++                                                                    else push(act, btn, dev, url, title, listener, hooks);
++                                                                }
++                                                            })
++                                                    .setNegativeButton("取消", null)
++                                                    .show();
++                                        } else {
++                                            push(act, btn, dev, url, title, listener, hooks);
++                                        }
+                                     }
+                                 })
+                                 .setNegativeButton("取消", null)
+@@ -1115,4 +1160,178 @@ public final class DlnaCast {
+                 .replace("&amp;", "&");
+     }
+ 
++
++    // ---------- dlna-push-series-fix1 整剧推送 OK影视 ----------
++
++    private static boolean probeOkBox(String host) {
++        if (host == null || host.length() == 0) return false;
++        HttpURLConnection c = null;
++        try {
++            c = (HttpURLConnection) new URL("http://" + host + ":9978/").openConnection();
++            c.setConnectTimeout(1200);
++            c.setReadTimeout(1200);
++            c.setRequestMethod("GET");
++            int code = c.getResponseCode();
++            return code > 0 && code < 500;
++        } catch (Throwable e) {
++            return false;
++        } finally {
++            if (c != null) c.disconnect();
++        }
++    }
++
++    private static ServerSocket seriesServer = null;
++    private static Series seriesRef = null;
++    private static String seriesTitle = "";
++
++    private static int ensureSeriesServer() throws Exception {
++        if (seriesServer != null && !seriesServer.isClosed()) {
++            return seriesServer.getLocalPort();
++        }
++        seriesServer = new ServerSocket(0);
++        final ServerSocket ss = seriesServer;
++        new Thread(new Runnable() {
++            @Override public void run() {
++                while (!ss.isClosed()) {
++                    try {
++                        final Socket sock = ss.accept();
++                        new Thread(new Runnable() {
++                            @Override public void run() { serveSeries(sock); }
++                        }, "dlna-series-conn").start();
++                    } catch (Throwable e) {
++                        break;
++                    }
++                }
++            }
++        }, "dlna-series-server").start();
++        SpiderLog.log("dlna-push-series-fix1 list server port=" + ss.getLocalPort());
++        return ss.getLocalPort();
++    }
++
++    private static void serveSeries(Socket sock) {
++        try {
++            sock.setSoTimeout(30000);
++            BufferedReader in = new BufferedReader(
++                    new InputStreamReader(sock.getInputStream(), "UTF-8"));
++            String line = in.readLine();
++            String path = "";
++            if (line != null) {
++                String[] parts = line.split(" ");
++                if (parts.length >= 2) path = parts[1];
++            }
++            while ((line = in.readLine()) != null && line.length() > 0) {}
++            OutputStream out = sock.getOutputStream();
++            Series series = seriesRef;
++            if (series == null) { writeHttp(out, 404, "text/plain", "no series"); return; }
++            java.util.List<String[]> eps = series.episodes();
++            String ip = lanIp();
++            int port = seriesServer != null ? seriesServer.getLocalPort() : 0;
++            if (path.startsWith("/cast-list")) {
++                StringBuilder sb = new StringBuilder();
++                for (int i = 0; i < eps.size(); i++) {
++                    String name = eps.get(i)[0] == null ? ("第" + (i + 1) + "集") : eps.get(i)[0];
++                    name = name.replace(",", " ").replace("\n", " ");
++                    sb.append(name).append(",http://").append(ip).append(":")
++                            .append(port).append("/cast-ep/").append(i).append("\n");
++                }
++                SpiderLog.log("dlna-push-series-fix1 serve list eps=" + eps.size()
++                        + " title=[" + seriesTitle + "]");
++                writeHttp(out, 200, "text/plain; charset=utf-8", sb.toString());
++            } else if (path.startsWith("/cast-ep/")) {
++                int idx = -1;
++                try { idx = Integer.parseInt(path.substring(9).split("[^0-9]")[0]); }
++                catch (Throwable ignored) {}
++                if (idx < 0 || idx >= eps.size()) {
++                    writeHttp(out, 404, "text/plain", "bad ep");
++                    return;
++                }
++                SpiderLog.log("dlna-push-series-fix1 resolve ep=" + idx
++                        + " name=[" + eps.get(idx)[0] + "]");
++                String play = series.resolve(eps.get(idx)[1]);
++                if (play == null || play.length() == 0) {
++                    SpiderLog.log("dlna-push-series-fix1 resolve empty ep=" + idx);
++                    writeHttp(out, 502, "text/plain", "resolve fail");
++                    return;
++                }
++                String target = rewriteLocalUrl(play.trim());
++                SpiderLog.log("dlna-push-series-fix1 redirect ep=" + idx
++                        + " -> " + hostPath(target));
++                String head = "HTTP/1.1 302 Found\r\nLocation: " + target
++                        + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
++                out.write(head.getBytes("UTF-8"));
++                out.flush();
++            } else {
++                writeHttp(out, 404, "text/plain", "not found");
++            }
++        } catch (Throwable e) {
++            SpiderLog.log("dlna-push-series-fix1 serve fail " + e);
++        } finally {
++            try { sock.close(); } catch (Throwable ignored) {}
++        }
++    }
++
++    private static void writeHttp(OutputStream out, int code, String type, String body)
++            throws Exception {
++        byte[] b = body.getBytes("UTF-8");
++        String head = "HTTP/1.1 " + code + " OK\r\nContent-Type: " + type
++                + "\r\nContent-Length: " + b.length
++                + "\r\nConnection: close\r\n\r\n";
++        out.write(head.getBytes("UTF-8"));
++        out.write(b);
++        out.flush();
++    }
++
++    private static void pushSeries(final Activity act, final Device device,
++                                   final String title, final Series series,
++                                   final Listener listener) {
++        Toast.makeText(act, "正在整剧推送到 " + device.name + "…", Toast.LENGTH_SHORT).show();
++        new Thread(new Runnable() {
++            @Override public void run() {
++                boolean ok = false;
++                String detail = "";
++                try {
++                    seriesRef = series;
++                    seriesTitle = title == null ? "" : title;
++                    int port = ensureSeriesServer();
++                    String ip = lanIp();
++                    String listUrl = "http://" + ip + ":" + port + "/cast-list.txt";
++                    String body = "do=push&url="
++                            + java.net.URLEncoder.encode(listUrl, "UTF-8");
++                    HttpURLConnection c = (HttpURLConnection) new URL(
++                            "http://" + device.host + ":9978/action").openConnection();
++                    c.setConnectTimeout(3000);
++                    c.setReadTimeout(5000);
++                    c.setRequestMethod("POST");
++                    c.setDoOutput(true);
++                    c.setRequestProperty("Content-Type",
++                            "application/x-www-form-urlencoded");
++                    OutputStream os = c.getOutputStream();
++                    os.write(body.getBytes("UTF-8"));
++                    os.flush();
++                    int code = c.getResponseCode();
++                    detail = "http=" + code + " list=" + listUrl
++                            + " eps=" + series.episodes().size();
++                    ok = code >= 200 && code < 400;
++                    c.disconnect();
++                } catch (Throwable e) {
++                    detail = String.valueOf(e);
++                }
++                final boolean success = ok;
++                SpiderLog.log("dlna-push-series-fix1 pushSeries device=["
++                        + device.name + "] ok=" + success + " " + detail);
++                act.runOnUiThread(new Runnable() {
++                    @Override public void run() {
++                        if (success) {
++                            if (listener != null) listener.onCastingStarted();
++                            Toast.makeText(act, "整剧已推到 " + device.name
++                                    + "，在盒子内选集播放", Toast.LENGTH_LONG).show();
++                        } else {
++                            Toast.makeText(act, "整剧推送失败，可改投当前集",
++                                    Toast.LENGTH_LONG).show();
++                        }
++                    }
++                });
++            }
++        }, "dlna-push-series").start();
++    }
+ }
+diff --git a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+index bd3b0c7..d7a050d 100644
+--- a/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
++++ b/android-studio-project/WebMonkey/src/main/java/com/github/warren_bank/webmonkey/spider/SpiderMpvPlayerActivity.java
+@@ -3792,8 +3792,38 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
+     }
+ 
+     private void showCastDialog() {
++        // dlna-push-series-fix1: whole-series push to OK影视 box.
++        final java.util.List<String[]> castEps = new java.util.ArrayList<String[]>();
++        if (eps != null) {
++            for (SpiderHelper.Episode ep : eps) {
++                if (ep != null && ep.url != null && ep.url.length() > 0) {
++                    castEps.add(new String[]{ep.name == null ? "" : ep.name, ep.url});
++                }
++            }
++        }
++        final String castSiteKey = siteKey;
++        final String castFlag = flag;
++        final android.content.Context appCtx = getApplicationContext();
++        DlnaCast.Series series = castEps.size() > 1 ? new DlnaCast.Series() {
++            @Override public java.util.List<String[]> episodes() { return castEps; }
++            @Override public String resolve(String epUrl) {
++                try {
++                    SiteApi api = SpiderHelper.getApi(appCtx);
++                    if (api == null) return "";
++                    String json = api.playerContent(castSiteKey, castFlag, epUrl, "[]");
++                    SpiderHelper.PlayInfo info = parsePlayCompat(json);
++                    if (info == null || info.url == null) return "";
++                    SpiderLog.log("dlna-push-series-fix1 activity resolve ok"
++                            + " urlLen=" + info.url.length() + " parse=" + info.parse);
++                    return info.url;
++                } catch (Throwable e) {
++                    SpiderLog.log("dlna-push-series-fix1 activity resolve fail " + e);
++                    return "";
++                }
++            }
++        } : null;
+         DlnaCast.showCast(this, btnCast, currentPlayUrl, title,
+-                castListener(), castHooks());
++                castListener(), castHooks(), series);
+     }
+ 
+     /** 点播放/暂停按钮切换播放状态，按钮文字跟着变。 */

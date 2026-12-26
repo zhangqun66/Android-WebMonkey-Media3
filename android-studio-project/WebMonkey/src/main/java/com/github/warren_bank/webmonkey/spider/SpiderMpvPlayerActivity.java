@@ -3792,8 +3792,38 @@ public class SpiderMpvPlayerActivity extends Activity implements SurfaceHolder.C
     }
 
     private void showCastDialog() {
+        // dlna-push-series-fix1: whole-series push to OK影视 box.
+        final java.util.List<String[]> castEps = new java.util.ArrayList<String[]>();
+        if (eps != null) {
+            for (SpiderHelper.Episode ep : eps) {
+                if (ep != null && ep.url != null && ep.url.length() > 0) {
+                    castEps.add(new String[]{ep.name == null ? "" : ep.name, ep.url});
+                }
+            }
+        }
+        final String castSiteKey = siteKey;
+        final String castFlag = flag;
+        final android.content.Context appCtx = getApplicationContext();
+        DlnaCast.Series series = castEps.size() > 1 ? new DlnaCast.Series() {
+            @Override public java.util.List<String[]> episodes() { return castEps; }
+            @Override public String resolve(String epUrl) {
+                try {
+                    SiteApi api = SpiderHelper.getApi(appCtx);
+                    if (api == null) return "";
+                    String json = api.playerContent(castSiteKey, castFlag, epUrl, "[]");
+                    SpiderHelper.PlayInfo info = parsePlayCompat(json);
+                    if (info == null || info.url == null) return "";
+                    SpiderLog.log("dlna-push-series-fix1 activity resolve ok"
+                            + " urlLen=" + info.url.length() + " parse=" + info.parse);
+                    return info.url;
+                } catch (Throwable e) {
+                    SpiderLog.log("dlna-push-series-fix1 activity resolve fail " + e);
+                    return "";
+                }
+            }
+        } : null;
         DlnaCast.showCast(this, btnCast, currentPlayUrl, title,
-                castListener(), castHooks());
+                castListener(), castHooks(), series);
     }
 
     /** 点播放/暂停按钮切换播放状态，按钮文字跟着变。 */
